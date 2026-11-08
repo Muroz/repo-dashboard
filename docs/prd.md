@@ -1,0 +1,98 @@
+# PRD
+
+## Brief
+# Brief: local dashboard for my repos
+
+I keep dozens of git repos under `~/Coding`, some nested inside other folders (for example `~/Coding/projects/foo`). I want a desktop app that lists them all in one place, shows the state of each at a glance and opens any of them in VS Code with one click. It also holds my own high-level notes about each repo, kept in the app and never written into the repo.
+
+## Users
+
+One user: me, a developer on macOS. No accounts, no sharing, no network sync. The app runs locally and works offline.
+
+## Core flows
+
+1. **Discover repos.** On launch, and when I ask for a refresh, the app scans the configured root folders recursively and finds every git repo, including nested ones. It skips `node_modules`, build output and other heavy folders, and it doesn't descend into a repo's `.git` folder.
+2. **Configure scan paths.** I can add and remove root folders (default: `~/Coding`) and add ignore patterns. Settings persist between launches.
+3. **Browse the dashboard.** Each repo appears as an entry with:
+   - name and path
+   - current branch, and whether the HEAD is detached
+   - git worktrees attached to the repo, with the branch and path of each
+   - uncommitted changes: count of modified, staged and untracked files
+   - ahead and behind counts against the upstream branch, when one exists
+   - last commit: message, author and relative date
+   - remote URL
+   - detected project type, for example Node (from `package.json`), Rust (`Cargo.toml`), Python or Go
+   I can search by name or path, filter (for example only dirty repos) and sort by name or last commit date.
+4. **Open a repo.** One click opens the repo in VS Code (`code <path>`). Secondary actions: reveal in Finder and open a terminal there.
+5. **Keep notes.** I can write a free-text note on any entry, for example what the project is for, where I left off or what to do next. Notes live in the app's own storage, keyed so they survive a rescan and a repo moving to a new path when that can be detected (for example by remote URL). They never touch the repo.
+
+## Constraints
+
+- Desktop app for macOS first. Electron is the likely choice, but I am open to lighter options such as Tauri if they fit.
+- TypeScript for app code where the stack allows it.
+- Styling with StyleX and unstyled primitives such as Radix. No Tailwind or Tailwind-based kits.
+- Read-only towards repos: the app never runs a git command that changes a repo (no fetch, pull, checkout or commit in the first release).
+- Scanning about 100 repos should feel fast: the list appears in a few seconds, with git details filling in as they load.
+- No cloud services, telemetry or accounts.
+
+## Success
+
+- Every git repo under `~/Coding`, nested ones included, shows up after one scan, and folders I configured to ignore don't.
+- Branch, worktrees and dirty state match what `git status` and `git worktree list` report.
+- Opening a repo in VS Code takes one click.
+- Notes are still there after restarting the app and after a rescan.
+- I open this app instead of a terminal when I want to know "what was I doing in that repo?"
+
+## Later, not the first release
+
+- File watching so entries update without a manual refresh.
+- Running `git fetch` to refresh ahead and behind counts.
+- Tags or groups for repos, and pinning favourites.
+- Opening in editors other than VS Code.
+
+
+## Requirements
+- R-1: On launch the app recursively scans every configured root folder and lists each git repository found, including repos nested inside non-repo folders such as ~/Coding/projects/foo. A folder counts as a repo when it contains a .git directory or a .git file (worktree or submodule pointer).
+- R-2: A visible Refresh control re-runs the full scan, adding newly found repos and removing ones that no longer exist without losing their notes. While a scan runs, the control shows a busy state and cannot start a second concurrent scan.
+- R-3: The scanner never descends into a repo's .git folder, node_modules, or common build-output folders (default list: dist, build, target, .next, .venv, venv, __pycache__, vendor), nor into folders matching user ignore patterns. Folders matched this way and repos inside them do not appear in the list.
+- R-4: The scanner continues descending into a repo's working tree (outside .git and ignored folders) so a repo nested inside another repo is listed as its own entry. By default, linked worktrees are shown under their main repo rather than as separate entries.
+- R-5: The scanner does not follow symbolic links by default, so link loops cannot hang a scan, and each repo is listed once even if reachable by several paths.
+- R-6: With about 100 repos under the roots, repo names and paths appear within 3 seconds of the scan starting on a warm SSD. Git details then fill in per entry as they load, each entry showing a loading placeholder until its details arrive.
+- R-7: If a folder cannot be read or git fails for a repo, the scan continues and the affected entry or root shows an inline error message instead of disappearing or blocking other entries.
+- R-8: On first launch the configured roots contain exactly ~/Coding. If that folder does not exist, the app shows an empty state prompting the user to add a root folder.
+- R-9: In Settings the user can add a root folder via a native folder picker and remove any listed root. The next scan reflects the change, and duplicate or overlapping roots do not produce duplicate entries.
+- R-10: In Settings the user can add and remove ignore patterns, glob-style and matched against folder paths relative to each root (for example **/archive/**). The built-in skip list from R-3 is shown and can be edited.
+- R-11: Roots, ignore patterns, and the last chosen sort and filter are stored in the app's local data folder and are unchanged after quitting and relaunching the app.
+- R-12: Each entry shows the repo folder name, its path with the home directory abbreviated to ~, and the detected project types: Node (package.json), Rust (Cargo.toml), Python (pyproject.toml, setup.py or requirements.txt), Go (go.mod). Repos with no marker file show no type badge, and repos with several marker files show every matching type.
+- R-13: Each entry shows the current branch name, matching git status. When HEAD is detached, the entry shows a Detached label and the short commit hash instead of a branch name.
+- R-14: Each entry shows separate counts of staged, modified (unstaged), and untracked files, matching git status --porcelain for that repo. A file both staged and modified counts in both, and a repo with all counts at zero is shown as clean.
+- R-15: When the current branch has an upstream, the entry shows ahead and behind counts against the locally known upstream ref without fetching, and a hint that counts reflect the last fetch. With no upstream or a detached HEAD, it shows No upstream.
+- R-16: Each entry shows the subject line, author name, and relative date (for example 3 days ago) of the HEAD commit, with the absolute date on hover. A repo with no commits shows No commits yet.
+- R-17: Each entry shows the URL of the origin remote, or of the first remote alphabetically if origin is absent, with any embedded credentials hidden. A repo with no remotes shows No remote.
+- R-18: Each entry lists its linked worktrees with each one's path and branch (or detached state), matching git worktree list. Entries with no linked worktrees show no worktree section, and prunable or missing worktrees are labelled as such.
+- R-19: The app runs only read-only git commands (such as status, rev-parse, log, worktree list, remote) and never runs fetch, pull, checkout, commit, or any command that changes repo state or files. Running the app and scanning leaves every repo's git status and file modification times unchanged, apart from git's own index-refresh behaviour, which the app suppresses via GIT_OPTIONAL_LOCKS=0.
+- R-20: A search box filters the list as the user types to entries whose name or path contains the query, case-insensitive. Clearing the box restores the full list.
+- R-21: A filter control can restrict the list to repos with any staged, modified, or untracked files. It combines with search, and the count of shown versus total repos is visible.
+- R-22: The user can sort the list by name (A–Z, the default) or by last commit date (newest first). Repos with no commits or not-yet-loaded details sort to the end.
+- R-23: A single click on an entry's primary Open button opens the repo folder in VS Code, equivalent to running code <path>. If the code command or VS Code cannot be found, the app shows an error explaining how to install the shell command.
+- R-24: Each entry offers secondary actions to reveal the repo folder in Finder and to open Terminal.app with its working directory set to the repo path. Each worktree row offers the same three actions for its own path.
+- R-25: Each entry has a plain-text note field that the user can view and edit inline. Edits save automatically within one second of typing stopping, and entries with a note show a preview or indicator in the list.
+- R-26: Notes are stored only in the app's local data folder, never inside any repo, and creating or editing a note leaves git status of that repo unchanged.
+- R-27: A note written on an entry is still shown on the same entry after a rescan and after quitting and relaunching the app.
+- R-28: When a repo with a note disappears from its old path and a repo with the same normalized origin URL appears at a new path, the note attaches to the new entry. If several repos share that URL, the note is not moved automatically and is listed as orphaned instead.
+- R-29: Notes whose repo is no longer found are kept, not deleted, and are listed in an Orphaned notes view showing the last known path and remote. From there the user can reattach a note to an existing entry or delete it.
+- R-30: With networking disabled, every MVP feature works, and the app makes no network requests, including analytics, crash reporting, or update checks.
+
+## Later
+- R-31: Each entry offers a refresh action that reloads only that repo's git details without rescanning the roots.
+- R-32: Entries update their git details automatically within a few seconds of changes in the repo, and new or removed repos under roots appear or disappear, all without a manual refresh.
+- R-33: The user can run git fetch for one or all repos to update ahead and behind counts. This is the only write-like git operation and is triggered explicitly by the user.
+- R-34: The user can assign tags to repos and filter or group the list by tag, with tags stored in app storage alongside notes.
+- R-35: The user can pin repos so they appear at the top of the list regardless of sort order, and pins persist across restarts and rescans.
+- R-36: The user can choose a default editor other than VS Code (for example Cursor, Zed, or a custom command), and the primary Open action uses it.
+- R-37: The user can choose which terminal app (Terminal, iTerm2, Ghostty, Warp) the Open terminal action uses. The default is Terminal.app.
+- R-38: The user can focus search with Cmd+F, move through entries with arrow keys, and open the selected repo in the editor with Enter.
+- R-39: Notes can be written in Markdown and are shown rendered when not being edited.
+
+## Architecture
+A single Electron app (TypeScript, React, StyleX, Radix) whose main process walks the roots with Node's fs.readdir (no symlink following, realpath dedupe, built-in skip list plus picomatch ignore globs) and streams repo names and paths to the UI over IPC. A small worker pool, limited to about 8 at once, then shells out to the system git with GIT_OPTIONAL_LOCKS=0 using only read-only commands (status --porcelain=v2 --branch, log -1, remote -v, worktree list --porcelain) and pushes details to the UI per entry as each one finishes. Settings and notes live in two atomically written JSON files in app.getPath('userData'), with notes keyed by real path plus a normalized origin URL for move detection and the Orphaned notes view, and actions call `code`, `open -R` and `open -a Terminal`. A documented scaling path, not built in the MVP, lists upgrades and what triggers each: fdir and a worker-thread scanner with batched streaming once repos reach the thousands or the 3-second listing target is missed; fewer git calls per repo once process spawning dominates refresh time; a git-result cache keyed by .git/index, HEAD and refs mtimes for repeat refreshes at that scale; SQLite with versioned migrations once notes reach the thousands or a feature needs queries or history; and a zod-validated typed IPC contract plus a GitSource interface once file watching or opt-in fetch is added.

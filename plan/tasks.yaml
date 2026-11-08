@@ -1,0 +1,578 @@
+tasks:
+  - id: T-001
+    title: Electron app skeleton, shared IPC/entry types, and network lockdown
+    requirementIds:
+      - R-30
+    adrRefs:
+      - ADR-0002
+      - ADR-0003
+    dependsOn: []
+    acceptanceCriteria:
+      - The repo contains an Electron main process, a preload with
+        contextIsolation enabled, and a renderer. One documented npm script
+        builds and launches the app.
+      - "A shared types module defines RepoEntry (id, name, path, displayPath,
+        status: loading|loaded|error, details?, error?) and RepoDetails."
+      - The shared types module defines ScanEvent (repoFound, repoDetails,
+        repoError, rootError with path, code and message, scanStarted,
+        scanFinished) and the IPC channel names.
+      - "On startup the main process registers a
+        session.webRequest.onBeforeRequest handler. It cancels every request
+        whose scheme is not file:, devtools: or the app's own bundle scheme. A
+        unit test asserts that an http(s) request is cancelled."
+      - The project has no auto-updater, crash reporter, telemetry or analytics
+        dependency. A test or lint script fails if electron-updater, @sentry/*,
+        crashReporter.start or any analytics package is referenced.
+      - No setting exists that enables network access. The README documents
+        this, citing ADR-0002.
+    risk: medium
+    estimate: M
+  - id: T-002
+    title: Allowlisted read-only git runner with GIT_OPTIONAL_LOCKS=0
+    requirementIds:
+      - R-19
+    adrRefs:
+      - ADR-0001
+    dependsOn: []
+    acceptanceCriteria:
+      - A single main-process module exposes runGit(repoPath, args). It spawns
+        the system git binary with cwd set to repoPath, using spawn or execFile
+        with no shell.
+      - The spawned environment includes GIT_OPTIONAL_LOCKS=0 and
+        GIT_TERMINAL_PROMPT=0.
+      - "Only these invocations are accepted: status --porcelain=v2 --branch,
+        log -1 with a format argument, remote -v, worktree list --porcelain, and
+        rev-parse with read-only flags."
+      - Unit tests assert that fetch, pull, checkout, commit, reset, gc,
+        worktree prune, remote add, config with a write, and arbitrary extra
+        args are rejected with an error and no process is spawned.
+      - Unit tests assert that global options that could change behaviour, such
+        as -c and --exec-path, are rejected.
+      - A missing git binary or a non-zero exit returns a typed error containing
+        stderr. The call does not throw an unhandled rejection.
+      - package.json contains no libgit2, nodegit, isomorphic-git or simple-git
+        dependency. A test or lint check enforces this.
+      - A repo-wide grep check confirms that no other module imports
+        child_process to call git.
+    risk: high
+    estimate: M
+  - id: T-003
+    title: Atomic JSON persistence for settings and notes in userData
+    requirementIds:
+      - R-8
+      - R-11
+      - R-26
+      - R-27
+    adrRefs:
+      - ADR-0004
+    dependsOn: []
+    acceptanceCriteria:
+      - "Exactly two files are used: settings.json and notes.json under
+        app.getPath('userData'). The userData path and the home directory are
+        injectable for tests."
+      - Writes go to a temp file in the same directory and then rename. A test
+        simulates a failed write and shows that the previous file stays intact
+        and parseable.
+      - "When settings.json is missing, these defaults are loaded:
+        roots=[path.join(homedir,'Coding')], with exactly one element;
+        ignorePatterns=[]; skipList=[node_modules, dist, build, target, .next,
+        .venv, venv, __pycache__, vendor]; sort='name'; filter='all'. A test
+        asserts this."
+      - Defaults apply only when settings.json is absent. A saved roots=[] stays
+        empty after reload and is not re-seeded with ~/Coding. A test asserts
+        this.
+      - A corrupt JSON file is moved aside to a .corrupt-<timestamp> backup and
+        defaults are loaded instead of crashing. Tests cover this.
+      - The notes store API is get/set/delete/list. Each record holds {id,
+        realpath, normalizedOriginUrl|null, lastKnownPath, lastKnownRemote,
+        text, updatedAt}.
+      - A round-trip test, simulating a relaunch, shows that values written by
+        one store instance are read unchanged by a fresh instance.
+      - No API accepts a write path outside userData. A test asserts that
+        writing never touches a temp repo directory.
+    risk: medium
+    estimate: M
+  - id: T-004
+    title: "Filesystem repo walker: nested repos, skip list, ignore globs, symlinks,
+      realpath dedupe"
+    requirementIds:
+      - R-1
+      - R-3
+      - R-4
+      - R-5
+      - R-7
+      - R-9
+    adrRefs:
+      - ADR-0003
+    dependsOn: []
+    acceptanceCriteria:
+      - "walkRoots(roots, {skipList, ignorePatterns}, onRepo, onError) uses
+        fs.readdir with withFileTypes. It calls onRepo({name, path, realpath,
+        gitKind: 'dir'|'file'}) as soon as each repo is found."
+      - A folder counts as a repo when it contains a .git directory or a .git
+        file.
+      - Fixture tests cover a plain repo, a repo nested inside a non-repo folder
+        (projects/foo), and a submodule-style .git file.
+      - A fixture test covers a repo nested inside another repo's working tree
+        and shows that it is listed separately.
+      - The walker never descends into .git, any skip-list name, or a folder
+        matching a picomatch ignore glob relative to its root, such as
+        **/archive/**. Repos inside those folders are not reported. Tests cover
+        each case.
+      - Symlinked directories are not followed. A fixture with a symlink loop
+        completes, and a repo reachable via a symlink is not reported through
+        the link.
+      - Overlapping roots such as ~/Coding and ~/Coding/projects report each
+        repo once, deduped by realpath. A test covers this.
+      - An unreadable folder, set to chmod 000 in the test, triggers onError
+        with its path and message, and the walk continues with its siblings.
+      - A missing root reports a rootError with code 'ENOENT' and does not
+        throw. An unreadable root reports a rootError with its own code. Tests
+        cover both cases.
+      - The walker runs no git commands. A test asserts that the git runner is
+        not imported.
+    risk: medium
+    estimate: M
+  - id: T-005
+    title: "Parse git status porcelain v2: branch, detached HEAD, counts,
+      ahead/behind"
+    requirementIds:
+      - R-13
+      - R-14
+      - R-15
+    adrRefs:
+      - ADR-0001
+    dependsOn:
+      - T-002
+    acceptanceCriteria:
+      - getStatus(repoPath) calls only
+        runGit(['status','--porcelain=v2','--branch']).
+      - getStatus returns {branch|null, detached, shortHash|null, staged,
+        modified, untracked, clean, upstream|null, ahead|null, behind|null}.
+      - Parser unit tests on recorded fixtures cover a normal branch and a
+        detached HEAD. For a detached HEAD, branch is null, detached is true and
+        shortHash has 7 or more characters.
+      - Parser unit tests cover a file both staged and modified, which counts in
+        both, plus untracked, renamed and unmerged entries.
+      - Parser unit tests cover an all-zero result with clean=true and an
+        initial branch with no commits.
+      - Parser unit tests cover an upstream with ahead/behind counts, and no
+        upstream, where upstream is null.
+      - An integration test on a temp repo shows the counts match git status
+        --porcelain for the same repo.
+      - "No fetch is performed. Ahead and behind come only from the # branch.ab
+        line."
+    risk: low
+    estimate: M
+  - id: T-006
+    title: HEAD commit info and remote URL selection with credential stripping and
+      normalization
+    requirementIds:
+      - R-16
+      - R-17
+      - R-28
+    adrRefs:
+      - ADR-0001
+      - ADR-0004
+    dependsOn:
+      - T-002
+    acceptanceCriteria:
+      - getHeadCommit(repoPath) uses log -1 with a NUL-separated format. It
+        returns {subject, authorName, isoDate}, or {noCommits:true} for an empty
+        repo. Tests cover both cases.
+      - getRemote(repoPath) parses remote -v. It returns origin's fetch URL, or
+        the alphabetically first remote if origin is absent, or null when there
+        are no remotes. Tests cover all three cases.
+      - stripCredentials(url) removes user:password@ and token@ from https URLs
+        and leaves scp-style git@host:path URLs unchanged. Tests include a
+        token-bearing URL and confirm the token never appears in the output.
+      - normalizeRemoteUrl(url) maps the https, ssh:// and scp-style forms of
+        the same repo to one canonical string with a lowercase host, no
+        credentials, and no trailing .git or slash. A table-driven test covers
+        this.
+      - A relative-date helper produces strings such as '3 days ago' from an
+        injected clock. Tests cover this.
+    risk: medium
+    estimate: S
+  - id: T-007
+    title: Worktree listing and project-type detection
+    requirementIds:
+      - R-4
+      - R-12
+      - R-18
+    adrRefs:
+      - ADR-0001
+    dependsOn:
+      - T-002
+    acceptanceCriteria:
+      - getWorktrees(repoPath) parses worktree list --porcelain into [{path,
+        branch|null, detached, prunable, missing}] and excludes the main
+        worktree.
+      - Fixture tests for getWorktrees cover a branch, a detached worktree, a
+        prunable worktree and a worktree with a missing path.
+      - A repo with no linked worktrees returns an empty array.
+      - isLinkedWorktree(repo) uses the .git file contents or rev-parse
+        --git-common-dir to find the main repo path, so the scan layer can group
+        a worktree under its main repo. Tests cover this.
+      - detectProjectTypes(repoPath) returns the subset of [Node, Rust, Python,
+        Go] matching package.json, Cargo.toml, pyproject.toml, setup.py,
+        requirements.txt and go.mod at the repo root. Tests cover none, one and
+        several markers.
+      - Detection only stats files and never writes. A test asserts that mtimes
+        are unchanged.
+    risk: low
+    estimate: S
+  - id: T-008
+    title: "Scan orchestrator: IPC streaming, git detail pool (≤8), single-flight
+      scans, worktree grouping"
+    requirementIds:
+      - R-1
+      - R-2
+      - R-4
+      - R-6
+      - R-7
+      - R-9
+    adrRefs:
+      - ADR-0003
+      - ADR-0005
+      - ADR-0001
+    dependsOn:
+      - T-001
+      - T-003
+      - T-004
+      - T-005
+      - T-006
+      - T-007
+    acceptanceCriteria:
+      - The scan:start IPC reads roots, skipList and ignorePatterns from
+        settings and runs the walker.
+      - The orchestrator emits repoFound for each repo before running any git
+        command for that repo. A test with a mocked git runner asserts the event
+        order.
+      - Git detail jobs run status, log, remote, worktree and project-type
+        detection through a pool capped at 8 concurrent jobs. A test with a slow
+        mocked runner asserts that no more than 8 jobs are in flight.
+      - Each repo's result is pushed as repoDetails or repoError as soon as that
+        repo finishes. A failing repo does not delay or drop the others.
+      - rootError events from the walker are forwarded with their path and code.
+      - A scan:start received while a scan is running is ignored. scanStarted
+        and scanFinished bracket each run. A test covers this.
+      - An empty roots list completes immediately with scanStarted followed by
+        scanFinished.
+      - Linked worktrees found by the walker are not emitted as separate entries
+        by default. They appear in their main repo's worktree list.
+      - A benchmark test with 100 fixture repos on disk and git mocked asserts
+        that every repoFound event is emitted within 3 s of scan start.
+      - Removed repos are absent from the new scan result. The orchestrator
+        never deletes notes.
+    risk: medium
+    estimate: L
+  - id: T-009
+    title: "Renderer list shell: streaming store, loading placeholders, Refresh busy
+      state, root errors"
+    requirementIds:
+      - R-2
+      - R-6
+      - R-7
+    adrRefs:
+      - ADR-0003
+    dependsOn:
+      - T-008
+    acceptanceCriteria:
+      - The renderer store applies ScanEvents. An entry appears on repoFound
+        with a loading placeholder. The placeholder is replaced by details on
+        repoDetails, or by an inline error on repoError. Store unit tests cover
+        this.
+      - On scanFinished, entries not seen in the latest scan are removed and
+        newly found ones are added.
+      - The store exposes the rootErrors from the latest scan, keyed by root
+        path.
+      - The Refresh button is disabled and shows a spinner between scanStarted
+        and scanFinished. A component test asserts that a second click sends no
+        IPC.
+      - A root error renders an inline message for that root, and the other
+        entries still render.
+      - The scan starts automatically on launch.
+    risk: low
+    estimate: M
+  - id: T-010
+    title: "Repo entry card: name, ~ path, type badges, branch/detached, counts,
+      upstream, commit, remote, worktrees"
+    requirementIds:
+      - R-12
+      - R-13
+      - R-14
+      - R-15
+      - R-16
+      - R-17
+      - R-18
+    adrRefs: []
+    dependsOn:
+      - T-001
+    acceptanceCriteria:
+      - The card renders from a RepoEntry fixture with no IPC needed. Component
+        tests use a fixture for each state.
+      - The card shows the folder name and the path with the home directory
+        abbreviated to ~.
+      - The card shows one badge per detected type, and no badge row when the
+        repo has no types.
+      - The card shows the branch name. For a detached HEAD it shows a
+        'Detached' label and the short hash instead.
+      - Staged, modified and untracked counts are shown separately. When all are
+        zero the card shows 'Clean'.
+      - When an upstream exists, the card shows ahead/behind counts with an 'as
+        of last fetch' hint. Otherwise it shows 'No upstream'.
+      - The card shows the commit subject, author and relative date, with a
+        title attribute holding the absolute date. An empty repo shows 'No
+        commits yet'.
+      - The card shows the remote URL with credentials already stripped, or 'No
+        remote'.
+      - A worktree section lists each worktree's path and its branch or detached
+        state, with 'prunable' and 'missing' labels. The section is absent when
+        there are no worktrees.
+    risk: low
+    estimate: M
+  - id: T-011
+    title: Search, dirty filter, sort, shown/total count, persisted sort and filter
+    requirementIds:
+      - R-11
+      - R-20
+      - R-21
+      - R-22
+    adrRefs:
+      - ADR-0004
+    dependsOn:
+      - T-009
+      - T-003
+    acceptanceCriteria:
+      - Search filters on every keystroke to entries whose name or path contains
+        the query, case-insensitive. Clearing the search restores all entries.
+        Selector tests cover this.
+      - The 'Has changes' filter keeps only repos where
+        staged+modified+untracked > 0. It combines with search using AND.
+      - An 'N of M repos' counter shows the visible entries versus the total.
+      - Sort by name (A–Z, the default) and by last commit date (newest first)
+        are available. Entries with no commits or still-loading details sort
+        last in both modes. Tests cover this.
+      - Changing the sort or filter persists it to settings.json via IPC, and a
+        reloaded renderer restores it. The search text is not persisted.
+    risk: low
+    estimate: S
+  - id: T-012
+    title: Open in VS Code, Reveal in Finder, Open Terminal for entries and worktree
+      rows
+    requirementIds:
+      - R-23
+      - R-24
+    adrRefs:
+      - ADR-0002
+    dependsOn:
+      - T-010
+    acceptanceCriteria:
+      - The main-process openInVSCode(path) spawns `code <path>` with no shell.
+        It resolves `code` from PATH plus common locations such as
+        /usr/local/bin and /opt/homebrew/bin.
+      - "On ENOENT, openInVSCode returns an error, and the UI shows a message
+        explaining Command Palette → 'Shell Command: Install code command in
+        PATH'."
+      - revealInFinder uses shell.showItemInFolder. openTerminal runs `open -a
+        Terminal <path>` via execFile.
+      - IPC handlers only accept paths that are known current repo or worktree
+        paths. A test asserts that an arbitrary path is rejected.
+      - Each entry shows the primary Open button and the secondary Finder and
+        Terminal actions.
+      - Each worktree row shows the same three actions, using that row's path.
+        Component tests assert that the correct path is sent for entries and
+        worktree rows.
+      - The actions make no network requests and run no git commands.
+    risk: medium
+    estimate: S
+  - id: T-013
+    title: "Settings view: roots via native folder picker, ignore patterns, editable
+      skip list"
+    requirementIds:
+      - R-9
+      - R-10
+      - R-11
+    adrRefs:
+      - ADR-0003
+      - ADR-0004
+    dependsOn:
+      - T-003
+      - T-009
+    acceptanceCriteria:
+      - A main-process IPC handler settings:addRootViaPicker opens
+        dialog.showOpenDialog with openDirectory and adds the chosen path to
+        settings. Adding an existing root is a no-op. The handler returns the
+        updated roots, or null if the dialog was cancelled.
+      - Each listed root has a Remove control. Removing a root updates
+        settings.json.
+      - Ignore patterns can be added and removed. Invalid globs are rejected
+        inline, and the UI states that patterns are matched relative to each
+        root.
+      - The built-in skip list is shown prefilled with the defaults. Entries can
+        be added and removed, and a 'Reset to defaults' action restores the
+        defaults.
+      - After a change, the next scan, whether automatic or via Refresh, uses
+        the new settings. An integration test asserts that the orchestrator
+        receives the updated roots and patterns.
+      - Settings survive a relaunch, verified with a store round-trip test.
+    risk: low
+    estimate: M
+  - id: T-014
+    title: Inline notes with debounced autosave and list indicator
+    requirementIds:
+      - R-25
+      - R-26
+      - R-27
+    adrRefs:
+      - ADR-0004
+    dependsOn:
+      - T-003
+      - T-010
+    acceptanceCriteria:
+      - Each entry card has a plain-text note field that expands inline to view
+        and edit the note.
+      - Edits are saved to notes.json via IPC 500–1000 ms after typing stops,
+        with no save on every keystroke. A fake-timer test verifies the
+        debounce.
+      - In the collapsed card, entries with a note show a preview or indicator,
+        such as the first line truncated.
+      - Notes are keyed by realpath. Each record also stores the normalized
+        origin URL, the last known path and the last known remote.
+      - An integration test on a temp git repo creates and edits a note. It then
+        shows that git status --porcelain output and file mtimes in the repo are
+        unchanged and that no file was created under the repo.
+      - The note is still shown after a rescan and after a new store instance is
+        created, simulating a relaunch.
+    risk: medium
+    estimate: M
+  - id: T-015
+    title: "Note reconciliation after scan: move by unique normalized origin URL,
+      else orphan"
+    requirementIds:
+      - R-2
+      - R-27
+      - R-28
+      - R-29
+    adrRefs:
+      - ADR-0004
+    dependsOn:
+      - T-003
+      - T-006
+      - T-008
+    acceptanceCriteria:
+      - After every scan, a reconcile step checks all notes against the current
+        repos and their normalized origin URLs.
+      - A note whose realpath still exists stays attached, and its
+        lastKnownRemote is refreshed.
+      - A note whose realpath is gone moves to the new realpath when exactly one
+        current repo has the same normalized URL. Its lastKnownPath is updated.
+      - When zero or several repos match the URL, the note is marked orphaned
+        and is not moved. Tests cover both cases.
+      - Reconciliation never deletes a note. A test asserts that the note count
+        is unchanged after reconciling an empty scan.
+      - If every root ended with a root error, for example when a drive is
+        unmounted, reconciliation must not mass-orphan notes. It either skips or
+        performs only non-destructive marking. The chosen behaviour is
+        documented and tested.
+      - The reconcile write uses the store's atomic write.
+    risk: high
+    estimate: M
+  - id: T-016
+    title: Orphaned notes view with reattach and delete
+    requirementIds:
+      - R-29
+    adrRefs:
+      - ADR-0004
+    dependsOn:
+      - T-014
+      - T-015
+    acceptanceCriteria:
+      - An 'Orphaned notes' view lists each orphan with its note text, last
+        known path and last known remote. An empty state is shown when there are
+        none.
+      - Reattach lets the user pick an existing current entry. The note's
+        realpath and URL are updated, and the note then appears on that entry.
+      - If the reattach target already has a note, the user must confirm before
+        it is replaced or merged.
+      - Delete requires confirmation and removes the record from notes.json.
+        Deleting a note is only possible from this view.
+      - Component and store tests cover reattach, delete, cancel, and a target
+        that already has a note.
+    risk: medium
+    estimate: S
+  - id: T-017
+    title: End-to-end read-only and offline verification
+    requirementIds:
+      - R-19
+      - R-26
+      - R-30
+      - R-6
+    adrRefs:
+      - ADR-0001
+      - ADR-0002
+      - ADR-0005
+    dependsOn:
+      - T-008
+      - T-012
+      - T-014
+    acceptanceCriteria:
+      - An E2E test (Playwright for Electron) builds a fixture tree of temp
+        repos and launches the app against it. The fixture covers dirty,
+        detached, worktree, no-commit and no-remote repos.
+      - Before launch, the test records each repo's git status --porcelain
+        output and the mtime of every file in the repo, including .git/index.
+      - The test then runs a scan and a refresh and creates a note. It asserts
+        that every recorded status output and mtime is unchanged.
+      - A spy on the git runner records every invocation during the E2E run. The
+        test asserts that each invocation is in the allowlist and carries
+        GIT_OPTIONAL_LOCKS=0.
+      - With the request-blocking handler set to log, the E2E run records zero
+        non-file network requests.
+      - The E2E run asserts that listing 100 fixture repos finishes within 3 s,
+        using real git with the pool cap.
+      - No git-result cache is introduced, following ADR-0005, since no trigger
+        has been met.
+    risk: medium
+    estimate: M
+  - id: T-018
+    title: First-launch default root (~/Coding) and add-root empty state
+    requirementIds:
+      - R-8
+      - R-9
+    adrRefs:
+      - ADR-0003
+      - ADR-0004
+    dependsOn:
+      - T-009
+      - T-013
+    acceptanceCriteria:
+      - Launching against a fresh userData directory with an injected HOME
+        produces a first scan whose roots are exactly [HOME/Coding]. A test
+        asserts the orchestrator receives exactly that one root.
+      - When HOME/Coding does not exist and it is the only root, the scan
+        finishes with a rootError (code ENOENT). The list then shows an empty
+        state with text prompting the user to add a root folder, instead of an
+        error banner or a blank list. A component test covers this.
+      - When roots is an empty array, for example after the user removed all
+        roots, the list shows the same add-root empty state. A component test
+        covers this.
+      - The empty state has an 'Add root folder' button that calls the
+        settings:addRootViaPicker IPC, so the native folder picker opens. It
+        also has a link to Settings. A test asserts the IPC is invoked.
+      - After a folder is chosen from the empty state, the root is persisted and
+        a scan starts automatically, so found repos replace the empty state.
+        Cancelling the picker leaves the empty state unchanged. Tests cover both
+        cases.
+      - When HOME/Coding exists but contains no repos, the list shows a distinct
+        'No repositories found in your roots' state, not the missing-folder
+        prompt. A test covers this.
+      - When HOME/Coding is missing but another configured root has repos, no
+        empty state is shown. Those repos are listed, and the missing root shows
+        only its inline error, per R-7. A test covers this.
+      - An E2E or integration test launches with a temp HOME lacking Coding and
+        asserts that the add-root empty state is visible and that no settings or
+        notes file is written outside userData.
+    risk: low
+    estimate: S
