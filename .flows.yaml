@@ -1,0 +1,26 @@
+project: repo-dashboard
+
+delivery:
+  agent: claude-code
+  autoApproveRisk: low
+  maxAttempts: 3
+  checks:
+    - pnpm install
+    - pnpm run typecheck
+    - pnpm test
+  agentTools:
+    - Read
+    - Edit
+    - Write
+    - Glob
+    - Grep
+    - Bash(pnpm install:*)
+    - Bash(pnpm add:*)
+    - Bash(pnpm run:*)
+    - Bash(pnpm test:*)
+    - Bash(pnpm exec:*)
+
+conventions:
+  - TypeScript everywhere, strict mode.
+  - Styling with StyleX and unstyled Radix primitives. No Tailwind or Tailwind-based kits.
+  - pnpm is the package manager. Commit pnpm-lock.yaml.
