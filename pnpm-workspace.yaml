@@ -1,0 +1,3 @@
+# Marks this directory as the pnpm root, so pnpm never picks up a workspace
+# from a parent directory.
+packages: []
