@@ -20,6 +20,7 @@ delivery:
     - Bash(pnpm install:*)
     - Bash(pnpm add:*)
     - Bash(pnpm run:*)
+    - Bash(pnpm typecheck:*)
     - Bash(pnpm test:*)
     - Bash(pnpm exec:*)
 
@@ -27,4 +28,4 @@ conventions:
   - TypeScript everywhere, strict mode.
   - Styling with StyleX and unstyled Radix primitives. No Tailwind or Tailwind-based kits.
   - pnpm is the package manager. Commit pnpm-lock.yaml.
-  - node_modules and .git are never source and are skipped at any depth. Build output (dist, out, coverage) is skipped only at the repo root.
+  - In scripts/check-git-boundaries.mts, node_modules and .git are skipped at any depth, and dist, out and coverage only at the repo root. The app's scanner follows ADR-0003 and the user's skip list instead.

@@ -202,11 +202,15 @@ tasks:
       normalization
     description: >-
       Reads the HEAD commit and picks the remote URL each entry shows,
-      with any embedded credentials stripped. normalizeRemoteUrl produces
-      the key notes use to follow a moved repo (ADR-0004 clause 4), so its
-      output must stay stable. A remote URL comes from a scanned repo's
-      config and can hold a token, so no code path logs or returns it
-      before stripping.
+      with any embedded credentials stripped. It also makes
+      src/main/git/remoteUrl.ts the one module that parses remote URLs
+      (ADR-0004 clause 7): T-003 left a credential stripper inside the
+      notes store, and this task moves it there, so notes and the entry
+      card clean URLs the same way. normalizeRemoteUrl produces the key
+      notes use to follow a moved repo (ADR-0004 clause 4), so its output
+      must stay stable. A remote URL comes from a scanned repo's config and
+      can hold a token, so no code path logs or returns it before
+      stripping.
     requirementIds:
       - R-16
       - R-17
@@ -223,9 +227,20 @@ tasks:
       - getRemote(repoPath) parses remote -v. It returns origin's fetch URL, or
         the alphabetically first remote if origin is absent, or null when there
         are no remotes. Tests cover all three cases.
-      - stripCredentials(url) removes user:password@ and token@ from https URLs
-        and leaves scp-style git@host:path URLs unchanged. Tests include a
-        token-bearing URL and confirm the token never appears in the output.
+      - stripCredentials and normalizeRemoteUrl live in
+        src/main/git/remoteUrl.ts, and no other module parses a remote URL
+        (ADR-0004 clause 7).
+      - "stripCredentials(url) keeps every behaviour of the notes store's
+        current stripUrlCredentials. It removes userinfo from https, ssh://,
+        scheme-less and scp-style URLs, including a password that holds an
+        '@'. It keeps a bare git@ login. It drops the query string and
+        fragment. It returns a local-path remote, one starting with /, a
+        backslash, ~, ., a drive letter or file://, unchanged. It returns null
+        when it can't tell userinfo from path. The note-URL table tests in
+        test/persistence.test.ts move to the remoteUrl tests and still pass,
+        and no token-bearing URL appears in the output."
+      - notesStore.ts imports stripCredentials from remoteUrl.ts and no longer
+        defines its own stripper. Its existing store tests still pass.
       - normalizeRemoteUrl(url) maps the https, ssh:// and scp-style forms of
         the same repo to one canonical string with a lowercase host, no
         credentials, and no trailing .git or slash. A table-driven test covers
@@ -237,6 +252,9 @@ tasks:
       - "Note reconciliation: T-015."
       - "Contacting a remote or checking that a URL is reachable (ADR-0002)."
       - "Normalizing URL forms other than https, ssh:// and scp-style."
+      - "Remote URL forms the criteria don't list. stripCredentials treats them
+        as the notes store does today: unchanged, or null when it can't tell
+        userinfo from path."
     risk: medium
     estimate: S
   - id: T-007

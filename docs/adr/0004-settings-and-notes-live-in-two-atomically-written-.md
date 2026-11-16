@@ -19,6 +19,7 @@ Roots, ignore patterns, sort and filter must persist across relaunch (R-8, R-11)
 4. Each note record stores the repo's realpath and its origin URL, normalized with credentials stripped.
 5. When a note's realpath is no longer found, the note moves automatically only if exactly one current repo has the same normalized URL.
 6. Otherwise the note stays as an orphan, and only an explicit user action deletes it.
+7. Remote URLs are parsed in one module, `src/main/git/remoteUrl.ts`, which owns credential stripping and normalization. The notes store calls `stripCredentials` from it before saving a URL and never parses a URL itself.
 
 ## Consequences
-Setup is minimal, the files are human-readable, and a crash mid-write cannot corrupt them. Every save rewrites the whole file, so this suits only hundreds of notes and needs SQLite later (see ADR-0005). Changing the key or URL normalization would silently orphan existing notes, so any such change needs a migration. Moving a repo that has no remote orphans its note, and the user can reattach it from the Orphaned notes view.
+Setup is minimal, the files are human-readable, and a crash mid-write cannot corrupt them. Every save rewrites the whole file, so this suits only hundreds of notes and needs SQLite later (see ADR-0005). Changing the key or URL normalization would silently orphan existing notes, so any such change needs a migration, and clause 7 keeps that normalization in one place. Moving a repo that has no remote orphans its note, and the user can reattach it from the Orphaned notes view.
