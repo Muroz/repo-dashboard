@@ -58,6 +58,12 @@ tasks:
     estimate: M
   - id: T-003
     title: Atomic JSON persistence for settings and notes in userData
+    description: >-
+      Adds the settings and notes stores that every later feature saves
+      through. Both are JSON files in Electron's userData folder, written
+      atomically so a crash mid-save never corrupts them (ADR-0004 clauses
+      1 and 2). The files belong to the app, so a corrupt file is moved
+      aside and replaced with defaults rather than treated as an attack.
     requirementIds:
       - R-8
       - R-11
@@ -90,11 +96,22 @@ tasks:
         one store instance are read unchanged by a fresh instance.
       - No API accepts a write path outside userData. A test asserts that
         writing never touches a temp repo directory.
+    outOfScope:
+      - "Note reconciliation and moving notes between repos: T-015."
+      - "The Settings view: T-013."
+      - "SQLite, schema versions or migrations (ADR-0005 clause 5)."
+      - "Encrypting the files, or guarding them against other processes that edit userData."
     risk: medium
     estimate: M
   - id: T-004
     title: "Filesystem repo walker: nested repos, skip list, ignore globs, symlinks,
       realpath dedupe"
+    description: >-
+      Adds the filesystem walker that finds every git repo under the
+      configured roots and reports each one as soon as it is found
+      (ADR-0003). It reads directory entries only: it runs no git and
+      never reads file contents. Scanned folders can hold anything,
+      including repos the user didn't write, so it never follows links.
     requirementIds:
       - R-1
       - R-3
@@ -131,11 +148,22 @@ tasks:
         cover both cases.
       - The walker runs no git commands. A test asserts that the git runner is
         not imported.
+    outOfScope:
+      - "Running git or reading anything inside .git: T-005 to T-007."
+      - "Grouping linked worktrees under their main repo, IPC events, the git pool and single-flight scans: T-008."
+      - "fdir or a worker-thread scanner (ADR-0005 clause 2)."
+      - "Watching the filesystem for changes."
     risk: medium
     estimate: M
   - id: T-005
     title: "Parse git status porcelain v2: branch, detached HEAD, counts,
       ahead/behind"
+    description: >-
+      Turns `git status --porcelain=v2 --branch` output into the branch,
+      file counts and ahead/behind numbers an entry shows. The parser is a
+      pure function over git's output, and getStatus is a thin wrapper
+      over runGit. Ahead and behind reflect only the user's last fetch
+      (ADR-0001 clause 4).
     requirementIds:
       - R-13
       - R-14
@@ -162,11 +190,23 @@ tasks:
         --porcelain for the same repo.
       - "No fetch is performed. Ahead and behind come only from the # branch.ab
         line."
+    outOfScope:
+      - "Changes to runGit or to the overrides ADR-0006 lists."
+      - "Showing the data: T-010."
+      - "Caching status results (ADR-0005 clause 7)."
+      - "Changes inside a submodule's work tree, which ADR-0006 clause 8 hides."
     risk: low
     estimate: M
   - id: T-006
     title: HEAD commit info and remote URL selection with credential stripping and
       normalization
+    description: >-
+      Reads the HEAD commit and picks the remote URL each entry shows,
+      with any embedded credentials stripped. normalizeRemoteUrl produces
+      the key notes use to follow a moved repo (ADR-0004 clause 4), so its
+      output must stay stable. A remote URL comes from a scanned repo's
+      config and can hold a token, so no code path logs or returns it
+      before stripping.
     requirementIds:
       - R-16
       - R-17
@@ -192,10 +232,19 @@ tasks:
         this.
       - A relative-date helper produces strings such as '3 days ago' from an
         injected clock. Tests cover this.
+    outOfScope:
+      - "Showing the data: T-010."
+      - "Note reconciliation: T-015."
+      - "Contacting a remote or checking that a URL is reachable (ADR-0002)."
+      - "Normalizing URL forms other than https, ssh:// and scp-style."
     risk: medium
     estimate: S
   - id: T-007
     title: Worktree listing and project-type detection
+    description: >-
+      Lists a repo's linked worktrees and detects its project types from
+      marker files at its root. Both feed the entry card, and
+      isLinkedWorktree lets the scan group a worktree under its main repo.
     requirementIds:
       - R-4
       - R-12
@@ -220,11 +269,21 @@ tasks:
         several markers.
       - Detection only stats files and never writes. A test asserts that mtimes
         are unchanged.
+    outOfScope:
+      - "Grouping worktrees during a scan: T-008."
+      - "Pruning or repairing worktrees, which ADR-0001 clause 4 forbids."
+      - "Project types other than Node, Rust, Python and Go, or markers below the repo root."
     risk: low
     estimate: S
   - id: T-008
     title: "Scan orchestrator: IPC streaming, git detail pool (≤8), single-flight
       scans, worktree grouping"
+    description: >-
+      Joins the walker and the git readers into one scan that streams
+      results to the renderer over IPC (ADR-0003 clauses 5 to 7). It
+      decides order and concurrency only. Every git detail still comes
+      from the T-005 to T-007 readers through runGit, so ADR-0006 applies
+      unchanged.
     requirementIds:
       - R-1
       - R-2
@@ -265,11 +324,22 @@ tasks:
         that every repoFound event is emitted within 3 s of scan start.
       - Removed repos are absent from the new scan result. The orchestrator
         never deletes notes.
+    outOfScope:
+      - "Renderer state and UI: T-009."
+      - "Note reconciliation after a scan: T-015."
+      - "Caching git results or cutting git calls per repo (ADR-0005 clauses 3, 4 and 7)."
+      - "File watching or scheduled rescans."
+      - "Cancelling a scan that is running."
     risk: medium
     estimate: L
   - id: T-009
     title: "Renderer list shell: streaming store, loading placeholders, Refresh busy
       state, root errors"
+    description: >-
+      Builds the renderer side of a scan: a store that applies scan
+      events, and a list that shows each entry as it arrives, with loading
+      placeholders, inline errors and a busy Refresh button. Entries show
+      only their name and path here; the full card comes in T-010.
     requirementIds:
       - R-2
       - R-6
@@ -293,11 +363,19 @@ tasks:
       - A root error renders an inline message for that root, and the other
         entries still render.
       - The scan starts automatically on launch.
+    outOfScope:
+      - "The entry card's details: T-010."
+      - "Search, filter and sort: T-011."
+      - "Empty states for missing or empty roots: T-018."
     risk: low
     estimate: M
   - id: T-010
     title: "Repo entry card: name, ~ path, type badges, branch/detached, counts,
       upstream, commit, remote, worktrees"
+    description: >-
+      Builds the entry card that shows one repo's details, rendered from a
+      RepoEntry with no IPC. It displays what the readers already
+      produced; the remote URL arrives with credentials stripped (T-006).
     requirementIds:
       - R-12
       - R-13
@@ -330,10 +408,18 @@ tasks:
       - A worktree section lists each worktree's path and its branch or detached
         state, with 'prunable' and 'missing' labels. The section is absent when
         there are no worktrees.
+    outOfScope:
+      - "Open, Finder and Terminal actions: T-012."
+      - "Notes: T-014."
+      - "Fetching or recomputing git data in the renderer."
     risk: low
     estimate: M
   - id: T-011
     title: Search, dirty filter, sort, shown/total count, persisted sort and filter
+    description: >-
+      Adds search, a 'Has changes' filter and two sort orders to the list,
+      with the sort and filter saved to settings. All of it runs in
+      renderer selectors over entries already loaded.
     requirementIds:
       - R-11
       - R-20
@@ -356,11 +442,21 @@ tasks:
         last in both modes. Tests cover this.
       - Changing the sort or filter persists it to settings.json via IPC, and a
         reloaded renderer restores it. The search text is not persisted.
+    outOfScope:
+      - "Persisting the search text."
+      - "Fuzzy matching, or searching notes, commit messages or file contents."
+      - "Sort orders other than name and last commit date."
     risk: low
     estimate: S
   - id: T-012
     title: Open in VS Code, Reveal in Finder, Open Terminal for entries and worktree
       rows
+    description: >-
+      Adds the actions that open a repo or worktree in VS Code, Finder or
+      Terminal. The handlers start local programs with a path that comes
+      from the renderer, so they accept only paths the current scan
+      reported, run with no shell, and make no network requests
+      (ADR-0002).
     requirementIds:
       - R-23
       - R-24
@@ -385,11 +481,19 @@ tasks:
         Component tests assert that the correct path is sent for entries and
         worktree rows.
       - The actions make no network requests and run no git commands.
+    outOfScope:
+      - "Editors other than VS Code, or terminals other than Terminal.app."
+      - "A setting to choose the editor or terminal."
+      - "Running git or any other command inside the opened folder."
     risk: medium
     estimate: S
   - id: T-013
     title: "Settings view: roots via native folder picker, ignore patterns, editable
       skip list"
+    description: >-
+      Adds the Settings view for roots, ignore patterns and the skip list,
+      with roots added through the native folder picker. Changes go to
+      settings.json and take effect on the next scan.
     requirementIds:
       - R-9
       - R-10
@@ -417,10 +521,18 @@ tasks:
         the new settings. An integration test asserts that the orchestrator
         receives the updated roots and patterns.
       - Settings survive a relaunch, verified with a store round-trip test.
+    outOfScope:
+      - "The first-launch empty state: T-018."
+      - "Checking that a root exists or is readable when it is added; the scan reports that (R-7)."
+      - "Importing or exporting settings."
     risk: low
     estimate: M
   - id: T-014
     title: Inline notes with debounced autosave and list indicator
+    description: >-
+      Adds a plain-text note to each entry, saved to notes.json shortly
+      after typing stops. Notes live only in userData (ADR-0004 clause 3),
+      so writing one never touches the repo.
     requirementIds:
       - R-25
       - R-26
@@ -445,11 +557,23 @@ tasks:
         unchanged and that no file was created under the repo.
       - The note is still shown after a rescan and after a new store instance is
         created, simulating a relaunch.
+    outOfScope:
+      - "Moving notes when a repo moves: T-015."
+      - "The orphaned notes view and deleting notes: T-016."
+      - "Rich text, Markdown rendering or attachments."
+      - "Searching notes."
     risk: medium
     estimate: M
   - id: T-015
     title: "Note reconciliation after scan: move by unique normalized origin URL,
       else orphan"
+    description: >-
+      After each scan, matches every note to a current repo by realpath,
+      then by normalized origin URL, and marks the rest as orphaned
+      (ADR-0004 clauses 5 and 6). A wrong match puts a note on the wrong
+      repo, and a scan that couldn't read a root must not look as if every
+      repo vanished, so the step never deletes a note and changes nothing
+      it can't be sure of.
     requirementIds:
       - R-2
       - R-27
@@ -477,10 +601,18 @@ tasks:
         performs only non-destructive marking. The chosen behaviour is
         documented and tested.
       - The reconcile write uses the store's atomic write.
+    outOfScope:
+      - "The orphaned notes view, reattach and delete: T-016."
+      - "Matching by anything other than realpath and normalized URL, such as folder name or commit history."
+      - "Changing how URLs are normalized, which needs a migration (ADR-0004)."
     risk: high
     estimate: M
   - id: T-016
     title: Orphaned notes view with reattach and delete
+    description: >-
+      Adds the view that lists orphaned notes and lets the user reattach
+      one to a current entry or delete it. It is the only place a note can
+      be deleted (ADR-0004 clause 6).
     requirementIds:
       - R-29
     adrRefs:
@@ -500,10 +632,19 @@ tasks:
         Deleting a note is only possible from this view.
       - Component and store tests cover reattach, delete, cancel, and a target
         that already has a note.
+    outOfScope:
+      - "Automatic reattachment: T-015."
+      - "Bulk actions across several notes."
+      - "Undo after a delete."
     risk: medium
     estimate: S
   - id: T-017
     title: End-to-end read-only and offline verification
+    description: >-
+      Adds an end-to-end test that launches the real app against fixture
+      repos and shows that the app leaves them untouched and makes no
+      network requests (R-19, R-30). It tests what earlier tasks built and
+      adds no product code beyond the hooks the test needs.
     requirementIds:
       - R-19
       - R-26
@@ -534,10 +675,18 @@ tasks:
         using real git with the pool cap.
       - No git-result cache is introduced, following ADR-0005, since no trigger
         has been met.
+    outOfScope:
+      - "Tests that plant hostile repo config for the paths ADR-0006 lists; T-002's tests cover those."
+      - "Performance work beyond the 3-second check, such as caching (ADR-0005 clause 1)."
+      - "CI setup, or running the test on platforms other than macOS."
     risk: medium
     estimate: M
   - id: T-018
     title: First-launch default root (~/Coding) and add-root empty state
+    description: >-
+      Seeds the roots with ~/Coding on first launch, and shows an add-root
+      empty state when the roots are missing or empty. It reuses the
+      folder-picker IPC from T-013.
     requirementIds:
       - R-8
       - R-9
@@ -574,5 +723,8 @@ tasks:
       - An E2E or integration test launches with a temp HOME lacking Coding and
         asserts that the add-root empty state is visible and that no settings or
         notes file is written outside userData.
+    outOfScope:
+      - "Creating ~/Coding for the user."
+      - "Onboarding beyond the empty state."
     risk: low
     estimate: S

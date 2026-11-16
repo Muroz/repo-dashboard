@@ -1,5 +1,7 @@
 # ADR-0002: The app makes no network requests; any future fetch is opt-in and off by default
 
+Date: 2026-11-08
+
 ## Status
 Proposed
 
@@ -11,7 +13,10 @@ Proposed
 Every MVP feature must work with networking disabled, and the app must make no requests at all, including analytics, crash reporting and update checks (R-30). Electron and common libraries enable some of these by default. A future GitSource could add git fetch, which is both a network call and a state change (R-19).
 
 ## Decision
-The shipped app has auto-update, crash reporting, telemetry and any remote content loading disabled. No code path issues a network request unless the user has explicitly enabled a setting for that feature, and that setting defaults to off. This applies in particular to git fetch, which is also barred by ADR-0001 unless the same opt-in exists.
+1. The shipped app has auto-update, crash reporting, telemetry and any remote content loading disabled.
+2. No code path issues a network request unless the user has turned on a setting for that feature.
+3. Every such setting defaults to off.
+4. git fetch counts as a network request. It runs only under the same opt-in, and only after an ADR amends ADR-0001 clause 4 to allow it.
 
 ## Consequences
-The app is fully usable offline and is private by default. Bugs cannot be reported automatically and updates are manual. New dependencies must be checked for phone-home behaviour. A future fetch feature needs a settings toggle, a default of off, and an exception recorded against ADR-0001.
+The app is fully usable offline and is private by default. Bugs cannot be reported automatically and updates are manual. New dependencies must be checked for phone-home behaviour. A future fetch feature needs a settings toggle, a default of off, and an ADR that amends ADR-0001 clause 4.

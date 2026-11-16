@@ -1,5 +1,7 @@
 # ADR-0005: Scaling upgrades are built only when their documented trigger is hit, and the git cache never skips status
 
+Date: 2026-11-08
+
 ## Status
 Proposed
 
@@ -13,7 +15,13 @@ Proposed
 The MVP design of a main-thread scanner, one git process per command and JSON storage covers about 100 repos and hundreds of notes. A documented scaling path lists each upgrade and its trigger: fdir with a worker-thread scanner, fewer git calls per repo, a git-result cache, SQLite with migrations, and a zod-typed IPC contract with a GitSource interface. Building these early adds complexity. Some upgrades also carry correctness traps: index and HEAD mtimes do not change on working-tree edits, and fetch would break R-19 and R-30.
 
 ## Decision
-No scaling-path upgrade is built until its trigger is met. The scanner upgrade is triggered by repos reaching the thousands or the 3-second listing target being missed. Fewer git calls are triggered by process spawning dominating refresh time. The git cache is triggered by repeat refreshes at that scale. SQLite is triggered by notes reaching the thousands or a feature needing queries or history. The typed IPC contract and GitSource are triggered by adding file watching or opt-in fetch. Any git-result cache keyed on .git/index, HEAD and refs mtimes may skip log, remote and worktree calls, but must always re-run status unless file watching is also in place.
+1. No scaling-path upgrade is built until its trigger is met.
+2. The scanner upgrade is triggered by repos reaching the thousands, or by the 3-second listing target being missed.
+3. Fewer git calls per repo are triggered by process spawning dominating refresh time.
+4. The git-result cache is triggered by repeat refreshes at that scale.
+5. SQLite is triggered by notes reaching the thousands, or by a feature needing queries or history.
+6. The typed IPC contract and GitSource are triggered by adding file watching or opt-in fetch.
+7. A git-result cache keyed on the mtimes of .git/index, HEAD and refs may skip log, remote and worktree calls, but always re-runs status unless file watching is also in place.
 
 ## Consequences
-The MVP stays small and simple, but contributors must measure performance before they optimize. A cache that skips status would show stale dirty counts and violate R-14, so this rule must be enforced in review. A move to SQLite must import the existing JSON notes without changing their keys (ADR-0004). Any fetch added through GitSource must follow ADR-0001 and ADR-0002.
+The MVP stays small and simple, but contributors must measure performance before they optimize. A cache that skips status would show stale dirty counts and violate R-14, so review must enforce clause 7. A move to SQLite must import the existing JSON notes without changing their keys (ADR-0004). Any fetch added through GitSource must follow ADR-0001 and ADR-0002.

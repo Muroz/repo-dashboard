@@ -38,16 +38,16 @@ The app reads git state by running the system `git` binary, and only through `ru
 
 - **Allowlist:** `src/main/git/allowlist.ts` lists the exact argument lists `runGit` accepts: `status --porcelain=v2 --branch`, `log -1 --format=…`, `remote -v`, `worktree list --porcelain` and a few `rev-parse` flags. `runGit` refuses anything else, including global options such as `-c`, before it spawns a process.
 - **Environment:** `runGit` drops inherited `GIT_*` variables and sets `GIT_OPTIONAL_LOCKS=0`, so `git status` never writes to `.git`. It also sets `GIT_TERMINAL_PROMPT=0`, so git fails instead of waiting for a password the app can't type.
-- **No repo commands:** a repo's own config can name commands that read-only git commands then run. `runGit` adds options that a repo's config cannot override:
+- **No repo commands:** the app treats every scanned repo as hostile, and a repo's own config can name commands that read-only git commands then run. [ADR-0006](docs/adr/0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) keeps the full list of these paths. `runGit` adds options that a repo's config cannot override:
   - `-c core.fsmonitor=` on every call, so `git status` runs no fsmonitor hook.
   - `-c log.showSignature=false` on every call, so `git log` never runs `gpg.program`.
   - For `git status`, `-c filter.<name>.clean=` plus the matching `smudge`, `process` and `required=false` overrides for each filter driver the repo defines. A filter driver is a `[filter "<name>"]` config section that names a command.
   - For `git status`, `--ignore-submodules=dirty`, so git never scans a submodule's work tree and never runs filters from the submodule's own config. Status still shows a submodule whose HEAD differs from the commit the superproject records.
-- **Config reads:** to find filter driver names, `src/main/git/repoFilters.ts` reads the repo's `config` and `config.worktree` files and their includes with `fs.readFile`. This is the one place the app reads git state without the `git` binary. ADR-0001 records the exception.
+- **Config reads:** to find filter driver names, `src/main/git/repoFilters.ts` reads the repo's `config` and `config.worktree` files and their includes with `fs.readFile`. This is the one place the app reads git files without the `git` binary. ADR-0006 clause 7 allows it, as an amendment to ADR-0001 clause 6.
 - **Errors:** `runGit` never rejects. It resolves to `{ ok: false, error }`, where `error.kind` is `rejected`, `not_found`, `exit` or `spawn`, and `error.stderr` holds git's output.
 - **Boundary check:** `scripts/check-git-boundaries.mts` (`pnpm run lint:git`) fails if `package.json` lists a git library such as `nodegit` or `simple-git`, or if any code file in the repo other than `runGit.ts` imports `child_process`. Two tests are exempt: `test/run-git.test.ts` builds a fixture repo with real git, and `test/git-boundaries.test.ts` runs the check script with node.
 
-To allow a new git command, add its exact shape to the allowlist and confirm that it never writes to the repo.
+To allow a new git command, add its exact shape to the allowlist. Confirm that it never writes to the repo and that ADR-0006 closes every path through which it could run a program a repo names.
 
 ## No network access
 

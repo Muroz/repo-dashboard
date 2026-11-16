@@ -4,6 +4,9 @@ delivery:
   agent: claude-code
   autoApproveRisk: low
   maxAttempts: 3
+  # Two more attempts per retry or merge-gate fix, so one escalation doesn't
+  # spend the last attempt on a single fix round.
+  retryAttempts: 2
   checks:
     - pnpm install
     - pnpm run typecheck
@@ -24,3 +27,4 @@ conventions:
   - TypeScript everywhere, strict mode.
   - Styling with StyleX and unstyled Radix primitives. No Tailwind or Tailwind-based kits.
   - pnpm is the package manager. Commit pnpm-lock.yaml.
+  - node_modules and .git are never source and are skipped at any depth. Build output (dist, out, coverage) is skipped only at the repo root.
