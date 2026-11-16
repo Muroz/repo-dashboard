@@ -10,7 +10,8 @@
     "start": "pnpm run build && electron .",
     "typecheck": "tsc --noEmit",
     "lint:deps": "tsx scripts/check-forbidden-deps.mts",
-    "test": "vitest run && pnpm run lint:deps"
+    "lint:git": "tsx scripts/check-git-boundaries.mts",
+    "test": "vitest run && pnpm run lint:deps && pnpm run lint:git"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

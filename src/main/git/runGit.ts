@@ -1,0 +1,206 @@
+// The app's only way to run git (ADR-0001). It spawns the system `git` binary
+// with no shell, and only for the read-only argument lists in `allowlist.ts`.
+// `scripts/check-git-boundaries.mts` fails the build if any other module in
+// the repo, outside a short list of tests, imports `child_process`.
+
+import { execFile, type ExecFileException } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { validateGitArgs } from './allowlist';
+import { collectFilterNames } from './repoFilters';
+
+export type GitErrorKind =
+  /** The allowlist refused the arguments, or the repo path is not absolute. Nothing ran. */
+  | 'rejected'
+  /** No `git` binary on `PATH`. */
+  | 'not_found'
+  /** git ran and exited non-zero, or was killed by the timeout. */
+  | 'exit'
+  /** The process could not start or its output overflowed the buffer. */
+  | 'spawn';
+
+export interface GitError {
+  kind: GitErrorKind;
+  message: string;
+  args: readonly string[];
+  stderr: string;
+  /** `null` when git never ran or a signal ended it. */
+  exitCode: number | null;
+}
+
+export type GitResult = { ok: true; stdout: string } | { ok: false; error: GitError };
+
+export interface SpawnOptions {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  shell: false;
+  encoding: 'utf8';
+  maxBuffer: number;
+  timeout: number;
+  windowsHide: true;
+}
+
+/** Same calling shape as `execFile`, so tests can pass a fake. */
+export type Spawner = (
+  file: string,
+  args: readonly string[],
+  options: SpawnOptions,
+  callback: (error: ExecFileException | null, stdout: string, stderr: string) => void,
+) => unknown;
+
+const defaultSpawner: Spawner = (file, args, options, callback) =>
+  execFile(file, args, options, callback);
+
+// `git status` in a large repo can print several MB.
+const MAX_BUFFER = 32 * 1024 * 1024;
+const TIMEOUT_MS = 30_000;
+
+/**
+ * Builds the child environment. It drops every inherited `GIT_*` variable:
+ * `GIT_DIR`, `GIT_WORK_TREE` and `GIT_CONFIG_*` would point git at another
+ * repo or inject config, just as the `-c` and `--git-dir` options the
+ * allowlist rejects would.
+ */
+export function gitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (!key.toUpperCase().startsWith('GIT_')) env[key] = value;
+  }
+  // Stops `git status` from taking index.lock to refresh the index, so a
+  // scan never writes to .git or races the user's own git commands.
+  env.GIT_OPTIONAL_LOCKS = '0';
+  // Makes git fail instead of waiting for a username or password that the
+  // app has no terminal to supply.
+  env.GIT_TERMINAL_PROMPT = '0';
+  return env;
+}
+
+// A scanned repo's own .git/config can name commands that read-only git
+// commands then run. A `-c` option beats repo config. The allowlist still
+// refuses `-c` from callers; only runGit adds these.
+// - core.fsmonitor: `git status` runs it. The empty value turns fsmonitor off
+//   in every git version: older ones read it as "no hook", 2.36 and later read
+//   it as false.
+// - log.showSignature: makes `git log` run gpg.program on signed commits.
+const FORCED_CONFIG = ['-c', 'core.fsmonitor=', '-c', 'log.showSignature=false'] as const;
+
+const GIT_DIRS = ['rev-parse', '--git-dir', '--git-common-dir'] as const;
+
+/**
+ * Builds `-c` options that switch off every filter driver the repo's own
+ * config defines (see `repoFilters.ts`). An empty `clean`, `smudge` or
+ * `process` makes git skip the filter, and `required=false` stops it failing
+ * the command instead. Fails on a name that `-c` cannot express.
+ */
+async function filterOverrides(
+  repoPath: string,
+  args: readonly string[],
+  spawner: Spawner,
+): Promise<{ ok: true; options: string[] } | { ok: false; result: GitResult }> {
+  const dirs = await runGit(repoPath, GIT_DIRS, spawner);
+  // Report the failure against the caller's command, not the inner rev-parse.
+  if (!dirs.ok) return { ok: false, result: { ok: false, error: { ...dirs.error, args } } };
+  const lines = dirs.stdout.split('\n').filter(Boolean);
+  if (lines.length !== 2) {
+    return { ok: false, result: failure('spawn', 'rev-parse did not print the git dirs', args) };
+  }
+  const [gitDir, commonDir] = lines.map((dir) => path.resolve(repoPath, dir)) as [string, string];
+
+  const names = await collectFilterNames([
+    path.join(commonDir, 'config'),
+    // Per-worktree config, read when extensions.worktreeConfig is on.
+    path.join(gitDir, 'config.worktree'),
+  ]);
+  const options: string[] = [];
+  for (const name of names) {
+    // git splits `-c` at the first `=`, and the key cannot hold a line break.
+    if (/[=\0\r\n]/.test(name)) {
+      return {
+        ok: false,
+        result: failure('rejected', `cannot switch off filter ${JSON.stringify(name)}`, args),
+      };
+    }
+    for (const key of ['clean', 'smudge', 'process']) options.push('-c', `filter.${name}.${key}=`);
+    options.push('-c', `filter.${name}.required=false`);
+  }
+  return { ok: true, options };
+}
+
+function failure(
+  kind: GitErrorKind,
+  message: string,
+  args: readonly string[],
+  stderr = '',
+  exitCode: number | null = null,
+): GitResult {
+  return { ok: false, error: { kind, message, args, stderr, exitCode } };
+}
+
+export async function runGit(
+  repoPath: string,
+  args: readonly string[],
+  spawner: Spawner = defaultSpawner,
+): Promise<GitResult> {
+  const fail = (
+    kind: GitErrorKind,
+    message: string,
+    stderr = '',
+    exitCode: number | null = null,
+  ): GitResult => failure(kind, message, args, stderr, exitCode);
+
+  const check = validateGitArgs(args);
+  if (!check.ok) return fail('rejected', check.reason);
+  // A relative path would resolve against the app's own working directory.
+  if (!path.isAbsolute(repoPath)) {
+    return fail('rejected', `repo path must be absolute: ${repoPath}`);
+  }
+
+  let filterOptions: string[] = [];
+  let gitArgs = args;
+  if (args[0] === 'status') {
+    const overrides = await filterOverrides(repoPath, args, spawner);
+    if (!overrides.ok) return overrides.result;
+    filterOptions = overrides.options;
+    // filterOverrides reads only the superproject's config, so a submodule
+    // could still run its own filters. With `dirty`, status compares each
+    // submodule's HEAD with the commit the superproject records but never
+    // checks the submodule's work tree. Unlike `-c diff.ignoreSubmodules`, a
+    // repo's `submodule.<name>.ignore` cannot override the command-line flag.
+    gitArgs = ['status', '--ignore-submodules=dirty', ...args.slice(1)];
+  }
+
+  const options: SpawnOptions = {
+    cwd: repoPath,
+    env: gitEnv(),
+    shell: false,
+    encoding: 'utf8',
+    maxBuffer: MAX_BUFFER,
+    timeout: TIMEOUT_MS,
+    windowsHide: true,
+  };
+
+  return new Promise((resolve) => {
+    try {
+      spawner('git', [...FORCED_CONFIG, ...filterOptions, ...gitArgs], options, (error, stdout, stderr) => {
+        if (!error) {
+          resolve({ ok: true, stdout });
+        } else if (typeof error.code === 'number') {
+          resolve(fail('exit', `git exited with code ${error.code}`, stderr, error.code));
+        } else if (error.killed || error.signal) {
+          resolve(fail('exit', `git was stopped by ${error.signal ?? 'a signal'}`, stderr));
+        } else if (error.code === 'ENOENT') {
+          // Node also reports ENOENT when the cwd is missing, not just git.
+          resolve(
+            existsSync(repoPath)
+              ? fail('not_found', 'git binary not found on PATH', stderr)
+              : fail('spawn', `repo path does not exist: ${repoPath}`, stderr),
+          );
+        } else {
+          resolve(fail('spawn', error.message, stderr));
+        }
+      });
+    } catch (error) {
+      resolve(fail('spawn', error instanceof Error ? error.message : String(error)));
+    }
+  });
+}
