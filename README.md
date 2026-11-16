@@ -61,11 +61,20 @@ Three things enforce this:
 
 The scanner and git runner also never touch the network. See [ADR-0003](docs/adr/0003-main-process-fs-readdir-scanner-streams-repo-names.md) for how the scanner works and [ADR-0001](docs/adr/0001-read-git-state-only-through-allowlisted-read-only-.md) for the git commands the app may run.
 
+## Saved settings and notes
+
+The app keeps all its state in two JSON files in Electron's `userData` folder: `settings.json` and `notes.json`. [ADR-0004](docs/adr/0004-settings-and-notes-live-in-two-atomically-written-.md) records this decision. The code lives in `src/main/persistence`, and `test/persistence.test.ts` covers it.
+
+- **Atomic writes:** `writeJsonAtomic` writes a temp file next to the target, fsyncs it and renames it over the target. A crash mid-save leaves the old file whole.
+- **Defaults:** when `settings.json` is absent, the app uses one root, `~/Coding`, and the default skip list. The skip list names folders the scanner skips, such as `node_modules`, `__pycache__` and `.venv`. Once the file exists, the app uses it as saved, so an empty root list stays empty.
+- **Unreadable files:** a file that fails to parse, or has the wrong shape, moves to `<name>.corrupt-<timestamp>`, and the app starts from defaults. You can open the backup to recover its contents.
+- **No writes elsewhere:** both stores check that the target sits inside `userData` before every write, and no store method takes a path.
+
 ## Project layout
 
 | Folder | Runs in | Contents |
 | --- | --- | --- |
-| `src/main` | Electron main process | App startup, window, request filter and the git runner in `src/main/git` |
+| `src/main` | Electron main process | App startup, window, request filter, the git runner in `src/main/git` and the settings and notes stores in `src/main/persistence` |
 | `src/preload` | Preload, isolated from the page | `window.repoDashboard`, the only API the renderer can call |
 | `src/renderer` | Sandboxed page | The UI |
 | `src/shared` | All three | `RepoEntry`, `ScanEvent` and the IPC channel names |

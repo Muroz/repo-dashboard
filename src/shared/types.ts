@@ -76,6 +76,53 @@ export type ScanEvent =
   | { type: 'rootError'; path: string; code: string; message: string }
   | { type: 'scanFinished' };
 
+export type SortOrder = 'name' | 'lastCommit';
+export type ListFilter = 'all' | 'changes';
+
+/** Contents of `settings.json` in userData (ADR-0004). */
+export interface Settings {
+  /** Absolute folders the scanner walks. May be empty. */
+  roots: string[];
+  /** Picomatch globs, relative to each root, for folders the scanner never enters (ADR-0003 clause 3). */
+  ignorePatterns: string[];
+  /** Folder names the scanner never enters. */
+  skipList: string[];
+  sort: SortOrder;
+  filter: ListFilter;
+}
+
+/** One entry in `notes.json` in userData (ADR-0004 clause 4). */
+export interface NoteRecord {
+  id: string;
+  /**
+   * The repo's real path, with symlinks resolved, that the note belongs to.
+   * This is the key for matching a note to a repo. It changes only when the
+   * user saves the note again, or when a scan no longer finds this path and
+   * the app moves the note to the one current repo with the same
+   * `normalizedOriginUrl` (ADR-0004 clause 5).
+   */
+  realpath: string;
+  /** Origin URL with credentials stripped; `null` when the repo has no origin. */
+  normalizedOriginUrl: string | null;
+  /**
+   * The repo's path as the scanner last reported it, for display. It differs
+   * from `realpath` when the scanner reached the repo through a symlink. It
+   * also lets an orphaned note show where its repo was. A note is orphaned
+   * when no scanned repo has its `realpath`, and either no repo or more than
+   * one repo has its `normalizedOriginUrl` (ADR-0004 clause 6).
+   */
+  lastKnownPath: string;
+  /**
+   * The remote URL last seen for the repo, with credentials removed like
+   * `RepoDetails.remoteUrl`; `null` when there was none. Shown to the user;
+   * `normalizedOriginUrl` is the key for matching.
+   */
+  lastKnownRemote: string | null;
+  text: string;
+  /** ISO 8601. */
+  updatedAt: string;
+}
+
 export const IPC_CHANNELS = {
   /** Renderer to main. Main ignores it while a scan is running (ADR-0003). */
   scanStart: 'scan:start',

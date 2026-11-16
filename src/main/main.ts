@@ -1,8 +1,11 @@
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, app, net, protocol, session } from 'electron';
+import { BrowserWindow, app, dialog, net, protocol, session } from 'electron';
 import { RENDERER_URL, installWindowGuards, resolveBundlePath } from './bundle';
 import { APP_SCHEME, installNetworkLockdown } from './network';
+import { initStores } from './persistence/stores';
+import { openWhenStoresLoad } from './startup';
 
 const RENDERER_DIR = path.join(__dirname, '../renderer');
 const PRELOAD_PATH = path.join(__dirname, '../preload/preload.js');
@@ -38,11 +41,17 @@ function createWindow(): void {
   void window.loadURL(RENDERER_URL);
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // Install before any window exists so the first page load is covered too.
   installNetworkLockdown(session.defaultSession);
   serveRendererBundle();
-  createWindow();
+  await openWhenStoresLoad({
+    dirs: { userDataDir: app.getPath('userData'), homeDir: os.homedir() },
+    initStores,
+    createWindow,
+    showErrorBox: (title, content) => dialog.showErrorBox(title, content),
+    quit: () => app.quit(),
+  });
 });
 
 app.on('window-all-closed', () => {
