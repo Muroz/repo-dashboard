@@ -13,6 +13,7 @@ describe('validateGitArgs', () => {
     [['rev-parse', '--abbrev-ref', 'HEAD']],
     [['rev-parse', '--git-dir', '--git-common-dir', '--is-bare-repository']],
     [['rev-parse', '--verify', '-q', 'HEAD']],
+    [['rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir']],
   ])('accepts %j', (args) => {
     expect(validateGitArgs(args)).toEqual({ ok: true });
   });
@@ -47,6 +48,8 @@ describe('validateGitArgs', () => {
     [['rev-parse']],
     [['rev-parse', '--show-toplevel', 'main']],
     [['rev-parse', '--git-path', 'x']],
+    [['rev-parse', '--path-format=relative', '--git-dir']],
+    [['rev-parse', '--path-format', 'absolute', '--git-dir']],
     [['-c', 'core.fsmonitor=evil', 'status', '--porcelain=v2', '--branch']],
     [['--exec-path=/tmp', 'status', '--porcelain=v2', '--branch']],
     [['-C', '/x', 'status', '--porcelain=v2', '--branch']],

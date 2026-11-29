@@ -1,0 +1,9 @@
+worktree @ROOT@/main
+HEAD 79223e409bfa28b908c516816ac4b60591c9fbac
+branch refs/heads/main
+
+worktree @ROOT@/old
+HEAD 79223e409bfa28b908c516816ac4b60591c9fbac
+branch refs/heads/old
+prunable gitdir file points to non-existent location
+

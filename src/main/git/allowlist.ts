@@ -9,6 +9,8 @@ const REV_PARSE_FLAGS = new Set([
   '--show-toplevel',
   '--git-dir',
   '--git-common-dir',
+  // Makes the --git-dir and --git-common-dir that follow print absolute paths.
+  '--path-format=absolute',
   '--abbrev-ref',
   '--is-inside-work-tree',
   '--is-bare-repository',

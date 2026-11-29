@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getHeadCommit } from '../src/main/git/commitInfo';
 import { getRemote } from '../src/main/git/remote';
 import { gitEnv } from '../src/main/git/runGit';
+import { getWorktrees, isLinkedWorktree } from '../src/main/git/worktrees';
 
 const TOKEN = 'ghp_SECRETtoken123';
 
@@ -38,7 +39,8 @@ function scratchRepo(name: string, remotes: [string, string][] = [], commit = fa
 }
 
 beforeAll(() => {
-  base = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-readers-'));
+  // git prints real paths, and the temp folder can sit behind a symlink.
+  base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-readers-')));
 });
 
 afterAll(() => {
@@ -113,5 +115,36 @@ describe('getRemote', () => {
     const result = await getRemote(dir);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.stderr).toBe('');
+  });
+});
+
+describe('worktrees on real repos', () => {
+  let main: string;
+  let linked: string;
+
+  beforeAll(() => {
+    main = scratchRepo('wt-main', [], true);
+    linked = path.join(base, 'wt-linked');
+    git(main, 'worktree', 'add', '-q', '-b', 'feature', linked);
+  });
+
+  it('lists the linked worktree without the main one', async () => {
+    expect(await getWorktrees(main)).toEqual({
+      ok: true,
+      worktrees: [{ path: linked, branch: 'feature', detached: false, prunable: false, missing: false }],
+    });
+  });
+
+  it('groups a linked worktree under its main repo', async () => {
+    expect(await isLinkedWorktree(linked)).toEqual({ ok: true, linked: true, mainRepoPath: main });
+    expect(await isLinkedWorktree(main)).toEqual({ ok: true, linked: false, mainRepoPath: null });
+  });
+
+  it('finds a bare main repo', async () => {
+    const bare = path.join(base, 'wt-bare.git');
+    git(base, 'clone', '-q', '--bare', main, bare);
+    const checkout = path.join(base, 'wt-bare-checkout');
+    git(bare, 'worktree', 'add', '-q', checkout, 'main');
+    expect(await isLinkedWorktree(checkout)).toEqual({ ok: true, linked: true, mainRepoPath: bare });
   });
 });

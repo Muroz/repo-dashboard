@@ -19,6 +19,8 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'test/gitReaders.test.ts',
   // Records the status parser fixtures from temp repos it builds.
   'scripts/record-status-fixtures.mts',
+  // Records the worktree parser fixtures the same way.
+  'scripts/record-worktree-fixtures.mts',
   // Runs this script with node, not git.
   'test/git-boundaries.test.ts',
 ]);
