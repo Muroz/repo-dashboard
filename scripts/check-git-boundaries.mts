@@ -15,6 +15,9 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'src/main/git/runGit.ts',
   // Builds a fixture repo with real git, which needs commands runGit refuses.
   'test/run-git.test.ts',
+  'src/main/git/getStatus.integration.test.ts',
+  // Records the status parser fixtures from temp repos it builds.
+  'scripts/record-status-fixtures.mts',
   // Runs this script with node, not git.
   'test/git-boundaries.test.ts',
 ]);
