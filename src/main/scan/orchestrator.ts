@@ -1,0 +1,207 @@
+// Joins the walker and the git readers into one scan (ADR-0003 clauses 5 and
+// 6). It decides order and concurrency only: every git detail comes from the
+// readers in `src/main/git`, which run git through `runGit` (ADR-0001,
+// ADR-0006). It caches nothing, so each scan re-runs every reader (ADR-0005
+// clauses 1 and 7), and its result holds only the repos this scan found.
+
+import os from 'node:os';
+import path from 'node:path';
+import type { ProjectType, RepoDetails, ScanEvent } from '../../shared/types';
+import { getHeadCommit } from '../git/commitInfo';
+import { getStatus } from '../git/getStatus';
+import { getRemote } from '../git/remote';
+import type { GitError } from '../git/runGit';
+import { getWorktrees, isLinkedWorktree } from '../git/worktrees';
+import { detectProjectTypes, type ProjectType as DetectedType } from '../project/detectProjectTypes';
+import { createPool, DEFAULT_CONCURRENCY } from './pool';
+import { walkRoots, type FoundRepo, type WalkOptions } from './walker';
+
+export interface ScanRequest extends WalkOptions {
+  roots: readonly string[];
+}
+
+export interface ScanDeps {
+  walk?: typeof walkRoots;
+  concurrency?: number;
+  homeDir?: string;
+}
+
+export interface ScannedRepo {
+  id: string;
+  name: string;
+  path: string;
+  realpath: string;
+}
+
+export interface ScanResult {
+  /**
+   * Every repo this scan found. A linked worktree whose main repo this scan
+   * also found is left out, because it appears in that repo's `worktrees`.
+   */
+  repos: ScannedRepo[];
+}
+
+const PROJECT_TYPES: Record<DetectedType, ProjectType> = {
+  Node: 'node',
+  Rust: 'rust',
+  Python: 'python',
+  Go: 'go',
+};
+
+export function toDisplayPath(p: string, homeDir: string): string {
+  if (p === homeDir) return '~';
+  const prefix = homeDir.endsWith(path.sep) ? homeDir : homeDir + path.sep;
+  return p.startsWith(prefix) ? `~${path.sep}${p.slice(prefix.length)}` : p;
+}
+
+class ReaderError extends Error {
+  constructor(error: GitError) {
+    // Leave out stderr: it can quote config values from the scanned repo.
+    super(`git ${error.args[0] ?? ''} failed: ${error.message}`);
+  }
+}
+
+function unwrap<T extends { ok: true }>(result: T | { ok: false; error: GitError }): T {
+  if (!result.ok) throw new ReaderError(result.error);
+  return result;
+}
+
+/**
+ * Reads one repo's details. The git calls run one after another, so each
+ * pool slot holds at most one git process.
+ */
+async function readDetails(repoPath: string): Promise<RepoDetails> {
+  const { status } = unwrap(await getStatus(repoPath));
+  const { commit } = unwrap(await getHeadCommit(repoPath));
+  const { url } = unwrap(await getRemote(repoPath));
+  const { worktrees } = unwrap(await getWorktrees(repoPath));
+  const types = await detectProjectTypes(repoPath);
+
+  return {
+    head: status.detached
+      ? { kind: 'detached', shortHash: status.shortHash ?? '' }
+      : { kind: 'branch', name: status.branch ?? '' },
+    changes: { staged: status.staged, modified: status.modified, untracked: status.untracked },
+    upstream:
+      status.upstream !== null && status.ahead !== null && status.behind !== null
+        ? { name: status.upstream, ahead: status.ahead, behind: status.behind }
+        : null,
+    lastCommit:
+      'noCommits' in commit
+        ? null
+        : { subject: commit.subject, author: commit.authorName, date: commit.isoDate },
+    remoteUrl: url,
+    worktrees: worktrees.map(({ path: p, branch, prunable, missing }) => ({ path: p, branch, prunable, missing })),
+    projectTypes: types.map((type) => PROJECT_TYPES[type]),
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Runs one scan and streams its events through `emit`. Resolves after
+ * `scanFinished`; it never rejects for a filesystem or git failure.
+ */
+export async function runScan(
+  request: ScanRequest,
+  emit: (event: ScanEvent) => void,
+  deps: ScanDeps = {},
+): Promise<ScanResult> {
+  const walk = deps.walk ?? walkRoots;
+  const homeDir = deps.homeDir ?? os.homedir();
+  const pool = createPool(deps.concurrency ?? DEFAULT_CONCURRENCY);
+
+  emit({ type: 'scanStarted', roots: [...request.roots] });
+
+  const entries = new Map<string, ScannedRepo>();
+  // Paths git may print for a repo found in this scan, mapped to its id.
+  const knownPaths = new Map<string, string>();
+  // Each entry's job, resolving to true when it ends in `repoDetails`.
+  const jobs = new Map<string, Promise<boolean>>();
+  // Linked worktrees waiting on their main repo's job.
+  const waitingOnMain = new Set<string>();
+  let walkDone!: () => void;
+  const walked = new Promise<void>((resolve) => {
+    walkDone = resolve;
+  });
+
+  const fillDetails = async (id: string, repoPath: string): Promise<boolean> => {
+    try {
+      emit({ type: 'repoDetails', id, details: await pool.run(() => readDetails(repoPath)) });
+      return true;
+    } catch (error) {
+      emit({ type: 'repoError', id, message: errorMessage(error) });
+      return false;
+    }
+  };
+
+  // A `.git` file marks a submodule or a linked worktree. Only git can tell
+  // which, since ADR-0001 clause 6 keeps the app out of the `.git` file.
+  const groupOrFill = async (id: string, repoPath: string): Promise<boolean> => {
+    let mainRepoPath: string | null;
+    try {
+      mainRepoPath = unwrap(await pool.run(() => isLinkedWorktree(repoPath))).mainRepoPath;
+    } catch (error) {
+      emit({ type: 'repoError', id, message: errorMessage(error) });
+      return false;
+    }
+    if (mainRepoPath !== null) {
+      // The main repo may sit later in the walk, so wait for the walk to end
+      // before deciding. This holds no pool slot.
+      await walked;
+      const mainId = knownPaths.get(mainRepoPath);
+      // A main repo that is itself waiting would deadlock with this one. git
+      // never reports such a loop, but a hostile repo's files might.
+      const mainJob = mainId === undefined || waitingOnMain.has(mainId) ? undefined : jobs.get(mainId);
+      if (mainId !== undefined && mainId !== id && mainJob !== undefined) {
+        waitingOnMain.add(id);
+        // Group only under a main repo that shows its worktree list. If its
+        // details failed, the worktree stays an entry of its own.
+        if (await mainJob) {
+          entries.delete(id);
+          emit({ type: 'repoGrouped', id, mainId });
+          return false;
+        }
+      }
+      // Otherwise the main repo is outside every root, or has no details.
+    }
+    return fillDetails(id, repoPath);
+  };
+
+  const onRepo = (repo: FoundRepo): void => {
+    const id = repo.realpath;
+    entries.set(id, { id, name: repo.name, path: repo.path, realpath: repo.realpath });
+    knownPaths.set(repo.realpath, id);
+    knownPaths.set(repo.path, id);
+    emit({
+      type: 'repoFound',
+      id,
+      name: repo.name,
+      path: repo.path,
+      realpath: repo.realpath,
+      displayPath: toDisplayPath(repo.path, homeDir),
+      maybeWorktree: repo.gitKind === 'file',
+    });
+    // Queue only after `repoFound`, so no git command runs before the UI
+    // knows the repo (ADR-0003 clause 5).
+    jobs.set(id, repo.gitKind === 'file' ? groupOrFill(id, repo.path) : fillDetails(id, repo.path));
+  };
+
+  try {
+    await walk(request.roots, request, onRepo, (error) => {
+      if (error.kind === 'rootError') {
+        emit({ type: 'rootError', path: error.root, code: error.code, message: error.message });
+      } else {
+        emit({ type: 'dirError', path: error.path, code: error.code, message: error.message });
+      }
+    });
+  } finally {
+    walkDone();
+    await Promise.all(jobs.values());
+    // Even if the walk throws, so the renderer never waits on a scan forever.
+    emit({ type: 'scanFinished' });
+  }
+  return { repos: [...entries.values()] };
+}

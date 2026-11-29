@@ -1,10 +1,11 @@
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, app, dialog, net, protocol, session } from 'electron';
+import { BrowserWindow, app, dialog, ipcMain, net, protocol, session } from 'electron';
 import { RENDERER_URL, installWindowGuards, resolveBundlePath } from './bundle';
 import { APP_SCHEME, installNetworkLockdown } from './network';
-import { initStores } from './persistence/stores';
+import { getSettingsStore, initStores } from './persistence/stores';
+import { registerScanIpc } from './scan/ipc';
 import { openWhenStoresLoad } from './startup';
 
 const RENDERER_DIR = path.join(__dirname, '../renderer');
@@ -45,6 +46,9 @@ app.whenReady().then(async () => {
   // Install before any window exists so the first page load is covered too.
   installNetworkLockdown(session.defaultSession);
   serveRendererBundle();
+  // The handler reads settings only when a request arrives, and the renderer
+  // can only send one after the stores load and the window opens.
+  registerScanIpc({ ipcMain, getSettings: () => getSettingsStore().get() });
   await openWhenStoresLoad({
     dirs: { userDataDir: app.getPath('userData'), homeDir: os.homedir() },
     initStores,

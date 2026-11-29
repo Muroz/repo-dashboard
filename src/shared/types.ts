@@ -65,15 +65,40 @@ export interface RepoEntry {
 
 /**
  * Events the main process streams to the renderer during a scan. Per
- * ADR-0003, `repoFound` arrives before any git command runs for that repo,
- * and `repoDetails` or `repoError` follows once its git job finishes.
+ * ADR-0003, `repoFound` arrives before any git command runs for that repo.
+ * Exactly one of `repoDetails`, `repoError` or `repoGrouped` follows once its
+ * git job finishes.
  */
 export type ScanEvent =
   | { type: 'scanStarted'; roots: string[] }
-  | { type: 'repoFound'; id: string; name: string; path: string; displayPath: string }
+  | {
+      type: 'repoFound';
+      /** The repo's realpath, which the scanner dedupes by. */
+      id: string;
+      name: string;
+      /** The folder as reached from its root, which may pass through a symlinked root (ADR-0007 clause 3). */
+      path: string;
+      realpath: string;
+      displayPath: string;
+      /**
+       * True when the repo's `.git` is a file, so it may be a linked worktree
+       * that a `repoGrouped` folds into its main repo. Hold off listing it
+       * until `repoDetails`, `repoError` or `repoGrouped` arrives, so linked
+       * worktrees never show as entries of their own.
+       */
+      maybeWorktree: boolean;
+    }
   | { type: 'repoDetails'; id: string; details: RepoDetails }
   | { type: 'repoError'; id: string; message: string }
+  /**
+   * The repo is a linked worktree of `mainId`, which this scan also found.
+   * Drop the entry: the main repo's `worktrees` lists it. The scan can only
+   * tell after `repoFound`, because asking git is the only allowed way to know.
+   */
+  | { type: 'repoGrouped'; id: string; mainId: string }
   | { type: 'rootError'; path: string; code: string; message: string }
+  /** A folder below a root that the scan could not read or skipped (ADR-0007 clause 2). */
+  | { type: 'dirError'; path: string; code: string; message: string }
   | { type: 'scanFinished' };
 
 export type SortOrder = 'name' | 'lastCommit';

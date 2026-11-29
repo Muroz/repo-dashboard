@@ -1,0 +1,329 @@
+import { rm } from 'node:fs/promises';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFixture, type Fixture } from '../../../../test/main/scan/fixtures';
+import type { ScanEvent } from '../../../shared/types';
+import { runGit } from '../../git/runGit';
+import { getNotesStore } from '../../persistence/stores';
+import { createNotesStore } from '../../persistence/notesStore';
+import { runScan, toDisplayPath, type ScanRequest } from '../orchestrator';
+import { createPool } from '../pool';
+import { eventsOfType, fakeGit } from './fakeGit';
+
+vi.mock('../../git/runGit', () => ({ runGit: vi.fn() }));
+vi.mock('../../persistence/stores', () => ({ getNotesStore: vi.fn(), getSettingsStore: vi.fn() }));
+vi.mock('../../persistence/notesStore', () => ({ createNotesStore: vi.fn() }));
+
+const runGitMock = vi.mocked(runGit);
+
+let fx: Fixture;
+
+beforeEach(async () => {
+  fx = await createFixture();
+  runGitMock.mockReset();
+  runGitMock.mockImplementation(fakeGit());
+});
+
+afterEach(async () => {
+  await fx.cleanup();
+});
+
+const request = (roots: string[]): ScanRequest => ({ roots, skipList: [], ignorePatterns: [] });
+
+async function scan(roots: string[], concurrency?: number) {
+  const events: ScanEvent[] = [];
+  const result = await runScan(request(roots), (event) => events.push(event), {
+    homeDir: '/nonexistent-home',
+    ...(concurrency === undefined ? {} : { concurrency }),
+  });
+  return { events, result };
+}
+
+describe('runScan', () => {
+  it('emits repoFound for a repo before any git command runs for it', async () => {
+    await fx.repo('a');
+    await fx.repo('b/c');
+    await fx.repo('b/c/nested');
+    const log: string[] = [];
+    runGitMock.mockImplementation(fakeGit({ onCall: (repoPath) => log.push(`git ${repoPath}`) }));
+
+    await runScan(request([fx.base]), (event) => {
+      if (event.type === 'repoFound') log.push(`found ${event.path}`);
+    });
+
+    for (const rel of ['a', 'b/c', 'b/c/nested']) {
+      const found = log.indexOf(`found ${fx.abs(rel)}`);
+      const firstGit = log.indexOf(`git ${fx.abs(rel)}`);
+      expect(found).toBeGreaterThanOrEqual(0);
+      expect(firstGit).toBeGreaterThan(found);
+    }
+  });
+
+  it('runs every reader through runGit and reports the details', async () => {
+    await fx.repo('app');
+    const { events } = await scan([fx.base]);
+
+    const commands = runGitMock.mock.calls.map(([, args]) => args.join(' '));
+    expect(commands).toEqual([
+      'status --porcelain=v2 --branch',
+      'log -1 --format=%s%x00%an%x00%aI',
+      'remote -v',
+      'worktree list --porcelain',
+    ]);
+    expect(eventsOfType(events, 'repoDetails')).toEqual([
+      {
+        type: 'repoDetails',
+        id: fx.abs('app'),
+        details: {
+          head: { kind: 'branch', name: 'main' },
+          changes: { staged: 0, modified: 0, untracked: 1 },
+          upstream: null,
+          lastCommit: { subject: 'Initial', author: 'Tester', date: '2026-01-01T00:00:00+00:00' },
+          remoteUrl: 'https://example.com/r.git',
+          worktrees: [],
+          projectTypes: [],
+        },
+      },
+    ]);
+  });
+
+  it('never has more than 8 git detail jobs in flight', async () => {
+    for (let i = 0; i < 30; i++) await fx.repo(`r${i}`);
+    let inFlight = 0;
+    let peak = 0;
+    runGitMock.mockImplementation(
+      fakeGit({
+        delayMs: 10,
+        onCall: () => {
+          inFlight++;
+          peak = Math.max(peak, inFlight);
+        },
+        onSettle: () => {
+          inFlight--;
+        },
+      }),
+    );
+
+    const { events } = await scan([fx.base]);
+
+    expect(peak).toBe(8);
+    expect(eventsOfType(events, 'repoDetails')).toHaveLength(30);
+  });
+
+  it('reports a failing repo as repoError without holding up the others', async () => {
+    await fx.repo('bad');
+    for (let i = 0; i < 5; i++) await fx.repo(`good${i}`);
+    const bad = fx.abs('bad');
+    runGitMock.mockImplementation(
+      fakeGit({ failStatus: new Set([bad]), delayMs: (repoPath) => (repoPath === bad ? 200 : 1) }),
+    );
+
+    const { events } = await scan([fx.base]);
+
+    const errors = eventsOfType(events, 'repoError');
+    expect(errors).toEqual([{ type: 'repoError', id: bad, message: 'git status failed: git exited with code 128' }]);
+    const details = eventsOfType(events, 'repoDetails');
+    expect(details.map((event) => event.id).sort()).toEqual([0, 1, 2, 3, 4].map((i) => fx.abs(`good${i}`)));
+    // Every good repo reported before the slow failing one finished.
+    const errorIndex = events.indexOf(errors[0]!);
+    for (const event of details) expect(events.indexOf(event)).toBeLessThan(errorIndex);
+  });
+
+  it('forwards rootError with the root path and code', async () => {
+    const missing = fx.abs('does-not-exist');
+    await fx.repo('ok');
+    const { events } = await scan([missing, fx.base]);
+
+    expect(eventsOfType(events, 'rootError')).toEqual([
+      { type: 'rootError', path: missing, code: 'ENOENT', message: expect.any(String) },
+    ]);
+    expect(eventsOfType(events, 'repoDetails')).toHaveLength(1);
+  });
+
+  it('forwards a folder error below a root as dirError', async () => {
+    await fx.repo('ok');
+    await fx.dir('locked');
+    await fx.lock('locked');
+    const { events } = await scan([fx.base]);
+
+    expect(eventsOfType(events, 'dirError')).toEqual([
+      { type: 'dirError', path: fx.abs('locked'), code: 'EACCES', message: expect.any(String) },
+    ]);
+  });
+
+  it('brackets a run with scanStarted and scanFinished', async () => {
+    await fx.repo('a');
+    const { events } = await scan([fx.base]);
+
+    expect(events[0]).toEqual({ type: 'scanStarted', roots: [fx.base] });
+    expect(events.at(-1)).toEqual({ type: 'scanFinished' });
+    expect(eventsOfType(events, 'scanStarted')).toHaveLength(1);
+    expect(eventsOfType(events, 'scanFinished')).toHaveLength(1);
+  });
+
+  it('finishes an empty roots list at once', async () => {
+    const { events, result } = await scan([]);
+
+    expect(events).toEqual([{ type: 'scanStarted', roots: [] }, { type: 'scanFinished' }]);
+    expect(result.repos).toEqual([]);
+    expect(runGitMock).not.toHaveBeenCalled();
+  });
+
+  it('groups a linked worktree under its main repo', async () => {
+    const main = await fx.repo('main');
+    // Named to sort before `main`, so the walk likely finds it first.
+    const worktree = await fx.repo('a-worktree', 'file');
+    const submodule = await fx.repo('main/sub', 'file');
+    runGitMock.mockImplementation(fakeGit({ linked: new Map([[worktree, main]]) }));
+
+    const { events, result } = await scan([fx.base]);
+
+    expect(eventsOfType(events, 'repoGrouped')).toEqual([{ type: 'repoGrouped', id: worktree, mainId: main }]);
+    const maybeWorktree = Object.fromEntries(
+      eventsOfType(events, 'repoFound').map((event) => [event.id, event.maybeWorktree]),
+    );
+    expect(maybeWorktree).toEqual({ [main]: false, [worktree]: true, [submodule]: true });
+    const details = eventsOfType(events, 'repoDetails');
+    expect(details.map((event) => event.id).sort()).toEqual([main, submodule]);
+    expect(details.find((event) => event.id === main)!.details.worktrees).toEqual([
+      { path: worktree, branch: 'main', prunable: false, missing: false },
+    ]);
+    expect(result.repos.map((repo) => repo.id).sort()).toEqual([main, submodule]);
+    // Grouping waits for the walk, but never holds back scanFinished.
+    expect(events.at(-1)).toEqual({ type: 'scanFinished' });
+  });
+
+  it('keeps a linked worktree as its own entry when its main repo is outside the roots', async () => {
+    const main = await fx.repo('elsewhere/main');
+    const worktree = await fx.repo('root/wt', 'file');
+    runGitMock.mockImplementation(fakeGit({ linked: new Map([[worktree, main]]) }));
+
+    const { events, result } = await scan([fx.abs('root')]);
+
+    expect(eventsOfType(events, 'repoGrouped')).toEqual([]);
+    expect(eventsOfType(events, 'repoDetails').map((event) => event.id)).toEqual([worktree]);
+    expect(result.repos.map((repo) => repo.id)).toEqual([worktree]);
+  });
+
+  it.each([
+    { name: 'its main repo fails git status', mainKind: 'dir', fail: 'failStatus' },
+    { name: 'its main repo fails the worktree check', mainKind: 'file', fail: 'failRevParse' },
+  ] as const)('keeps a linked worktree as its own entry when $name', async ({ mainKind, fail }) => {
+    const main = await fx.repo('main', mainKind);
+    const worktree = await fx.repo('a-worktree', 'file');
+    runGitMock.mockImplementation(fakeGit({ linked: new Map([[worktree, main]]), [fail]: new Set([main]) }));
+
+    const { events, result } = await scan([fx.base]);
+
+    expect(eventsOfType(events, 'repoGrouped')).toEqual([]);
+    expect(eventsOfType(events, 'repoError').map((event) => event.id)).toEqual([main]);
+    expect(eventsOfType(events, 'repoDetails').map((event) => event.id)).toEqual([worktree]);
+    expect(result.repos.map((repo) => repo.id).sort()).toEqual([worktree, main]);
+    expect(events.at(-1)).toEqual({ type: 'scanFinished' });
+  });
+
+  it.each([
+    { name: 'rev-parse', fail: 'failRevParse', message: 'git rev-parse failed: git exited with code 128' },
+    { name: 'worktree list', fail: 'failWorktree', message: 'git worktree failed: git exited with code 128' },
+  ] as const)('reports one repoError when the worktree check fails at $name', async ({ fail, message }) => {
+    const main = await fx.repo('main');
+    const worktree = await fx.repo('a-worktree', 'file');
+    const other = await fx.repo('other');
+    runGitMock.mockImplementation(
+      fakeGit({ linked: new Map([[worktree, main]]), [fail]: new Set([worktree]), delayMs: 1 }),
+    );
+
+    const { events } = await scan([fx.base]);
+
+    expect(eventsOfType(events, 'repoError')).toEqual([{ type: 'repoError', id: worktree, message }]);
+    expect(eventsOfType(events, 'repoGrouped')).toEqual([]);
+    expect(eventsOfType(events, 'repoDetails').map((event) => event.id).sort()).toEqual([main, other]);
+    expect(events.at(-1)).toEqual({ type: 'scanFinished' });
+  });
+
+  it('finishes when two worktrees each name the other as their main repo', async () => {
+    const a = await fx.repo('a', 'file');
+    const b = await fx.repo('b', 'file');
+    runGitMock.mockImplementation(fakeGit({ linked: new Map([[a, b], [b, a]]) }));
+
+    const { events, result } = await scan([fx.base]);
+
+    const grouped = eventsOfType(events, 'repoGrouped');
+    expect(grouped).toHaveLength(1);
+    const details = eventsOfType(events, 'repoDetails');
+    expect(details.map((event) => event.id)).toEqual([grouped[0]!.mainId]);
+    expect(result.repos.map((repo) => repo.id)).toEqual([grouped[0]!.mainId]);
+    expect(events.at(-1)).toEqual({ type: 'scanFinished' });
+  });
+
+  it('leaves a removed repo out of the next scan and never touches notes', async () => {
+    await fx.repo('keep');
+    await fx.repo('gone');
+    const first = await scan([fx.base]);
+    expect(first.result.repos.map((repo) => repo.name).sort()).toEqual(['gone', 'keep']);
+
+    await rm(fx.abs('gone'), { recursive: true });
+    const second = await scan([fx.base]);
+
+    expect(second.result.repos.map((repo) => repo.name)).toEqual(['keep']);
+    expect(eventsOfType(second.events, 'repoFound').map((event) => event.name)).toEqual(['keep']);
+    expect(getNotesStore).not.toHaveBeenCalled();
+    expect(createNotesStore).not.toHaveBeenCalled();
+  });
+
+  it('emits scanFinished even if the walk throws', async () => {
+    const events: ScanEvent[] = [];
+    const walk = vi.fn(async () => {
+      throw new Error('boom');
+    });
+    await expect(runScan(request(['/x']), (event) => events.push(event), { walk })).rejects.toThrow('boom');
+    expect(events.map((event) => event.type)).toEqual(['scanStarted', 'scanFinished']);
+  });
+});
+
+describe('toDisplayPath', () => {
+  it('shows the home folder as ~', () => {
+    expect(toDisplayPath('/Users/me', '/Users/me')).toBe('~');
+    expect(toDisplayPath('/Users/me/Coding/app', '/Users/me')).toBe('~/Coding/app');
+    expect(toDisplayPath('/Users/meow/app', '/Users/me')).toBe('/Users/meow/app');
+  });
+});
+
+describe('createPool', () => {
+  it('starts queued jobs as slots free up and reports each outcome on its own', async () => {
+    const pool = createPool(2);
+    let inFlight = 0;
+    let peak = 0;
+    const job = (value: number, fail = false) => async () => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight--;
+      if (fail) throw new Error(`job ${value} failed`);
+      return value;
+    };
+
+    const results = await Promise.allSettled([1, 2, 3, 4, 5].map((n) => pool.run(job(n, n === 2))));
+
+    expect(peak).toBe(2);
+    expect(results.map((r) => (r.status === 'fulfilled' ? r.value : (r.reason as Error).message))).toEqual([
+      1,
+      'job 2 failed',
+      3,
+      4,
+      5,
+    ]);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN])('rejects a concurrency of %s', (concurrency) => {
+    expect(() => createPool(concurrency)).toThrow(RangeError);
+  });
+
+  it('frees the slot when a job throws before returning a promise', async () => {
+    const pool = createPool(1);
+    const failing = pool.run(() => {
+      throw new Error('sync');
+    });
+    await expect(failing).rejects.toThrow('sync');
+    await expect(pool.run(async () => 'next')).resolves.toBe('next');
+  });
+});

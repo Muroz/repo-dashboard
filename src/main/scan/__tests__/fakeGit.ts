@@ -1,0 +1,82 @@
+// A stand-in for `runGit` that answers each allowlisted command with canned
+// output, so orchestrator tests run without a git binary.
+
+import type { GitResult } from '../../git/runGit';
+import type { ScanEvent } from '../../../shared/types';
+
+export interface FakeGitOptions {
+  /** How long each call takes. */
+  delayMs?: number | ((repoPath: string) => number);
+  /** Makes `git status` fail for these repo paths. */
+  failStatus?: ReadonlySet<string>;
+  /** Makes `git rev-parse` fail for these repo paths. */
+  failRevParse?: ReadonlySet<string>;
+  /** Makes `git worktree list` fail for these repo paths. */
+  failWorktree?: ReadonlySet<string>;
+  /** Linked worktree path to its main repo path. */
+  linked?: ReadonlyMap<string, string>;
+  onCall?: (repoPath: string, args: readonly string[]) => void;
+  onSettle?: (repoPath: string, args: readonly string[]) => void;
+}
+
+const ok = (stdout: string): GitResult => ({ ok: true, stdout });
+
+const block = (p: string): string => `worktree ${p}\nHEAD 1234567890abcdef\nbranch refs/heads/main\n`;
+
+export function fakeGit(options: FakeGitOptions = {}) {
+  const linked = options.linked ?? new Map<string, string>();
+
+  const failures: Record<string, ReadonlySet<string> | undefined> = {
+    status: options.failStatus,
+    'rev-parse': options.failRevParse,
+    worktree: options.failWorktree,
+  };
+
+  const answer = (repoPath: string, args: readonly string[]): GitResult => {
+    if (failures[args[0]!]?.has(repoPath)) {
+      return {
+        ok: false,
+        error: { kind: 'exit', message: 'git exited with code 128', args, stderr: '', exitCode: 128 },
+      };
+    }
+    switch (args[0]) {
+      case 'status':
+        return ok('# branch.oid 1234567890abcdef\n# branch.head main\n? new.txt\n');
+      case 'log':
+        return ok('Initial\0Tester\x002026-01-01T00:00:00+00:00\n');
+      case 'remote':
+        return ok('origin\thttps://example.com/r.git (fetch)\norigin\thttps://example.com/r.git (push)\n');
+      case 'worktree': {
+        const main = linked.get(repoPath) ?? repoPath;
+        const children = [...linked].filter(([, m]) => m === main).map(([wt]) => wt);
+        return ok([main, ...children].map(block).join('\n'));
+      }
+      case 'rev-parse': {
+        if (args.includes('--git-common-dir') && args.includes('--path-format=absolute')) {
+          const main = linked.get(repoPath);
+          return main === undefined
+            ? ok(`${repoPath}/.git\n${repoPath}/.git\n`)
+            : ok(`${main}/.git\n${main}/.git/worktrees/wt\n`);
+        }
+        return ok('');
+      }
+      default:
+        throw new Error(`fake git got an unexpected command: ${args.join(' ')}`);
+    }
+  };
+
+  return async (repoPath: string, args: readonly string[]): Promise<GitResult> => {
+    options.onCall?.(repoPath, args);
+    const delay = typeof options.delayMs === 'function' ? options.delayMs(repoPath) : options.delayMs ?? 0;
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    options.onSettle?.(repoPath, args);
+    return answer(repoPath, args);
+  };
+}
+
+export function eventsOfType<T extends ScanEvent['type']>(
+  events: readonly ScanEvent[],
+  type: T,
+): Extract<ScanEvent, { type: T }>[] {
+  return events.filter((event): event is Extract<ScanEvent, { type: T }> => event.type === type);
+}

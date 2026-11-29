@@ -18,7 +18,10 @@ function describe(event: ScanEvent): string {
       return `Loaded details for ${event.id}`;
     case 'repoError':
       return `Error in ${event.id}: ${event.message}`;
+    case 'repoGrouped':
+      return `${event.id} is a worktree of ${event.mainId}`;
     case 'rootError':
+    case 'dirError':
       return `Cannot read ${event.path} (${event.code}): ${event.message}`;
     case 'scanFinished':
       return 'Scan finished';
