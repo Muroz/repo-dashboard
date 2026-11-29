@@ -676,6 +676,8 @@ tasks:
       - T-008
       - T-012
       - T-014
+      - T-019
+      - T-020
     acceptanceCriteria:
       - An E2E test (Playwright for Electron) builds a fixture tree of temp
         repos and launches the app against it. The fixture covers dirty,
@@ -746,3 +748,82 @@ tasks:
       - "Onboarding beyond the empty state."
     risk: low
     estimate: S
+  - id: T-019
+    title: Show the folders a scan could not read, under their root
+    description: >-
+      The walker already reports each folder it can't read as a dirError
+      and keeps going (T-004), but the renderer drops those events, so a
+      skipped folder never shows (R-7). This keeps them in the scan store
+      and lists them under the root they belong to.
+    requirementIds:
+      - R-7
+    adrRefs:
+      - ADR-0003
+    dependsOn:
+      - T-009
+    acceptanceCriteria:
+      - The scan store keeps every dirError event's path, code and message,
+        grouped by the configured root whose path contains it. A store test
+        covers this.
+      - Folder errors follow the same rule as root errors. A Refresh keeps the
+        last scan's errors on screen until scanFinished, then drops the ones
+        the new scan didn't report. A store test covers this.
+      - Under each root with folder errors, the list shows one line such as "2
+        folders could not be read". It expands to each folder's path, message
+        and code. A component test covers the collapsed and expanded states.
+      - A dirError whose path sits under no configured root is still listed,
+        under a heading of its own, and never dropped. A test covers this.
+      - A scan with no folder errors shows no extra line. A test covers this.
+    outOfScope:
+      - "Retrying a folder, or changing its permissions."
+      - "Asking macOS for Full Disk Access or other privacy permissions."
+      - "Changes to the walker or the scan events (T-004, T-008)."
+    risk: low
+    estimate: S
+  - id: T-020
+    title: Package the app as a macOS .app that finds git outside a terminal,
+      and deny permission requests
+    description: >-
+      Today the app only runs through `pnpm start` in a terminal. Opened
+      from Finder, it inherits a bare PATH (/usr/bin:/bin:/usr/sbin:/sbin),
+      so runGit misses Homebrew git and falls back to Apple's /usr/bin/git
+      shim, which fails and asks to install the Command Line Tools when they
+      are missing. This builds an unsigned .app, gives runGit the same
+      search folders T-012 uses for `code`, and turns down every browser
+      permission request.
+    requirementIds:
+      - R-1
+      - R-19
+      - R-30
+    adrRefs:
+      - ADR-0001
+      - ADR-0002
+      - ADR-0006
+    dependsOn:
+      - T-012
+    acceptanceCriteria:
+      - "`pnpm run package` builds an unsigned macOS .app into out/, which
+        .gitignore already lists, using a packaging tool added as a dev
+        dependency. The package holds no auto-updater, and lint:deps still
+        passes."
+      - The main process builds one search path for local programs from the
+        inherited PATH plus /opt/homebrew/bin and /usr/local/bin. It keeps
+        only folders that exist, puts the Homebrew folders before /usr/bin, and
+        runs no shell to find them. runGit and the T-012 actions both use it. A
+        unit test with a fake environment and file system covers Finder's bare
+        PATH and a terminal PATH.
+      - When no git binary is found, a scan shows one error that says git is
+        missing and how to install it, rather than one error per repo. A test
+        covers this.
+      - The default session's permission request and permission check handlers
+        deny every request. A test with a fake session asserts that camera,
+        microphone, notifications and geolocation are all denied.
+      - The README says how to build the .app, where it lands and how to open
+        it the first time, given that it is unsigned.
+    outOfScope:
+      - "Code signing, notarization, a DMG or any other installer."
+      - "Auto-update of any kind (ADR-0002)."
+      - "Builds for Windows or Linux."
+      - "Reading PATH from the user's login shell, which needs a shell to run."
+    risk: medium
+    estimate: M

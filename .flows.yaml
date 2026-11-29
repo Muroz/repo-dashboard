@@ -11,6 +11,11 @@ delivery:
     - pnpm install
     - pnpm run typecheck
     - pnpm test
+    # Catches esbuild and StyleX bundle errors that typecheck and the tests miss.
+    - pnpm run build
+  # Keeps this checkout's node_modules in step with the merged lockfile.
+  afterMerge:
+    - pnpm install
   agentTools:
     - Read
     - Edit
