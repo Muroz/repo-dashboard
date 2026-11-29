@@ -51,10 +51,15 @@ export interface RepoDetails {
 export type RepoStatus = 'loading' | 'loaded' | 'error';
 
 export interface RepoEntry {
+  /** The repo's realpath, which the scanner dedupes by. */
   id: string;
   /** Folder name. */
   name: string;
-  /** Absolute real path; the scanner dedupes repos by it. */
+  /**
+   * The path through the configured root folder (see `Settings.roots`), before
+   * resolving a symlink at or above that root, so it can differ from `id`
+   * (ADR-0007 clause 3).
+   */
   path: string;
   /** `path` with the home directory shown as `~`. */
   displayPath: string;
@@ -76,15 +81,17 @@ export type ScanEvent =
       /** The repo's realpath, which the scanner dedupes by. */
       id: string;
       name: string;
-      /** The folder as reached from its root, which may pass through a symlinked root (ADR-0007 clause 3). */
+      /**
+       * The path through the configured root folder (see `Settings.roots`),
+       * before resolving a symlink at or above that root, so it can differ
+       * from `realpath` (ADR-0007 clause 3).
+       */
       path: string;
       realpath: string;
       displayPath: string;
       /**
        * True when the repo's `.git` is a file, so it may be a linked worktree
-       * that a `repoGrouped` folds into its main repo. Hold off listing it
-       * until `repoDetails`, `repoError` or `repoGrouped` arrives, so linked
-       * worktrees never show as entries of their own.
+       * that a later `repoGrouped` folds into its main repo.
        */
       maybeWorktree: boolean;
     }

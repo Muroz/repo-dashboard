@@ -1,4 +1,5 @@
 import { copyFile, mkdir, rm } from 'node:fs/promises';
+import stylex from '@stylexjs/unplugin';
 import { build, type BuildOptions } from 'esbuild';
 
 await rm('dist', { recursive: true, force: true });
@@ -33,6 +34,11 @@ await Promise.all([
     outfile: 'dist/renderer/renderer.js',
     platform: 'browser',
     format: 'iife',
+    jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    // Compiles stylex.create calls and writes their CSS to
+    // dist/renderer/stylex.css, which index.html links.
+    plugins: [stylex.esbuild({ dev: false })],
   }),
 ]);
 
