@@ -5,6 +5,7 @@
 
 import { mkdir } from 'node:fs/promises';
 import type { NoteRecord } from '../../shared/types';
+import { stripCredentials } from '../git/remoteUrl';
 import { defaultJsonFs, quarantine, readJson, writeJsonAtomic, type JsonFs } from './atomicJson';
 import { assertInsideUserData, resolveStorePaths, type StoreDirs } from './paths';
 import { createWriteQueue } from './writeQueue';
@@ -27,45 +28,10 @@ export function isNoteRecord(value: unknown): value is NoteRecord {
   );
 }
 
-// A remote URL can carry a token or password, and ADR-0004 clause 4 forbids
-// storing one. The same rule covers `https://u:p@host/x`, the scheme-less
-// `u:p@host/x` that `normalizedOriginUrl` uses, and scp-style `u:p@host:x`.
-// Everything up to the last `@` is userinfo, because a password can hold an
-// unencoded `@`. The check fails closed: when the userinfo holds a `/`, or no
-// host follows the `@`, the code cannot tell userinfo from path, so it returns
-// `null` rather than risk keeping a secret. A bare `git` user is an SSH login,
-// not a secret, so it stays.
-// A token can also ride in the query string or fragment, as in
-// `https://host/x.git?access_token=...`. Git needs neither to name a repo, so
-// the code drops both. It handles userinfo first: a `?` or `#` before the last
-// `@` may be part of a password, so that case also returns `null`.
-// A remote can also be a local path, such as `/home/u/src/c#tools`. Git reads
-// `?`, `#` and `@` there as part of the path, so the code returns a local path
-// unchanged, before any userinfo or query handling. It treats a value as a
-// local path when it starts with `/`, `\`, `~`, `.`, a Windows drive such as
-// `C:\`, or `file://`. A relative path such as `src/c#tools` looks the same as
-// a scheme-less `host/path`, so it still goes through the URL rules.
-const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
-const HOST_AT_START = /^(?:\[[^\]\s]*\]|[^/:?#\s]+)(?:$|[/:?#])/;
-const QUERY_OR_FRAGMENT = /[?#][\s\S]*$/;
-const LOCAL_PATH = /^(?:[/\\~.]|[a-z]:[/\\]|file:\/\/)/i;
-
-function stripUrlCredentials(value: string): string | null {
-  if (LOCAL_PATH.test(value)) return value;
-  let url = value;
-  const at = value.lastIndexOf('@');
-  if (at !== -1) {
-    const scheme = SCHEME.exec(value)?.[0] ?? '';
-    const userinfo = value.slice(scheme.length, at);
-    const hostAndPath = value.slice(at + 1);
-    if (/[/?#]/.test(userinfo) || !HOST_AT_START.test(hostAndPath)) return null;
-    if (userinfo !== 'git') url = scheme + hostAndPath;
-  }
-  return url.replace(QUERY_OR_FRAGMENT, '');
-}
-
+// ADR-0004 clause 4 forbids storing a credential, and clause 7 keeps URL
+// parsing in `remoteUrl.ts`, so both URL fields go through `stripCredentials`.
 const stripNullable = (value: string | null): string | null =>
-  value === null ? null : stripUrlCredentials(value);
+  value === null ? null : stripCredentials(value);
 
 function withoutCredentials(record: NoteRecord): NoteRecord {
   return {

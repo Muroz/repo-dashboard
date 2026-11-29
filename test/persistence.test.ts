@@ -294,59 +294,15 @@ describe('notes store', () => {
     expect(store.get('c')?.lastKnownRemote).toBe('git@github.com:acme/x.git');
   });
 
-  it.each([
-    ['scheme URL', 'https://user:hunter2@github.com/acme/x.git', 'https://github.com/acme/x.git'],
-    ['scheme-less URL with a path', 'user:hunter2@github.com/acme/x', 'github.com/acme/x'],
-    ['scp-style remote', 'deploy:hunter2@github.com:acme/x.git', 'github.com:acme/x.git'],
-    ['password with an unencoded @', 'https://user:hunt@er2@github.com/acme/x', 'https://github.com/acme/x'],
-    ['scheme-less password with an unencoded @', 'user:hunt@er2@github.com/acme/x', 'github.com/acme/x'],
-    ['unparseable value with an @', 'https://user:hunt/er2@github.com/acme/x', null],
-    ['@ with no host after it', 'user:hunter2@', null],
-    ['literal git@ login', 'git@github.com:acme/x.git', 'git@github.com:acme/x.git'],
-    ['ssh URL with a git@ login', 'ssh://git@github.com/acme/x.git', 'ssh://git@github.com/acme/x.git'],
-    ['token in the query string', 'https://github.com/acme/x.git?access_token=hunter2', 'https://github.com/acme/x.git'],
-    ['token in the fragment', 'https://github.com/acme/x.git#token=hunter2', 'https://github.com/acme/x.git'],
-    ['scheme-less query token', 'github.com/acme/x?private_token=hunter2', 'github.com/acme/x'],
-    ['query token after a host only', 'https://github.com?token=hunter2', 'https://github.com'],
-    ['userinfo and query token', 'https://user:hunter2@github.com/acme/x?t=hunter2#hunter2', 'https://github.com/acme/x'],
-    ['git@ login with a query token', 'git@github.com:acme/x.git?token=hunter2', 'git@github.com:acme/x.git'],
-    ['query token holding an @', 'https://github.com/acme/x?token=hunt@er2', null],
-    ['password holding a ?', 'https://user:hunt?er2@github.com/acme/x', null],
-    ['absolute local path with a #', '/home/u/src/c#tools', '/home/u/src/c#tools'],
-    ['relative local path with a ?', '../src/what?.git', '../src/what?.git'],
-    ['home-relative local path with a #', '~/src/c#tools', '~/src/c#tools'],
-    ['Windows local path with a #', 'C:\\src\\c#tools', 'C:\\src\\c#tools'],
-    ['file URL with a #', 'file:///home/u/src/c#tools', 'file:///home/u/src/c#tools'],
-    ['UNC local path with a #', '\\\\server\\share\\c#tools', '\\\\server\\share\\c#tools'],
-    ['absolute local path with an @', '/home/u/src/me@work/x#1', '/home/u/src/me@work/x#1'],
-    ['relative local path with an @ and a ?', '../me@work/what?.git', '../me@work/what?.git'],
-  ])('strips credentials from a %s', async (_form, input, expected) => {
+  // test/remoteUrl.test.ts covers each URL form. This test checks that the store calls `stripCredentials`.
+  it('sets a URL field to null when stripCredentials cannot parse it', async () => {
     const store = createNotesStore({ userDataDir });
     await store.load();
-    await store.set(note('a', { normalizedOriginUrl: input, lastKnownRemote: input }));
+    const odd = 'https://user:hunt/er2@github.com/acme/x';
+    await store.set(note('a', { normalizedOriginUrl: odd, lastKnownRemote: odd }));
 
-    expect(store.get('a')).toEqual(
-      note('a', { normalizedOriginUrl: expected, lastKnownRemote: expected }),
-    );
-    expect(readFileSync(path.join(userDataDir, 'notes.json'), 'utf8')).not.toMatch(/hunter2|hunt/);
-  });
-
-  // Known limitation: a bare relative path looks like a scheme-less host/path,
-  // so the URL rules apply. They drop everything from a `#` or `?` onward, and
-  // drop everything up to an `@` as credentials. If this test starts failing, the
-  // store now keeps such paths; update the comment in notesStore.ts too.
-  it.each([
-    ['a #', 'src/c#tools', 'src/c'],
-    ['a ?', 'src/what?.git', 'src/what'],
-    ['an @', 'me@work/x', 'work/x'],
-  ])('treats a bare relative path with %s as a URL', async (_char, input, expected) => {
-    const store = createNotesStore({ userDataDir });
-    await store.load();
-    await store.set(note('a', { normalizedOriginUrl: input, lastKnownRemote: input }));
-
-    expect(store.get('a')).toEqual(
-      note('a', { normalizedOriginUrl: expected, lastKnownRemote: expected }),
-    );
+    expect(store.get('a')).toEqual(note('a', { normalizedOriginUrl: null, lastKnownRemote: null }));
+    expect(readFileSync(path.join(userDataDir, 'notes.json'), 'utf8')).not.toMatch(/hunt/);
   });
 
   it('nulls an unparseable URL in an existing file but keeps the note', async () => {

@@ -13,6 +13,8 @@ const REV_PARSE_FLAGS = new Set([
   '--is-inside-work-tree',
   '--is-bare-repository',
   '--show-prefix',
+  '--verify',
+  '-q',
   'HEAD',
 ]);
 

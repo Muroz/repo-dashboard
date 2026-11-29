@@ -12,6 +12,7 @@ describe('validateGitArgs', () => {
     [['rev-parse', '--show-toplevel']],
     [['rev-parse', '--abbrev-ref', 'HEAD']],
     [['rev-parse', '--git-dir', '--git-common-dir', '--is-bare-repository']],
+    [['rev-parse', '--verify', '-q', 'HEAD']],
   ])('accepts %j', (args) => {
     expect(validateGitArgs(args)).toEqual({ ok: true });
   });
