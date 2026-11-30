@@ -65,6 +65,12 @@ export interface RepoDetails {
   definesFilters?: boolean;
 }
 
+/**
+ * What a worktree row shows when the user expands it: the card's branch, file
+ * counts, upstream and last commit, read for that worktree's folder.
+ */
+export type WorktreeDetails = Pick<RepoDetails, 'head' | 'changes' | 'upstream' | 'lastCommit'>;
+
 export type RepoStatus = 'loading' | 'loaded' | 'error';
 
 export interface RepoEntry {
@@ -328,6 +334,11 @@ export const IPC_CHANNELS = {
    * `FastForwardResult`. The only channel that runs `git merge` (ADR-0009).
    */
   repoFastForward: 'repo:fastForward',
+  /**
+   * Renderer to main, invoke. Takes a `WorktreeDetailsRequest`; resolves to a
+   * `WorktreeDetailsResult`. Runs git only for a worktree the last scan listed.
+   */
+  worktreeDetails: 'worktree:details',
 } as const;
 
 /**
@@ -411,6 +422,26 @@ export type FastForwardResult =
       message: string;
     };
 
+/** What the renderer sends to read one worktree's details. */
+export interface WorktreeDetailsRequest {
+  /** The main repo entry's `id`, which is its realpath. */
+  repoPath: string;
+  /** The worktree's path exactly as the scan listed it in that repo's `worktrees`. */
+  worktreePath: string;
+}
+
+/**
+ * When `ok` is `false`, `message` says why, for the row:
+ * - `UNKNOWN_WORKTREE`: the path is not in the worktree list the last scan
+ *   read for that repo.
+ * - `UNAVAILABLE`: the worktree is prunable or missing.
+ * - `FAILED`: a git call failed.
+ * Main runs no git for the first two codes.
+ */
+export type WorktreeDetailsResult =
+  | { ok: true; details: WorktreeDetails }
+  | { ok: false; code: 'UNKNOWN_WORKTREE' | 'UNAVAILABLE' | 'FAILED'; message: string };
+
 export type IpcChannel =(typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
 
 /** The API the preload exposes to the renderer as `window.repoDashboard`. */
@@ -451,7 +482,12 @@ export interface RepoDashboardApi {
   setAllowFastForward(on: boolean): Promise<boolean>;
   /** Fast-forwards one repo's branch to its upstream. Runs git only when called. */
   fastForward(request: FastForwardRequest): Promise<FastForwardResult>;
+  /** Reads one listed worktree's details. Runs git only when called. */
+  getWorktreeDetails(repoPath: string, worktreePath: string): Promise<WorktreeDetailsResult>;
 }
+
+/** The part of `RepoDashboardApi` the worktree rows use. */
+export type WorktreeDetailsApi = Pick<RepoDashboardApi, 'getWorktreeDetails'>;
 
 /** The part of `RepoDashboardApi` the Update button uses. */
 export type FastForwardApi = Pick<RepoDashboardApi, 'fastForward'>;

@@ -79,6 +79,7 @@ async function launch(runScan?: (request: ScanRequest, emit: (event: ScanEvent) 
     listCommits: (request: unknown) => handlers.get(IPC_CHANNELS.gitCommitsBetween)!({ sender }, request),
     fastForward: (request: unknown) => handlers.get(IPC_CHANNELS.repoFastForward)!({ sender }, request),
     setAllowFastForward: (on: unknown) => handlers.get(IPC_CHANNELS.settingsSetAllowFastForward)!({ sender }, on),
+    worktreeDetails: (request: unknown) => handlers.get(IPC_CHANNELS.worktreeDetails)!({ sender }, request),
     openNoteLink: (url: unknown) => handlers.get(IPC_CHANNELS.notesOpenExternal)!({ sender }, url),
   };
 }
@@ -152,6 +153,58 @@ describe('the fast-forward channel', () => {
     expect(runGitMock.mock.calls).toEqual([
       [repo, ['rev-parse', '--show-toplevel']],
       [repo, ['status', '--porcelain=v2', '--branch']],
+    ]);
+  });
+});
+
+describe('the worktree details channel', () => {
+  it('runs git only in a worktree the scan listed for that repo, with it as the working folder', async () => {
+    const repo = path.join(base, 'app');
+    const tree = path.join(base, 'app-feature');
+    const gone = path.join(base, 'app-gone');
+    mkdirSync(repo);
+    mkdirSync(tree);
+    const runScan = vi.fn(async (request: ScanRequest, emit: (event: ScanEvent) => void) => {
+      emit({ type: 'scanStarted', roots: [...request.roots] });
+      emit({ type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false });
+      emit({
+        type: 'repoDetails',
+        id: repo,
+        details: {
+          head: { kind: 'branch', name: 'main' },
+          changes: { staged: 0, modified: 0, untracked: 0 },
+          upstream: null,
+          lastCommit: null,
+          remoteUrl: null,
+          worktrees: [
+            { path: tree, branch: 'feature', prunable: false, missing: false },
+            { path: gone, branch: 'old', prunable: true, missing: true },
+          ],
+          projectTypes: [],
+        },
+      });
+      emit({ type: 'scanFinished' });
+      return emptyResult(request.roots);
+    });
+    const app = await launch(runScan);
+    runGitMock.mockClear();
+
+    await expect(app.worktreeDetails({ repoPath: repo, worktreePath: tree })).resolves.toMatchObject({
+      ok: false,
+      code: 'UNKNOWN_WORKTREE',
+    });
+    app.startScan();
+    await app.scan.idle();
+    await expect(app.worktreeDetails({ repoPath: repo, worktreePath: gone })).resolves.toMatchObject({
+      ok: false,
+      code: 'UNAVAILABLE',
+    });
+    expect(runGitMock).not.toHaveBeenCalled();
+
+    await expect(app.worktreeDetails({ repoPath: repo, worktreePath: tree })).resolves.toMatchObject({ ok: true });
+    expect(runGitMock.mock.calls.map(([cwd, args]) => [cwd, args[0]])).toEqual([
+      [tree, 'status'],
+      [tree, 'log'],
     ]);
   });
 });

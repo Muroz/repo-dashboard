@@ -96,6 +96,9 @@ const api: RepoDashboardApi = {
   fastForward({ realpath }) {
     return ipcRenderer.invoke(IPC_CHANNELS.repoFastForward, { realpath });
   },
+  getWorktreeDetails(repoPath, worktreePath) {
+    return ipcRenderer.invoke(IPC_CHANNELS.worktreeDetails, { repoPath, worktreePath });
+  },
 };
 
 contextBridge.exposeInMainWorld('repoDashboard', api);

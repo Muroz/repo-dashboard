@@ -46,7 +46,7 @@ export function isLocalAbsolutePath(p: string, platform: NodeJS.Platform = proce
  * reports those worktrees as missing. git stores real paths, so a symlink in
  * a worktree path did not come from git.
  */
-async function isMissing(worktreePath: string): Promise<boolean> {
+export async function isMissing(worktreePath: string): Promise<boolean> {
   if (!isLocalAbsolutePath(worktreePath)) return true;
   const target = path.normalize(worktreePath);
   const { root } = path.parse(target);

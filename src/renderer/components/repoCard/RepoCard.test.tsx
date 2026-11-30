@@ -244,7 +244,7 @@ describe('RepoCard', () => {
 
   it('lists each worktree with its branch or Detached, and prunable and missing labels', () => {
     const card = renderCard(fx.withWorktrees);
-    const rows = within(within(card).getByRole('region', { name: 'Worktrees' })).getAllByTestId('worktree-info');
+    const rows = within(within(card).getByRole('region', { name: 'Current worktrees (4)' })).getAllByTestId('worktree-info');
     expect(rows.map((row) => row.textContent)).toEqual([
       '~/Coding/with-worktrees-featurefeature',
       '~/Coding/with-worktrees-detachedDetached',

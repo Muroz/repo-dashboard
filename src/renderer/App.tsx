@@ -8,10 +8,12 @@ import { OpenersProvider } from './components/OpenActions';
 import { RefreshButton } from './components/RefreshButton';
 import { RepoList } from './components/RepoList';
 import { FastForwardProvider } from './components/UpdateButton';
+import { WorktreeRowsProvider } from './components/WorktreeList';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';
 import { createScanStore, type ScanStore } from './store/scanStore';
+import { createWorktreeRowsStore } from './store/worktreeRowsStore';
 import { OrphanedNotesView } from './views/OrphanedNotes';
 import { SettingsView } from './views/Settings';
 
@@ -139,6 +141,8 @@ export function App({ api, store: givenStore }: AppProps) {
     [api, allowFastForward, store],
   );
 
+  const worktreeRows = useMemo(() => createWorktreeRowsStore(api), [api]);
+
   return (
     <main {...stylex.props(styles.main)}>
       <header {...stylex.props(styles.header)}>
@@ -166,17 +170,19 @@ export function App({ api, store: givenStore }: AppProps) {
             <CommitsProvider value={api}>
               <NotesProvider value={notes}>
                 <FastForwardProvider value={fastForward}>
-                  <RepoList
-                    entries={entries}
-                    rootErrors={rootErrors}
-                    folderErrors={state.folderErrors}
-                    finishedRoots={state.finishedRoots}
-                    scanError={state.scanError}
-                    prefs={listPrefs}
-                    onPrefsChange={updateListPrefs}
-                    onAddRoot={addRoot}
-                    onOpenSettings={openSettings}
-                  />
+                  <WorktreeRowsProvider value={worktreeRows}>
+                    <RepoList
+                      entries={entries}
+                      rootErrors={rootErrors}
+                      folderErrors={state.folderErrors}
+                      finishedRoots={state.finishedRoots}
+                      scanError={state.scanError}
+                      prefs={listPrefs}
+                      onPrefsChange={updateListPrefs}
+                      onAddRoot={addRoot}
+                      onOpenSettings={openSettings}
+                    />
+                  </WorktreeRowsProvider>
                 </FastForwardProvider>
               </NotesProvider>
             </CommitsProvider>

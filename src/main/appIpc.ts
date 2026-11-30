@@ -6,6 +6,7 @@
 import { registerCommitsIpc } from './commitsIpc';
 import { registerFastForwardIpc } from './ipc/fastForward';
 import { registerOpenExternalIpc } from './ipc/openExternal';
+import { registerWorktreeDetailsIpc } from './ipc/worktreeDetails';
 import type { ScanEventTarget } from './scan/ipc';
 import { registerOpenIpc, type OpenIpcDeps } from './openIpc';
 import type { NotesStore } from './persistence/notesStore';
@@ -54,5 +55,6 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     scannedRepos: scan.scannedRepos,
     getSettings: () => deps.getSettingsStore().get(),
   });
+  registerWorktreeDetailsIpc({ ipcMain, scannedRepos: scan.scannedRepos });
   return scan;
 }

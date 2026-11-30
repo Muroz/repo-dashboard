@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RepoDetails, ScanEvent } from '../shared/types';
+import type { RepoDetails, ScanEvent, WorktreeInfo } from '../shared/types';
 import { createScannedRepos } from './scannedRepos';
 
 const found = (realpath: string, p = realpath): ScanEvent => ({
@@ -12,7 +12,7 @@ const found = (realpath: string, p = realpath): ScanEvent => ({
   maybeWorktree: false,
 });
 
-const details = (id: string, remoteUrl: string | null): ScanEvent => ({
+const details = (id: string, remoteUrl: string | null, worktrees: WorktreeInfo[] = []): ScanEvent => ({
   type: 'repoDetails',
   id,
   details: {
@@ -21,9 +21,17 @@ const details = (id: string, remoteUrl: string | null): ScanEvent => ({
     upstream: null,
     lastCommit: null,
     remoteUrl,
-    worktrees: [],
+    worktrees,
     projectTypes: [],
   } satisfies RepoDetails,
+});
+
+const worktree = (p: string, flags: Partial<WorktreeInfo> = {}): WorktreeInfo => ({
+  path: p,
+  branch: 'feature',
+  prunable: false,
+  missing: false,
+  ...flags,
 });
 
 function scanned(...events: ScanEvent[]) {
@@ -40,13 +48,32 @@ describe('scannedRepos', () => {
       details('/real/app', 'https://github.com/acme/app.git'),
       { type: 'scanFinished' },
     );
-    expect(repos.get('/real/app')).toEqual({ path: '/link/app', remoteUrl: 'https://github.com/acme/app.git' });
+    expect(repos.get('/real/app')).toEqual({
+      path: '/link/app',
+      remoteUrl: 'https://github.com/acme/app.git',
+      worktrees: [],
+    });
     expect(repos.get('/link/app')).toBeUndefined();
   });
 
   it('reports the remote as unknown until details arrive', () => {
     const repos = scanned({ type: 'scanStarted', roots: ['/code'] }, found('/code/app'));
-    expect(repos.get('/code/app')).toEqual({ path: '/code/app', remoteUrl: undefined });
+    expect(repos.get('/code/app')).toEqual({ path: '/code/app', remoteUrl: undefined, worktrees: undefined });
+  });
+
+  it('stores the worktree list with its flags, and takes a rescan list once it arrives', () => {
+    const first = [worktree('/code/wt-a'), worktree('/code/wt-b', { prunable: true, missing: true })];
+    const repos = scanned(
+      { type: 'scanStarted', roots: ['/code'] },
+      found('/code/app'),
+      details('/code/app', null, first),
+      { type: 'scanFinished' },
+      { type: 'scanStarted', roots: ['/code'] },
+      found('/code/app'),
+    );
+    expect(repos.get('/code/app')!.worktrees).toEqual(first);
+    repos.observe(details('/code/app', null, [worktree('/code/wt-c')]));
+    expect(repos.get('/code/app')!.worktrees).toEqual([worktree('/code/wt-c')]);
   });
 
   it('uses the last scan remote while a rescan has not sent details yet', () => {
@@ -58,7 +85,7 @@ describe('scannedRepos', () => {
       { type: 'scanStarted', roots: ['/code'] },
       found('/code/app', '/code/moved-link'),
     );
-    expect(repos.get('/code/app')).toEqual({ path: '/code/moved-link', remoteUrl: null });
+    expect(repos.get('/code/app')).toEqual({ path: '/code/moved-link', remoteUrl: null, worktrees: [] });
   });
 
   it('keeps the last scan repos until the next scan finishes, then forgets missing ones', () => {

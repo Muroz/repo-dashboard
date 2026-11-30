@@ -8,7 +8,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { canFastForward, type FastForwardFacts } from '../../shared/canFastForward';
-import type { ProjectType, RepoDetails, ScanEvent } from '../../shared/types';
+import type { ProjectType, RepoDetails, ScanEvent, WorktreeDetails } from '../../shared/types';
 import { getHeadCommit } from '../git/commitInfo';
 import { fetchRemote } from '../git/fetch';
 import { getStatus } from '../git/getStatus';
@@ -132,6 +132,23 @@ export function readRepoDetails(repoPath: string): Promise<RepoDetails> {
 }
 
 /**
+ * Reads the status and last commit part of a card. An expanded worktree row
+ * calls it with the worktree as git's working folder, so the scan itself runs
+ * no git call per worktree.
+ */
+export async function readWorktreeDetails(repoPath: string): Promise<WorktreeDetails> {
+  const { status } = unwrap(await getStatus(repoPath));
+  const { commit } = unwrap(await getHeadCommit(repoPath));
+  return {
+    ...statusFacts(status),
+    lastCommit:
+      'noCommits' in commit
+        ? null
+        : { subject: commit.subject, author: commit.authorName, date: commit.isoDate },
+  };
+}
+
+/**
  * Reads one repo's details. With `fetchHelpers`, it first fetches, before
  * `git status` (ADR-0008 clause 2). The git calls run one after another, so
  * each pool slot holds at most one git process.
@@ -145,12 +162,10 @@ async function readDetails(repoPath: string, fetchHelpers: CredentialHelperReade
     fetched = remote;
     fetchError = await fetchFirst(repoPath, remote.name, fetchHelpers);
   }
-  const { status } = unwrap(await getStatus(repoPath));
-  const { commit } = unwrap(await getHeadCommit(repoPath));
+  const { lastCommit, ...facts } = await readWorktreeDetails(repoPath);
   const { url } = fetched ?? unwrap(await getRemote(repoPath));
   const { worktrees } = unwrap(await getWorktrees(repoPath));
   const types = await detectProjectTypes(repoPath);
-  const facts = statusFacts(status);
   // Only a branch that could be fast-forwarded needs the filter check, so
   // most repos cost no extra git call. A failed check leaves it unknown rather
   // than failing the card: the update handler checks again and refuses then.
@@ -163,10 +178,7 @@ async function readDetails(repoPath: string, fetchHelpers: CredentialHelperReade
     ...(fetchError === undefined ? {} : { fetchError }),
     ...(definesFilters === undefined ? {} : { definesFilters }),
     ...facts,
-    lastCommit:
-      'noCommits' in commit
-        ? null
-        : { subject: commit.subject, author: commit.authorName, date: commit.isoDate },
+    lastCommit,
     remoteUrl: url,
     worktrees: worktrees.map(({ path: p, branch, prunable, missing }) => ({ path: p, branch, prunable, missing })),
     projectTypes: types.map((type) => PROJECT_TYPES[type]),

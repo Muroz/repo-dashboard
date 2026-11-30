@@ -3,7 +3,7 @@
 import './notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { NoteRecord, RepoDashboardApi } from '../shared/types';
+import type { NoteRecord, RepoDashboardApi, ScanEvent, WorktreeDetailsResult } from '../shared/types';
 import { App } from './App';
 
 afterEach(cleanup);
@@ -43,6 +43,62 @@ describe('App note links', () => {
     const link = within(screen.getByTestId('orphan-text')).getByRole('link', { name: 'docs' });
     expect(fireEvent.click(link)).toBe(false);
     expect(openNoteLink).toHaveBeenCalledWith('https://example.com/docs');
+  });
+});
+
+describe('App worktree rows', () => {
+  it('reads a row through the preload bridge and keeps it open across a Refresh', async () => {
+    let send: (event: ScanEvent) => void = () => {};
+    const getWorktreeDetails = vi.fn(
+      async (): Promise<WorktreeDetailsResult> => ({ ok: false, code: 'FAILED', message: 'git status failed' }),
+    );
+    const withScan = new Proxy(api, {
+      get: (target, name, receiver) => {
+        if (name === 'onScanEvent') {
+          return (listener: (event: ScanEvent) => void) => {
+            send = listener;
+            return () => {};
+          };
+        }
+        if (name === 'getWorktreeDetails') return getWorktreeDetails;
+        return Reflect.get(target, name, receiver);
+      },
+    });
+    const repo = '/code/app';
+    const tree = '/code/app-feature';
+    const scan = () => {
+      send({ type: 'scanStarted', roots: ['/code'] });
+      send({ type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false });
+      send({
+        type: 'repoDetails',
+        id: repo,
+        details: {
+          head: { kind: 'branch', name: 'main' },
+          changes: { staged: 0, modified: 0, untracked: 0 },
+          upstream: null,
+          lastCommit: null,
+          remoteUrl: null,
+          worktrees: [{ path: tree, branch: 'feature', prunable: false, missing: false }],
+          projectTypes: [],
+        },
+      });
+      send({ type: 'scanFinished' });
+    };
+    render(<App api={withScan} />);
+    act(scan);
+
+    const toggle = () => screen.getByRole('button', { name: `Details for worktree ${tree}` });
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    await act(async () => fireEvent.click(toggle()));
+    expect(getWorktreeDetails.mock.calls).toEqual([[repo, tree]]);
+    expect(screen.getByRole('alert').textContent).toBe('git status failed');
+
+    await act(async () => scan());
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(getWorktreeDetails.mock.calls).toEqual([
+      [repo, tree],
+      [repo, tree],
+    ]);
   });
 });
 

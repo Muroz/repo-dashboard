@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 import type { ExecFileException } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -885,6 +885,48 @@ describe.skipIf(!hasGit())('runGit against a real repo', () => {
         expect(status.ok).toBe(true);
       } finally {
         rmSync(repo, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'does not run filters from the common config or config.worktree in a linked worktree',
+    async () => {
+      const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-wt-filter-')));
+      const repo = path.join(root, 'main');
+      const tree = path.join(root, 'feature');
+      const git = (cwd: string, ...args: string[]) =>
+        execFileSync('git', args, { cwd, env: gitEnv(), stdio: 'ignore' });
+      try {
+        mkdirSync(repo);
+        git(repo, 'init', '-q', '-b', 'main');
+        for (const file of ['a.txt', 'b.txt']) writeFileSync(path.join(repo, file), 'one\n');
+        writeFileSync(path.join(repo, '.gitattributes'), 'a.txt filter=common\nb.txt filter=own\n');
+        git(repo, 'add', '.');
+        git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'first');
+        git(repo, 'worktree', 'add', '-q', '-b', 'feature', tree);
+
+        const markers = ['common', 'own'].map((name) => path.join(root, `filter-${name}-ran`));
+        markers.forEach((marker, i) => {
+          writeFileSync(path.join(root, `filter${i}.sh`), `#!/bin/sh\ntouch '${marker}'\ncat\n`, { mode: 0o755 });
+        });
+        // `common` lives in the main repo's config, which a linked worktree
+        // shares. `own` lives in the worktree's own config.worktree.
+        git(repo, 'config', 'filter.common.clean', path.join(root, 'filter0.sh'));
+        git(repo, 'config', 'extensions.worktreeConfig', 'true');
+        git(tree, 'config', '--worktree', 'filter.own.clean', path.join(root, 'filter1.sh'));
+        for (const file of ['a.txt', 'b.txt']) writeFileSync(path.join(tree, file), 'two\n');
+
+        // Plain git runs both filters, so the test would catch a missed one.
+        execFileSync('git', ['status', '--porcelain'], { cwd: tree, env: gitEnv(), stdio: 'ignore' });
+        expect(markers.filter(existsSync)).toEqual(markers);
+        markers.forEach((marker) => rmSync(marker));
+
+        const status = await runGit(tree, ['status', '--porcelain=v2', '--branch']);
+        expect(status.ok).toBe(true);
+        expect(markers.filter(existsSync)).toEqual([]);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
       }
     },
   );

@@ -198,6 +198,17 @@ describe('preload fast-forward bridge', () => {
   });
 });
 
+describe('preload worktree details bridge', () => {
+  it('getWorktreeDetails invokes worktree:details with the repo and worktree paths', async () => {
+    const reply = { ok: false, code: 'UNKNOWN_WORKTREE', message: 'no' };
+    electron.invoke.mockResolvedValueOnce(reply);
+    await expect(api.getWorktreeDetails('/code/app', '/code/app-wt')).resolves.toBe(reply);
+    expect(electron.invoke.mock.calls).toEqual([
+      ['worktree:details', { repoPath: '/code/app', worktreePath: '/code/app-wt' }],
+    ]);
+  });
+});
+
 describe('preload open bridge', () => {
   it.each([
     { method: 'openInVSCode', call: () => api.openInVSCode('/code/app'), channel: 'open:vscode' },

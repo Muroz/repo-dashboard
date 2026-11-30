@@ -1,14 +1,18 @@
 // The repos the scan reported, by realpath, with the path and remote a note
-// records. The notes handlers read only this, never the renderer's copy, so a
-// note can only attach to a repo the scan found.
+// records and the worktree list `git worktree list` gave. The notes and
+// worktree handlers read only this, never the renderer's copy, so a note can
+// only attach to a repo the scan found, and git only runs in a worktree the
+// scan listed.
 
-import type { ScanEvent } from '../shared/types';
+import type { ScanEvent, WorktreeInfo } from '../shared/types';
 
 export interface ScannedRepo {
   /** The path through the configured root, as `repoFound` sent it. */
   path: string;
   /** `undefined` until `repoDetails` arrives; `null` when the repo has no remote. */
   remoteUrl: string | null | undefined;
+  /** `undefined` until `repoDetails` arrives. */
+  worktrees?: readonly WorktreeInfo[] | undefined;
 }
 
 export interface ScannedRepos {
@@ -34,11 +38,14 @@ export function createScannedRepos(): ScannedRepos {
           current = new Map();
           break;
         case 'repoFound':
-          current.set(event.realpath, { path: event.path, remoteUrl: undefined });
+          current.set(event.realpath, { path: event.path, remoteUrl: undefined, worktrees: undefined });
           break;
         case 'repoDetails': {
           const repo = current.get(event.id);
-          if (repo) repo.remoteUrl = event.details.remoteUrl;
+          if (repo) {
+            repo.remoteUrl = event.details.remoteUrl;
+            repo.worktrees = event.details.worktrees.map((worktree) => ({ ...worktree }));
+          }
           break;
         }
         case 'repoGrouped':
@@ -53,9 +60,13 @@ export function createScannedRepos(): ScannedRepos {
       const now = current.get(realpath);
       const before = finished.get(realpath);
       if (now === undefined) return before && { ...before };
-      // Mid-scan, the details may not have arrived yet; the last scan's remote
-      // is a better guess than none.
-      return { path: now.path, remoteUrl: now.remoteUrl === undefined ? before?.remoteUrl : now.remoteUrl };
+      // Mid-scan, the details may not have arrived yet. The renderer still
+      // shows the last scan's, so its remote and worktrees stand until then.
+      return {
+        path: now.path,
+        remoteUrl: now.remoteUrl === undefined ? before?.remoteUrl : now.remoteUrl,
+        worktrees: now.worktrees ?? before?.worktrees,
+      };
     },
   };
 }

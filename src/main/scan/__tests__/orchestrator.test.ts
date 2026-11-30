@@ -91,6 +91,26 @@ describe('runScan', () => {
     ]);
   });
 
+  it('lists 3 worktrees with the one worktree list call, and runs no git call per worktree', async () => {
+    await fx.repo('app');
+    const main = fx.abs('app');
+    // The worktrees sit outside the root, so the walk finds only the main repo.
+    const linked = new Map(['one', 'two', 'three'].map((name) => [`/elsewhere/app-${name}`, main]));
+    runGitMock.mockImplementation(fakeGit({ linked }));
+
+    const { events } = await scan([fx.base]);
+
+    expect(runGitMock.mock.calls.map(([cwd, args]) => [cwd, args.join(' ')])).toEqual([
+      [main, 'status --porcelain=v2 --branch'],
+      [main, 'log -1 --format=%s%x00%an%x00%aI'],
+      [main, 'remote -v'],
+      [main, 'worktree list --porcelain'],
+    ]);
+    expect(eventsOfType(events, 'repoDetails')[0]!.details.worktrees).toEqual(
+      [...linked.keys()].map((p) => ({ path: p, branch: 'main', prunable: false, missing: true })),
+    );
+  });
+
   it('never runs the ranged commit log, even for a repo that is ahead and behind (ADR-0010 clause 3)', async () => {
     await fx.repo('diverged');
     await fx.repo('other');
