@@ -1,0 +1,170 @@
+// @vitest-environment jsdom
+
+import { cleanup, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RepoEntry } from '../../../shared/types';
+import * as fx from './fixtures';
+import { RepoCard } from './RepoCard';
+
+const bridgeGetter = vi.fn(() => {
+  throw new Error('RepoCard must not touch the IPC bridge');
+});
+
+beforeEach(() => {
+  bridgeGetter.mockClear();
+  Object.defineProperty(window, 'repoDashboard', { configurable: true, get: bridgeGetter });
+});
+
+afterEach(() => {
+  cleanup();
+  Reflect.deleteProperty(window, 'repoDashboard');
+});
+
+function renderCard(entry: RepoEntry) {
+  render(<RepoCard entry={entry} now={fx.NOW} />);
+  return screen.getByTestId('repo-card');
+}
+
+const text = (card: HTMLElement, testId: string) => within(card).getByTestId(testId).textContent;
+
+describe('RepoCard', () => {
+  it('renders every fixture without touching the IPC bridge', () => {
+    for (const entry of Object.values(fx).filter((value): value is RepoEntry => typeof value === 'object' && 'id' in value)) {
+      render(<RepoCard entry={entry} now={fx.NOW} />);
+    }
+    expect(screen.getAllByTestId('repo-card').length).toBeGreaterThanOrEqual(12);
+    expect(bridgeGetter).not.toHaveBeenCalled();
+  });
+
+  it('shows the folder name and the path with home as ~', () => {
+    const card = renderCard(fx.cleanWithUpstream);
+    expect(text(card, 'repo-name')).toBe('clean');
+    expect(text(card, 'repo-path')).toBe('~/Coding/clean');
+  });
+
+  it('shows a path outside home in full', () => {
+    expect(text(renderCard(fx.noTypes), 'repo-path')).toBe('/srv/code/no-types');
+  });
+
+  it('shows one badge per type', () => {
+    const card = renderCard(fx.severalTypes);
+    const badges = within(card).getAllByTestId('type-badge').map((badge) => badge.textContent);
+    expect(badges).toEqual(['Node', 'Rust', 'Python', 'Go']);
+  });
+
+  it('shows no badge row when the repo has no types', () => {
+    expect(within(renderCard(fx.noTypes)).queryByTestId('type-badges')).toBeNull();
+  });
+
+  it('shows the branch name', () => {
+    const card = renderCard(fx.cleanWithUpstream);
+    expect(text(card, 'branch')).toBe('main');
+    expect(within(card).queryByTestId('detached')).toBeNull();
+  });
+
+  it('shows Detached and the short hash for a detached HEAD', () => {
+    const card = renderCard(fx.detached);
+    expect(text(card, 'detached')).toBe('Detached abc1234');
+    expect(within(card).queryByTestId('branch')).toBeNull();
+  });
+
+  it('shows staged, modified and untracked counts separately', () => {
+    const card = renderCard(fx.dirty);
+    expect(text(card, 'staged')).toBe('3 staged');
+    expect(text(card, 'modified')).toBe('0 modified');
+    expect(text(card, 'untracked')).toBe('5 untracked');
+    expect(within(card).queryByTestId('clean')).toBeNull();
+  });
+
+  it.each([
+    ['stagedOnly', fx.stagedOnly, ['1 staged', '0 modified', '0 untracked']],
+    ['modifiedOnly', fx.modifiedOnly, ['0 staged', '2 modified', '0 untracked']],
+    ['untrackedOnly', fx.untrackedOnly, ['0 staged', '0 modified', '4 untracked']],
+  ] as const)('shows counts and no Clean when only one count is non-zero: %s', (_name, entry, expected) => {
+    const card = renderCard(entry);
+    expect(['staged', 'modified', 'untracked'].map((id) => text(card, id))).toEqual(expected);
+    expect(within(card).queryByTestId('clean')).toBeNull();
+  });
+
+  it('shows Clean when every count is zero', () => {
+    const card = renderCard(fx.cleanWithUpstream);
+    expect(text(card, 'clean')).toBe('Clean');
+    expect(within(card).queryByTestId('staged')).toBeNull();
+  });
+
+  it('shows ahead and behind with an as-of-last-fetch hint', () => {
+    const card = renderCard(fx.cleanWithUpstream);
+    expect(text(card, 'ahead')).toBe('2 ahead');
+    expect(text(card, 'behind')).toBe('1 behind');
+    expect(text(card, 'upstream')).toContain('origin/main');
+    expect(text(card, 'upstream')).toContain('as of last fetch');
+  });
+
+  it('shows No upstream when there is none', () => {
+    const card = renderCard(fx.noUpstream);
+    expect(text(card, 'upstream')).toBe('No upstream');
+    expect(within(card).queryByTestId('ahead')).toBeNull();
+  });
+
+  it('shows the commit subject, author and relative date, with the absolute date as title', () => {
+    const card = renderCard(fx.cleanWithUpstream);
+    expect(text(card, 'commit-subject')).toBe('Add the parser');
+    expect(text(card, 'commit-author')).toBe('Ada Lovelace');
+    const date = within(card).getByTestId('commit-date');
+    expect(date.textContent).toBe('3 days ago');
+    expect(date.getAttribute('title')).toBe('2026-11-26T12:00:00Z');
+    expect(date.getAttribute('datetime')).toBe('2026-11-26T12:00:00Z');
+  });
+
+  it('shows No commits yet for an empty repo', () => {
+    const card = renderCard(fx.emptyRepo);
+    expect(text(card, 'commit')).toBe('No commits yet');
+    expect(within(card).queryByTestId('commit-date')).toBeNull();
+  });
+
+  it('shows the remote URL exactly as received', () => {
+    expect(text(renderCard(fx.cleanWithUpstream), 'remote')).toBe('https://github.com/bob/app.git');
+  });
+
+  it('shows No remote when there is none', () => {
+    expect(text(renderCard(fx.noRemote), 'remote')).toBe('No remote');
+  });
+
+  it('lists each worktree with its branch or Detached, and prunable and missing labels', () => {
+    const card = renderCard(fx.withWorktrees);
+    const rows = within(within(card).getByRole('region', { name: 'Worktrees' })).getAllByTestId('worktree');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      '~/Coding/with-worktrees-featurefeature',
+      '~/Coding/with-worktrees-detachedDetached',
+      '~/Coding/with-worktrees-goneoldprunablemissing',
+      '/Volumes/ext/with-worktrees-extextprunable',
+    ]);
+  });
+
+  it('shows worktree paths in full when the repo is outside home', () => {
+    const outside: RepoEntry = {
+      ...fx.noTypes,
+      details: {
+        ...fx.noTypes.details!,
+        worktrees: [{ path: `${fx.HOME}/wt`, branch: 'wt', prunable: false, missing: false }],
+      },
+    };
+    expect(text(renderCard(outside), 'worktree-path')).toBe(`${fx.HOME}/wt`);
+  });
+
+  it('has no worktree section when there are no worktrees', () => {
+    expect(within(renderCard(fx.noWorktrees)).queryByTestId('worktrees')).toBeNull();
+  });
+
+  it('shows a loading placeholder and no details while git runs', () => {
+    const card = renderCard(fx.loading);
+    expect(within(card).queryByRole('status', { name: 'Loading details' })).not.toBeNull();
+    expect(within(card).queryByTestId('commit')).toBeNull();
+  });
+
+  it('shows the error and no details when git failed', () => {
+    const card = renderCard(fx.failed);
+    expect(card.textContent).toContain('git status failed: exit 128');
+    expect(within(card).queryByTestId('commit')).toBeNull();
+  });
+});

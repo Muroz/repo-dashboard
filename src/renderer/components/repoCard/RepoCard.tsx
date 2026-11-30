@@ -1,0 +1,225 @@
+import * as stylex from '@stylexjs/stylex';
+import type { ProjectType, RepoDetails, RepoEntry, WorktreeInfo } from '../../../shared/types';
+import { abbreviateHome, formatRelative, homeDirFromDisplayPath } from './format';
+
+const pulse = stylex.keyframes({
+  '0%': { opacity: 0.4 },
+  '50%': { opacity: 1 },
+  '100%': { opacity: 0.4 },
+});
+
+const styles = stylex.create({
+  card: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 6,
+  },
+  name: {
+    fontWeight: 600,
+  },
+  mono: {
+    color: '#666',
+    fontFamily: 'ui-monospace, monospace',
+    fontSize: 12,
+  },
+  row: {
+    alignItems: 'baseline',
+    display: 'flex',
+    flexWrap: 'wrap',
+    fontSize: 13,
+    gap: 8,
+  },
+  badge: {
+    backgroundColor: '#eef1f5',
+    borderRadius: 4,
+    fontSize: 11,
+    paddingBlock: 1,
+    paddingInline: 6,
+  },
+  label: {
+    borderColor: '#b0b0b0',
+    borderRadius: 4,
+    borderStyle: 'solid',
+    borderWidth: 1,
+    fontSize: 11,
+    paddingInline: 4,
+  },
+  muted: {
+    color: '#777',
+  },
+  hint: {
+    color: '#777',
+    fontSize: 11,
+  },
+  worktrees: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 2,
+    listStyle: 'none',
+    margin: 0,
+    padding: 0,
+  },
+  skeleton: {
+    animationDuration: '1.2s',
+    animationIterationCount: 'infinite',
+    animationName: pulse,
+    backgroundColor: '#e4e4e4',
+    borderRadius: 4,
+    height: 12,
+    width: '40%',
+  },
+  error: {
+    color: '#b00020',
+    fontSize: 13,
+  },
+});
+
+const TYPE_LABELS: Record<ProjectType, string> = {
+  node: 'Node',
+  rust: 'Rust',
+  python: 'Python',
+  go: 'Go',
+};
+
+export interface RepoCardProps {
+  entry: RepoEntry;
+  /** The clock for relative dates. Tests pass a fixed one. */
+  now?: Date;
+}
+
+/**
+ * Shows one repo from data the scan already sent. The card never calls IPC or
+ * git, and shows the remote URL as received: the main process strips
+ * credentials (ADR-0004 clause 7).
+ */
+export function RepoCard({ entry, now }: RepoCardProps) {
+  return (
+    <article data-testid="repo-card" {...stylex.props(styles.card)}>
+      <span data-testid="repo-name" {...stylex.props(styles.name)}>
+        {entry.name}
+      </span>
+      <span data-testid="repo-path" {...stylex.props(styles.mono)}>
+        {entry.displayPath}
+      </span>
+      {entry.status === 'loading' && (
+        <span role="status" aria-label="Loading details" {...stylex.props(styles.skeleton)} />
+      )}
+      {entry.status === 'error' && <span {...stylex.props(styles.error)}>{entry.error}</span>}
+      {entry.status === 'loaded' && entry.details !== undefined && (
+        <Details entry={entry} details={entry.details} now={now ?? new Date()} />
+      )}
+    </article>
+  );
+}
+
+function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetails; now: Date }) {
+  const { head, changes, upstream, lastCommit, remoteUrl, worktrees, projectTypes } = details;
+  const clean = changes.staged === 0 && changes.modified === 0 && changes.untracked === 0;
+  // Worktree paths reach the renderer in full. Reuse the home folder the main
+  // process abbreviated in `displayPath`, so the renderer needs no `os` call.
+  const homeDir = homeDirFromDisplayPath(entry.path, entry.displayPath);
+
+  return (
+    <>
+      {projectTypes.length > 0 && (
+        <div data-testid="type-badges" {...stylex.props(styles.row)}>
+          {projectTypes.map((type) => (
+            <span key={type} data-testid="type-badge" {...stylex.props(styles.badge)}>
+              {TYPE_LABELS[type]}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div {...stylex.props(styles.row)}>
+        {head.kind === 'branch' ? (
+          <span data-testid="branch">{head.name}</span>
+        ) : (
+          <span data-testid="detached">
+            <span {...stylex.props(styles.label)}>Detached</span>{' '}
+            <span {...stylex.props(styles.mono)}>{head.shortHash}</span>
+          </span>
+        )}
+        {clean ? (
+          <span data-testid="clean">Clean</span>
+        ) : (
+          <>
+            <span data-testid="staged">{changes.staged} staged</span>
+            <span data-testid="modified">{changes.modified} modified</span>
+            <span data-testid="untracked">{changes.untracked} untracked</span>
+          </>
+        )}
+      </div>
+
+      <div data-testid="upstream" {...stylex.props(styles.row)}>
+        {upstream === null ? (
+          <span {...stylex.props(styles.muted)}>No upstream</span>
+        ) : (
+          <>
+            <span {...stylex.props(styles.mono)}>{upstream.name}</span>
+            <span data-testid="ahead">{upstream.ahead} ahead</span>
+            <span data-testid="behind">{upstream.behind} behind</span>
+            {/* The app never fetches (ADR-0002 clause 4), so the counts can be stale. */}
+            <span {...stylex.props(styles.hint)}>as of last fetch</span>
+          </>
+        )}
+      </div>
+
+      <div data-testid="commit" {...stylex.props(styles.row)}>
+        {lastCommit === null ? (
+          <span {...stylex.props(styles.muted)}>No commits yet</span>
+        ) : (
+          <>
+            <span data-testid="commit-subject">{lastCommit.subject}</span>
+            <span data-testid="commit-author" {...stylex.props(styles.muted)}>
+              {lastCommit.author}
+            </span>
+            <time
+              data-testid="commit-date"
+              dateTime={lastCommit.date}
+              title={lastCommit.date}
+              {...stylex.props(styles.muted)}
+            >
+              {formatRelative(lastCommit.date, now)}
+            </time>
+          </>
+        )}
+      </div>
+
+      <div data-testid="remote" {...stylex.props(styles.row)}>
+        {remoteUrl === null ? (
+          <span {...stylex.props(styles.muted)}>No remote</span>
+        ) : (
+          <span {...stylex.props(styles.mono)}>{remoteUrl}</span>
+        )}
+      </div>
+
+      {worktrees.length > 0 && (
+        <section aria-label="Worktrees" data-testid="worktrees">
+          <ul {...stylex.props(styles.worktrees)}>
+            {worktrees.map((worktree) => (
+              <WorktreeRow key={worktree.path} worktree={worktree} homeDir={homeDir} />
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
+function WorktreeRow({ worktree, homeDir }: { worktree: WorktreeInfo; homeDir: string | null }) {
+  return (
+    <li data-testid="worktree" {...stylex.props(styles.row)}>
+      <span data-testid="worktree-path" {...stylex.props(styles.mono)}>
+        {homeDir === null ? worktree.path : abbreviateHome(worktree.path, homeDir)}
+      </span>
+      {worktree.branch === null ? (
+        <span {...stylex.props(styles.label)}>Detached</span>
+      ) : (
+        <span data-testid="worktree-branch">{worktree.branch}</span>
+      )}
+      {worktree.prunable && <span {...stylex.props(styles.label)}>prunable</span>}
+      {worktree.missing && <span {...stylex.props(styles.label)}>missing</span>}
+    </li>
+  );
+}
