@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { RepoDetails, ScanEvent } from '../../shared/types';
-import { createScanStore, initialScanState, reduceScan, type ScanState } from './scanStore';
+import { createScanStore, initialScanState, reduceScan, rootForPath, type ScanState, UNMATCHED } from './scanStore';
 
 const DETAILS: RepoDetails = {
   head: { kind: 'branch', name: 'main' },
@@ -23,6 +23,40 @@ function apply(events: ScanEvent[], state: ScanState = initialScanState): ScanSt
 
 const started: ScanEvent = { type: 'scanStarted', roots: ['/code'] };
 const finished: ScanEvent = { type: 'scanFinished' };
+
+function dirError(path: string, code = 'EACCES', message = 'permission denied'): ScanEvent {
+  return { type: 'dirError', path, code, message };
+}
+
+/** Folder error paths by root, leaving out the unmatched group. */
+function groupsOf(state: ScanState): Record<string, string[]> {
+  const groups: Record<string, string[]> = {};
+  for (const [group, errors] of state.folderErrors) {
+    if (typeof group === 'string') groups[group] = errors.map((error) => error.path);
+  }
+  return groups;
+}
+
+describe('rootForPath', () => {
+  it.each<{ path: string; roots: string[]; root: string | typeof UNMATCHED }>([
+    { path: '/a/foo', roots: ['/a/foo'], root: '/a/foo' },
+    { path: '/a/foo/x', roots: ['/a/foo'], root: '/a/foo' },
+    { path: '/a/foobar/x', roots: ['/a/foo'], root: UNMATCHED },
+    { path: '/a/foobar/x', roots: ['/a/foo', '/a/foobar'], root: '/a/foobar' },
+    { path: '/a/foo/b/x', roots: ['/a/foo', '/a/foo/b'], root: '/a/foo/b' },
+    { path: '/a/foo/b/x', roots: ['/a/foo/b', '/a/foo'], root: '/a/foo/b' },
+    { path: '/a/foo/x', roots: ['/a/foo/'], root: '/a/foo/' },
+    { path: '/a/x', roots: ['/'], root: '/' },
+    { path: '/a/x', roots: [], root: UNMATCHED },
+    { path: '/a/foo/x', roots: ['/a/foo//'], root: '/a/foo//' },
+    { path: '/a/foo//', roots: ['/a/foo'], root: '/a/foo' },
+    { path: '/a/foobar/x', roots: ['/a/foo//'], root: UNMATCHED },
+    { path: '/a/foo/b/x', roots: ['/a/foo/b///', '/a/foo'], root: '/a/foo/b///' },
+    { path: '/a/x', roots: ['//'], root: '//' },
+  ])('matches $path against roots $roots', ({ path, roots, root }) => {
+    expect(rootForPath(path, roots)).toBe(root);
+  });
+});
 
 describe('reduceScan', () => {
   it('keeps the last finished scan roots until the next scan finishes', () => {
@@ -160,6 +194,135 @@ describe('reduceScan', () => {
     expect(third.rootErrors).toEqual({});
   });
 
+  it('groups folder errors by the root that contains them, longest match first', () => {
+    const state = apply([
+      { type: 'scanStarted', roots: ['/a/foo', '/a/foobar', '/a/foo/inner/'] },
+      dirError('/a/foo/x'),
+      dirError('/a/foobar/y'),
+      dirError('/a/foo/inner/z'),
+      dirError('/a/foo/b'),
+    ]);
+    expect(groupsOf(state)).toEqual({
+      '/a/foo': ['/a/foo/b', '/a/foo/x'],
+      '/a/foobar': ['/a/foobar/y'],
+      '/a/foo/inner/': ['/a/foo/inner/z'],
+    });
+    expect(state.folderErrors.get('/a/foo')?.[0]).toEqual({
+      path: '/a/foo/b',
+      code: 'EACCES',
+      message: 'permission denied',
+    });
+  });
+
+  it('keeps a folder error under no configured root in the unmatched group', () => {
+    const state = apply([started, dirError('/elsewhere/x'), dirError('/code/a'), finished]);
+    expect(state.folderErrors.get(UNMATCHED)).toEqual([
+      { path: '/elsewhere/x', code: 'EACCES', message: 'permission denied' },
+    ]);
+    expect(state.folderErrors.get('/code')?.map((e) => e.path)).toEqual(['/code/a']);
+    // Unmatched groups sort after every root.
+    expect([...state.folderErrors.keys()]).toEqual(['/code', UNMATCHED]);
+  });
+
+  it('keeps one folder error per path, with the latest code and message', () => {
+    const state = apply([started, dirError('/code/a'), dirError('/code/a', 'ESYMLINK', 'symlink below root')]);
+    expect(state.folderErrors.get('/code')).toEqual([
+      { path: '/code/a', code: 'ESYMLINK', message: 'symlink below root' },
+    ]);
+  });
+
+  it('keeps the last scan folder errors until the next scan finishes, then drops the unreported ones', () => {
+    const first = apply([started, dirError('/code/old'), dirError('/code/kept'), finished]);
+    expect(groupsOf(first)).toEqual({ '/code': ['/code/kept', '/code/old'] });
+
+    const during = apply([started, dirError('/code/kept', 'EPERM', 'not allowed'), dirError('/code/new')], first);
+    expect(groupsOf(during)).toEqual({ '/code': ['/code/kept', '/code/new', '/code/old'] });
+
+    const second = apply([finished], during);
+    expect(second.folderErrors.get('/code')).toEqual([
+      { path: '/code/kept', code: 'EPERM', message: 'not allowed' },
+      { path: '/code/new', code: 'EACCES', message: 'permission denied' },
+    ]);
+
+    const third = apply([started, finished], second);
+    expect(third.folderErrors.size).toBe(0);
+  });
+
+  it.each<{
+    name: string;
+    firstRoots: string[];
+    firstErrors: string[];
+    nextRoots: string[];
+    nextErrors: string[];
+    during: [string, string[]][];
+    after: [string, string[]][];
+  }>([
+    {
+      name: 'a root is removed and its error is not reported again',
+      firstRoots: ['/code', '/work'],
+      firstErrors: ['/work/x'],
+      nextRoots: ['/code'],
+      nextErrors: ['/code/y'],
+      during: [['/code', ['/code/y']], ['/work', ['/work/x']]],
+      after: [['/code', ['/code/y']]],
+    },
+    {
+      name: 'a root is removed and its error is reported again',
+      firstRoots: ['/code', '/work'],
+      firstErrors: ['/work/x'],
+      nextRoots: ['/code'],
+      nextErrors: ['/code/y', '/work/x'],
+      during: [['/code', ['/code/y']], ['unmatched', ['/work/x']]],
+      after: [['/code', ['/code/y']], ['unmatched', ['/work/x']]],
+    },
+    {
+      name: 'a removed root keeps its error while a new error lands outside every root',
+      firstRoots: ['/code', '/work'],
+      firstErrors: ['/work/x'],
+      nextRoots: ['/code'],
+      nextErrors: ['/code/y', '/elsewhere/z'],
+      during: [['/code', ['/code/y']], ['/work', ['/work/x']], ['unmatched', ['/elsewhere/z']]],
+      after: [['/code', ['/code/y']], ['unmatched', ['/elsewhere/z']]],
+    },
+    {
+      name: 'a removed root and an unmatched error both come from the last scan',
+      firstRoots: ['/work', '/code'],
+      firstErrors: ['/work/x', '/elsewhere/z'],
+      nextRoots: ['/code'],
+      nextErrors: ['/code/y'],
+      during: [['/code', ['/code/y']], ['/work', ['/work/x']], ['unmatched', ['/elsewhere/z']]],
+      after: [['/code', ['/code/y']]],
+    },
+    {
+      name: 'a nested root is added and the error under it is not reported again',
+      firstRoots: ['/code'],
+      firstErrors: ['/code/sub/x', '/code/z'],
+      nextRoots: ['/code', '/code/sub'],
+      nextErrors: ['/code/a'],
+      during: [['/code', ['/code/a', '/code/sub/x', '/code/z']]],
+      after: [['/code', ['/code/a']]],
+    },
+    {
+      name: 'a nested root is added and the error under it is reported again',
+      firstRoots: ['/code'],
+      firstErrors: ['/code/sub/x', '/code/z'],
+      nextRoots: ['/code', '/code/sub'],
+      nextErrors: ['/code/a', '/code/sub/x'],
+      during: [['/code', ['/code/a', '/code/z']], ['/code/sub', ['/code/sub/x']]],
+      after: [['/code', ['/code/a']], ['/code/sub', ['/code/sub/x']]],
+    },
+  ])('keeps old folder errors under their old root until a Refresh finishes: $name', (c) => {
+    const groups = (state: ScanState) =>
+      [...state.folderErrors].map(([group, errors]) => [
+        group === UNMATCHED ? 'unmatched' : group,
+        errors.map((error) => error.path),
+      ]);
+    const first = apply([{ type: 'scanStarted', roots: c.firstRoots }, ...c.firstErrors.map((p) => dirError(p)), finished]);
+    const during = apply([{ type: 'scanStarted', roots: c.nextRoots }, ...c.nextErrors.map((p) => dirError(p))], first);
+    expect(groups(during)).toEqual(c.during);
+    expect(groups(apply([finished], during))).toEqual(c.after);
+  });
+
   it('ignores results for repos it never saw', () => {
     const state = apply([started]);
     expect(reduceScan(state, { type: 'repoDetails', id: '/nope', details: DETAILS })).toBe(state);
@@ -182,7 +345,6 @@ describe('createScanStore', () => {
   it.each<ScanEvent>([
     { type: 'repoDetails', id: '/nope', details: DETAILS },
     { type: 'repoError', id: '/nope', message: 'git failed' },
-    { type: 'dirError', path: '/code/link', code: 'ESYMLINK', message: 'symlink below root' },
   ])('does not notify subscribers when $type changes nothing', (event) => {
     const store = createScanStore();
     store.dispatch(started);

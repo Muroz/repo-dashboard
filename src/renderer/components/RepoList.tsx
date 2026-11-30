@@ -3,7 +3,8 @@ import { useMemo, useState } from 'react';
 import type { ListPrefs, RepoEntry } from '../../shared/types';
 import { selectListView } from '../selectors/listView';
 import { selectVisibleEntries } from '../selectors/repoList';
-import type { RootError } from '../store/scanStore';
+import type { FolderError, FolderErrorGroup, RootError } from '../store/scanStore';
+import { FolderErrorList } from './FolderErrors';
 import { ListToolbar } from './ListToolbar';
 import { RepoListEmptyState, type RepoListEmptyStateProps } from './RepoListEmptyState';
 import { RepoCard } from './repoCard/RepoCard';
@@ -39,6 +40,7 @@ const styles = stylex.create({
 export interface RepoListProps {
   entries: readonly RepoEntry[];
   rootErrors: readonly RootError[];
+  folderErrors: ReadonlyMap<FolderErrorGroup, readonly FolderError[]>;
   /** Roots of the last finished scan; `null` until one finishes. */
   finishedRoots: readonly string[] | null;
   prefs: ListPrefs;
@@ -50,6 +52,7 @@ export interface RepoListProps {
 export function RepoList({
   entries,
   rootErrors,
+  folderErrors,
   finishedRoots,
   prefs,
   onPrefsChange,
@@ -65,14 +68,18 @@ export function RepoList({
 
   const view = selectListView({ entries, rootErrors, finishedRoots });
   if (view !== 'list') {
-    // The add-root prompt replaces the missing-root errors, so no error shows.
+    // The add-root prompt replaces the missing-root errors, so no root error
+    // shows. Folder errors still show: they explain why a root looks empty.
     return (
-      <RepoListEmptyState
-        kind={view}
-        roots={finishedRoots ?? []}
-        onAddRoot={onAddRoot}
-        onOpenSettings={onOpenSettings}
-      />
+      <>
+        <FolderErrorList folderErrors={folderErrors} />
+        <RepoListEmptyState
+          kind={view}
+          roots={finishedRoots ?? []}
+          onAddRoot={onAddRoot}
+          onOpenSettings={onOpenSettings}
+        />
+      </>
     );
   }
 
@@ -87,6 +94,7 @@ export function RepoList({
           ))}
         </div>
       )}
+      <FolderErrorList folderErrors={folderErrors} />
       <ListToolbar
         query={query}
         onQueryChange={setQuery}

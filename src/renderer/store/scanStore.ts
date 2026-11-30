@@ -9,6 +9,106 @@ export interface RootError {
   message: string;
 }
 
+/** A folder that a scan could not read, from a `dirError` event. */
+export type FolderError = RootError;
+
+/** The group for folder errors whose path sits under no configured root. */
+export const UNMATCHED: unique symbol = Symbol('unmatched');
+
+/** A configured root path, as in `scanStarted`, or `UNMATCHED`. */
+export type FolderErrorGroup = string | typeof UNMATCHED;
+
+// The app targets macOS only (docs/prd.md), where `\` is a legal file name
+// character, so `/` is the only separator.
+function trimSeparators(path: string): string {
+  const trimmed = path.replace(/\/+$/, '');
+  return trimmed === '' && path !== '' ? '/' : trimmed;
+}
+
+/**
+ * Picks the configured root that contains `path`, comparing whole path
+ * segments, so `/a/foo` never claims `/a/foobar/x`. When roots nest, the
+ * longest match wins. The walker reports a folder error by the root path as
+ * configured plus the relative path, even when the root is a symlink
+ * (ADR-0007 clauses 1 and 3), so the configured form is the one to match.
+ */
+export function rootForPath(path: string, roots: readonly string[]): FolderErrorGroup {
+  const target = trimSeparators(path);
+  let best: string | null = null;
+  for (const root of roots) {
+    const base = trimSeparators(root);
+    const prefix = base === '/' ? '/' : `${base}/`;
+    if (target !== base && !target.startsWith(prefix)) continue;
+    if (best === null || base.length > trimSeparators(best).length) best = root;
+  }
+  return best ?? UNMATCHED;
+}
+
+/**
+ * Puts `groups` in the order of `roots`, then any group for a root no longer
+ * configured, then `UNMATCHED`.
+ */
+function orderGroups(
+  groups: ReadonlyMap<FolderErrorGroup, readonly FolderError[]>,
+  roots: readonly string[],
+): Map<FolderErrorGroup, readonly FolderError[]> {
+  const ordered = new Map<FolderErrorGroup, readonly FolderError[]>();
+  const stale = [...groups.keys()].filter((group) => group !== UNMATCHED);
+  const order: FolderErrorGroup[] = [...roots, ...stale, UNMATCHED];
+  for (const group of order) {
+    const list = groups.get(group);
+    if (list !== undefined && !ordered.has(group)) ordered.set(group, list);
+  }
+  return ordered;
+}
+
+/**
+ * Groups folder errors by root, in the order of `roots`, with `UNMATCHED`
+ * last. Each group lists its errors by path.
+ */
+export function groupFolderErrors(
+  errors: Iterable<FolderError>,
+  roots: readonly string[],
+): ReadonlyMap<FolderErrorGroup, readonly FolderError[]> {
+  const byGroup = new Map<FolderErrorGroup, FolderError[]>();
+  for (const error of errors) {
+    const group = rootForPath(error.path, roots);
+    const list = byGroup.get(group);
+    if (list === undefined) byGroup.set(group, [error]);
+    else list.push(error);
+  }
+  for (const list of byGroup.values()) list.sort((a, b) => a.path.localeCompare(b.path));
+  return orderGroups(byGroup, roots);
+}
+
+/**
+ * Adds one folder error during a scan without regrouping the others, so an
+ * error kept from the last scan stays under its old root until `scanFinished`.
+ * An earlier error for the same path sits either in the group the last
+ * finished scan gave it or in the group this scan gives it, so only those two
+ * groups need checking.
+ */
+function addFolderError(state: ScanState, error: FolderError): ReadonlyMap<FolderErrorGroup, readonly FolderError[]> {
+  const group = rootForPath(error.path, state.scanRoots);
+  const previous = rootForPath(error.path, state.finishedRoots ?? []);
+  const groups = new Map(state.folderErrors);
+  const old = groups.get(previous);
+  if (previous !== group && old !== undefined && old.some((known) => known.path === error.path)) {
+    const rest = old.filter((known) => known.path !== error.path);
+    if (rest.length > 0) groups.set(previous, rest);
+    else groups.delete(previous);
+  }
+  const list = (groups.get(group) ?? []).filter((known) => known.path !== error.path);
+  const at = list.findIndex((known) => known.path.localeCompare(error.path) > 0);
+  list.splice(at === -1 ? list.length : at, 0, error);
+  groups.set(group, list);
+  return orderGroups(groups, state.scanRoots);
+}
+
+function allFolderErrors(state: ScanState): FolderError[] {
+  return [...state.folderErrors.values()].flat();
+}
+
 export interface ScanState {
   /** True from `scanStarted` until `scanFinished`. */
   scanning: boolean;
@@ -20,6 +120,10 @@ export interface ScanState {
   seen: ReadonlySet<string>;
   /** Roots the current or last scan reported an error for. */
   seenRootErrors: ReadonlySet<string>;
+  /** Folders that a scan could not read, grouped by `rootForPath`. */
+  folderErrors: ReadonlyMap<FolderErrorGroup, readonly FolderError[]>;
+  /** Folder paths the current or last scan reported an error for. */
+  seenFolderErrors: ReadonlySet<string>;
   /** Roots the current or last scan walked, from `scanStarted`. */
   scanRoots: readonly string[];
   /**
@@ -35,6 +139,8 @@ export const initialScanState: ScanState = {
   rootErrors: {},
   seen: new Set(),
   seenRootErrors: new Set(),
+  folderErrors: new Map(),
+  seenFolderErrors: new Set(),
   scanRoots: [],
   finishedRoots: null,
 };
@@ -60,9 +166,16 @@ function settle(state: ScanState, id: string, patch: Pick<RepoEntry, 'status' | 
 export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
   switch (event.type) {
     case 'scanStarted':
-      // Keep the last scan's entries and root errors on screen until this
-      // scan finishes, so a Refresh doesn't blank the list.
-      return { ...state, scanning: true, seen: new Set(), seenRootErrors: new Set(), scanRoots: [...event.roots] };
+      // Keep the last scan's entries, root errors and folder errors on screen
+      // until this scan finishes, so a Refresh doesn't blank the list.
+      return {
+        ...state,
+        scanning: true,
+        seen: new Set(),
+        seenRootErrors: new Set(),
+        seenFolderErrors: new Set(),
+        scanRoots: [...event.roots],
+      };
 
     case 'repoFound': {
       const seen = new Set(state.seen).add(event.id);
@@ -104,15 +217,25 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
         seenRootErrors: new Set(state.seenRootErrors).add(event.path),
       };
 
-    case 'dirError':
-      return state;
+    case 'dirError': {
+      const error: FolderError = { path: event.path, code: event.code, message: event.message };
+      return {
+        ...state,
+        folderErrors: addFolderError(state, error),
+        seenFolderErrors: new Set(state.seenFolderErrors).add(event.path),
+      };
+    }
 
     case 'scanFinished': {
       const entries = new Map([...state.entries].filter(([id]) => state.seen.has(id)));
       const rootErrors = Object.fromEntries(
         Object.entries(state.rootErrors).filter(([root]) => state.seenRootErrors.has(root)),
       );
-      return { ...state, scanning: false, entries, rootErrors, finishedRoots: state.scanRoots };
+      const folderErrors = groupFolderErrors(
+        allFolderErrors(state).filter((error) => state.seenFolderErrors.has(error.path)),
+        state.scanRoots,
+      );
+      return { ...state, scanning: false, entries, rootErrors, folderErrors, finishedRoots: state.scanRoots };
     }
   }
 }

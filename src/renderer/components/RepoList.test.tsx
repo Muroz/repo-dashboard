@@ -177,6 +177,15 @@ describe('App', () => {
     expect(within(screen.getByRole('list', { name: 'Repositories' })).queryByText('a')).not.toBeNull();
   });
 
+  it('shows no folder error line when the scan reports none', () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    scanThreeRepos(emit);
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+    expect(screen.queryByRole('region', { name: '/code' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Other folders that could not be read' })).toBeNull();
+  });
+
   it('switches to Settings and back without losing the search or starting a scan', async () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);
@@ -195,6 +204,68 @@ describe('App', () => {
     expect(searchBox().value).toBe('be');
     expect(listedNames()).toEqual(['beta']);
     expect(api.startScan).not.toHaveBeenCalled();
+  });
+});
+
+describe('folder errors', () => {
+  const locked: ScanEvent = { type: 'dirError', path: '/code/locked', code: 'EACCES', message: 'permission denied' };
+  const link: ScanEvent = { type: 'dirError', path: '/code/link', code: 'ESYMLINK', message: 'symlink below root' };
+
+  it('shows a collapsed count under the root that expands to each folder', () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    emit({ type: 'scanStarted', roots: ['/code', '/work'] }, found('/code/a'), locked, link, { type: 'scanFinished' });
+
+    const root = screen.getByRole('region', { name: '/code' });
+    const toggle = within(root).getByRole('button', { name: '2 folders could not be read' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('/code/locked')).toBeNull();
+    expect(screen.queryByText('/code/link')).toBeNull();
+    expect(screen.queryByRole('region', { name: '/work' })).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const items = within(root).getAllByRole('listitem').map((item) => item.textContent);
+    expect(items).toEqual([
+      '/code/link: symlink below root (ESYMLINK)',
+      '/code/locked: permission denied (EACCES)',
+    ]);
+
+    fireEvent.click(toggle);
+    expect(screen.queryByText('/code/locked')).toBeNull();
+  });
+
+  it('says "1 folder" for a single error', () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/a'), locked, { type: 'scanFinished' });
+    expect(screen.getByRole('button', { name: '1 folder could not be read' })).toBeTruthy();
+  });
+
+  it('lists a folder under no configured root under its own heading', () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    emit(
+      { type: 'scanStarted', roots: ['/code'] },
+      found('/code/a'),
+      { type: 'dirError', path: '/elsewhere/x', code: 'EPERM', message: 'not allowed' },
+      { type: 'scanFinished' },
+    );
+
+    expect(screen.queryByRole('region', { name: '/code' })).toBeNull();
+    const other = screen.getByRole('region', { name: 'Other folders that could not be read' });
+    expect(within(other).getByRole('heading').textContent).toBe('Other folders that could not be read');
+    fireEvent.click(within(other).getByRole('button', { name: '1 folder could not be read' }));
+    expect(within(other).getByRole('listitem').textContent).toBe('/elsewhere/x: not allowed (EPERM)');
+  });
+
+  it('shows folder errors when a root holds no repos', () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    emit({ type: 'scanStarted', roots: ['/code'] }, locked, { type: 'scanFinished' });
+    expect(within(screen.getByRole('region', { name: '/code' })).getByRole('button').textContent).toBe(
+      '1 folder could not be read',
+    );
   });
 });
 

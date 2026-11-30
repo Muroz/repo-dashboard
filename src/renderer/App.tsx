@@ -128,6 +128,7 @@ export function App({ api, store: givenStore }: AppProps) {
             <RepoList
               entries={entries}
               rootErrors={rootErrors}
+              folderErrors={state.folderErrors}
               finishedRoots={state.finishedRoots}
               prefs={listPrefs}
               onPrefsChange={updateListPrefs}
