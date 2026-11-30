@@ -3,7 +3,7 @@
 Date: 2026-11-30
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0008](0008-git-fetch-runs-only-when-the-user-turns-on-fetch-o.md) clause 6: adds `-c core.alternateRefsCommand=` to the options every fetch passes.

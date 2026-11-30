@@ -3,7 +3,7 @@
 Date: 2026-11-28
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md) clause 1: the scanner follows symlinks in the root path the user configured, but still follows none below the root.

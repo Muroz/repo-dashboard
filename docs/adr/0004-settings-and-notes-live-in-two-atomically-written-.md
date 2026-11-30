@@ -3,11 +3,12 @@
 Date: 2026-11-08
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Related to [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md)
 - Related to [ADR-0005](0005-scaling-upgrades-are-built-only-when-their-documen.md)
+- Related to [ADR-0017](0017-every-style-value-comes-from-semantic-tokens-in-on.md) clause 1
 
 ## Context
 Roots, ignore patterns, sort and filter must persist across relaunch (R-8, R-11). Notes must never be stored inside a repo or affect its git status (R-26). Notes must survive rescans and relaunch (R-27), follow a moved repo (R-28), and be kept as orphans rather than deleted (R-29). The project avoids databases and native modules.

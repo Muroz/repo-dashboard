@@ -3,7 +3,7 @@
 Date: 2026-11-30
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md) clause 4: allows `git merge --ff-only`, only on an explicit click.
@@ -12,6 +12,7 @@ Proposed
 - Amended by [ADR-0015](0015-the-fast-forward-drops-no-recurse-submodules-and-swi.md) clause 2
 - Amended by [ADR-0015](0015-the-fast-forward-drops-no-recurse-submodules-and-swi.md) clause 6
 - Amended by [ADR-0016](0016-the-fast-forward-is-refused-when-the-repo-s-config-could-steer-a-global-filter-or-move-the-work-tree.md) clause 5
+- Related to [ADR-0020](0020-worktree-rows-reuse-the-repo-card-s-detail-pipelin.md) clause 3
 
 ## Context
 QA asked for a way to update a repo that is behind. Until now the app never changed a repo (R-19). A fast-forward is the one update that can't conflict or create a commit: the branch moves to its upstream's commit and the work tree follows. It still writes files, so it runs only when the user asks, and only where git can't lose their work.

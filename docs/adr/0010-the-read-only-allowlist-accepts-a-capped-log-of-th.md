@@ -3,11 +3,12 @@
 Date: 2026-11-30
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md) clause 3: adds one `log` shape.
 - Related to [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md)
+- Related to [ADR-0011](0011-rungit-blocks-every-transport-so-a-promisor-remote-c.md)
 
 ## Context
 A card shows "1 ahead, 2 behind" but not which commits those are. QA asked to see them. ADR-0001 clause 3 allows only `log -1`.

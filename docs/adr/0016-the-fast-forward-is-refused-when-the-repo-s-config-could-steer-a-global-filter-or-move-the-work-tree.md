@@ -3,7 +3,7 @@
 Date: 2026-11-30
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 7: `repoFilters.ts` also reads the repo's config files to find the update keys in clause 1.

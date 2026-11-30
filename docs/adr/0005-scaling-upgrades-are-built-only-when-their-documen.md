@@ -3,7 +3,7 @@
 Date: 2026-11-08
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Related to [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md)

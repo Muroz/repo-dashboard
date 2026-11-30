@@ -3,7 +3,7 @@
 Date: 2026-11-08
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Related to [ADR-0002](0002-the-app-makes-no-network-requests-any-future-fetch.md)
@@ -13,6 +13,7 @@ Proposed
 - Amended by [ADR-0008](0008-git-fetch-runs-only-when-the-user-turns-on-fetch-o.md) clauses 3 and 4
 - Amended by [ADR-0009](0009-a-branch-that-is-only-behind-its-upstream-may-be-f.md) clause 4
 - Amended by [ADR-0010](0010-the-read-only-allowlist-accepts-a-capped-log-of-th.md) clause 3
+- Related to [ADR-0020](0020-worktree-rows-reuse-the-repo-card-s-detail-pipelin.md) clauses 1, 3
 
 ## Context
 Branch, dirty counts, ahead/behind, last commit, remotes and worktrees must match what `git status` and `git worktree list` report (R-13 to R-18). Scanning must never change repo state or file modification times (R-19). Parsing git's own porcelain output gives exact parity with no native modules. Git's index refresh during status would otherwise write to .git and change mtimes.

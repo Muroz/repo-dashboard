@@ -3,7 +3,7 @@
 Date: 2026-11-15
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md) clause 6: allows reading a repo's config files, only to find filter drivers to switch off.
@@ -19,6 +19,7 @@ Proposed
 - Amended by [ADR-0015](0015-the-fast-forward-drops-no-recurse-submodules-and-swi.md) clause 10
 - Amended by [ADR-0016](0016-the-fast-forward-is-refused-when-the-repo-s-config-could-steer-a-global-filter-or-move-the-work-tree.md) clause 7
 - Amended by [ADR-0016](0016-the-fast-forward-is-refused-when-the-repo-s-config-could-steer-a-global-filter-or-move-the-work-tree.md) clause 10
+- Related to [ADR-0020](0020-worktree-rows-reuse-the-repo-card-s-detail-pipelin.md) clauses 1, 2
 
 ## Context
 The scanner runs git in every repo under the user's roots (ADR-0003), including repos cloned from strangers or unpacked from an archive. Git reads each repo's own config, attributes and submodules, and some settings there name a program that even a read-only command such as `git status` or `git log` then runs. A planted repo could use that to run code as the user the moment the dashboard scans it.

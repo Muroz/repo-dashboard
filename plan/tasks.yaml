@@ -1,5 +1,6 @@
 tasks:
   - id: T-001
+    status: done
     title: Electron app skeleton, shared IPC/entry types, and network lockdown
     requirementIds:
       - R-30
@@ -28,6 +29,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-002
+    status: done
     title: Allowlisted read-only git runner with GIT_OPTIONAL_LOCKS=0
     requirementIds:
       - R-19
@@ -57,6 +59,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-003
+    status: done
     title: Atomic JSON persistence for settings and notes in userData
     description: >-
       Adds the settings and notes stores that every later feature saves
@@ -104,6 +107,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-004
+    status: done
     title: "Filesystem repo walker: nested repos, skip list, ignore globs, symlinks,
       realpath dedupe"
     description: >-
@@ -156,6 +160,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-005
+    status: done
     title: "Parse git status porcelain v2: branch, detached HEAD, counts,
       ahead/behind"
     description: >-
@@ -198,6 +203,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-006
+    status: done
     title: HEAD commit info and remote URL selection with credential stripping and
       normalization
     description: >-
@@ -258,6 +264,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-007
+    status: done
     title: Worktree listing and project-type detection
     description: >-
       Lists a repo's linked worktrees and detects its project types from
@@ -294,6 +301,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-008
+    status: done
     title: "Scan orchestrator: IPC streaming, git detail pool (≤8), single-flight
       scans, worktree grouping"
     description: >-
@@ -351,6 +359,7 @@ tasks:
     risk: medium
     estimate: L
   - id: T-009
+    status: done
     title: "Renderer list shell: streaming store, loading placeholders, Refresh busy
       state, root errors"
     description: >-
@@ -388,6 +397,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-010
+    status: done
     title: "Repo entry card: name, ~ path, type badges, branch/detached, counts,
       upstream, commit, remote, worktrees"
     description: >-
@@ -433,6 +443,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-011
+    status: done
     title: Search, dirty filter, sort, shown/total count, persisted sort and filter
     description: >-
       Adds search, a 'Has changes' filter and two sort orders to the list,
@@ -467,6 +478,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-012
+    status: done
     title: Open in VS Code, Reveal in Finder, Open Terminal for entries and worktree
       rows
     description: >-
@@ -506,6 +518,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-013
+    status: done
     title: "Settings view: roots via native folder picker, ignore patterns, editable
       skip list"
     description: >-
@@ -546,6 +559,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-014
+    status: done
     title: Inline notes with debounced autosave and list indicator
     description: >-
       Adds a plain-text note to each entry, saved to notes.json shortly
@@ -583,6 +597,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-015
+    status: done
     title: "Note reconciliation after scan: move by unique normalized origin URL,
       else orphan"
     description: >-
@@ -626,6 +641,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-016
+    status: done
     title: Orphaned notes view with reattach and delete
     description: >-
       Adds the view that lists orphaned notes and lets the user reattach
@@ -657,6 +673,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-017
+    status: done
     title: End-to-end read-only and offline verification
     description: >-
       Adds an end-to-end test that launches the real app against fixture
@@ -702,6 +719,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-018
+    status: done
     title: First-launch default root (~/Coding) and add-root empty state
     description: >-
       Seeds the roots with ~/Coding on first launch, and shows an add-root
@@ -749,6 +767,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-019
+    status: done
     title: Show the folders a scan could not read, under their root
     description: >-
       The walker already reports each folder it can't read as a dirError
@@ -781,6 +800,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-020
+    status: done
     title: Package the app as a macOS .app that finds git outside a terminal,
       and deny permission requests
     description: >-
@@ -828,6 +848,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-021
+    status: done
     title: Filter by project type, with one colour per type
     description: >-
       Cards show Node, Rust, Python and Go badges (T-010), but the list can't
@@ -871,6 +892,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-022
+    status: done
     title: Explain status terms on hover and in a Legend
     description: >-
       QA couldn't tell what Detached, Clean, prunable, No upstream and the
@@ -910,6 +932,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-023
+    status: done
     title: Colour each card by its upstream state
     description: >-
       Whether a repo is behind its upstream is buried in the counts. This
@@ -943,6 +966,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-024
+    status: done
     title: List the commits behind the ahead and behind counts
     description: >-
       A card says "1 ahead, 2 behind" but not which commits. This adds the
@@ -986,6 +1010,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-025
+    status: done
     title: Fetch every repo on Refresh, behind an opt-in setting
     description: >-
       Ahead and behind counts reflect the user's last fetch in a terminal.
@@ -1039,6 +1064,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-026
+    status: done
     title: Fast-forward a branch that is only behind, on the user's click
     description: >-
       QA asked to update repos that are behind. ADR-0009 allows exactly one
@@ -1088,6 +1114,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-027
+    status: done
     title: Rich text notes stored as Markdown, with a full-note dialog
     description: >-
       Notes are plain text, and a collapsed card shows only their first
@@ -1133,6 +1160,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-028
+    status: done
     title: Title the worktree section and expand each worktree to its details
     description: >-
       Worktree rows show only a path and a branch. This titles the section
@@ -1200,5 +1228,596 @@ tasks:
     outOfScope:
       - "An app icon."
       - "Building the .app itself (T-020)."
+    risk: low
+    estimate: S
+  - id: T-030
+    status: todo
+    title: Design tokens file with light and dark themes, a style lint gate and a
+      contrast test
+    description: Delivers `src/renderer/styles/tokens.css`, the single source of
+      every colour, type size, weight, radius, shadow, motion and spacing value,
+      with an indigo, cyan and slate light theme and a dark theme. It adds a lint
+      gate that bans literal style values outside `tokens.css`, and a contrast
+      test that keeps badge and status colours at WCAG AA in both themes. Files
+      not yet restyled are listed in a temporary pending list so this task can
+      merge before the restyle tasks. It assumes the project-type list from T-021
+      and the upstream states from T-023 exist and are exported.
+    requirementIds:
+      - R-49
+      - R-52
+      - R-55
+      - R-40
+      - R-42
+    adrRefs:
+      - ADR-0017
+      - ADR-0018
+      - ADR-0019
+    dependsOn:
+      - T-021
+      - T-023
+    acceptanceCriteria:
+      - "`src/renderer/styles/tokens.css` exists, is imported once by the renderer
+        entry, and defines CSS custom properties in these groups: `--color-*`
+        semantic colours, `--font-family-*`, `--font-size-*`, `--font-weight-*`
+        (400, 500, 600 only), `--line-height-*`, `--radius-*`, `--shadow-*`,
+        `--motion-duration-*`, `--motion-easing-*`, `--space-*` and
+        `--row-height-*` (ADR-0017 clause 1)."
+      - Raw palette values for indigo, cyan, slate and the status hues are
+        declared only as `--palette-*` properties in `tokens.css`. A unit test
+        `test/unit/tokens.palette.test.ts` scans every `.css` and `.tsx` file
+        under `src/renderer` except `tokens.css` and fails if any contains
+        `--palette-` (ADR-0017 clause 2).
+      - "The light theme sets every semantic colour token under `:root`, and the
+        dark theme sets the same set of tokens under `@media
+        (prefers-color-scheme: dark)`. `test/unit/tokens.themes.test.ts` parses
+        both blocks and fails if a `--color-*` token is set in one block and not
+        the other (ADR-0017 clause 4)."
+      - '`--font-family-sans` is `Inter` first, followed by `-apple-system,
+        BlinkMacSystemFont, "Helvetica Neue", sans-serif` (ADR-0018 clause 4).'
+      - For every project type in the list T-021 exports, `tokens.css` defines
+        `--color-badge-<type>-fg` and `--color-badge-<type>-bg` in both themes. It
+        also defines `--color-status-success-*`, `--color-status-warning-*`,
+        `--color-status-error-*` and `--color-status-neutral-*` fg and bg tokens
+        in both themes (ADR-0017 clause 5).
+      - "A single exported map in `src/renderer/styles/upstreamTone.ts` maps the
+        upstream states to tones: up to date to success, ahead only to the accent,
+        behind only to warning, ahead and behind to error, and no upstream and no remote
+        to neutral. A unit test asserts each of these mappings."
+      - "`test/unit/tokens.contrast.test.ts` parses `tokens.css`, resolves `var()`
+        chains, and asserts a contrast ratio of at least 4.5:1 in both themes for:
+        every badge fg on its bg, every status fg on its bg, every status fg on
+        `--color-surface`, and `--color-text` and `--color-text-muted` on
+        `--color-surface` and `--color-surface-raised`. Iterating T-021's type
+        list means a type without tokens fails the test (ADR-0017 clause 6)."
+      - "`tokens.css` defines `--color-*-hover` tokens for surfaces and controls
+        and `--focus-ring-color`, `--focus-ring-width` and `--focus-ring-offset`
+        (ADR-0017 clause 7)."
+      - "Under `@media (prefers-reduced-motion: reduce)`, `tokens.css` sets every
+        `--motion-duration-*` token to `0ms`. A unit test parses that block and
+        asserts each duration token is listed there (ADR-0019 clause 7)."
+      - "`npm run lint:styles` runs stylelint on `src/renderer/**/*.css` and fails
+        when any of these properties has a literal value other than `0`, `100%`,
+        `auto`, `inherit`, `currentColor` or `none`: color, background,
+        background-color, border-color, outline-color, fill, stroke, font-family,
+        font-size, line-height, border-radius, box-shadow, transition,
+        transition-duration, animation, animation-duration, margin*, padding*,
+        gap, row-gap and column-gap. Grid and flex layout values such as `1fr` are
+        not checked. `tokens.css` is excluded (ADR-0017 clause 3)."
+      - "`test/unit/noInlineStyleLiterals.test.ts` scans every `.tsx` file under
+        `src/renderer` and fails if a `style` prop sets one of the properties
+        listed for `npm run lint:styles` to a literal value other than the allowed
+        ones."
+      - "`stylelint.pending.json` at the repo root lists the renderer `.css` and
+        `.tsx` files that still contain literal values when this task merges. Both
+        `npm run lint:styles` and `noInlineStyleLiterals.test.ts` skip exactly
+        those files and no others, and `npm run lint:styles` is added to the CI
+        test command."
+      - "A test that adds a fixture `.css` file with `color: #fff` under a
+        temporary renderer path outside the pending list asserts that `npm run
+        lint:styles` exits non-zero."
+    outOfScope:
+      - "Changing any component to use the tokens: T-035, T-036 and T-038."
+      - "Bundling the Inter font files and `@font-face` rules: T-032."
+      - "The Light, Dark or System setting and `nativeTheme.themeSource`: T-031."
+      - "Skeleton row heights and component use of `--row-height-*`: T-033."
+      - "Emptying `stylelint.pending.json`: T-039."
+    risk: low
+    estimate: M
+  - id: T-031
+    status: todo
+    title: Light, Dark or System theme setting applied through nativeTheme.themeSource
+    description: Adds a `theme` setting (`system`, `light` or `dark`, default
+      `system`) that is stored in the existing settings JSON file. The main
+      process applies it only by assigning `nativeTheme.themeSource`, so
+      Chromium's `prefers-color-scheme` drives the theme blocks in `tokens.css`
+      and follows macOS live when the setting is `system`. It trusts T-003's
+      atomic persistence and T-013's Settings view, and it writes the user's
+      settings file.
+    requirementIds:
+      - R-50
+      - R-11
+    adrRefs:
+      - ADR-0017
+      - ADR-0004
+    dependsOn:
+      - T-030
+      - T-003
+      - T-013
+    acceptanceCriteria:
+      - "The settings schema in the shared settings type gains `theme: 'system' |
+        'light' | 'dark'`. When `settings.json` has no `theme` key, or a value
+        outside these three, loading it yields `'system'`. A unit test covers the
+        missing case and the invalid-value case."
+      - "`theme` is saved in the same `settings.json` written by T-003's atomic
+        writer. A unit test asserts that saving `theme: 'dark'` writes no other
+        file and makes no `localStorage` call (ADR-0017 clause 8)."
+      - At startup, the main process assigns `nativeTheme.themeSource` from the
+        loaded setting before the first `BrowserWindow` is shown. A unit test with
+        a mocked `nativeTheme` asserts that the assignment happens before
+        `show`/`ready-to-show` handling (ADR-0017 clause 9).
+      - When the settings-update IPC changes `theme`, the main process assigns the
+        new value to `nativeTheme.themeSource`. A unit test asserts this
+        assignment for each of the three values.
+      - "The Settings view from T-013 shows a control labelled Theme with three
+        options in this order: System, Light, Dark. Choosing one sends the
+        settings update. A component test asserts the options and the IPC
+        payload."
+      - No file under `src/renderer` calls `matchMedia` with
+        `prefers-color-scheme`, reads `nativeTheme`, or sets a theme class or
+        attribute. A unit test scans `src/renderer` for these patterns (ADR-0017
+        clause 4 and clause 9).
+      - "An e2e test sets the theme to Dark and asserts that
+        `matchMedia('(prefers-color-scheme: dark)').matches` is true in the
+        renderer. It then relaunches the app with the same userData folder and
+        asserts the value is still true and Settings shows Dark."
+    outOfScope:
+      - "Defining the light and dark token values: T-030."
+      - "Visual styling of the Theme control and the rest of Settings: T-036."
+      - "Per-window or per-view themes: not planned."
+    risk: high
+    estimate: S
+  - id: T-032
+    status: todo
+    title: Bundle Inter as local font files with a font-src 'self' policy
+    description: Ships Inter as `.woff2` files inside the app and loads it through
+      `@font-face` rules in `src/renderer/styles/fonts.css` that point only at
+      those bundled files. The renderer CSP gains `font-src 'self'`, and the
+      offline integration test checks that Inter loads with no network request. It
+      trusts T-001's CSP setup, T-017's offline test harness and T-020's packaging
+      config.
+    requirementIds:
+      - R-51
+      - R-30
+    adrRefs:
+      - ADR-0018
+      - ADR-0002
+    dependsOn:
+      - T-030
+      - T-017
+      - T-020
+    acceptanceCriteria:
+      - "`src/renderer/assets/fonts/` contains Inter `.woff2` files for weights
+        400, 500 and 600 (upright only) and Inter's `OFL.txt`, and contains no
+        other font weights (ADR-0018 clause 1 and clause 4)."
+      - '`src/renderer/styles/fonts.css` holds one `@font-face` rule per bundled
+        weight, with `font-family: "Inter"`, `font-display: block`, and a `src`
+        that is a relative `url()` to a file in `src/renderer/assets/fonts/`. No
+        other file under `src/renderer` contains `@font-face`.'
+      - "`test/unit/fonts.local.test.ts` fails if any `.css`, `.tsx` or `.html`
+        file under `src/renderer` contains `@import` or `<link>` of a font, or a
+        `url()` that begins with `http:`, `https:` or `//` (ADR-0018 clause 2)."
+      - The renderer Content-Security-Policy set up by T-001 includes `font-src
+        'self'`. A unit test reads the policy string and asserts it (ADR-0018
+        clause 3).
+      - The packaging config from T-020 includes `src/renderer/assets/fonts/**` in
+        the bundle. A test reads the packaging config and asserts the font files
+        and `OFL.txt` are included.
+      - "`test/integration/offline.integration.test.ts` is extended to assert that
+        `document.fonts.check('16px Inter')` returns true after load, while its
+        existing assertion that no network request is made still passes (ADR-0018
+        clause 5)."
+    outOfScope:
+      - "The type scale and the `--font-family-sans` stack: T-030."
+      - "Applying font sizes and weights to views: T-035, T-036 and T-038."
+      - "Italic or variable Inter files: not planned."
+    risk: medium
+    estimate: S
+  - id: T-033
+    status: todo
+    title: Size-reserving skeletons, one-line truncation and a fixed-size Refresh
+      control
+    description: Replaces T-009's loading placeholders with skeleton components that
+      take their heights from the same row-height tokens as the loaded content.
+      Long text truncates on one line, errors show in the same reserved space, and
+      the Refresh control keeps a fixed width in its busy state. An e2e test fails
+      if list entries or the Refresh control move during a scan or refresh. It
+      assumes T-030's `--row-height-*` tokens and T-008's streaming order.
+    requirementIds:
+      - R-54
+    adrRefs:
+      - ADR-0019
+      - ADR-0017
+    dependsOn:
+      - T-030
+      - T-009
+      - T-010
+    acceptanceCriteria:
+      - "`src/renderer/components/skeletons/` contains `GitDetailsSkeleton.tsx`,
+        `WorktreeRowSkeleton.tsx`, `CommitListSkeleton.tsx` and
+        `NotePreviewSkeleton.tsx`. Each one sets its height only from
+        `--row-height-*` tokens (and row counts) that the matching loaded
+        component also uses. A component test renders each skeleton and its loaded
+        counterpart with fixture data and asserts equal `offsetHeight` (ADR-0019
+        clause 1)."
+      - "Repo path, branch name, worktree path, commit subject, remote URL and
+        note preview text render on one line with `white-space: nowrap`,
+        `overflow: hidden` and `text-overflow: ellipsis`, and have the full text
+        in a `title` attribute. A component test with a 300-character branch name
+        asserts the git-details height equals the skeleton height (ADR-0019 clause
+        2)."
+      - When a git-detail request returns an error, the error message renders in
+        place of the skeleton at the same height. A component test asserts equal
+        `offsetHeight` (ADR-0019 clause 3).
+      - The Refresh control's width comes from `--size-refresh-width`. In its busy
+        state its text stays `Refresh`, a spinner replaces the icon in the same
+        box, and it sets `aria-busy="true"`. A component test asserts the same
+        `offsetWidth` and the same text when idle and when busy (ADR-0019 clause
+        4).
+      - During a refresh, a card that is already shown keeps its previous values
+        in place until its new detail result arrives, then replaces them in the
+        same slots without first showing a skeleton again. A component test
+        asserts that no skeleton renders for an entry that already has details
+        (ADR-0019 clause 5).
+      - "`test/e2e/layoutShift.e2e.test.ts` runs against a fixture root of at
+        least 5 repos, 2 with worktrees. It records the bounding boxes of every
+        list entry and the Refresh control from the first entry render through
+        scan completion, then through a Refresh. It fails if any box changes by
+        more than 0.5px while no section is toggled (ADR-0019 clause 8)."
+      - These skeleton and Refresh files are removed from `stylelint.pending.json`
+        and pass `npm run lint:styles` and `noInlineStyleLiterals.test.ts`.
+    outOfScope:
+      - "The inline expand transition: T-034."
+      - "Visual restyling of cards, toolbar and Refresh beyond size and busy
+        behaviour: T-035."
+      - "The worktree row layout that `WorktreeRowSkeleton` mirrors: T-038 updates
+        the skeleton when it changes the row."
+      - "Changing what a scan or refresh fetches: not planned."
+    risk: low
+    estimate: M
+  - id: T-034
+    status: todo
+    title: Inline Disclosure component with token-timed expand, used for commit
+      lists and note previews
+    description: Adds one `Disclosure` component that opens a section inline below
+      its trigger with a height transition timed by the motion tokens. Ahead and
+      behind commit lists (T-024) and note previews (T-027) use it. Reduced motion
+      needs no code here because T-030 sets the duration tokens to 0ms.
+    requirementIds:
+      - R-55
+      - R-54
+    adrRefs:
+      - ADR-0019
+      - ADR-0017
+    dependsOn:
+      - T-030
+      - T-024
+      - T-027
+    acceptanceCriteria:
+      - "`src/renderer/components/Disclosure.tsx` renders a trigger `<button>`
+        with `aria-expanded` and `aria-controls`, and a region rendered directly
+        after the trigger in the DOM. A component test asserts the attributes
+        switch between `false` and `true` on click."
+      - "The region animates its height with `transition-duration:
+        var(--motion-duration-medium)` and `transition-timing-function:
+        var(--motion-easing-standard)`, and its stylesheet contains no other
+        duration or easing values. A unit test reads the stylesheet (ADR-0019
+        clause 6)."
+      - The ahead and behind commit lists from T-024 and the note previews from
+        T-027 open through `Disclosure`, inline in the card. No popover, overlay
+        or dialog opens when they are expanded. A component test asserts each
+        region is a descendant of its card element.
+      - "An e2e test with `emulateMedia({ reducedMotion: 'reduce' })` expands a
+        commit list and asserts that the region's computed `transition-duration`
+        is `0s`. Without the emulation it asserts a non-zero duration (ADR-0019
+        clause 7)."
+      - An e2e test expands a commit list in the second card and asserts that the
+        first card's bounding box is unchanged and the cards below move down by
+        the region's height.
+      - T-027's full-note editor dialog still opens from its existing control and
+        is unchanged by this task.
+      - "`Disclosure.tsx` and its stylesheet are not in `stylelint.pending.json`
+        and pass `npm run lint:styles`."
+    outOfScope:
+      - "Worktree row expansion: T-038."
+      - "Colours and typography of commit lists and note previews: T-035."
+      - "Replacing the full-note editor dialog: not planned."
+    risk: low
+    estimate: S
+  - id: T-035
+    status: todo
+    title: Restyle the list shell, toolbar and repo cards on the tokens
+    description: Restyles the list shell, toolbar (search, filters, sort, count,
+      Refresh), root error and unreadable-folder notices, and repo cards using
+      only semantic tokens and Inter. It gives badges, buttons and controls
+      consistent hover and focus-visible states. Structure, information and status
+      label wording stay the same. It trusts the tokens (T-030), fonts (T-032) and
+      the sizing rules from T-033.
+    requirementIds:
+      - R-49
+      - R-52
+      - R-53
+      - R-40
+      - R-42
+    adrRefs:
+      - ADR-0017
+      - ADR-0019
+    dependsOn:
+      - T-030
+      - T-032
+      - T-033
+      - T-034
+    acceptanceCriteria:
+      - Every `.css` and `.tsx` file for the list shell, toolbar, empty state,
+        root errors, unreadable-folder list, repo card, type badges, upstream
+        colouring, commit lists and note previews is removed from
+        `stylelint.pending.json`. `npm run lint:styles` and
+        `noInlineStyleLiterals.test.ts` pass (ADR-0017 clause 3).
+      - Type badges use `--color-badge-<type>-fg` and `--color-badge-<type>-bg`.
+        Upstream state labels and card accents use the status tokens chosen by
+        `upstreamTone.ts`. A component test renders one card per upstream state
+        and asserts each label's class or style references the expected status
+        token (ADR-0017 clause 5).
+      - "Every button, input, select, checkbox and link in these views has a
+        `:hover` rule using a `--color-*-hover` token and a `:focus-visible` rule
+        drawing an outline from the `--focus-ring-*` tokens. No rule sets
+        `outline: none` or `outline: 0` without a matching `:focus-visible` ring.
+        An e2e test tabs through the toolbar and the first card's actions and
+        asserts each focused element has a computed `outline-style` other than
+        `none` (ADR-0017 clause 7)."
+      - The diff changes no user-visible string, including Detached, No upstream,
+        No remote, No commits yet and Current worktrees. The existing text
+        assertions from T-010, T-022 and T-023 tests pass unedited.
+      - The DOM order and set of fields on a card (name, path, badges, branch or
+        detached, counts, upstream, last commit, remote, notes, worktree section,
+        actions) are unchanged. The existing T-010 card structure tests pass
+        unedited.
+      - "`test/e2e/layoutShift.e2e.test.ts` from T-033 still passes."
+      - The e2e suite captures a screenshot of the list in light and in dark (via
+        `emulateMedia({ colorScheme })`) into the test artifacts folder for
+        reviewers.
+    outOfScope:
+      - "Settings, Orphaned notes, Legend and dialogs: T-036."
+      - "The worktree section's layout and rows: T-038."
+      - "Changing the wording of any label or adding or removing card fields: not
+        planned."
+      - "Navigation or layout restructuring such as a sidebar: not planned."
+    risk: low
+    estimate: L
+  - id: T-036
+    status: todo
+    title: Restyle Settings, Orphaned notes, Legend and dialogs on the tokens
+    description: Restyles the Settings view (including the Theme control from
+      T-031), the Orphaned notes view, the Legend and every dialog, using only
+      semantic tokens and Inter, with the same hover and focus-visible rules as
+      the list. Structure, information and wording stay the same.
+    requirementIds:
+      - R-49
+      - R-53
+    adrRefs:
+      - ADR-0017
+    dependsOn:
+      - T-030
+      - T-031
+      - T-032
+    acceptanceCriteria:
+      - Every `.css` and `.tsx` file for Settings, the Orphaned notes view, the
+        Legend, the full-note dialog, the fast-forward confirmation and any other
+        dialog or modal is removed from `stylelint.pending.json`. `npm run
+        lint:styles` and `noInlineStyleLiterals.test.ts` pass (ADR-0017 clause 3).
+      - Legend swatches for project types and upstream states use the same badge
+        and status tokens as the cards. A component test asserts each Legend
+        swatch references `--color-badge-<type>-*` or the tone from
+        `upstreamTone.ts` (ADR-0017 clause 5).
+      - Every button, input, select, checkbox, segmented control and link in these
+        views has a `:hover` rule using a `--color-*-hover` token and a
+        `:focus-visible` outline from the `--focus-ring-*` tokens. An e2e test
+        tabs through Settings and an open dialog and asserts that each focused
+        element has a computed `outline-style` other than `none` (ADR-0017 clause
+        7).
+      - Dialogs use `--shadow-*`, `--radius-*` and `--color-surface-raised` for
+        their panel and a `--color-overlay` token for the backdrop. A unit test
+        reads their stylesheet.
+      - The diff changes no user-visible string in these views, and the existing
+        tests for T-013, T-016, T-022, T-026 and T-027 pass unedited.
+      - The e2e suite captures light and dark screenshots of Settings, Orphaned
+        notes and the Legend into the test artifacts folder.
+    outOfScope:
+      - "The Theme setting's storage and application: T-031."
+      - "The list and cards: T-035."
+      - "Worktree rows: T-038."
+      - "Moving Settings, Orphaned notes or Legend into a sidebar or a new
+        navigation: not planned."
+    risk: low
+    estimate: M
+  - id: T-037
+    status: todo
+    title: "Main process: per-worktree status, on-demand worktree details with
+      cancellation, and path checks"
+    description: "Gives each worktree a summary from one `status --porcelain=v2
+      --branch`, queued in the existing git pool after the repo's own details, and
+      adds an IPC call that loads a worktree's full details through the same
+      detail function a repo card uses, with cancellation. Prunable or missing
+      worktrees get a label and run no git command. Worktree paths and fields from
+      git are hostile: the renderer names a worktree by repo id and index, and
+      main checks paths before any command or open action. It trusts T-002's
+      runner and allowlist, T-008's pool and T-012's open actions."
+    requirementIds:
+      - R-56
+      - R-57
+    adrRefs:
+      - ADR-0020
+      - ADR-0001
+      - ADR-0003
+      - ADR-0006
+      - ADR-0009
+    dependsOn:
+      - T-008
+      - T-012
+      - T-028
+    acceptanceCriteria:
+      - The repo-detail logic is one exported function, `getRepoDetails(cwd,
+        signal)`, in the main process. The repo card's existing IPC and the new
+        worktree-details IPC both call it, and no second implementation of branch,
+        change, upstream or last-commit loading exists. A unit test spies on it
+        from both paths (ADR-0020 clause 1).
+      - Every git command for a worktree goes through `runGit` with an argv
+        already on T-002's allowlist and the worktree path as `cwd`. A unit test
+        asserts that the allowlist file is unchanged by this diff and that each
+        call's `cwd` is the checked worktree path (ADR-0020 clause 2).
+      - After a repo's own details are queued, the orchestrator queues one `status
+        --porcelain=v2 --branch` per non-prunable worktree in the same pool of at
+        most 8, and emits a `worktreeSummary` IPC event with `repoId`, `index`,
+        branch or detached, staged, modified and untracked counts, and
+        ahead/behind or upstream state. A unit test with a fake runner asserts the
+        order and that concurrency never exceeds 8 (ADR-0020 clause 3).
+      - A new IPC `getWorktreeDetails({ repoId, index })` resolves the path from
+        main's own scan state, never from a path sent by the renderer. An unknown
+        `repoId` or out-of-range `index` returns an error and runs no command. A
+        unit test covers both cases.
+      - "`getWorktreeDetails` accepts an abort from `cancelWorktreeDetails({
+        repoId, index })`. Cancelling kills the running git child process and
+        resolves the call with `{ cancelled: true }`. A unit test with a fake
+        long-running child asserts the kill."
+      - A worktree that `git worktree list --porcelain` marks `prunable`, or whose
+        path fails `fs.realpath`, gets state `prunable` or `missing` in the scan
+        data. No git command runs for it, and `getWorktreeDetails` returns that
+        state without running one. Unit tests cover both (ADR-0020 clause 5).
+      - "Before any git command, Open, Finder or Terminal action on a worktree,
+        main resolves the path with `fs.realpath`, checks `path.isAbsolute`, and
+        passes it as one argv element through `shell.openPath` or `spawn` with
+        `shell: false`. A unit test passes a worktree path containing spaces, `;`,
+        `$(...)` and a leading `-` and asserts it reaches the mock as one
+        unmodified argument after realpath (ADR-0020 clause 8)."
+      - "`src/shared/worktreeDisplayPath.ts` exports
+        `worktreeDisplayPath(repoRealpath, worktreePath, home)`. It returns the
+        path relative to the repo when the worktree is inside it, otherwise the
+        path with `home` replaced by `~`. Unit tests cover inside, sibling,
+        under-home and outside-home paths (ADR-0020 clause 6)."
+      - The fast-forward IPC from T-026 rejects a request that names a worktree,
+        and runs no command for it. A unit test asserts this (ADR-0020 clause 7).
+    outOfScope:
+      - "Rendering worktree rows and their expanded details: T-038."
+      - "Fetching worktrees on Refresh beyond what T-025 already does: not
+        planned."
+      - "Adding git commands to the allowlist: not planned."
+      - "Fast-forwarding worktrees: not planned."
+    risk: high
+    estimate: M
+  - id: T-038
+    status: todo
+    title: Rework the card's worktree section into aligned rows that expand to
+      RepoDetails
+    description: Replaces T-028's worktree list with a "Current worktrees" section
+      built as one CSS grid per card. Each row shows path, branch or Detached,
+      change summary, upstream state and Open, Finder and Terminal actions. A row
+      expands inline through `Disclosure` into the same `RepoDetails` component
+      the card uses, and at most one row per card is open. It trusts T-037 for
+      data, path checks and cancellation, and renders all worktree fields as
+      hostile text.
+    requirementIds:
+      - R-56
+      - R-57
+      - R-54
+      - R-55
+      - R-53
+    adrRefs:
+      - ADR-0020
+      - ADR-0019
+      - ADR-0017
+    dependsOn:
+      - T-037
+      - T-035
+    acceptanceCriteria:
+      - If the card renders its git details inline, they are extracted to
+        `src/renderer/components/RepoDetails.tsx` and the card renders that
+        component. The expanded worktree row renders the same component, and there
+        is no other component that renders branch, change counts, upstream counts
+        and last commit. A component test asserts both places render `RepoDetails`
+        (ADR-0020 clause 1).
+      - "`RepoDetails` takes a `showUpdate` prop. The repo card passes `true`, a
+        worktree row passes `false`, and a component test asserts no Update button
+        inside an expanded worktree row (ADR-0020 clause 7)."
+      - The section heading reads exactly `Current worktrees`. Rows sit in one CSS
+        grid per card, `grid-template-columns` names five columns (path, branch,
+        changes, upstream, actions), and a component test with 3 worktrees of
+        different path lengths asserts equal `left` offsets per column across rows
+        (ADR-0020 clause 6).
+      - The path cell shows `worktreeDisplayPath(...)` from T-037, truncated on
+        one line with the full path in `title`. The branch cell shows the branch
+        name or `Detached`. The changes cell shows `Clean` or the staged, modified
+        and untracked counts. The upstream cell uses the same label and status
+        token as the card. Component tests cover each case.
+      - A prunable or missing worktree shows `Prunable` or `Missing` across the
+        changes and upstream cells. Its expand control is disabled and its Open,
+        Finder and Terminal actions stay available. A component test covers both
+        states (ADR-0020 clause 5).
+      - Before its `worktreeSummary` arrives, a row shows `WorktreeRowSkeleton`,
+        updated to match this row's height and columns. A component test asserts
+        equal `offsetHeight`, and `test/e2e/layoutShift.e2e.test.ts` still passes
+        (ADR-0019 clause 1).
+      - Clicking a row's expand trigger opens a `Disclosure` below that row and
+        calls `getWorktreeDetails({ repoId, index })`. Expanding a second row
+        collapses the first and calls `cancelWorktreeDetails` for the first if it
+        hasn't resolved. A component test asserts at most one region with
+        `aria-expanded="true"` per card and that the cancel call happens (ADR-0020
+        clause 4).
+      - Every worktree field renders through React text nodes. A component test
+        with a branch named `<img src=x onerror=alert(1)>` asserts no `img`
+        element is created, and no file in this diff uses
+        `dangerouslySetInnerHTML` (ADR-0020 clause 8).
+      - Each row's Open, Finder and Terminal buttons send `{ repoId, index }`, not
+        a path, to T-037's checked actions. A component test asserts the IPC
+        payloads.
+      - If the Legend from T-022 has no entries for Prunable and Missing, this
+        task adds them with hover explanations using T-022's mechanism.
+      - The worktree section's files are not in `stylelint.pending.json` and pass
+        `npm run lint:styles` and `noInlineStyleLiterals.test.ts`.
+    outOfScope:
+      - "Loading worktree data, path checks and cancellation: T-037."
+      - "Styling the rest of the card: T-035."
+      - "Fast-forward from a worktree row: not planned."
+      - "Creating, removing or pruning worktrees: not planned."
+    risk: high
+    estimate: L
+  - id: T-039
+    status: todo
+    title: Remove the style migration pending list so the token rules cover every
+      renderer file
+    description: Deletes `stylelint.pending.json` once every view is on the tokens,
+      so the lint gate and the inline-style test apply to every file under
+      `src/renderer` except `tokens.css`. It assumes T-033 through T-038 have
+      emptied the list.
+    requirementIds:
+      - R-49
+      - R-53
+    adrRefs:
+      - ADR-0017
+    dependsOn:
+      - T-033
+      - T-035
+      - T-036
+      - T-038
+    acceptanceCriteria:
+      - "`stylelint.pending.json` is deleted, and the stylelint config and
+        `noInlineStyleLiterals.test.ts` no longer read it."
+      - The stylelint config excludes only `src/renderer/styles/tokens.css` under
+        `src/renderer`, and `npm run lint:styles` exits 0 (ADR-0017 clause 3).
+      - "`noInlineStyleLiterals.test.ts` and `tokens.palette.test.ts` scan every
+        `.tsx` and `.css` file under `src/renderer` except `tokens.css` and pass."
+      - Any file still holding a literal value when this task starts is converted
+        to tokens in this diff with no change to user-visible text.
+    outOfScope:
+      - "Restyling views: T-035, T-036 and T-038."
+      - "Lint rules for code outside `src/renderer`: not planned."
     risk: low
     estimate: S

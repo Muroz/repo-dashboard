@@ -3,7 +3,7 @@
 Date: 2026-11-30
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0009](0009-a-branch-that-is-only-behind-its-upstream-may-be-f.md) clause 2: the merge shape loses `--no-recurse-submodules`.

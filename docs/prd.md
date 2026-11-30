@@ -43,6 +43,17 @@ One user: me, a developer on macOS. No accounts, no sharing, no network sync. Th
 - Notes are still there after restarting the app and after a rescan.
 - I open this app instead of a terminal when I want to know "what was I doing in that repo?"
 
+## From feedback-2026-11-30-design.md, 2026-11-30
+- R-49: All colours, type sizes, radii, shadows, motion durations and spacing come from named semantic tokens, using an indigo, cyan and slate palette, rather than values written into individual components. Every view, including the list, cards, Settings, Orphaned notes, Legend and dialogs, uses only these tokens.
+- R-50: The app has a light and a dark theme and follows the macOS appearance by default, switching live when the system setting changes. A Light, Dark or System choice in Settings overrides this and is stored with the other settings, so it is unchanged after quitting and relaunching (R-11).
+- R-51: Text uses the Inter font, bundled inside the app, at sizes and weights from a defined type scale. The font loads with networking disabled and the app makes no font request (R-30).
+- R-52: Each project type badge (R-40) and each upstream state (R-42) has its own semantic colour token with a value for each theme. Up to date uses success, ahead only uses the accent, behind only uses warning, and both ahead and behind uses error, and every badge and state label meets WCAG AA text contrast (4.5:1) in both light and dark themes.
+- R-53: Every existing view is restyled on the new tokens with a consistent style for labels, badges, buttons and controls, including visible hover and keyboard-focus states. The views keep their current structure and information, and status label wording (such as Detached, No upstream, No remote, No commits yet and Current worktrees) is unchanged.
+- R-54: Loading placeholders for git details, worktree rows, commit lists and note previews reserve the size of the content that replaces them, and the Refresh control keeps its size in its busy state, so no other entry or control moves when content arrives. A card's height changes only when the user expands or collapses a section.
+- R-55: Expanding sections (worktree rows, ahead and behind commit lists, note previews) open inline with a short transition from the motion scale and push down only the content below them. When macOS Reduce motion is on, they open without animation.
+- R-56: A card's worktree section is titled "Current worktrees" and lists each worktree as one aligned row with columns for its path (shown relative to the repo when inside it, otherwise with ~), branch or Detached, a change summary (Clean or its staged, modified and untracked counts), its upstream state, and its Open, Finder and Terminal actions. Prunable or missing worktrees show that label in place of the change summary and upstream state.
+- R-57: Expanding a worktree row shows inline the same details a card shows for a repo: branch or detached state, change counts, upstream counts, last commit and its actions. At most one worktree row per card is expanded at a time.
+
 ## Later, not the first release
 
 - File watching so entries update without a manual refresh.
@@ -91,7 +102,7 @@ One user: me, a developer on macOS. No accounts, no sharing, no network sync. Th
 - R-44: With an opt-in setting on, every Refresh fetches each repo's remote before reading its status, so ahead and behind counts are current. A fetch that fails or times out shows on that card and doesn't stop the scan (ADR-0008).
 - R-45: Clicking a card's ahead or behind count lists those commits, each with its short hash, subject, author and date (ADR-0010).
 - R-46: Notes are edited in a rich text editor (bold, italic, headings, lists, checkboxes, links, code) and stored as Markdown, so notes written before keep working. The whole note can be read in a dialog, not only the first line.
-- R-47: A card's worktree section is titled "Current worktrees". Each worktree row expands to show the same details a card shows for a repo: branch or detached state, change counts, upstream counts, last commit and its actions.
+- R-47 (now R-56, worktree section reworked into aligned rows with inline details (see also R-57); title kept): A card's worktree section is titled "Current worktrees". Each worktree row expands to show the same details a card shows for a repo: branch or detached state, change counts, upstream counts, last commit and its actions.
 - R-48: The app calls itself Repo Dashboard in its window title, its menu and the Dock. When it runs from a terminal during development, the macOS menu name may still read Electron, and the README says so.
 
 ## Later
