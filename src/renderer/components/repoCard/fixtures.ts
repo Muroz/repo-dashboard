@@ -31,7 +31,15 @@ export const cleanWithUpstream = entry('clean', {
   upstream: { name: 'origin/main', ahead: 2, behind: 1 },
 });
 
-export const dirty = entry('dirty', { changes: { staged: 3, modified: 0, untracked: 5 } });
+export const upToDate = entry('up-to-date', { upstream: { name: 'origin/main', ahead: 0, behind: 0 } });
+
+export const aheadOnly = entry('ahead-only', { upstream: { name: 'origin/main', ahead: 2, behind: 0 } });
+
+export const behindOnly = entry('behind-only', { upstream: { name: 'origin/main', ahead: 0, behind: 3 } });
+
+export const diverged = entry('diverged', { upstream: { name: 'origin/main', ahead: 2, behind: 3 } });
+
+export const dirty =entry('dirty', { changes: { staged: 3, modified: 0, untracked: 5 } });
 
 export const stagedOnly = entry('staged-only', { changes: { staged: 1, modified: 0, untracked: 0 } });
 

@@ -5,6 +5,7 @@ import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OpenersApi, RepoEntry } from '../../../shared/types';
 import type { NotesState } from '../../hooks/useNotes';
+import { UPSTREAM_COLORS } from '../../repo/upstreamColors';
 import { NotesProvider } from '../EntryNote';
 import { OpenersProvider } from '../OpenActions';
 import * as fx from './fixtures';
@@ -49,6 +50,19 @@ function renderCard(entry: RepoEntry) {
 }
 
 const text = (card: HTMLElement, testId: string) => within(card).getByTestId(testId).textContent;
+
+/**
+ * The colours an element paints with. StyleX puts dynamic values in inline
+ * CSS variables, so read those rather than computed styles, which jsdom
+ * cannot resolve from StyleX classes.
+ */
+function paintedColors(element: HTMLElement): string[] {
+  const values: string[] = [];
+  for (let i = 0; i < element.style.length; i += 1) {
+    values.push(element.style.getPropertyValue(element.style.item(i)).trim().toLowerCase());
+  }
+  return values.sort();
+}
 
 describe('RepoCard', () => {
   it('renders every fixture without touching the IPC bridge', () => {
@@ -132,6 +146,58 @@ describe('RepoCard', () => {
     expect(text(card, 'behind')).toBe('1 behind');
     expect(text(card, 'upstream')).toContain('origin/main');
     expect(text(card, 'upstream')).toContain('as of last fetch');
+  });
+
+  it.each([
+    ['detached', fx.detached, 'none', 'No upstream'],
+    ['noUpstream', fx.noUpstream, 'none', 'No upstream'],
+    ['upToDate', fx.upToDate, 'upToDate', 'Up to date'],
+    ['aheadOnly', fx.aheadOnly, 'ahead', '2 ahead'],
+    ['behindOnly', fx.behindOnly, 'behind', '3 behind'],
+    ['diverged', fx.diverged, 'diverged', '2 ahead, 3 behind'],
+  ] as const)('shows the %s upstream pill as text in its state colour', (_name, entry, state, label) => {
+    const card = renderCard(entry);
+    const pill = within(card).getByTestId('upstream-pill');
+    expect(pill.textContent).toBe(label);
+    expect(pill.getAttribute('data-upstream-state')).toBe(state);
+    expect(card.getAttribute('data-upstream-state')).toBe(state);
+    const { bg, fg } = UPSTREAM_COLORS[state];
+    expect(paintedColors(pill)).toEqual([bg, fg].sort());
+  });
+
+  it('paints behind and diverged pills in colours apart from up to date and ahead', () => {
+    const calm = [UPSTREAM_COLORS.upToDate.bg, UPSTREAM_COLORS.ahead.bg];
+    for (const entry of [fx.behindOnly, fx.diverged]) {
+      const pill = within(renderCard(entry)).getByTestId('upstream-pill');
+      for (const color of calm) expect(paintedColors(pill)).not.toContain(color);
+      cleanup();
+    }
+  });
+
+  it.each([
+    ['behindOnly', fx.behindOnly, UPSTREAM_COLORS.behind.edge],
+    ['diverged', fx.diverged, UPSTREAM_COLORS.diverged.edge],
+    ['upToDate', fx.upToDate, null],
+    ['aheadOnly', fx.aheadOnly, null],
+    ['noUpstream', fx.noUpstream, null],
+    ['detached', fx.detached, null],
+  ] as const)('gives the %s card the edge colour %s', (_name, entry, edge) => {
+    const card = renderCard(entry);
+    expect(paintedColors(card)).toEqual(edge === null ? [] : [edge]);
+  });
+
+  it('keeps the as-of-last-fetch hint on a behind card', () => {
+    expect(text(renderCard(fx.behindOnly), 'upstream')).toContain('as of last fetch');
+  });
+
+  it('shows no pill and no edge while loading or after an error', () => {
+    for (const entry of [fx.loading, fx.failed]) {
+      const card = renderCard(entry);
+      expect(within(card).queryByTestId('upstream-pill')).toBeNull();
+      expect(card.hasAttribute('data-upstream-state')).toBe(false);
+      expect(paintedColors(card)).toEqual([]);
+      cleanup();
+    }
   });
 
   it('shows No upstream when there is none', () => {

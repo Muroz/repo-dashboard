@@ -1,5 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import type { RepoDetails, RepoEntry, WorktreeInfo } from '../../../shared/types';
+import { upstreamEdgeStyle, upstreamPillStyle } from '../../repo/upstreamColors';
+import { upstreamLabel, upstreamState } from '../../repo/upstreamState';
 import { PROJECT_TYPE_LABELS, typeColorStyle } from '../../theme/projectTypeColors';
 import { EntryNote } from '../EntryNote';
 import { OpenActions } from '../OpenActions';
@@ -22,12 +24,23 @@ const styles = stylex.create({
     flexDirection: 'column',
     gap: 6,
   },
+  edged: {
+    borderInlineStartStyle: 'solid',
+    borderInlineStartWidth: 4,
+    paddingInlineStart: 8,
+  },
   header: {
     alignItems: 'center',
     display: 'flex',
     flexWrap: 'wrap',
     gap: 8,
     justifyContent: 'space-between',
+  },
+  title: {
+    alignItems: 'center',
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   name: {
     fontWeight: 600,
@@ -82,11 +95,30 @@ export interface RepoCardProps {
  * clause 7).
  */
 export function RepoCard({ entry, now }: RepoCardProps) {
+  const details = entry.status === 'loaded' ? entry.details : undefined;
+  const state = details === undefined ? undefined : upstreamState(details);
+  const edge = state === undefined ? null : upstreamEdgeStyle(state);
+
   return (
-    <article data-testid="repo-card" {...stylex.props(styles.card)}>
+    <article
+      data-testid="repo-card"
+      data-upstream-state={state}
+      {...stylex.props(styles.card, edge !== null && styles.edged, edge)}
+    >
       <div {...stylex.props(styles.header)}>
-        <span data-testid="repo-name" {...stylex.props(styles.name)}>
-          {entry.name}
+        <span {...stylex.props(styles.title)}>
+          <span data-testid="repo-name" {...stylex.props(styles.name)}>
+            {entry.name}
+          </span>
+          {details !== undefined && state !== undefined && (
+            <span
+              data-testid="upstream-pill"
+              data-upstream-state={state}
+              {...stylex.props(styles.badge, upstreamPillStyle(state))}
+            >
+              {upstreamLabel(state, details)}
+            </span>
+          )}
         </span>
         <OpenActions path={entry.path} label={entry.name} />
       </div>
