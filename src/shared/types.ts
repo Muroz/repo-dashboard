@@ -187,11 +187,44 @@ export interface NoteSaveRequest {
 /**
  * `UNKNOWN_REPO` means the realpath is not a repo from the current or last
  * scan. `TOO_LONG` means the text is over the size limit. `FAILED` means main
- * could not write `notes.json`. Main saves nothing in all three cases.
+ * rejected the request or could not save it, for example text that is not a
+ * string or a failed write to `notes.json`. Main saves nothing in all three
+ * cases.
  */
 export type NoteSaveResult =
   | { ok: true; note: NoteRecord | null }
   | { ok: false; code: 'UNKNOWN_REPO' | 'TOO_LONG' | 'FAILED' };
+
+/**
+ * How to reattach an orphaned note to an entry that already has a note.
+ * `replace` deletes the entry's note and keeps the orphan's text. `merge`
+ * keeps one note with the entry's text, a blank line, then the orphan's text.
+ */
+export type ReattachMode = 'replace' | 'merge';
+
+/** What the renderer sends to reattach an orphaned note to a current entry. */
+export interface NoteReattachRequest {
+  noteId: string;
+  /** The target entry's `id`, which is its realpath. */
+  targetRealpath: string;
+  /** Leave out until main answers `CONFLICT`, then send the user's choice. */
+  mode?: ReattachMode;
+}
+
+/**
+ * `CONFLICT` means the target already has a note and the request had no
+ * `mode`. `NOT_ORPHAN` means the note does not exist or is not orphaned.
+ * `UNKNOWN_REPO` means the target is not a repo from the current or last scan.
+ * `TOO_LONG` means a merge would pass `MAX_NOTE_LENGTH`. `FAILED` means main
+ * rejected the request or could not save it, for example an unknown `mode`
+ * or a failed write to `notes.json`. Main saves nothing when `ok` is `false`.
+ */
+export type NoteReattachResult =
+  | { ok: true; note: NoteRecord }
+  | { ok: false; code: 'CONFLICT' | 'NOT_ORPHAN' | 'UNKNOWN_REPO' | 'TOO_LONG' | 'FAILED' };
+
+/** `NOT_ORPHAN` and `FAILED` mean the same as in `NoteReattachResult`. */
+export type NoteDeleteResult = { ok: true } | { ok: false; code: 'NOT_ORPHAN' | 'FAILED' };
 
 export const IPC_CHANNELS = {
   /** Renderer to main. Main ignores it while a scan is running (ADR-0003). */
@@ -226,6 +259,15 @@ export const IPC_CHANNELS = {
   notesGetAll: 'notes:get-all',
   /** Renderer to main, invoke. Saves a `NoteSaveRequest`; resolves to a `NoteSaveResult`. */
   notesSave: 'notes:save',
+  /** Renderer to main, invoke. Resolves to the orphaned `NoteRecord`s. */
+  notesListOrphans: 'notes:listOrphans',
+  /** Renderer to main, invoke. Takes a `NoteReattachRequest`; resolves to a `NoteReattachResult`. */
+  notesReattach: 'notes:reattach',
+  /**
+   * Renderer to main, invoke. Takes a note id; resolves to a `NoteDeleteResult`.
+   * The only channel that deletes a note, and only an orphan (ADR-0004 clause 6).
+   */
+  notesDeleteOrphan: 'notes:deleteOrphan',
 } as const;
 
 /**
@@ -262,10 +304,16 @@ export interface RepoDashboardApi {
   resetSkipList(): Promise<string[]>;
   getNotes(): Promise<NoteRecord[]>;
   saveNote(request: NoteSaveRequest): Promise<NoteSaveResult>;
+  listOrphanedNotes(): Promise<NoteRecord[]>;
+  reattachNote(request: NoteReattachRequest): Promise<NoteReattachResult>;
+  deleteOrphanedNote(noteId: string): Promise<NoteDeleteResult>;
 }
 
 /** The part of `RepoDashboardApi` that reads and saves notes. */
 export type NotesApi = Pick<RepoDashboardApi, 'getNotes' | 'saveNote'>;
+
+/** The part of `RepoDashboardApi` the Orphaned notes view uses. */
+export type OrphansApi = Pick<RepoDashboardApi, 'listOrphanedNotes' | 'reattachNote' | 'deleteOrphanedNote'>;
 
 /** The settings that decide what a scan walks (ADR-0003 clause 3). */
 export type ScanSettings = Pick<Settings, 'roots' | 'ignorePatterns' | 'skipList'>;

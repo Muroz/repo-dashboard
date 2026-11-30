@@ -4,6 +4,9 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   ListPrefs,
+  NoteDeleteResult,
+  NoteReattachRequest,
+  NoteReattachResult,
   NoteRecord,
   NoteSaveRequest,
   NoteSaveResult,
@@ -45,6 +48,12 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all' }, savedNotes:
     resetSkipList: vi.fn(async () => []),
     getNotes: vi.fn(async (): Promise<NoteRecord[]> => [...savedNotes]),
     saveNote: vi.fn(async (_request: NoteSaveRequest): Promise<NoteSaveResult> => ({ ok: true, note: null })),
+    listOrphanedNotes: vi.fn(async (): Promise<NoteRecord[]> => []),
+    reattachNote: vi.fn(async (_request: NoteReattachRequest): Promise<NoteReattachResult> => ({
+      ok: false,
+      code: 'FAILED',
+    })),
+    deleteOrphanedNote: vi.fn(async (_noteId: string): Promise<NoteDeleteResult> => ({ ok: true })),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {
@@ -389,6 +398,35 @@ describe('App notes', () => {
     fireEvent.click(within(cardFor('beta')).getByRole('button', { name: 'Close note for beta' }));
     expect(previewOf('beta')).toBe('Merged');
     expect(api.saveNote).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a reattached orphan on its new entry and drops it from the Orphaned notes view', async () => {
+    const orphan: NoteRecord = { ...betaNote, id: 'orphan', realpath: '/old/delta', lastKnownPath: '/old/delta', orphaned: true };
+    const { api, emit } = fakeApi();
+    api.listOrphanedNotes.mockResolvedValue([orphan]);
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+    await settle();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Orphaned notes' }));
+    expect(screen.getAllByTestId('orphan')).toHaveLength(1);
+    const { orphaned: _orphaned, ...unflagged } = orphan;
+    const moved = { ...unflagged, realpath: '/code/alpha', lastKnownPath: '/code/alpha' };
+    api.reattachNote.mockResolvedValueOnce({ ok: true, note: moved });
+    api.getNotes.mockResolvedValue([moved]);
+    api.listOrphanedNotes.mockResolvedValue([]);
+    const notesLoads = api.getNotes.mock.calls.length;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reattach note from /old/delta' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^alpha/ }));
+    await settle();
+
+    expect(api.reattachNote).toHaveBeenCalledWith({ noteId: 'orphan', targetRealpath: '/code/alpha' });
+    expect(api.getNotes.mock.calls.length).toBe(notesLoads + 1);
+    expect(screen.queryAllByTestId('orphan')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Repos' }));
+    expect(previewOf('alpha')).toBe('Waiting on review');
   });
 
   it('keeps the note toggle disabled when notes cannot load', async () => {

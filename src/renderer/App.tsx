@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { RepoDashboardApi } from '../shared/types';
 import { NotesProvider } from './components/EntryNote';
 import { OpenersProvider } from './components/OpenActions';
@@ -8,6 +8,7 @@ import { RepoList } from './components/RepoList';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { createScanStore, type ScanStore } from './store/scanStore';
+import { OrphanedNotesView } from './views/OrphanedNotes';
 import { SettingsView } from './views/Settings';
 
 const styles = stylex.create({
@@ -50,10 +51,11 @@ const styles = stylex.create({
   },
 });
 
-type View = 'repos' | 'settings';
+type View = 'repos' | 'orphans' | 'settings';
 
 const VIEWS: readonly { id: View; label: string }[] = [
   { id: 'repos', label: 'Repos' },
+  { id: 'orphans', label: 'Orphaned notes' },
   { id: 'settings', label: 'Settings' },
 ];
 
@@ -79,8 +81,12 @@ export function App({ api, store: givenStore }: AppProps) {
     return unsubscribe;
   }, [api, store]);
 
+  // A reattach changes which entry a note shows on, so notes reload then too.
+  const [notesChanged, setNotesChanged] = useState(0);
+  const onNotesChanged = useCallback(() => setNotesChanged((count) => count + 1), []);
+
   const [listPrefs, updateListPrefs] = useListPrefs(api);
-  const notes = useNotes(api, scansFinished);
+  const notes = useNotes(api, `${scansFinished}:${notesChanged}`);
   const entries = useMemo(() => [...state.entries.values()], [state.entries]);
   const rootErrors = useMemo(() => Object.values(state.rootErrors), [state.rootErrors]);
 
@@ -112,6 +118,15 @@ export function App({ api, store: givenStore }: AppProps) {
             <RepoList entries={entries} rootErrors={rootErrors} prefs={listPrefs} onPrefsChange={updateListPrefs} />
           </NotesProvider>
         </OpenersProvider>
+      </div>
+      <div hidden={view !== 'orphans'}>
+        <OrphanedNotesView
+          api={api}
+          entries={entries}
+          noteTexts={notes.texts}
+          reloadKey={scansFinished}
+          onNotesChanged={onNotesChanged}
+        />
       </div>
       <div hidden={view !== 'settings'}>
         <SettingsView api={api} />

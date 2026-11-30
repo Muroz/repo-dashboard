@@ -2,10 +2,17 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IPC_CHANNELS, MAX_NOTE_LENGTH, type NoteRecord, type NoteSaveResult } from '../../shared/types';
-import { createNotesStore, type NotesStore } from '../persistence/notesStore';
+import {
+  IPC_CHANNELS,
+  MAX_NOTE_LENGTH,
+  type NoteDeleteResult,
+  type NoteReattachResult,
+  type NoteRecord,
+  type NoteSaveResult,
+} from '../../shared/types';
+import { createNotesStore } from '../persistence/notesStore';
 import type { ScannedRepo } from '../scannedRepos';
-import { registerNotesHandlers } from './notesHandlers';
+import { registerNotesHandlers, type NotesHandlersDeps } from './notesHandlers';
 
 let userDataDir: string;
 
@@ -22,7 +29,7 @@ type Handler = (event: unknown, ...args: unknown[]) => unknown;
 
 async function setup(
   repos: Record<string, ScannedRepo> = {},
-  store?: Pick<NotesStore, 'list' | 'set' | 'reconcileAfterScan'>,
+  store?: ReturnType<NotesHandlersDeps['getStore']>,
 ) {
   const real = createNotesStore({ userDataDir });
   await real.load();
@@ -37,7 +44,21 @@ async function setup(
   });
   const save = (payload: unknown) => handlers.get(IPC_CHANNELS.notesSave)!({}, payload) as Promise<NoteSaveResult>;
   const getAll = () => handlers.get(IPC_CHANNELS.notesGetAll)!({}) as NoteRecord[];
-  return { store: real, save, getAll, reconcile: notes.reconcileAfterScan };
+  const listOrphans = () => handlers.get(IPC_CHANNELS.notesListOrphans)!({}) as NoteRecord[];
+  const reattach = (payload: unknown) =>
+    handlers.get(IPC_CHANNELS.notesReattach)!({}, payload) as Promise<NoteReattachResult>;
+  const deleteOrphan = (noteId: unknown) =>
+    handlers.get(IPC_CHANNELS.notesDeleteOrphan)!({}, noteId) as Promise<NoteDeleteResult>;
+  return {
+    store: real,
+    handlers,
+    save,
+    getAll,
+    listOrphans,
+    reattach,
+    deleteOrphan,
+    reconcile: notes.reconcileAfterScan,
+  };
 }
 
 const app: ScannedRepo = { path: '/link/app', remoteUrl: 'git@github.com:acme/app.git' };
@@ -162,9 +183,9 @@ describe('notes:save', () => {
   it('reports FAILED when the store cannot write', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const failing = {
+      ...createNotesStore({ userDataDir }),
       list: () => [],
       set: vi.fn(async () => Promise.reject(new Error('disk full'))),
-      reconcileAfterScan: vi.fn(async () => false),
     };
     const t = await setup({ '/real/app': app }, failing);
     await expect(t.save({ realpath: '/real/app', text: 'x' })).resolves.toEqual({ ok: false, code: 'FAILED' });
@@ -220,5 +241,135 @@ describe('notes:get-all', () => {
   it('returns an empty list before any note exists', async () => {
     const t = await setup();
     expect(t.getAll()).toEqual([]);
+  });
+});
+
+describe('orphan channels', () => {
+  const orphan: NoteRecord = {
+    id: 'orphan',
+    realpath: '/real/gone',
+    normalizedOriginUrl: 'github.com/acme/gone',
+    lastKnownPath: '/real/gone',
+    lastKnownRemote: 'git@github.com:acme/gone.git',
+    text: 'orphan text',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+    orphaned: true,
+  };
+  const { orphaned: _orphaned, ...unflagged } = orphan;
+  const attachedNote: NoteRecord = { ...unflagged, id: 'attached', realpath: '/real/app', text: 'app text' };
+
+  async function withNotes(records: NoteRecord[]) {
+    const t = await setup({ '/real/app': app });
+    for (const record of records) await t.store.set(record);
+    return t;
+  }
+
+  it('registers no channel that deletes a note other than notes:deleteOrphan', async () => {
+    const t = await setup();
+    expect([...t.handlers.keys()].filter((channel) => /delete|remove/i.test(channel))).toEqual(['notes:deleteOrphan']);
+  });
+
+  it('notes:listOrphans lists notes the scan does not report', async () => {
+    const t = await withNotes([orphan, { ...orphan, id: 'back', realpath: '/real/app' }]);
+    expect(t.listOrphans()).toEqual([orphan]);
+  });
+
+  it('notes:reattach takes the path and remote from the scan, not the renderer', async () => {
+    const t = await withNotes([orphan]);
+    const result = await t.reattach({
+      noteId: 'orphan',
+      targetRealpath: '/real/app',
+      path: '/evil',
+      remoteUrl: 'https://evil.example/x',
+    });
+    const expected: NoteRecord = {
+      id: 'orphan',
+      realpath: '/real/app',
+      normalizedOriginUrl: 'github.com/acme/app',
+      lastKnownPath: '/link/app',
+      lastKnownRemote: 'git@github.com:acme/app.git',
+      text: 'orphan text',
+      updatedAt: '2026-11-29T12:00:00.000Z',
+    };
+    expect(result).toEqual({ ok: true, note: expected });
+    expect(t.getAll()).toEqual([expected]);
+    expect(t.listOrphans()).toEqual([]);
+  });
+
+  it('notes:reattach answers CONFLICT, then replaces or merges once the renderer sends a mode', async () => {
+    const t = await withNotes([orphan, attachedNote]);
+    await expect(t.reattach({ noteId: 'orphan', targetRealpath: '/real/app' })).resolves.toEqual({
+      ok: false,
+      code: 'CONFLICT',
+    });
+    expect(t.getAll()).toEqual([orphan, attachedNote]);
+    await expect(t.reattach({ noteId: 'orphan', targetRealpath: '/real/app', mode: 'merge' })).resolves.toMatchObject({
+      ok: true,
+      note: { text: 'app text\n\norphan text' },
+    });
+  });
+
+  it('notes:reattach with replace drops the target note', async () => {
+    const t = await withNotes([orphan, attachedNote]);
+    await t.reattach({ noteId: 'orphan', targetRealpath: '/real/app', mode: 'replace' });
+    expect(t.getAll()).toEqual([expect.objectContaining({ id: 'orphan', text: 'orphan text' })]);
+  });
+
+  it.each([
+    { name: 'a target the scan did not report', payload: { noteId: 'orphan', targetRealpath: '/elsewhere' }, code: 'UNKNOWN_REPO' },
+    { name: 'a target that is not a string', payload: { noteId: 'orphan', targetRealpath: 7 }, code: 'UNKNOWN_REPO' },
+    { name: 'a note id that is not a string', payload: { noteId: 1, targetRealpath: '/real/app' }, code: 'NOT_ORPHAN' },
+    { name: 'a payload that is not an object', payload: 'nope', code: 'NOT_ORPHAN' },
+    { name: 'a note that is not orphaned', payload: { noteId: 'attached', targetRealpath: '/real/app' }, code: 'NOT_ORPHAN' },
+    { name: 'an unknown mode', payload: { noteId: 'orphan', targetRealpath: '/real/app', mode: 'both' }, code: 'FAILED' },
+  ])('notes:reattach refuses $name with $code and saves nothing', async ({ payload, code }) => {
+    const t = await withNotes([orphan, attachedNote]);
+    await expect(t.reattach(payload)).resolves.toEqual({ ok: false, code });
+    expect(t.getAll()).toEqual([orphan, attachedNote]);
+  });
+
+  it('notes:reattach answers TOO_LONG when a merge would pass the limit', async () => {
+    const t = await withNotes([orphan, { ...attachedNote, text: 'x'.repeat(MAX_NOTE_LENGTH) }]);
+    await expect(t.reattach({ noteId: 'orphan', targetRealpath: '/real/app', mode: 'merge' })).resolves.toEqual({
+      ok: false,
+      code: 'TOO_LONG',
+    });
+  });
+
+  it('notes:deleteOrphan removes an orphan', async () => {
+    const t = await withNotes([orphan, attachedNote]);
+    await expect(t.deleteOrphan('orphan')).resolves.toEqual({ ok: true });
+    expect(t.getAll()).toEqual([attachedNote]);
+    expect(JSON.parse(readFileSync(path.join(userDataDir, 'notes.json'), 'utf8'))).toEqual([attachedNote]);
+  });
+
+  it.each([
+    { name: 'a note that is not orphaned', id: 'attached' },
+    { name: 'an unknown id', id: 'missing' },
+    { name: 'an id that is not a string', id: { id: 'orphan' } },
+  ])('notes:deleteOrphan refuses $name', async ({ id }) => {
+    const t = await withNotes([orphan, attachedNote]);
+    await expect(t.deleteOrphan(id)).resolves.toEqual({ ok: false, code: 'NOT_ORPHAN' });
+    expect(t.getAll()).toEqual([orphan, attachedNote]);
+  });
+
+  it('both channels report FAILED, and log, when the store cannot write', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const real = createNotesStore({ userDataDir });
+    await real.load();
+    await real.set(orphan);
+    const failing = {
+      ...real,
+      reattach: vi.fn(async () => Promise.reject(new Error('disk full'))),
+      deleteOrphan: vi.fn(async () => Promise.reject(new Error('disk full'))),
+    };
+    const t = await setup({ '/real/app': app }, failing);
+    await expect(t.reattach({ noteId: 'orphan', targetRealpath: '/real/app' })).resolves.toEqual({
+      ok: false,
+      code: 'FAILED',
+    });
+    await expect(t.deleteOrphan('orphan')).resolves.toEqual({ ok: false, code: 'FAILED' });
+    expect(console.error).toHaveBeenCalledWith('Could not reattach a note', expect.any(Error));
+    expect(console.error).toHaveBeenCalledWith('Could not delete a note', expect.any(Error));
   });
 });

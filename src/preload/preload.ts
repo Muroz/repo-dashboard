@@ -61,6 +61,18 @@ const api: RepoDashboardApi = {
   saveNote({ realpath, text }) {
     return ipcRenderer.invoke(IPC_CHANNELS.notesSave, { realpath, text });
   },
+  listOrphanedNotes() {
+    return ipcRenderer.invoke(IPC_CHANNELS.notesListOrphans);
+  },
+  reattachNote({ noteId, targetRealpath, mode }) {
+    return ipcRenderer.invoke(
+      IPC_CHANNELS.notesReattach,
+      mode === undefined ? { noteId, targetRealpath } : { noteId, targetRealpath, mode },
+    );
+  },
+  deleteOrphanedNote(noteId) {
+    return ipcRenderer.invoke(IPC_CHANNELS.notesDeleteOrphan, noteId);
+  },
 };
 
 contextBridge.exposeInMainWorld('repoDashboard', api);

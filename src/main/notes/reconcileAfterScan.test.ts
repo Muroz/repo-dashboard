@@ -174,6 +174,53 @@ describe('the scan and notes wiring', () => {
     expect(t.seen.at(-1)).toEqual({ type: 'scanFinished', notes: [moved] });
   });
 
+  it('lists the orphan a scan leaves, then reattaches it to a repo that scan found', async () => {
+    writeNotes([saved]);
+    const store = await loadedStore();
+    let startScan: ((event: { sender: ScanEventTarget }) => void) | undefined;
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
+    const other = { id: '/code/other', name: 'other', path: '/code/other', realpath: '/code/other' };
+    const otherRemote = 'git@github.com:acme/other.git';
+    const wiring = registerScanAndNotesIpc({
+      ipcMain: {
+        on: (_channel, listener) => (startScan = listener),
+        handle: (channel, listener) => handlers.set(channel, listener),
+      },
+      getSettings: () => ({ roots: ['/code'], skipList: [], ignorePatterns: [] }),
+      getNotesStore: () => store,
+      runScan: async (_request, emit) => {
+        emit({ type: 'scanStarted', roots: ['/code'] });
+        emit({ type: 'repoFound', ...other, displayPath: other.path, maybeWorktree: false });
+        emit({
+          type: 'repoDetails',
+          id: other.id,
+          details: {
+            head: { kind: 'branch', name: 'main' },
+            changes: { staged: 0, modified: 0, untracked: 0 },
+            upstream: null,
+            lastCommit: null,
+            remoteUrl: otherRemote,
+            worktrees: [],
+            projectTypes: [],
+          },
+        });
+        emit({ type: 'scanFinished' });
+        return { roots: ['/code'], repos: [{ ...other, remoteUrl: otherRemote }], grouped: [], rootErrors: [], dirErrors: [] };
+      },
+    });
+    startScan!({ sender: { send: () => {}, isDestroyed: () => false } });
+    await wiring.idle();
+
+    const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args);
+    expect(invoke(IPC_CHANNELS.notesListOrphans)).toEqual([{ ...saved, orphaned: true }]);
+    await expect(invoke(IPC_CHANNELS.notesReattach, { noteId: 'n1', targetRealpath: '/code/other' })).resolves.toMatchObject({
+      ok: true,
+      note: { realpath: '/code/other', normalizedOriginUrl: 'github.com/acme/other', lastKnownRemote: otherRemote },
+    });
+    expect(invoke(IPC_CHANNELS.notesListOrphans)).toEqual([]);
+    await expect(invoke(IPC_CHANNELS.notesDeleteOrphan, 'n1')).resolves.toEqual({ ok: false, code: 'NOT_ORPHAN' });
+  });
+
   it('orphans nothing when every root failed', async () => {
     const t = await setup({ ...movedScan, repos: [], rootErrors: ['/code'] });
     await t.scan();

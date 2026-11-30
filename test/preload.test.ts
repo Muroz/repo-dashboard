@@ -103,6 +103,36 @@ describe('preload notes bridge', () => {
     await expect(api.saveNote(request)).resolves.toBe(reply);
     expect(electron.invoke.mock.calls).toEqual([['notes:save', { realpath: '/code/app', text: 'hi' }]]);
   });
+
+  it('listOrphanedNotes invokes notes:listOrphans and returns what main resolves', async () => {
+    electron.invoke.mockResolvedValueOnce([]);
+    await expect(api.listOrphanedNotes()).resolves.toEqual([]);
+    expect(electron.invoke.mock.calls).toEqual([['notes:listOrphans']]);
+  });
+
+  it('reattachNote invokes notes:reattach with only the note id, target and mode', async () => {
+    const reply = { ok: false, code: 'CONFLICT' };
+    electron.invoke.mockResolvedValue(reply);
+    const extra = { text: 'injected' };
+    await expect(api.reattachNote({ noteId: 'n1', targetRealpath: '/code/app', ...extra })).resolves.toBe(reply);
+    await api.reattachNote({ noteId: 'n1', targetRealpath: '/code/app', mode: 'merge' });
+    expect(electron.invoke.mock.calls).toEqual([
+      ['notes:reattach', { noteId: 'n1', targetRealpath: '/code/app' }],
+      ['notes:reattach', { noteId: 'n1', targetRealpath: '/code/app', mode: 'merge' }],
+    ]);
+  });
+
+  it('deleteOrphanedNote invokes notes:deleteOrphan with the note id', async () => {
+    electron.invoke.mockResolvedValueOnce({ ok: true });
+    await expect(api.deleteOrphanedNote('n1')).resolves.toEqual({ ok: true });
+    expect(electron.invoke.mock.calls).toEqual([['notes:deleteOrphan', 'n1']]);
+  });
+
+  it('exposes no other way to delete a note', () => {
+    expect(Object.keys(api).filter((key) => /delete|remove/i.test(key) && /note/i.test(key))).toEqual([
+      'deleteOrphanedNote',
+    ]);
+  });
 });
 
 describe('preload open bridge', () => {

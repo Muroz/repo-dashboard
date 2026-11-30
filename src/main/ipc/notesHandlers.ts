@@ -1,14 +1,24 @@
-// Wires `notes:get-all` and `notes:save` to the notes store. A note belongs to
-// a repo by its realpath (ADR-0004 clause 4). The renderer is untrusted, so
-// `notes:save` takes only the realpath and the text from it, and reads the
-// repo's path and remote from the scan. It takes its Electron objects as
-// arguments so a test can drive it without Electron.
+// Wires the `notes:*` channels to the notes store. A note belongs to a repo by
+// its realpath (ADR-0004 clause 4). The renderer is untrusted, so `notes:save`
+// takes only the realpath and the text from it, and `notes:reattach` only the
+// note id, the target realpath and the mode. Both read the repo's path and
+// remote from the scan. `notes:deleteOrphan` is the only channel that deletes
+// a note, and the store refuses any note that is not an orphan (ADR-0004
+// clause 6). This module takes its Electron objects as arguments so a test
+// can drive it without Electron.
 
 import { randomUUID } from 'node:crypto';
-import { IPC_CHANNELS, MAX_NOTE_LENGTH, type NoteRecord, type NoteSaveResult } from '../../shared/types';
+import {
+  IPC_CHANNELS,
+  MAX_NOTE_LENGTH,
+  type NoteDeleteResult,
+  type NoteReattachResult,
+  type NoteRecord,
+  type NoteSaveResult,
+} from '../../shared/types';
 import { normalizeRemoteUrl } from '../git/remoteUrl';
 import type { ReconcileScan } from '../notes/reconcile';
-import type { NotesStore } from '../persistence/notesStore';
+import { NotesStoreError, type NotesStore } from '../persistence/notesStore';
 import { createWriteQueue } from '../persistence/writeQueue';
 import type { ScannedRepos } from '../scannedRepos';
 
@@ -19,7 +29,7 @@ export interface NotesHandlersIpcMain {
 
 export interface NotesHandlersDeps {
   ipcMain: NotesHandlersIpcMain;
-  getStore(): Pick<NotesStore, 'list' | 'set' | 'reconcileAfterScan'>;
+  getStore(): Pick<NotesStore, 'list' | 'set' | 'reconcileAfterScan' | 'listOrphans' | 'reattach' | 'deleteOrphan'>;
   scannedRepos: Pick<ScannedRepos, 'get'>;
   now?: () => Date;
   newId?: () => string;
@@ -87,6 +97,54 @@ export function registerNotesHandlers(deps: NotesHandlersDeps): NotesHandlers {
       }
       // The store strips credentials on save, so return its copy.
       return { ok: true, note: store.list().find((note) => note.id === record.id) ?? record };
+    });
+  });
+
+  const isCurrent = (realpath: string): boolean => deps.scannedRepos.get(realpath) !== undefined;
+
+  /** Maps a refusal to its code, and logs any other failure as `FAILED`. */
+  const refusal = <Code extends string>(error: unknown, codes: readonly Code[], context: string): Code | 'FAILED' => {
+    if (error instanceof NotesStoreError && (codes as readonly string[]).includes(error.code)) return error.code as Code;
+    console.error(context, error);
+    return 'FAILED';
+  };
+
+  deps.ipcMain.handle(IPC_CHANNELS.notesListOrphans, () => deps.getStore().listOrphans(isCurrent));
+
+  deps.ipcMain.handle(IPC_CHANNELS.notesReattach, (_event, payload): Promise<NoteReattachResult> => {
+    const request = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+    const { noteId, targetRealpath, mode } = request;
+    if (typeof noteId !== 'string') return Promise.resolve({ ok: false, code: 'NOT_ORPHAN' });
+    if (mode !== undefined && mode !== 'replace' && mode !== 'merge') return Promise.resolve({ ok: false, code: 'FAILED' });
+
+    return serial(async (): Promise<NoteReattachResult> => {
+      const repo = deps.scannedRepos.get(targetRealpath);
+      if (typeof targetRealpath !== 'string' || repo === undefined) return { ok: false, code: 'UNKNOWN_REPO' };
+      try {
+        const note = await deps.getStore().reattach({
+          noteId,
+          target: { realpath: targetRealpath, path: repo.path, remoteUrl: repo.remoteUrl },
+          mode,
+          isCurrent,
+          now: now(),
+        });
+        return { ok: true, note };
+      } catch (error) {
+        const codes = ['CONFLICT', 'NOT_ORPHAN', 'UNKNOWN_REPO', 'TOO_LONG'] as const;
+        return { ok: false, code: refusal(error, codes, 'Could not reattach a note') };
+      }
+    });
+  });
+
+  deps.ipcMain.handle(IPC_CHANNELS.notesDeleteOrphan, (_event, noteId): Promise<NoteDeleteResult> => {
+    if (typeof noteId !== 'string') return Promise.resolve({ ok: false, code: 'NOT_ORPHAN' });
+    return serial(async (): Promise<NoteDeleteResult> => {
+      try {
+        await deps.getStore().deleteOrphan(noteId, isCurrent);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, code: refusal(error, ['NOT_ORPHAN'] as const, 'Could not delete a note') };
+      }
     });
   });
 

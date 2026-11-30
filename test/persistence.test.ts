@@ -211,19 +211,19 @@ describe('settings store', () => {
 });
 
 describe('notes store', () => {
-  it('supports get, set, delete and list', async () => {
+  it('supports get, set, deleteOrphan and list', async () => {
     const store = createNotesStore({ userDataDir });
     expect(await store.load()).toEqual({ source: 'defaults' });
     expect(store.list()).toEqual([]);
 
-    await store.set(note('a'));
+    await store.set(note('a', { orphaned: true }));
     await store.set(note('b', { normalizedOriginUrl: null, lastKnownRemote: null }));
-    await store.set(note('a', { text: 'edited' }));
+    await store.set(note('a', { text: 'edited', orphaned: true }));
 
     expect(store.get('a')?.text).toBe('edited');
     expect(store.list().map((record) => record.id)).toEqual(['a', 'b']);
-    expect(await store.delete('a')).toBe(true);
-    expect(await store.delete('a')).toBe(false);
+    await store.deleteOrphan('a', () => false);
+    await expect(store.deleteOrphan('a', () => false)).rejects.toThrow(/NOT_ORPHAN/);
     expect(store.get('a')).toBeUndefined();
     expect(store.list()).toEqual([note('b', { normalizedOriginUrl: null, lastKnownRemote: null })]);
   });
@@ -331,14 +331,14 @@ describe('notes store', () => {
   it('keeps the old notes in memory and on disk when a save fails', async () => {
     const good = createNotesStore({ userDataDir });
     await good.load();
-    await good.set(note('a'));
+    await good.set(note('a', { orphaned: true }));
     const file = path.join(userDataDir, 'notes.json');
     const before = readFileSync(file);
 
     const failing = createNotesStore({ userDataDir }, failingRename());
     await failing.load();
     await expect(failing.set(note('b'))).rejects.toThrow();
-    await expect(failing.delete('a')).rejects.toThrow();
+    await expect(failing.deleteOrphan('a', () => false)).rejects.toThrow('simulated rename failure');
 
     expect(failing.list().map((record) => record.id)).toEqual(['a']);
     expect(readFileSync(file).equals(before)).toBe(true);
@@ -450,8 +450,8 @@ describe('writes stay inside userData', () => {
     await settings.load();
     await notes.load();
     await settings.save({ ...settings.get(), roots: [repoDir] });
-    await notes.set(note('a', { realpath: repoDir, lastKnownPath: path.join(repoDir, 'notes.json') }));
-    await notes.delete('a');
+    await notes.set(note('a', { realpath: repoDir, lastKnownPath: path.join(repoDir, 'notes.json'), orphaned: true }));
+    await notes.deleteOrphan('a', () => false);
 
     expect(snapshot(homeDir)).toEqual(before);
     expect(files(userDataDir)).toEqual(['notes.json', 'settings.json']);
