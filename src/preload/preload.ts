@@ -15,8 +15,8 @@ const api: RepoDashboardApi = {
     };
   },
   async getListPrefs() {
-    const { sort, filter }: Settings = await ipcRenderer.invoke(IPC_CHANNELS.settingsGet);
-    return { sort, filter };
+    const { sort, filter, typeFilter }: Settings = await ipcRenderer.invoke(IPC_CHANNELS.settingsGet);
+    return { sort, filter, typeFilter };
   },
   async getScanSettings() {
     const { roots, ignorePatterns, skipList }: Settings = await ipcRenderer.invoke(IPC_CHANNELS.settingsGet);

@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ListPrefs, SortOrder } from '../../shared/types';
+import { TypeFilter } from './TypeFilter';
 
 const styles = stylex.create({
   toolbar: {
@@ -65,6 +66,7 @@ export function ListToolbar({ query, onQueryChange, prefs, onPrefsChange, shown,
         />
         Has changes
       </label>
+      <TypeFilter selected={prefs.typeFilter} onChange={(typeFilter) => onPrefsChange({ typeFilter })} />
       <label {...stylex.props(styles.label)}>
         Sort
         <select

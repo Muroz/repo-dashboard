@@ -1,12 +1,12 @@
 // Wires `settings:get` and `settings:update` to the settings store.
 // `settings:get` returns every setting; `settings:update` changes only the list
-// sort and filter. `src/main/ipc/settingsHandlers.ts` edits the roots and skip
+// sort, filter and type filter. `src/main/ipc/settingsHandlers.ts` edits the roots and skip
 // rules. It takes its Electron objects as arguments so a test can drive it
 // without Electron.
 
 import { IPC_CHANNELS, type ListFilter, type ListPrefs, type Settings, type SortOrder } from '../../shared/types';
 import { defaultSettings } from './defaultSettings';
-import { LIST_FILTERS, SORT_ORDERS, type SettingsStore } from './settingsStore';
+import { LIST_FILTERS, SORT_ORDERS, isProjectTypeList, type SettingsStore } from './settingsStore';
 
 /** The part of `ipcMain` this module uses. */
 export interface SettingsIpcMain {
@@ -18,15 +18,16 @@ export interface SettingsIpcDeps {
   getStore(): Pick<SettingsStore, 'get' | 'update'>;
 }
 
-const pickListPrefs = ({ sort, filter }: Settings): ListPrefs => ({ sort, filter });
+const pickListPrefs = ({ sort, filter, typeFilter }: Settings): ListPrefs => ({ sort, filter, typeFilter });
 
 // The list defaults do not depend on the home folder.
 const DEFAULT_LIST_PREFS = pickListPrefs(defaultSettings('/'));
 
 /**
- * Reads only `sort` and `filter` from an untrusted renderer payload. A field
- * the payload leaves out is not returned; a field with an unknown value falls
- * back to its default.
+ * Reads only `sort`, `filter` and `typeFilter` from an untrusted renderer
+ * payload. A field the payload leaves out is not returned; a field with an
+ * unknown value falls back to its default. A `typeFilter` with any unknown
+ * type counts as unknown.
  */
 export function parseListPrefsPatch(payload: unknown): Partial<ListPrefs> {
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return {};
@@ -39,6 +40,11 @@ export function parseListPrefsPatch(payload: unknown): Partial<ListPrefs> {
     patch.filter = LIST_FILTERS.includes(raw.filter as ListFilter)
       ? (raw.filter as ListFilter)
       : DEFAULT_LIST_PREFS.filter;
+  }
+  if ('typeFilter' in raw) {
+    patch.typeFilter = isProjectTypeList(raw.typeFilter)
+      ? [...new Set(raw.typeFilter)]
+      : [...DEFAULT_LIST_PREFS.typeFilter];
   }
   return patch;
 }

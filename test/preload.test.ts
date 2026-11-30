@@ -25,7 +25,7 @@ beforeEach(() => {
 });
 
 describe('preload list prefs bridge', () => {
-  const saved: ListPrefs = { sort: 'lastCommit', filter: 'changes' };
+  const saved: ListPrefs = { sort: 'lastCommit', filter: 'changes', typeFilter: ['rust'] };
 
   // The channel names are written out so a renamed constant on one side only fails here.
   it.each([
@@ -39,6 +39,11 @@ describe('preload list prefs bridge', () => {
       method: 'updateListPrefs with filter',
       call: () => api.updateListPrefs({ filter: 'changes' }),
       args: ['settings:update', { filter: 'changes' }],
+    },
+    {
+      method: 'updateListPrefs with typeFilter',
+      call: () => api.updateListPrefs({ typeFilter: ['rust'] }),
+      args: ['settings:update', { typeFilter: ['rust'] }],
     },
   ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
     electron.invoke.mockResolvedValueOnce(saved);
@@ -55,11 +60,16 @@ describe('preload settings bridge', () => {
     skipList: ['node_modules'],
     sort: 'lastCommit',
     filter: 'changes',
+    typeFilter: ['node', 'go'],
   };
 
   it('getListPrefs and getScanSettings read settings:get and return only their fields', async () => {
     electron.invoke.mockResolvedValue(settings);
-    await expect(api.getListPrefs()).resolves.toEqual({ sort: 'lastCommit', filter: 'changes' });
+    await expect(api.getListPrefs()).resolves.toEqual({
+      sort: 'lastCommit',
+      filter: 'changes',
+      typeFilter: ['node', 'go'],
+    });
     await expect(api.getScanSettings()).resolves.toEqual({
       roots: ['/code'],
       ignorePatterns: ['**/archive'],

@@ -19,8 +19,8 @@ function fakeApi() {
         listener = null;
       };
     }),
-    getListPrefs: vi.fn(async () => ({ sort: 'name' as const, filter: 'all' as const })),
-    updateListPrefs: vi.fn(async () => ({ sort: 'name' as const, filter: 'all' as const })),
+    getListPrefs: vi.fn(async () => ({ sort: 'name' as const, filter: 'all' as const, typeFilter: [] })),
+    updateListPrefs: vi.fn(async () => ({ sort: 'name' as const, filter: 'all' as const, typeFilter: [] })),
     openInVSCode: vi.fn(async () => ({ ok: true as const })),
     revealInFinder: vi.fn(async () => ({ ok: true as const })),
     openTerminal: vi.fn(async () => ({ ok: true as const })),

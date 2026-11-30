@@ -1,12 +1,25 @@
 // Pure functions that turn the scanned entries into the list the user sees:
-// search, the "Has changes" filter and the sort order.
+// search, the "Has changes" filter, the type filter and the sort order.
 
-import type { RepoEntry, SortOrder } from '../../shared/types';
+import type { ProjectType, RepoEntry, SortOrder } from '../../shared/types';
 
 export interface ListView {
   query: string;
   dirtyOnly: boolean;
+  /** `[]` shows every type. */
+  typeFilter: readonly ProjectType[];
   sort: SortOrder;
+}
+
+/**
+ * True when the type filter is off, or the repo has at least one selected
+ * type. With the filter on, a repo with no details yet has no known type, so
+ * it does not match.
+ */
+export function matchesTypes(entry: RepoEntry, typeFilter: readonly ProjectType[]): boolean {
+  if (typeFilter.length === 0) return true;
+  const types = entry.details?.projectTypes ?? [];
+  return types.some((type) => typeFilter.includes(type));
 }
 
 /** Case-insensitive substring match on the name or either form of the path. */
@@ -53,7 +66,12 @@ export function selectVisibleEntries(
 ): { visible: RepoEntry[]; total: number } {
   const compare = view.sort === 'lastCommit' ? compareByLastCommit : compareByName;
   const visible = entries
-    .filter((entry) => matchesSearch(entry, view.query) && (!view.dirtyOnly || isDirty(entry)))
+    .filter(
+      (entry) =>
+        matchesSearch(entry, view.query) &&
+        (!view.dirtyOnly || isDirty(entry)) &&
+        matchesTypes(entry, view.typeFilter),
+    )
     .sort((a, b) => {
       // In both orders, repos with no commits, failed git calls and details
       // still loading go last.

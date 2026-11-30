@@ -1,10 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import type { RepoDetails, RepoEntry } from '../../shared/types';
-import { compareByLastCommit, compareByName, isDirty, matchesSearch, selectVisibleEntries } from './repoList';
+import type { ProjectType, RepoDetails, RepoEntry } from '../../shared/types';
+import {
+  compareByLastCommit,
+  compareByName,
+  isDirty,
+  matchesSearch,
+  matchesTypes,
+  selectVisibleEntries,
+  type ListView,
+} from './repoList';
 
 function repo(
   name: string,
-  options: { date?: string | null; dirty?: boolean; status?: RepoEntry['status']; path?: string } = {},
+  options: {
+    date?: string | null;
+    dirty?: boolean;
+    status?: RepoEntry['status'];
+    path?: string;
+    types?: ProjectType[];
+  } = {},
 ): RepoEntry {
   const path = options.path ?? `/Users/bob/Coding/${name}`;
   const base = { id: path, name, path, displayPath: path.replace('/Users/bob', '~') };
@@ -20,13 +34,13 @@ function repo(
         : { subject: 's', author: 'a', date: options.date ?? '2026-01-01T00:00:00Z' },
     remoteUrl: null,
     worktrees: [],
-    projectTypes: [],
+    projectTypes: options.types ?? [],
   };
   return { ...base, status, details };
 }
 
 const names = (entries: readonly RepoEntry[]) => entries.map((entry) => entry.name);
-const view = { query: '', dirtyOnly: false, sort: 'name' as const };
+const view: ListView = { query: '', dirtyOnly: false, typeFilter: [], sort: 'name' };
 
 describe('matchesSearch', () => {
   it('matches on the name and on the path', () => {
@@ -136,6 +150,80 @@ describe('selectVisibleEntries', () => {
     const input = [repo('b'), repo('a')];
     selectVisibleEntries(input, view);
     expect(names(input)).toEqual(['b', 'a']);
+  });
+});
+
+describe('type filter', () => {
+  const entries = [
+    repo('web', { types: ['node'] }),
+    repo('engine', { types: ['rust'] }),
+    repo('tools', { types: ['python', 'go'] }),
+    repo('full', { types: ['node', 'rust'], dirty: true }),
+    repo('docs'),
+    repo('pending', { status: 'loading' }),
+    repo('broken', { status: 'error' }),
+  ];
+
+  it('shows every repo, including untyped and loading ones, when no type is selected', () => {
+    const result = selectVisibleEntries(entries, view);
+    expect(names(result.visible)).toEqual(['docs', 'engine', 'full', 'tools', 'web', 'broken', 'pending']);
+    expect(result.total).toBe(7);
+  });
+
+  it('keeps only repos with the one selected type', () => {
+    expect(names(selectVisibleEntries(entries, { ...view, typeFilter: ['rust'] }).visible)).toEqual([
+      'engine',
+      'full',
+    ]);
+    expect(names(selectVisibleEntries(entries, { ...view, typeFilter: ['go'] }).visible)).toEqual(['tools']);
+  });
+
+  it('keeps repos with any of two selected types', () => {
+    expect(names(selectVisibleEntries(entries, { ...view, typeFilter: ['node', 'python'] }).visible)).toEqual([
+      'full',
+      'tools',
+      'web',
+    ]);
+  });
+
+  it('hides repos with no type, with details still loading or with an error while a type is selected', () => {
+    const all: ProjectType[] = ['node', 'rust', 'python', 'go'];
+    expect(names(selectVisibleEntries(entries, { ...view, typeFilter: all }).visible)).toEqual([
+      'engine',
+      'full',
+      'tools',
+      'web',
+    ]);
+    expect(matchesTypes(repo('pending', { status: 'loading' }), ['node'])).toBe(false);
+    expect(matchesTypes(repo('docs'), ['node'])).toBe(false);
+    expect(matchesTypes(repo('docs'), [])).toBe(true);
+  });
+
+  it('combines the type filter with search and Has changes using AND, and counts every repo in total', () => {
+    const many = [
+      ...entries,
+      repo('web-admin', { types: ['node'], dirty: true }),
+      repo('web-api', { types: ['go'], dirty: true }),
+      repo('web-site', { types: ['node'] }),
+    ];
+    const result = selectVisibleEntries(many, { ...view, query: 'web', dirtyOnly: true, typeFilter: ['node'] });
+    expect(names(result.visible)).toEqual(['web-admin']);
+    expect(result.total).toBe(10);
+
+    // Each of the three filters, dropped alone, lets more repos through.
+    expect(names(selectVisibleEntries(many, { ...view, dirtyOnly: true, typeFilter: ['node'] }).visible)).toEqual([
+      'full',
+      'web-admin',
+    ]);
+    expect(names(selectVisibleEntries(many, { ...view, query: 'web', typeFilter: ['node'] }).visible)).toEqual([
+      'web',
+      'web-admin',
+      'web-site',
+    ]);
+    expect(names(selectVisibleEntries(many, { ...view, query: 'web', dirtyOnly: true }).visible)).toEqual([
+      'web-admin',
+      'web-api',
+    ]);
   });
 });
 

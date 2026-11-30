@@ -6,7 +6,7 @@
 // relaunch, not ~/Coding.
 
 import { mkdir } from 'node:fs/promises';
-import type { ListFilter, Settings, SortOrder } from '../../shared/types';
+import { PROJECT_TYPES, type ListFilter, type ProjectType, type Settings, type SortOrder } from '../../shared/types';
 import { defaultJsonFs, quarantine, readJson, writeJsonAtomic, type JsonFs } from './atomicJson';
 import { DEFAULT_SKIP_LIST, defaultSettings } from './defaultSettings';
 import { assertInsideUserData, resolveStorePaths, type StoreDirs } from './paths';
@@ -20,12 +20,16 @@ export const LIST_FILTERS: readonly ListFilter[] = ['all', 'changes'];
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
 
+export const isProjectTypeList = (value: unknown): value is ProjectType[] =>
+  Array.isArray(value) && value.every((item) => PROJECT_TYPES.includes(item as ProjectType));
+
 const FIELD_CHECKS: { [K in keyof Settings]: (value: unknown) => boolean } = {
   roots: isStringArray,
   ignorePatterns: isStringArray,
   skipList: isStringArray,
   sort: (value) => SORT_ORDERS.includes(value as SortOrder),
   filter: (value) => LIST_FILTERS.includes(value as ListFilter),
+  typeFilter: isProjectTypeList,
 };
 
 const FIELDS = Object.keys(FIELD_CHECKS) as (keyof Settings)[];
@@ -51,7 +55,7 @@ export function settingsFromFile(value: unknown, defaults: Settings): Settings |
     else return null;
   }
   // A hand-edited file can repeat an item; the UI keys list rows by value.
-  for (const field of ['roots', 'ignorePatterns', 'skipList'] as const) {
+  for (const field of ['roots', 'ignorePatterns', 'skipList', 'typeFilter'] as const) {
     merged[field] = [...new Set(merged[field] as string[])];
   }
   return merged as unknown as Settings;

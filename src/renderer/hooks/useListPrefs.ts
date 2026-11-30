@@ -1,11 +1,11 @@
-// The list sort and filter, loaded from `settings.json` on mount and saved on
+// The list sort, filter and type filter, loaded from `settings.json` on mount and saved on
 // every change (ADR-0004 clause 1). The screen updates at once; the save runs
 // in the background.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ListPrefs, RepoDashboardApi } from '../../shared/types';
 
-export const DEFAULT_LIST_PREFS: ListPrefs = { sort: 'name', filter: 'all' };
+export const DEFAULT_LIST_PREFS: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [] };
 
 export function useListPrefs(
   api: Pick<RepoDashboardApi, 'getListPrefs' | 'updateListPrefs'>,

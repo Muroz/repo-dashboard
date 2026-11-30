@@ -25,5 +25,6 @@ export function defaultSettings(homeDir: string): Settings {
     skipList: [...DEFAULT_SKIP_LIST],
     sort: 'name',
     filter: 'all',
+    typeFilter: [],
   };
 }

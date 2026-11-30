@@ -10,6 +10,7 @@ import type {
   NoteRecord,
   NoteSaveRequest,
   NoteSaveResult,
+  ProjectType,
   RepoDashboardApi,
   RepoDetails,
   ScanEvent,
@@ -18,7 +19,7 @@ import { App } from '../App';
 import { createScanStore } from '../store/scanStore';
 
 /** A fake preload bridge. `saved` stands in for `settings.json`, so it outlives a remount. */
-function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all' }, savedNotes: NoteRecord[] = []) {
+function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [] }, savedNotes: NoteRecord[] = []) {
   let listener: ((event: ScanEvent) => void) | null = null;
   const unsubscribe = vi.fn(() => {
     listener = null;
@@ -67,7 +68,7 @@ function found(id: string): ScanEvent {
   return { type: 'repoFound', id, name, path: id, realpath: id, displayPath: id, maybeWorktree: false };
 }
 
-function details(date: string | null, dirty = false): RepoDetails {
+function details(date: string | null, dirty = false, projectTypes: ProjectType[] = []): RepoDetails {
   return {
     head: { kind: 'branch', name: 'main' },
     changes: { staged: 0, modified: dirty ? 2 : 0, untracked: 0 },
@@ -75,19 +76,22 @@ function details(date: string | null, dirty = false): RepoDetails {
     lastCommit: date === null ? null : { subject: 'Commit', author: 'Ada', date },
     remoteUrl: null,
     worktrees: [],
-    projectTypes: [],
+    projectTypes,
   };
 }
 
-/** Three loaded repos: `alpha` (clean, oldest), `beta` (dirty, newest), `gamma` (clean, middle). */
+/**
+ * Three loaded repos: `alpha` (clean, oldest, Rust), `beta` (dirty, newest,
+ * Node and Rust), `gamma` (clean, middle, no type).
+ */
 function scanThreeRepos(emit: ReturnType<typeof fakeApi>['emit']) {
   emit(
     { type: 'scanStarted', roots: ['/code'] },
     found('/code/alpha'),
     found('/code/beta'),
     found('/code/gamma'),
-    { type: 'repoDetails', id: '/code/alpha', details: details('2025-01-01T00:00:00Z') },
-    { type: 'repoDetails', id: '/code/beta', details: details('2026-06-01T00:00:00Z', true) },
+    { type: 'repoDetails', id: '/code/alpha', details: details('2025-01-01T00:00:00Z', false, ['rust']) },
+    { type: 'repoDetails', id: '/code/beta', details: details('2026-06-01T00:00:00Z', true, ['node', 'rust']) },
     { type: 'repoDetails', id: '/code/gamma', details: details('2025-06-01T00:00:00Z') },
     { type: 'scanFinished' },
   );
@@ -102,6 +106,8 @@ const counter = () => screen.getByText(/ of \d+ repos$/).textContent;
 const sortSelect = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Sort' });
 const changesBox = () => screen.getByRole<HTMLInputElement>('checkbox', { name: 'Has changes' });
 const searchBox = () => screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search repos' });
+const typeToggle = (label: string) =>
+  within(screen.getByRole('group', { name: 'Project type' })).getByRole('button', { name: label });
 
 /** Lets the `getListPrefs` promise resolve and React apply it. */
 const settle = () => act(async () => {});
@@ -367,7 +373,7 @@ describe('list toolbar', () => {
     fireEvent.click(changesBox());
     fireEvent.change(searchBox(), { target: { value: 'beta' } });
     await settle();
-    expect(store.prefs).toEqual({ sort: 'lastCommit', filter: 'changes' });
+    expect(store.prefs).toEqual({ sort: 'lastCommit', filter: 'changes', typeFilter: [] });
     first.unmount();
 
     render(<App api={api} store={createScanStore()} />);
@@ -380,19 +386,19 @@ describe('list toolbar', () => {
   it.each([
     {
       field: 'sort',
-      saved: { sort: 'lastCommit', filter: 'changes' },
+      saved: { sort: 'lastCommit', filter: 'changes', typeFilter: [] },
       change: () => fireEvent.change(sortSelect(), { target: { value: 'name' } }),
       expected: { sort: 'name', changes: true },
     },
     {
       field: 'filter',
-      saved: { sort: 'lastCommit', filter: 'all' },
+      saved: { sort: 'lastCommit', filter: 'all', typeFilter: [] },
       change: () => fireEvent.click(changesBox()),
       expected: { sort: 'lastCommit', changes: true },
     },
     {
       field: 'filter, changed twice',
-      saved: { sort: 'lastCommit', filter: 'changes' },
+      saved: { sort: 'lastCommit', filter: 'changes', typeFilter: [] },
       change: () => {
         fireEvent.click(changesBox());
         fireEvent.click(changesBox());
@@ -416,6 +422,76 @@ describe('list toolbar', () => {
     expect(changesBox().checked).toBe(expected.changes);
   });
 
+  it('filters by type, combines it with Has changes and search, and saves it through updateListPrefs', async () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+    expect(typeToggle('Rust').getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(typeToggle('Rust'));
+    expect(typeToggle('Rust').getAttribute('aria-pressed')).toBe('true');
+    expect(listedNames()).toEqual(['alpha', 'beta']);
+    expect(counter()).toBe('2 of 3 repos');
+    expect(api.updateListPrefs).toHaveBeenLastCalledWith({ typeFilter: ['rust'] });
+
+    // Selected in a different order, saved in the fixed type order.
+    fireEvent.click(typeToggle('Node'));
+    expect(api.updateListPrefs).toHaveBeenLastCalledWith({ typeFilter: ['node', 'rust'] });
+    expect(listedNames()).toEqual(['alpha', 'beta']);
+
+    fireEvent.click(changesBox());
+    expect(listedNames()).toEqual(['beta']);
+    expect(counter()).toBe('1 of 3 repos');
+    fireEvent.change(searchBox(), { target: { value: 'alp' } });
+    expect(listedNames()).toEqual([]);
+    expect(counter()).toBe('0 of 3 repos');
+
+    fireEvent.click(changesBox());
+    fireEvent.change(searchBox(), { target: { value: '' } });
+    fireEvent.click(typeToggle('Rust'));
+    expect(api.updateListPrefs).toHaveBeenLastCalledWith({ typeFilter: ['node'] });
+    expect(listedNames()).toEqual(['beta']);
+    fireEvent.click(typeToggle('Node'));
+    expect(api.updateListPrefs).toHaveBeenLastCalledWith({ typeFilter: [] });
+    expect(listedNames()).toEqual(['alpha', 'beta', 'gamma']);
+  });
+
+  it('restores the saved type filter after a remount', async () => {
+    const { api, emit, store } = fakeApi();
+    const first = render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+    fireEvent.click(typeToggle('Node'));
+    await settle();
+    expect(store.prefs.typeFilter).toEqual(['node']);
+    first.unmount();
+
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+    expect(typeToggle('Node').getAttribute('aria-pressed')).toBe('true');
+    expect(typeToggle('Rust').getAttribute('aria-pressed')).toBe('false');
+    expect(listedNames()).toEqual(['beta']);
+    expect(counter()).toBe('1 of 3 repos');
+  });
+
+  it('keeps an early type filter change and takes the sort from settings', async () => {
+    const saved: ListPrefs = { sort: 'lastCommit', filter: 'all', typeFilter: ['go'] };
+    const { api, emit } = fakeApi(saved);
+    let resolve!: (prefs: ListPrefs) => void;
+    api.getListPrefs.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    render(<App api={api} store={createScanStore()} />);
+    scanThreeRepos(emit);
+
+    fireEvent.click(typeToggle('Rust'));
+    await act(async () => resolve(saved));
+    expect(sortSelect().value).toBe('lastCommit');
+    expect(typeToggle('Rust').getAttribute('aria-pressed')).toBe('true');
+    expect(typeToggle('Go').getAttribute('aria-pressed')).toBe('false');
+    expect(listedNames()).toEqual(['beta', 'alpha']);
+  });
+
   it('uses the defaults when the saved values cannot be read', async () => {
     const { api, emit } = fakeApi();
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -425,6 +501,7 @@ describe('list toolbar', () => {
     scanThreeRepos(emit);
     expect(sortSelect().value).toBe('name');
     expect(changesBox().checked).toBe(false);
+    expect(typeToggle('Node').getAttribute('aria-pressed')).toBe('false');
     expect(counter()).toBe('3 of 3 repos');
     expect(error).toHaveBeenCalledWith('Could not read the list sort and filter', expect.any(Error));
   });

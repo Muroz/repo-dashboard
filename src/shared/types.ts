@@ -2,6 +2,9 @@
 
 export type ProjectType = 'node' | 'rust' | 'python' | 'go';
 
+/** Every project type, in the order the card badges and the type filter show them. */
+export const PROJECT_TYPES: readonly ProjectType[] = ['node', 'rust', 'python', 'go'];
+
 export type RepoHead =
   | { kind: 'branch'; name: string }
   | { kind: 'detached'; shortHash: string };
@@ -128,10 +131,15 @@ export interface Settings {
   skipList: string[];
   sort: SortOrder;
   filter: ListFilter;
+  /**
+   * The list shows only repos with at least one of these types. `[]` turns
+   * the type filter off and shows every repo.
+   */
+  typeFilter: ProjectType[];
 }
 
 /** The settings the repo list toolbar reads and changes over IPC. */
-export type ListPrefs = Pick<Settings, 'sort' | 'filter'>;
+export type ListPrefs = Pick<Settings, 'sort' | 'filter' | 'typeFilter'>;
 
 /**
  * The result of adding an ignore pattern or skip list entry. Main checks the

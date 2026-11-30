@@ -139,6 +139,7 @@ describe('settings store', () => {
       skipList: ['node_modules', 'dist', 'build', 'target', '.next', '.venv', 'venv', '__pycache__', 'vendor'],
       sort: 'name',
       filter: 'all',
+      typeFilter: [],
     });
     expect(settings.roots).toHaveLength(1);
     // A first launch saves the defaults, and only that file.
@@ -409,6 +410,7 @@ describe('relaunch', () => {
       skipList: ['node_modules'],
       sort: 'lastCommit',
       filter: 'changes',
+      typeFilter: ['rust', 'go'],
     };
     const notes = [note('a'), note('b', { text: 'multi\nline "quoted" ünïcode' })];
 

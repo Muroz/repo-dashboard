@@ -200,19 +200,57 @@ describe('loading a file with missing fields', () => {
       skipList: [...DEFAULT_SKIP_LIST],
       sort: 'name',
       filter: 'all',
+      typeFilter: [],
     });
+  });
+
+  it('loads a settings.json saved before the type filter existed with typeFilter []', async () => {
+    mkdirSync(userDataDir, { recursive: true });
+    const legacy = {
+      roots: ['/work'],
+      ignorePatterns: [],
+      skipList: ['node_modules'],
+      sort: 'lastCommit',
+      filter: 'changes',
+    };
+    writeFileSync(settingsFile(), JSON.stringify(legacy));
+
+    const { settings, source } = await createSettingsStore({ userDataDir, homeDir }).load();
+
+    expect(source).toBe('file');
+    expect(settings).toEqual({ ...legacy, typeFilter: [] });
   });
 
   it('drops repeated items from each list field, keeping the first', async () => {
     mkdirSync(userDataDir, { recursive: true });
     writeFileSync(
       settingsFile(),
-      JSON.stringify({ roots: ['/a', '/b', '/a'], ignorePatterns: ['x', 'x'], skipList: ['s', 't', 's', 't'] }),
+      JSON.stringify({
+        roots: ['/a', '/b', '/a'],
+        ignorePatterns: ['x', 'x'],
+        skipList: ['s', 't', 's', 't'],
+        typeFilter: ['go', 'node', 'go'],
+      }),
     );
 
     const { settings } = await createSettingsStore({ userDataDir, homeDir }).load();
 
-    expect(settings).toMatchObject({ roots: ['/a', '/b'], ignorePatterns: ['x'], skipList: ['s', 't'] });
+    expect(settings).toMatchObject({
+      roots: ['/a', '/b'],
+      ignorePatterns: ['x'],
+      skipList: ['s', 't'],
+      typeFilter: ['go', 'node'],
+    });
+  });
+
+  it('moves the file aside when typeFilter holds an unknown type', async () => {
+    mkdirSync(userDataDir, { recursive: true });
+    writeFileSync(settingsFile(), JSON.stringify({ roots: ['/a'], typeFilter: ['rust', 'cobol'] }));
+
+    const result = await createSettingsStore({ userDataDir, homeDir }).load();
+
+    expect(result.source).toBe('recovered');
+    expect(result.settings.typeFilter).toEqual([]);
   });
 
   it('still moves the file aside when a field it has holds a bad value', async () => {

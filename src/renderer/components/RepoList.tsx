@@ -73,8 +73,14 @@ export function RepoList({
   // Search text is never saved, unlike the sort and filter, so it starts empty on every load.
   const [query, setQuery] = useState('');
   const { visible, total } = useMemo(
-    () => selectVisibleEntries(entries, { query, dirtyOnly: prefs.filter === 'changes', sort: prefs.sort }),
-    [entries, query, prefs.filter, prefs.sort],
+    () =>
+      selectVisibleEntries(entries, {
+        query,
+        dirtyOnly: prefs.filter === 'changes',
+        typeFilter: prefs.typeFilter,
+        sort: prefs.sort,
+      }),
+    [entries, query, prefs.filter, prefs.typeFilter, prefs.sort],
   );
 
   const view = selectListView({ entries, rootErrors, finishedRoots });

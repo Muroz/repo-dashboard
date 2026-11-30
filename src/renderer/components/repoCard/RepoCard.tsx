@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
-import type { ProjectType, RepoDetails, RepoEntry, WorktreeInfo } from '../../../shared/types';
+import type { RepoDetails, RepoEntry, WorktreeInfo } from '../../../shared/types';
+import { PROJECT_TYPE_LABELS, typeColorStyle } from '../../theme/projectTypeColors';
 import { EntryNote } from '../EntryNote';
 import { OpenActions } from '../OpenActions';
 import { abbreviateHome, formatRelative, homeDirFromDisplayPath } from './format';
@@ -39,7 +40,6 @@ const styles = stylex.create({
     gap: 8,
   },
   badge: {
-    backgroundColor: '#eef1f5',
     borderRadius: 4,
     fontSize: 11,
     paddingBlock: 1,
@@ -82,13 +82,6 @@ const styles = stylex.create({
     fontSize: 13,
   },
 });
-
-const TYPE_LABELS: Record<ProjectType, string> = {
-  node: 'Node',
-  rust: 'Rust',
-  python: 'Python',
-  go: 'Go',
-};
 
 export interface RepoCardProps {
   entry: RepoEntry;
@@ -139,8 +132,8 @@ function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetai
       {projectTypes.length > 0 && (
         <div data-testid="type-badges" {...stylex.props(styles.row)}>
           {projectTypes.map((type) => (
-            <span key={type} data-testid="type-badge" {...stylex.props(styles.badge)}>
-              {TYPE_LABELS[type]}
+            <span key={type} data-testid="type-badge" {...stylex.props(styles.badge, typeColorStyle(type))}>
+              {PROJECT_TYPE_LABELS[type]}
             </span>
           ))}
         </div>

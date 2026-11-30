@@ -44,11 +44,20 @@ describe('parseListPrefsPatch', () => {
   it('keeps known values and leaves out missing fields', () => {
     expect(parseListPrefsPatch({ sort: 'lastCommit' })).toEqual({ sort: 'lastCommit' });
     expect(parseListPrefsPatch({ filter: 'changes' })).toEqual({ filter: 'changes' });
+    expect(parseListPrefsPatch({ typeFilter: ['rust', 'go'] })).toEqual({ typeFilter: ['rust', 'go'] });
+    expect(parseListPrefsPatch({ typeFilter: [] })).toEqual({ typeFilter: [] });
     expect(parseListPrefsPatch({})).toEqual({});
   });
 
   it('falls back to the default for an unknown value', () => {
     expect(parseListPrefsPatch({ sort: 'size', filter: true })).toEqual({ sort: 'name', filter: 'all' });
+    for (const typeFilter of ['rust', ['rust', 'cobol'], [1], null]) {
+      expect(parseListPrefsPatch({ typeFilter })).toEqual({ typeFilter: [] });
+    }
+  });
+
+  it('drops a repeated type', () => {
+    expect(parseListPrefsPatch({ typeFilter: ['go', 'go', 'node'] })).toEqual({ typeFilter: ['go', 'node'] });
   });
 
   it('ignores fields other than sort and filter, and payloads that are not objects', () => {
@@ -71,6 +80,7 @@ describe('settings IPC', () => {
     await expect(update({ sort: 'lastCommit', roots: ['/evil'] })).resolves.toEqual({
       sort: 'lastCommit',
       filter: 'all',
+      typeFilter: [],
     });
     expect(onDisk()).toMatchObject({ sort: 'lastCommit', filter: 'all', roots: [path.join(homeDir, 'Coding')] });
     expect(store.get().sort).toBe('lastCommit');
@@ -109,8 +119,21 @@ describe('settings IPC', () => {
     failNext = true;
     await expect(update({ sort: 'lastCommit' })).rejects.toThrow('simulated rename failure');
     expect(store.get().sort).toBe('name');
-    await expect(update({ filter: 'changes' })).resolves.toEqual({ sort: 'name', filter: 'changes' });
+    await expect(update({ filter: 'changes' })).resolves.toEqual({ sort: 'name', filter: 'changes', typeFilter: [] });
     expect(onDisk()).toMatchObject({ sort: 'name', filter: 'changes' });
+  });
+
+  it('saves the type filter, and a new store reads it back', async () => {
+    const { update } = await setup();
+    await expect(update({ typeFilter: ['python', 'node'] })).resolves.toEqual({
+      sort: 'name',
+      filter: 'all',
+      typeFilter: ['python', 'node'],
+    });
+    expect(onDisk().typeFilter).toEqual(['python', 'node']);
+
+    const reloaded = await createSettingsStore({ userDataDir, homeDir }).load();
+    expect(reloaded.settings.typeFilter).toEqual(['python', 'node']);
   });
 });
 
