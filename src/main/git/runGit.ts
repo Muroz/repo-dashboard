@@ -6,6 +6,7 @@
 import { execFile, type ExecFileException } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { E2E_GIT_LOG, e2eLogger } from '../e2eLog';
 import { validateGitArgs } from './allowlist';
 import { collectFilterNames } from './repoFilters';
 
@@ -179,9 +180,14 @@ export async function runGit(
     windowsHide: true,
   };
 
+  const argv = [...FORCED_CONFIG, ...filterOptions, ...gitArgs];
+  // Logged after the allowlist check and with the forced options, so the
+  // end-to-end test sees exactly what reaches the binary.
+  e2eLogger(process.env[E2E_GIT_LOG])?.({ argv, GIT_OPTIONAL_LOCKS: options.env.GIT_OPTIONAL_LOCKS ?? null });
+
   return new Promise((resolve) => {
     try {
-      spawner('git', [...FORCED_CONFIG, ...filterOptions, ...gitArgs], options, (error, stdout, stderr) => {
+      spawner('git', argv, options, (error, stdout, stderr) => {
         if (!error) {
           resolve({ ok: true, stdout });
         } else if (typeof error.code === 'number') {

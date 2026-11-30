@@ -64,6 +64,36 @@ describe('installNetworkLockdown', () => {
   });
 });
 
+describe('installNetworkLockdown with onBlocked', () => {
+  it('reports each cancelled URL and still cancels it', () => {
+    const { session, request } = fakeSession();
+    const blocked: string[] = [];
+    installNetworkLockdown(session, (url) => blocked.push(url));
+    expect(request('https://example.com/a')).toEqual({ cancel: true });
+    expect(request('not a url')).toEqual({ cancel: true });
+    expect(blocked).toEqual(['https://example.com/a', 'not a url']);
+  });
+
+  it('cancels the request even when onBlocked throws', () => {
+    const { session, listeners } = fakeSession();
+    installNetworkLockdown(session, () => {
+      throw new Error('log failed');
+    });
+    const responses: { cancel?: boolean }[] = [];
+    expect(() => listeners[0]!({ url: 'https://example.com/' }, (r) => responses.push(r))).toThrow('log failed');
+    expect(responses).toEqual([{ cancel: true }]);
+  });
+
+  it('does not report an allowed URL', () => {
+    const { session, request } = fakeSession();
+    const blocked: string[] = [];
+    installNetworkLockdown(session, (url) => blocked.push(url));
+    expect(request(`${APP_SCHEME}://bundle/index.html`)).toEqual({ cancel: false });
+    expect(request('file:///x.html')).toEqual({ cancel: false });
+    expect(blocked).toEqual([]);
+  });
+});
+
 describe('isAllowedUrl', () => {
   it('matches the scheme, not a substring of the URL', () => {
     expect(isAllowedUrl('https://example.com/file:///x')).toBe(false);

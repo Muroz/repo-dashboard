@@ -1,0 +1,279 @@
+// Launches the built app against scratch repos and checks that it leaves them
+// untouched and makes no network requests (ADR-0001, ADR-0002). The app writes
+// two spy logs for this test, named by `E2E_GIT_LOG` and `E2E_NET_LOG` (see
+// `src/main/e2eLog.ts`).
+
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { _electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { validateGitArgs } from '../src/main/git/allowlist';
+import { clickAndTimeScan } from './clickAndTimeScan';
+import {
+  FIXTURE_DIRS,
+  FIXTURE_REPOS,
+  buildFixtureTree,
+  buildManyRepos,
+  porcelainStatus,
+} from './fixtures/buildFixtures';
+
+const APP_DIR = path.resolve(__dirname, '..');
+
+interface Workspace {
+  base: string;
+  configDir: string;
+  userDataDir: string;
+  gitLog: string;
+  netLog: string;
+}
+
+function makeWorkspace(): Workspace {
+  // realpath, because macOS temp folders sit behind a /var symlink and the
+  // app lists repos by realpath.
+  const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-e2e-')));
+  const configDir = path.join(base, 'config');
+  const userDataDir = path.join(base, 'userData');
+  const logs = path.join(base, 'logs');
+  for (const dir of [configDir, userDataDir, logs]) mkdirSync(dir);
+  return { base, configDir, userDataDir, gitLog: path.join(logs, 'git.jsonl'), netLog: path.join(logs, 'net.jsonl') };
+}
+
+async function launch(ws: Workspace, root: string): Promise<ElectronApplication> {
+  writeFileSync(path.join(ws.userDataDir, 'settings.json'), JSON.stringify({ roots: [root] }));
+  return _electron.launch({
+    args: [APP_DIR, `--user-data-dir=${ws.userDataDir}`],
+    cwd: APP_DIR,
+    env: { ...process.env, E2E_GIT_LOG: ws.gitLog, E2E_NET_LOG: ws.netLog },
+  });
+}
+
+function readJsonLines<T>(file: string): T[] {
+  if (!existsSync(file)) return [];
+  return readFileSync(file, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as T);
+}
+
+/** Path, kind and mtime of every file and folder under `root`, including `.git`. */
+function snapshotTree(root: string): Map<string, string> {
+  const entries = new Map<string, string>();
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const full = path.join(dir, name);
+      const stat = lstatSync(full);
+      const kind = stat.isDirectory() ? 'dir' : stat.isSymbolicLink() ? 'link' : 'file';
+      entries.set(path.relative(root, full), `${kind} ${stat.mtimeMs}`);
+      if (stat.isDirectory()) walk(full);
+    }
+  };
+  walk(root);
+  return entries;
+}
+
+async function repoNames(page: Page): Promise<string[]> {
+  return (await page.getByTestId('repo-name').allTextContents()).sort();
+}
+
+/** Waits until the list shows exactly `names`, every row has its details and no scan runs. */
+async function waitForListing(page: Page, names: readonly string[], timeout = 30_000): Promise<void> {
+  await expect.poll(() => repoNames(page), { timeout }).toEqual([...names].sort());
+  await expect(page.getByRole('status', { name: 'Loading details' })).toHaveCount(0, { timeout });
+  await expect(page.getByRole('button', { name: 'Refresh' })).toBeEnabled({ timeout });
+}
+
+function refresh(page: Page): Promise<number> {
+  return page.evaluate(clickAndTimeScan, 30_000);
+}
+
+interface GitLogLine {
+  argv: string[];
+  GIT_OPTIONAL_LOCKS: string | null;
+}
+
+// ADR-0001 clause 3, as the caller passes them. `log` and `rev-parse` take
+// further arguments that `validateGitArgs` checks.
+const ALLOWED_SHAPES: readonly { args: readonly string[]; exact: boolean }[] = [
+  { args: ['status', '--porcelain=v2', '--branch'], exact: true },
+  { args: ['log', '-1'], exact: false },
+  { args: ['remote', '-v'], exact: true },
+  { args: ['worktree', 'list', '--porcelain'], exact: true },
+  { args: ['rev-parse'], exact: false },
+];
+
+// The `-c` options only `runGit` adds (ADR-0006 clauses 4 to 6).
+const FORCED_OPTION = [
+  /^core\.fsmonitor=$/,
+  /^log\.showSignature=false$/,
+  /^filter\.[^=]+\.(?:clean|smudge|process)=$/,
+  /^filter\.[^=]+\.required=false$/,
+];
+
+/** Returns the problems with one logged invocation, and the caller's arguments. */
+function checkGitCall(line: GitLogLine): { problems: string[]; callerArgs: string[] } {
+  const problems: string[] = [];
+  const { argv } = line;
+  let i = 0;
+  const options: string[] = [];
+  while (argv[i] === '-c') {
+    options.push(argv[i + 1] ?? '');
+    i += 2;
+  }
+  for (const option of options) {
+    if (!FORCED_OPTION.some((pattern) => pattern.test(option))) problems.push(`unexpected -c ${option}`);
+  }
+  for (const required of ['core.fsmonitor=', 'log.showSignature=false']) {
+    if (!options.includes(required)) problems.push(`missing -c ${required}`);
+  }
+  let callerArgs = argv.slice(i);
+  if (callerArgs[0] === 'status') {
+    // ADR-0006 clause 8: runGit adds this flag right after `status`.
+    if (callerArgs[1] === '--ignore-submodules=dirty') callerArgs = ['status', ...callerArgs.slice(2)];
+    else problems.push('status without --ignore-submodules=dirty');
+  }
+  const shaped = ALLOWED_SHAPES.some(
+    ({ args, exact }) =>
+      (exact ? callerArgs.length === args.length : callerArgs.length > args.length) &&
+      args.every((arg, k) => callerArgs[k] === arg),
+  );
+  if (!shaped) problems.push('not an allowlisted command');
+  const check = validateGitArgs(callerArgs);
+  if (!check.ok) problems.push(check.reason);
+  if (['fetch', 'pull', 'checkout', 'commit'].some((command) => argv.includes(command))) {
+    problems.push('state-changing command');
+  }
+  if (line.GIT_OPTIONAL_LOCKS !== '0') problems.push(`GIT_OPTIONAL_LOCKS=${String(line.GIT_OPTIONAL_LOCKS)}`);
+  return { problems, callerArgs };
+}
+
+function assertGitLog(file: string): Set<string> {
+  const lines = readJsonLines<GitLogLine>(file);
+  expect(lines.length, 'the git spy logged no calls').toBeGreaterThan(0);
+  const commands = new Set<string>();
+  const bad: string[] = [];
+  for (const line of lines) {
+    const { problems, callerArgs } = checkGitCall(line);
+    if (problems.length > 0) bad.push(`${JSON.stringify(line)}: ${problems.join('; ')}`);
+    if (callerArgs[0] !== undefined) commands.add(callerArgs[0]);
+  }
+  expect(bad).toEqual([]);
+  return commands;
+}
+
+test.describe('read-only and offline', () => {
+  let ws: Workspace;
+
+  test.beforeEach(() => {
+    ws = makeWorkspace();
+  });
+
+  test.afterEach(() => {
+    rmSync(ws.base, { recursive: true, force: true });
+  });
+
+  test('a scan, a refresh and a note leave the repos untouched and the network unused', async () => {
+    const root = path.join(ws.base, 'repos');
+    buildFixtureTree(root, ws.configDir);
+
+    const statusBefore = new Map(FIXTURE_DIRS.map((dir) => [dir, porcelainStatus(path.join(root, dir), ws.configDir)]));
+    const treeBefore = snapshotTree(root);
+    expect(treeBefore.has(path.join(FIXTURE_REPOS.dirty, '.git', 'index'))).toBe(true);
+    // The fixture shows the states it claims, or the test proves less than it says.
+    expect(statusBefore.get(FIXTURE_REPOS.dirty)).toMatch(/^M  staged\.txt$/m);
+    expect(statusBefore.get(FIXTURE_REPOS.dirty)).toMatch(/^ M modified\.txt$/m);
+    expect(statusBefore.get(FIXTURE_REPOS.dirty)).toMatch(/^\?\? untracked\.txt$/m);
+
+    const app = await launch(ws, root);
+    let closed = false;
+    try {
+      const page = await app.firstWindow();
+      await waitForListing(page, Object.values(FIXTURE_REPOS));
+
+      const cards = page.getByTestId('repo-card');
+      const card = (name: string) =>
+        cards.filter({ has: page.getByTestId('repo-name').getByText(name, { exact: true }) });
+      await expect(card(FIXTURE_REPOS.detached).getByTestId('detached')).toBeVisible();
+      await expect(card(FIXTURE_REPOS.main).getByTestId('worktree-branch')).toHaveText(['feature']);
+      await expect(card(FIXTURE_REPOS.noCommit).getByText('No commits yet')).toBeVisible();
+      await expect(card(FIXTURE_REPOS.noRemote).getByText('No remote')).toBeVisible();
+      await expect(card(FIXTURE_REPOS.withRemote).getByTestId('remote')).toHaveText(
+        'https://example.invalid/with-remote.git',
+      );
+
+      await refresh(page);
+      await waitForListing(page, Object.values(FIXTURE_REPOS));
+
+      const noteText = 'e2e note: read-only check';
+      await page.getByRole('button', { name: `Add note for ${FIXTURE_REPOS.noRemote}` }).click();
+      await page.getByRole('textbox', { name: `Note for ${FIXTURE_REPOS.noRemote}` }).fill(noteText);
+      await page.getByRole('button', { name: `Close note for ${FIXTURE_REPOS.noRemote}` }).click();
+      await expect(card(FIXTURE_REPOS.noRemote).getByTestId('note-preview')).toHaveText(noteText);
+      // The note lands in the userData folder this test chose, outside the repos.
+      const notesFile = path.join(ws.userDataDir, 'notes.json');
+      await expect.poll(() => existsSync(notesFile) && readFileSync(notesFile, 'utf8')).toContain(noteText);
+
+      await app.close();
+      closed = true;
+    } finally {
+      if (!closed) await app.close();
+    }
+
+    // Read mtimes before running git again, so the test's own status can't hide a change.
+    expect(Object.fromEntries(snapshotTree(root))).toEqual(Object.fromEntries(treeBefore));
+    for (const [dir, before] of statusBefore) {
+      expect(porcelainStatus(path.join(root, dir), ws.configDir), `status of ${dir}`).toBe(before);
+    }
+
+    const commands = assertGitLog(ws.gitLog);
+    expect([...commands].sort()).toEqual(['log', 'remote', 'rev-parse', 'status', 'worktree']);
+
+    expect(readJsonLines(ws.netLog)).toEqual([]);
+  });
+
+  test('the request log records a blocked request', async () => {
+    // Shows the net log is wired into the real app, so the zero above means something.
+    const root = path.join(ws.base, 'repos');
+    mkdirSync(root);
+    const app = await launch(ws, root);
+    try {
+      await app.firstWindow();
+      const probe = 'https://example.invalid/e2e-probe';
+      await app.evaluate(async ({ BrowserWindow }, url) => {
+        const window = new BrowserWindow({ show: false });
+        await window.loadURL(url).catch(() => undefined);
+        window.destroy();
+      }, probe);
+      await expect.poll(() => readJsonLines(ws.netLog)).toEqual([{ url: probe }]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('lists 100 repos within 3 seconds', async () => {
+    const root = path.join(ws.base, 'many');
+    const names = buildManyRepos(root, ws.configDir, 100);
+
+    // The launch time also counts Electron start and page load, so it is only
+    // logged. The bound applies to the refresh: its timer starts in the page
+    // before the click, and main sends `scanFinished` only after every repo's
+    // git calls end.
+    const start = Date.now();
+    const app = await launch(ws, root);
+    try {
+      const page = await app.firstWindow();
+      await waitForListing(page, names);
+      const launchToListedMs = Date.now() - start;
+
+      const refreshMs = await refresh(page);
+      await waitForListing(page, names);
+      console.log(`100 repos: launch to listed ${launchToListedMs} ms, refresh ${Math.round(refreshMs)} ms`);
+
+      // A miss is the ADR-0005 clause 2 trigger. Report it; don't optimize here.
+      expect(refreshMs, 'refresh of 100 repos (ADR-0005 clause 2 trigger)').toBeLessThan(3000);
+    } finally {
+      await app.close();
+    }
+
+    assertGitLog(ws.gitLog);
+  });
+});

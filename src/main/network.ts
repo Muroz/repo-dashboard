@@ -27,8 +27,16 @@ export interface LockdownSession {
   };
 }
 
-export function installNetworkLockdown(session: LockdownSession): void {
+/**
+ * Cancels every request whose scheme is not local. `onBlocked` sees each
+ * cancelled URL; `main.ts` passes the end-to-end test's log there. `onBlocked`
+ * only observes; it can't let a cancelled request through.
+ */
+export function installNetworkLockdown(session: LockdownSession, onBlocked?: (url: string) => void): void {
   session.webRequest.onBeforeRequest((details, callback) => {
-    callback({ cancel: !isAllowedUrl(details.url) });
+    const cancel = !isAllowedUrl(details.url);
+    // Answer Electron first, so an `onBlocked` that throws can't hold up the cancel.
+    callback({ cancel });
+    if (cancel) onBlocked?.(details.url);
   });
 }

@@ -1,0 +1,150 @@
+// Builds the scratch repos the end-to-end test scans. Test code, so it runs
+// system git directly rather than through `runGit`: it needs `init`, `commit`
+// and `worktree add`, which the app's allowlist refuses (ADR-0001). It plants
+// no hostile repo config; the `runGit` tests cover that (ADR-0006).
+
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+/** The repos `buildFixtureTree` makes, by folder name under the root. */
+export const FIXTURE_REPOS = {
+  dirty: 'dirty',
+  detached: 'detached',
+  main: 'main',
+  noCommit: 'no-commit',
+  withRemote: 'with-remote',
+  noRemote: 'no-remote',
+} as const;
+
+/** The linked worktree of `main`, a sibling folder under the same root. */
+export const LINKED_WORKTREE = 'main-linked';
+
+/** Every repo folder under the root, including the linked worktree. */
+export const FIXTURE_DIRS: readonly string[] = [...Object.values(FIXTURE_REPOS), LINKED_WORKTREE];
+
+/**
+ * The environment every fixture git call gets. It drops inherited `GIT_*`
+ * variables and points global config at a file this module writes, so the
+ * user's own git config can't change the result. Fixed names and dates make
+ * every run build the same commits.
+ */
+export function fixtureGitEnv(globalConfig: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.toUpperCase().startsWith('GIT_')) env[key] = value;
+  }
+  return {
+    ...env,
+    GIT_CONFIG_GLOBAL: globalConfig,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Fixture Author',
+    GIT_AUTHOR_EMAIL: 'fixture@example.com',
+    GIT_COMMITTER_NAME: 'Fixture Author',
+    GIT_COMMITTER_EMAIL: 'fixture@example.com',
+    GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z',
+    GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
+    GIT_TERMINAL_PROMPT: '0',
+  };
+}
+
+type Git = (cwd: string, ...args: string[]) => string;
+
+function gitRunner(configDir: string): Git {
+  const globalConfig = path.join(configDir, 'gitconfig');
+  writeFileSync(globalConfig, '[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n');
+  const env = fixtureGitEnv(globalConfig);
+  return (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: 'pipe' });
+}
+
+function write(dir: string, file: string, text: string): void {
+  writeFileSync(path.join(dir, file), text);
+}
+
+function committedRepo(git: Git, dir: string): void {
+  mkdirSync(dir, { recursive: true });
+  git(dir, 'init', '-q');
+  write(dir, 'README.md', `# ${path.basename(dir)}\n`);
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'first');
+}
+
+/**
+ * Moves a tracked file's mtime forward without changing its content. A plain
+ * `git status` would then rehash the file and rewrite `.git/index`; one run
+ * with `GIT_OPTIONAL_LOCKS=0` leaves the index alone. That makes the
+ * unchanged-mtime check fail if the app ever drops that variable.
+ */
+function staleIndexEntry(dir: string, file: string): void {
+  const later = new Date('2026-06-01T00:00:00Z');
+  utimesSync(path.join(dir, file), later, later);
+}
+
+/**
+ * Builds the repos in `FIXTURE_REPOS` and the linked worktree under `root`.
+ * `configDir` holds the git config file; keep it outside `root`.
+ */
+export function buildFixtureTree(root: string, configDir: string): void {
+  const git = gitRunner(configDir);
+  mkdirSync(root, { recursive: true });
+
+  const dirty = path.join(root, FIXTURE_REPOS.dirty);
+  committedRepo(git, dirty);
+  write(dirty, 'staged.txt', 'one\n');
+  write(dirty, 'modified.txt', 'one\n');
+  write(dirty, 'touched.txt', 'one\n');
+  git(dirty, 'add', '.');
+  git(dirty, 'commit', '-q', '-m', 'second');
+  write(dirty, 'staged.txt', 'two\n');
+  git(dirty, 'add', 'staged.txt');
+  write(dirty, 'modified.txt', 'two\n');
+  write(dirty, 'untracked.txt', 'new\n');
+  staleIndexEntry(dirty, 'touched.txt');
+
+  const detached = path.join(root, FIXTURE_REPOS.detached);
+  committedRepo(git, detached);
+  git(detached, 'commit', '-q', '--allow-empty', '-m', 'second');
+  git(detached, 'checkout', '-q', '--detach', 'HEAD~1');
+
+  const main = path.join(root, FIXTURE_REPOS.main);
+  committedRepo(git, main);
+  git(main, 'worktree', 'add', '-q', '-b', 'feature', path.join(root, LINKED_WORKTREE));
+
+  const noCommit = path.join(root, FIXTURE_REPOS.noCommit);
+  mkdirSync(noCommit);
+  git(noCommit, 'init', '-q');
+
+  const withRemote = path.join(root, FIXTURE_REPOS.withRemote);
+  committedRepo(git, withRemote);
+  // `.invalid` never resolves, so even a stray fetch could reach no one.
+  git(withRemote, 'remote', 'add', 'origin', 'https://example.invalid/with-remote.git');
+
+  const noRemote = path.join(root, FIXTURE_REPOS.noRemote);
+  committedRepo(git, noRemote);
+  staleIndexEntry(noRemote, 'README.md');
+}
+
+/** Builds `count` small committed repos named `repo-000`, `repo-001` and so on under `root`. */
+export function buildManyRepos(root: string, configDir: string, count: number): string[] {
+  const git = gitRunner(configDir);
+  mkdirSync(root, { recursive: true });
+  const names: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const name = `repo-${String(i).padStart(3, '0')}`;
+    committedRepo(git, path.join(root, name));
+    names.push(name);
+  }
+  return names;
+}
+
+/**
+ * `git status --porcelain` for `dir`. By default it runs so it never writes
+ * the index; pass `optionalLocks: true` to let git refresh it as usual.
+ */
+export function porcelainStatus(dir: string, configDir: string, optionalLocks = false): string {
+  const env = {
+    ...fixtureGitEnv(path.join(configDir, 'gitconfig')),
+    ...(optionalLocks ? {} : { GIT_OPTIONAL_LOCKS: '0' }),
+  };
+  return execFileSync('git', ['status', '--porcelain'], { cwd: dir, env, encoding: 'utf8' });
+}

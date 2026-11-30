@@ -25,6 +25,8 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'scripts/record-status-fixtures.mts',
   // Records the worktree parser fixtures the same way.
   'scripts/record-worktree-fixtures.mts',
+  // Builds the end-to-end test's scratch repos and reads their status.
+  'e2e/fixtures/buildFixtures.ts',
   // Runs this script with node, not git.
   'test/git-boundaries.test.ts',
 ]);

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, dialog, ipcMain, net, protocol, session, type IpcMainInvokeEvent } from 'electron';
 import { RENDERER_URL, installWindowGuards, resolveBundlePath } from './bundle';
+import { E2E_NET_LOG, e2eLogger } from './e2eLog';
 import { createFolderPicker } from './ipc/folderPicker';
 import { registerSettingsHandlers } from './ipc/settingsHandlers';
 import { APP_SCHEME, installNetworkLockdown } from './network';
@@ -48,7 +49,8 @@ function createWindow(): void {
 
 app.whenReady().then(async () => {
   // Install before any window exists so the first page load is covered too.
-  installNetworkLockdown(session.defaultSession);
+  const netLog = e2eLogger(process.env[E2E_NET_LOG]);
+  installNetworkLockdown(session.defaultSession, netLog && ((url) => netLog({ url })));
   serveRendererBundle();
   // The handler reads settings only when a request arrives, and the renderer
   // can only send one after the stores load and the window opens.

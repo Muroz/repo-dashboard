@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "lint:deps": "tsx scripts/check-forbidden-deps.mts",
     "lint:git": "tsx scripts/check-git-boundaries.mts",
-    "test": "vitest run && pnpm run lint:deps && pnpm run lint:git"
+    "test": "vitest run && pnpm run lint:deps && pnpm run lint:git",
+    "test:e2e": "pnpm run build && playwright test -c e2e/playwright.config.ts"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
@@ -20,6 +21,7 @@
     ]
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@stylexjs/unplugin": "^0.19.2",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
