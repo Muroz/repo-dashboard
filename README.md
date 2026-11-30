@@ -20,6 +20,44 @@ You need Node 22 and pnpm 9.
 
 `pnpm start` bundles the main process, preload and renderer into `dist/` with esbuild, then runs `electron .`.
 
+## Build the macOS app
+
+1. Install dependencies:
+
+   ```sh
+   pnpm install
+   ```
+
+2. Build the app:
+
+   ```sh
+   pnpm run package
+   ```
+
+The command bundles `dist/`, then calls Electron Forge's packaging API with the settings in `forge.config.ts`. It writes `out/Repo Dashboard-darwin-<arch>/Repo Dashboard.app`, where `<arch>` is `arm64` on Apple silicon and `x64` on Intel. The app holds only `package.json` and `dist/`. It has no auto-updater, and the build adds no developer signature, notarization or installer.
+
+Open the app from `out/`, or move it to `/Applications` first.
+
+### Opening the app the first time
+
+The app carries no developer signature, so macOS blocks it when it arrives from another Mac, for example by download or AirDrop. A copy you built yourself usually opens with a double-click. If macOS says it can't check the app:
+
+1. In Finder, Control-click or right-click the app and choose Open.
+2. Choose Open again in the dialog.
+
+If the dialog has no Open button, go to System Settings > Privacy & Security, scroll to the message about Repo Dashboard and choose Open Anyway. macOS remembers the choice.
+
+### How the app finds git
+
+An app opened from Finder gets a short `PATH`: `/usr/bin:/bin:/usr/sbin:/sbin`. The app adds `/opt/homebrew/bin` and `/usr/local/bin` itself, ahead of `/usr/bin`, and keeps only folders that exist. It runs the first `git` it finds there, by absolute path, and never starts a shell to look. `src/main/programPath.ts` builds this search path, and the Open in VS Code action uses it to find `code`.
+
+If the app finds no git, the repo list shows one message instead of an error on every repo. Install git with one of these commands, then choose Refresh:
+
+```sh
+xcode-select --install   # Apple's Command Line Tools
+brew install git         # Homebrew
+```
+
 ## Checks
 
 Every change must pass these three commands:
@@ -37,14 +75,15 @@ pnpm test
 The app reads git state by running the system `git` binary, and only through `runGit` in `src/main/git/runGit.ts`. [ADR-0001](docs/adr/0001-read-git-state-only-through-allowlisted-read-only-.md) records this decision.
 
 - **Allowlist:** `src/main/git/allowlist.ts` lists the exact argument lists `runGit` accepts: `status --porcelain=v2 --branch`, `log -1 --format=…`, `remote -v`, `worktree list --porcelain` and a few `rev-parse` flags. `runGit` refuses anything else, including global options such as `-c`, before it spawns a process.
-- **Environment:** `runGit` drops inherited `GIT_*` variables and sets `GIT_OPTIONAL_LOCKS=0`, so `git status` never writes to `.git`. It also sets `GIT_TERMINAL_PROMPT=0`, so git fails instead of waiting for a password the app can't type.
+- **Binary:** `runGit` spawns git by the absolute path `locateGit` returns, searching the folders listed in [How the app finds git](#how-the-app-finds-git).
+- **Environment:** `runGit` drops inherited `GIT_*` variables and sets `GIT_OPTIONAL_LOCKS=0`, so `git status` never writes to `.git`. It also sets `GIT_TERMINAL_PROMPT=0`, so git fails instead of waiting for a password the app can't type. It sets `PATH` to the same search path, so git finds its helper programs.
 - **No repo commands:** the app treats every scanned repo as hostile, and a repo's own config can name commands that read-only git commands then run. [ADR-0006](docs/adr/0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) keeps the full list of these paths. `runGit` adds options that a repo's config cannot override:
   - `-c core.fsmonitor=` on every call, so `git status` runs no fsmonitor hook.
   - `-c log.showSignature=false` on every call, so `git log` never runs `gpg.program`.
   - For `git status`, `-c filter.<name>.clean=` plus the matching `smudge`, `process` and `required=false` overrides for each filter driver the repo defines. A filter driver is a `[filter "<name>"]` config section that names a command.
   - For `git status`, `--ignore-submodules=dirty`, so git never scans a submodule's work tree and never runs filters from the submodule's own config. Status still shows a submodule whose HEAD differs from the commit the superproject records.
 - **Config reads:** to find filter driver names, `src/main/git/repoFilters.ts` reads the repo's `config` and `config.worktree` files and their includes with `fs.readFile`. This is the one place the app reads git files without the `git` binary. ADR-0006 clause 7 allows it, as an amendment to ADR-0001 clause 6.
-- **Errors:** `runGit` never rejects. It resolves to `{ ok: false, error }`, where `error.kind` is `rejected`, `not_found`, `exit` or `spawn`, and `error.stderr` holds git's output.
+- **Errors:** `runGit` never rejects. It resolves to `{ ok: false, error }`, where `error.kind` is `rejected`, `not_found`, `exit` or `spawn`, and `error.stderr` holds git's output. The scan turns `not_found` into a `GitNotFoundError`, stops its git jobs and sends one `scanError` event.
 - **Boundary check:** `scripts/check-git-boundaries.mts` (`pnpm run lint:git`) fails if `package.json` lists a git library such as `nodegit` or `simple-git`, or if any code file in the repo other than `runGit.ts` imports `child_process`. Two tests are exempt: `test/run-git.test.ts` builds a fixture repo with real git, and `test/git-boundaries.test.ts` runs the check script with node.
 
 To allow a new git command, add its exact shape to the allowlist. Confirm that it never writes to the repo and that ADR-0006 closes every path through which it could run a program a repo names.
@@ -58,6 +97,8 @@ Three things enforce this:
 - **Request filter:** at startup the main process calls `installNetworkLockdown` in `src/main/network.ts`. It cancels every request whose scheme is not `file:`, `devtools:` or `app:`. The app serves its own bundle over `app:`. `test/network.test.ts` checks that the filter cancels `http:` and `https:` requests.
 - **Dependency check:** `scripts/check-forbidden-deps.mts` fails if `package.json` or `src/` references an auto-updater, crash reporter, telemetry or analytics package. Besides a list of known vendors, it flags any package whose name contains words such as `analytics`, `telemetry` or `tracker`. It also catches calls to `crashReporter.start` and `autoUpdater`.
 - **Window settings:** the window turns off spellcheck, which would download dictionaries. It also blocks new windows and any navigation away from the app bundle at `app://bundle/`. `src/main/bundle.ts` holds these guards and `test/bundle.test.ts` covers them.
+
+The main process also turns down every browser permission, such as camera, microphone, notifications and geolocation. `denyAllPermissions` in `src/main/permissions.ts` sets both of the default session's permission handlers to deny, before the first window opens.
 
 The scanner and git runner also never touch the network. See [ADR-0003](docs/adr/0003-main-process-fs-readdir-scanner-streams-repo-names.md) for how the scanner works and [ADR-0001](docs/adr/0001-read-git-state-only-through-allowlisted-read-only-.md) for the git commands the app may run.
 

@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { gitEnv, runGit, type Spawner } from '../src/main/git/runGit';
+import { fakeProgramFs } from '../src/main/__tests__/fakeProgramFs';
+import { GIT_NOT_FOUND_MESSAGE, gitEnv, locateGit, runGit, type Spawner } from '../src/main/git/runGit';
 
 const repoPath = os.tmpdir();
 
@@ -20,20 +21,32 @@ function fakeSpawner(
   });
 }
 
+function alwaysFails(stderr: string) {
+  return vi.fn<Spawner>((_file, _args, _options, callback) =>
+    callback(Object.assign(new Error('Command failed'), { code: 1 }), '', stderr),
+  );
+}
+
 const FORCED = ['-c', 'core.fsmonitor=', '-c', 'log.showSignature=false'];
 
+const GIT = '/opt/homebrew/bin/git';
+const locate = () => GIT;
+
 describe('runGit with an allowed command', () => {
-  it('spawns git with no shell, the repo as cwd and the lock-free env', async () => {
+  it('spawns the located git with no shell, the repo as cwd and the lock-free env', async () => {
     const spawner = fakeSpawner(null, '# branch.head main\n');
     const args = ['status', '--porcelain=v2', '--branch'];
+    const locateOnce = vi.fn(locate);
 
-    const result = await runGit(repoPath, args, spawner);
+    const result = await runGit(repoPath, args, spawner, locateOnce);
 
     expect(result).toEqual({ ok: true, stdout: '# branch.head main\n' });
+    expect(locateOnce).toHaveBeenCalledTimes(1);
     expect(spawner).toHaveBeenCalledTimes(2);
+    expect(spawner.mock.calls[0]![0]).toBe(GIT);
     expect(spawner.mock.calls[0]![1]).toEqual([...FORCED, 'rev-parse', '--git-dir', '--git-common-dir']);
     const [file, passedArgs, options] = spawner.mock.calls[1]!;
-    expect(file).toBe('git');
+    expect(file).toBe(GIT);
     expect(passedArgs).toEqual([...FORCED, 'status', '--ignore-submodules=dirty', '--porcelain=v2', '--branch']);
     expect(options.cwd).toBe(repoPath);
     expect(options.shell).toBe(false);
@@ -44,7 +57,7 @@ describe('runGit with an allowed command', () => {
   it('turns off signature checks for log', async () => {
     const spawner = fakeSpawner(null, 'first\n');
     const args = ['log', '-1', '--format=%s'];
-    await runGit(repoPath, args, spawner);
+    await runGit(repoPath, args, spawner, locate);
     expect(spawner).toHaveBeenCalledTimes(1);
     expect(spawner.mock.calls[0]![1]).toEqual([...FORCED, ...args]);
   });
@@ -60,7 +73,7 @@ describe('runGit with an allowed command', () => {
       writeFileSync(path.join(dir, '.git', 'extra.cfg'), '[filter "a \\"b\\""] process = evil\n');
       const spawner = fakeSpawner();
 
-      await runGit(dir, ['status', '--porcelain=v2', '--branch'], spawner);
+      await runGit(dir, ['status', '--porcelain=v2', '--branch'], spawner, locate);
 
       const passedArgs = spawner.mock.calls[1]![1];
       for (const name of ['x', 'old', 'a "b"']) {
@@ -80,7 +93,7 @@ describe('runGit with an allowed command', () => {
       mkdirSync(path.join(dir, '.git'));
       writeFileSync(path.join(dir, '.git', 'config'), '[filter "a=b"]\n\tclean = evil\n');
       const spawner = fakeSpawner();
-      const result = await runGit(dir, ['status', '--porcelain=v2', '--branch'], spawner);
+      const result = await runGit(dir, ['status', '--porcelain=v2', '--branch'], spawner, locate);
       expect(result.ok || result.error.kind).toBe('rejected');
       expect(spawner).toHaveBeenCalledTimes(1);
     } finally {
@@ -89,15 +102,35 @@ describe('runGit with an allowed command', () => {
   });
 });
 
+describe('locateGit', () => {
+  it('finds Homebrew git ahead of /usr/bin/git with the PATH an app gets from Finder', () => {
+    const fs = fakeProgramFs({ executables: ['/usr/bin/git', '/opt/homebrew/bin/git'] });
+    expect(locateGit({ PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, fs)).toBe('/opt/homebrew/bin/git');
+  });
+
+  it('returns null when there is no git', () => {
+    expect(locateGit({ PATH: '/usr/bin' }, fakeProgramFs({ dirs: ['/usr/bin'] }))).toBeNull();
+  });
+});
+
 describe('gitEnv', () => {
   it('drops inherited GIT_* variables and keeps the rest', () => {
-    const env = gitEnv({
-      PATH: '/usr/bin',
-      GIT_DIR: '/elsewhere/.git',
-      GIT_CONFIG_COUNT: '1',
-      GIT_OPTIONAL_LOCKS: '1',
-    });
-    expect(env).toEqual({ PATH: '/usr/bin', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' });
+    const env = gitEnv(
+      {
+        PATH: '/usr/bin',
+        HOME: '/Users/me',
+        GIT_DIR: '/elsewhere/.git',
+        GIT_CONFIG_COUNT: '1',
+        GIT_OPTIONAL_LOCKS: '1',
+      },
+      fakeProgramFs({ dirs: ['/usr/bin'] }),
+    );
+    expect(env).toEqual({ PATH: '/usr/bin', HOME: '/Users/me', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' });
+  });
+
+  it('sets PATH to the search path, so git finds Homebrew helpers when opened from Finder', () => {
+    const fs = fakeProgramFs({ dirs: ['/opt/homebrew/bin', '/usr/bin', '/bin'] });
+    expect(gitEnv({ PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, fs).PATH).toBe('/opt/homebrew/bin:/usr/bin:/bin');
   });
 });
 
@@ -120,7 +153,7 @@ describe('runGit with a disallowed command', () => {
     [['-C', '/x', 'status', '--porcelain=v2', '--branch']],
   ])('rejects %j without spawning', async (args) => {
     const spawner = fakeSpawner();
-    const result = await runGit(repoPath, args, spawner);
+    const result = await runGit(repoPath, args, spawner, locate);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.kind).toBe('rejected');
     expect(spawner).not.toHaveBeenCalled();
@@ -128,7 +161,7 @@ describe('runGit with a disallowed command', () => {
 
   it('rejects a relative repo path without spawning', async () => {
     const spawner = fakeSpawner();
-    const result = await runGit('some/repo', ['remote', '-v'], spawner);
+    const result = await runGit('some/repo', ['remote', '-v'], spawner, locate);
     expect(result.ok || result.error.kind).toBe('rejected');
     expect(spawner).not.toHaveBeenCalled();
   });
@@ -137,21 +170,21 @@ describe('runGit with a disallowed command', () => {
 describe('runGit errors', () => {
   it('returns not_found when git is missing', async () => {
     const spawner = fakeSpawner({ code: 'ENOENT', message: 'spawn git ENOENT' });
-    const result = await runGit(repoPath, ['remote', '-v'], spawner);
+    const result = await runGit(repoPath, ['remote', '-v'], spawner, locate);
     expect(result.ok || result.error.kind).toBe('not_found');
   });
 
   it('returns spawn, not not_found, when the repo path is missing', async () => {
     const spawner = fakeSpawner({ code: 'ENOENT', message: 'spawn git ENOENT' });
     const missing = path.join(repoPath, 'repo-dashboard-no-such-dir');
-    const result = await runGit(missing, ['remote', '-v'], spawner);
+    const result = await runGit(missing, ['remote', '-v'], spawner, locate);
     expect(result.ok || result.error.kind).toBe('spawn');
   });
 
   it('returns exit with stderr and code on a non-zero exit', async () => {
     const stderr = 'fatal: not a git repository\n';
     const spawner = fakeSpawner({ code: 128, message: 'Command failed' }, '', stderr);
-    const result = await runGit(repoPath, ['remote', '-v'], spawner);
+    const result = await runGit(repoPath, ['remote', '-v'], spawner, locate);
     expect(result).toMatchObject({
       ok: false,
       error: { kind: 'exit', exitCode: 128, stderr, args: ['remote', '-v'] },
@@ -164,14 +197,49 @@ describe('runGit errors', () => {
       callback(Object.assign(new Error('Command failed'), { code: 128 }), '', stderr),
     );
     const args = ['status', '--porcelain=v2', '--branch'];
-    const result = await runGit(repoPath, args, spawner);
+    const result = await runGit(repoPath, args, spawner, locate);
     expect(result).toMatchObject({ ok: false, error: { kind: 'exit', stderr, args } });
     expect(spawner).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    {
+      name: 'no developer tools',
+      git: '/usr/bin/git',
+      stderr: 'xcode-select: note: No developer tools were found, requesting install.\n',
+      kind: 'not_found',
+    },
+    {
+      name: 'a missing developer folder',
+      git: '/usr/bin/git',
+      stderr:
+        'xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools), missing xcrun at: /Library/Developer/CommandLineTools/usr/bin/xcrun\n',
+      kind: 'not_found',
+    },
+    {
+      name: 'a developer folder without git',
+      git: '/usr/bin/git',
+      stderr: 'xcrun: error: unable to find utility "git", not a developer tool or in PATH\n',
+      kind: 'not_found',
+    },
+    { name: 'an ordinary failure', git: '/usr/bin/git', stderr: 'fatal: not a git repository\n', kind: 'exit' },
+    {
+      name: 'the shim text from a git that is not the shim',
+      git: GIT,
+      stderr: 'xcrun: error: invalid active developer path (/x)\n',
+      kind: 'exit',
+    },
+  ])('returns $kind when /usr/bin/git stops with $name', async ({ git, stderr, kind }) => {
+    // For `status`, the failing call is the git-dir lookup that runs first.
+    for (const args of [['remote', '-v'], ['status', '--porcelain=v2', '--branch']]) {
+      const result = await runGit(repoPath, args, alwaysFails(stderr), () => git);
+      expect(result).toMatchObject({ ok: false, error: { kind, stderr, exitCode: 1, args } });
+    }
+  });
+
   it('returns exit when the timeout kills git', async () => {
     const spawner = fakeSpawner({ killed: true, signal: 'SIGTERM', message: 'killed' });
-    const result = await runGit(repoPath, ['remote', '-v'], spawner);
+    const result = await runGit(repoPath, ['remote', '-v'], spawner, locate);
     expect(result).toMatchObject({ ok: false, error: { kind: 'exit', exitCode: null } });
   });
 
@@ -179,19 +247,22 @@ describe('runGit errors', () => {
     const spawner = vi.fn<Spawner>(() => {
       throw new Error('boom');
     });
-    const result = await runGit(repoPath, ['remote', '-v'], spawner);
+    const result = await runGit(repoPath, ['remote', '-v'], spawner, locate);
     expect(result).toMatchObject({ ok: false, error: { kind: 'spawn', message: 'boom' } });
   });
 
-  it('resolves rather than rejects when the real git binary is missing', async () => {
-    const original = process.env.PATH;
-    process.env.PATH = path.join(repoPath, 'repo-dashboard-empty-path');
-    try {
-      const result = await runGit(repoPath, ['remote', '-v']);
-      expect(result.ok || result.error.kind).toBe('not_found');
-    } finally {
-      process.env.PATH = original;
-    }
+  it('returns not_found without spawning when no git is located', async () => {
+    const spawner = fakeSpawner();
+    const result = await runGit(repoPath, ['status', '--porcelain=v2', '--branch'], spawner, () => null);
+    expect(result).toMatchObject({ ok: false, error: { kind: 'not_found', message: GIT_NOT_FOUND_MESSAGE } });
+    expect(spawner).not.toHaveBeenCalled();
+  });
+
+  it('checks the allowlist before looking for git', async () => {
+    const locateSpy = vi.fn(() => null);
+    const result = await runGit(repoPath, ['fetch'], fakeSpawner(), locateSpy);
+    expect(result.ok || result.error.kind).toBe('rejected');
+    expect(locateSpy).not.toHaveBeenCalled();
   });
 });
 

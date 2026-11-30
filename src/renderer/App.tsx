@@ -130,6 +130,7 @@ export function App({ api, store: givenStore }: AppProps) {
               rootErrors={rootErrors}
               folderErrors={state.folderErrors}
               finishedRoots={state.finishedRoots}
+              scanError={state.scanError}
               prefs={listPrefs}
               onPrefsChange={updateListPrefs}
               onAddRoot={addRoot}

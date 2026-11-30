@@ -11,7 +11,11 @@ import { runGit } from '../../git/runGit';
 import { runScan } from '../orchestrator';
 import { fakeGit } from './fakeGit';
 
-vi.mock('../../git/runGit', () => ({ runGit: vi.fn() }));
+vi.mock('../../git/runGit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../git/runGit')>()),
+  runGit: vi.fn(),
+  locateGit: () => '/usr/bin/git',
+}));
 
 const REPO_COUNT = 100;
 const LIMIT_MS = 3000;

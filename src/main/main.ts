@@ -6,8 +6,9 @@ import { registerAppIpc } from './appIpc';
 import { RENDERER_URL, installWindowGuards, resolveBundlePath } from './bundle';
 import { E2E_NET_LOG, e2eLogger } from './e2eLog';
 import { createFolderPicker } from './ipc/folderPicker';
-import { APP_SCHEME, installNetworkLockdown } from './network';
+import { APP_SCHEME } from './network';
 import { getNotesStore, getSettingsStore, initStores } from './persistence/stores';
+import { lockDownSession } from './sessionLockdown';
 import { openWhenStoresLoad } from './startup';
 
 const RENDERER_DIR = path.join(__dirname, '../renderer');
@@ -47,7 +48,7 @@ function createWindow(): void {
 app.whenReady().then(async () => {
   // Install before any window exists so the first page load is covered too.
   const netLog = e2eLogger(process.env[E2E_NET_LOG]);
-  installNetworkLockdown(session.defaultSession, netLog && ((url) => netLog({ url })));
+  lockDownSession(session.defaultSession, netLog && ((url) => netLog({ url })));
   serveRendererBundle();
   registerAppIpc({
     ipcMain,

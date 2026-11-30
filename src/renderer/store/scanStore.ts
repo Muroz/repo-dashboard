@@ -131,6 +131,10 @@ export interface ScanState {
    * empty states read this, so a running scan never flips them early.
    */
   finishedRoots: readonly string[] | null;
+  /** The message from the current or last scan's `scanError`; `null` when it had none. */
+  scanError: string | null;
+  /** True once the current or last scan sent `scanError`. */
+  seenScanError: boolean;
 }
 
 export const initialScanState: ScanState = {
@@ -143,6 +147,8 @@ export const initialScanState: ScanState = {
   seenFolderErrors: new Set(),
   scanRoots: [],
   finishedRoots: null,
+  scanError: null,
+  seenScanError: false,
 };
 
 function withEntry(map: ReadonlyMap<string, RepoEntry>, entry: RepoEntry): Map<string, RepoEntry> {
@@ -174,6 +180,7 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
         seen: new Set(),
         seenRootErrors: new Set(),
         seenFolderErrors: new Set(),
+        seenScanError: false,
         scanRoots: [...event.roots],
       };
 
@@ -226,8 +233,18 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
       };
     }
 
+    case 'scanError':
+      return { ...state, scanError: event.message, seenScanError: true };
+
     case 'scanFinished': {
       const entries = new Map([...state.entries].filter(([id]) => state.seen.has(id)));
+      if (state.seenScanError) {
+        // These entries never got a git job, and the scan-wide message already
+        // says why, so they stop loading without an error of their own.
+        for (const [id, entry] of entries) {
+          if (entry.status === 'loading') entries.set(id, { ...entry, status: 'error' });
+        }
+      }
       const rootErrors = Object.fromEntries(
         Object.entries(state.rootErrors).filter(([root]) => state.seenRootErrors.has(root)),
       );
@@ -235,7 +252,15 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
         allFolderErrors(state).filter((error) => state.seenFolderErrors.has(error.path)),
         state.scanRoots,
       );
-      return { ...state, scanning: false, entries, rootErrors, folderErrors, finishedRoots: state.scanRoots };
+      return {
+        ...state,
+        scanning: false,
+        entries,
+        rootErrors,
+        folderErrors,
+        finishedRoots: state.scanRoots,
+        scanError: state.seenScanError ? state.scanError : null,
+      };
     }
   }
 }

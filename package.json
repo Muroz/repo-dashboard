@@ -8,6 +8,7 @@
   "scripts": {
     "build": "tsx scripts/build.mts",
     "start": "pnpm run build && electron .",
+    "package": "pnpm run build && tsx scripts/package.mts",
     "typecheck": "tsc --noEmit",
     "lint:deps": "tsx scripts/check-forbidden-deps.mts",
     "lint:git": "tsx scripts/check-git-boundaries.mts",
@@ -21,6 +22,7 @@
     ]
   },
   "devDependencies": {
+    "@electron-forge/core": "^8.0.1",
     "@playwright/test": "^1.65.1",
     "@stylexjs/unplugin": "^0.19.2",
     "@testing-library/dom": "^10.4.2",

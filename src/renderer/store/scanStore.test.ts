@@ -37,6 +37,37 @@ function groupsOf(state: ScanState): Record<string, string[]> {
   return groups;
 }
 
+describe('scanError', () => {
+  const gitMissing: ScanEvent = { type: 'scanError', code: 'GIT_NOT_FOUND', message: 'git was not found.' };
+
+  it('records the message and stops the entries still loading without an error of their own', () => {
+    const state = apply([
+      started,
+      gitMissing,
+      found('/code/a'),
+      found('/code/b'),
+      { type: 'repoDetails', id: '/code/b', details: DETAILS },
+      finished,
+    ]);
+    expect(state.scanError).toBe('git was not found.');
+    expect(state.entries.get('/code/a')).toMatchObject({ status: 'error' });
+    expect(state.entries.get('/code/a')!.error).toBeUndefined();
+    expect(state.entries.get('/code/b')).toMatchObject({ status: 'loaded', details: DETAILS });
+  });
+
+  it('keeps the last message during the next scan and clears it when that scan finds git', () => {
+    const failed = apply([started, gitMissing, finished]);
+    const running = apply([started, found('/code/a')], failed);
+    expect(running.scanError).toBe('git was not found.');
+    expect(running.entries.get('/code/a')).toMatchObject({ status: 'loading' });
+
+    const done = apply([finished], running);
+    expect(done.scanError).toBeNull();
+    // Without a scan error, scanFinished leaves an entry's status alone.
+    expect(done.entries.get('/code/a')).toMatchObject({ status: 'loading' });
+  });
+});
+
 describe('rootForPath', () => {
   it.each<{ path: string; roots: string[]; root: string | typeof UNMATCHED }>([
     { path: '/a/foo', roots: ['/a/foo'], root: '/a/foo' },

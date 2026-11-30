@@ -7,13 +7,33 @@ import { execFile, type ExecFileException } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { E2E_GIT_LOG, e2eLogger } from '../e2eLog';
+import { buildSearchPath, realFs, resolveProgram, type ProgramFs } from '../programPath';
 import { validateGitArgs } from './allowlist';
 import { collectFilterNames } from './repoFilters';
+
+export const GIT_NOT_FOUND_MESSAGE =
+  'git was not found. Install it with `xcode-select --install` or `brew install git`, then refresh.';
+
+/**
+ * Thrown by callers that turn a `not_found` result into an exception, so a
+ * scan can tell a missing git apart from one repo's failure.
+ */
+export class GitNotFoundError extends Error {
+  constructor() {
+    super(GIT_NOT_FOUND_MESSAGE);
+    this.name = 'GitNotFoundError';
+  }
+}
+
+/** Returns the absolute path of the git that `runGit` would run, or `null`. */
+export function locateGit(env: NodeJS.ProcessEnv = process.env, fs: ProgramFs = realFs): string | null {
+  return resolveProgram('git', env, fs);
+}
 
 export type GitErrorKind =
   /** The allowlist refused the arguments, or the repo path is not absolute. Nothing ran. */
   | 'rejected'
-  /** No `git` binary on `PATH`. */
+  /** No `git` binary on the search path from `programPath.ts`. */
   | 'not_found'
   /** git ran and exited non-zero, or was killed by the timeout. */
   | 'exit'
@@ -62,11 +82,14 @@ const TIMEOUT_MS = 30_000;
  * repo or inject config, just as the `-c` and `--git-dir` options the
  * allowlist rejects would.
  */
-export function gitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function gitEnv(base: NodeJS.ProcessEnv = process.env, fs: ProgramFs = realFs): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(base)) {
     if (!key.toUpperCase().startsWith('GIT_')) env[key] = value;
   }
+  // git starts helpers such as `ssh` and `git-*` commands by name, so give it
+  // the same folders `locateGit` searched.
+  env.PATH = buildSearchPath(base, fs).join(path.delimiter);
   // Stops `git status` from taking index.lock to refresh the index, so a
   // scan never writes to .git or races the user's own git commands.
   env.GIT_OPTIONAL_LOCKS = '0';
@@ -87,6 +110,21 @@ const FORCED_CONFIG = ['-c', 'core.fsmonitor=', '-c', 'log.showSignature=false']
 
 const GIT_DIRS = ['rev-parse', '--git-dir', '--git-common-dir'] as const;
 
+// Apple's /usr/bin/git is a shim that runs the git inside the Command Line
+// Tools or Xcode. With neither installed, or with the active developer folder
+// gone, the shim exits non-zero with one of these messages instead of running
+// git, so the scan treats it as a missing git.
+const SHIM_GIT = '/usr/bin/git';
+const SHIM_MISSING_TOOLS = [
+  'xcode-select: note: No developer tools were found',
+  'xcrun: error: invalid active developer path',
+  'xcrun: error: unable to find utility "git"',
+] as const;
+
+function isShimWithoutTools(git: string, stderr: string): boolean {
+  return git === SHIM_GIT && SHIM_MISSING_TOOLS.some((text) => stderr.includes(text));
+}
+
 /**
  * Builds `-c` options that switch off every filter driver the repo's own
  * config defines (see `repoFilters.ts`). An empty `clean`, `smudge` or
@@ -97,8 +135,9 @@ async function filterOverrides(
   repoPath: string,
   args: readonly string[],
   spawner: Spawner,
+  git: string,
 ): Promise<{ ok: true; options: string[] } | { ok: false; result: GitResult }> {
-  const dirs = await runGit(repoPath, GIT_DIRS, spawner);
+  const dirs = await runGit(repoPath, GIT_DIRS, spawner, () => git);
   // Report the failure against the caller's command, not the inner rev-parse.
   if (!dirs.ok) return { ok: false, result: { ok: false, error: { ...dirs.error, args } } };
   const lines = dirs.stdout.split('\n').filter(Boolean);
@@ -137,10 +176,15 @@ function failure(
   return { ok: false, error: { kind, message, args, stderr, exitCode } };
 }
 
+/**
+ * Runs one allowlisted git command in `repoPath`. It never rejects. `locate`
+ * finds the git binary; tests pass a fake.
+ */
 export async function runGit(
   repoPath: string,
   args: readonly string[],
   spawner: Spawner = defaultSpawner,
+  locate: () => string | null = locateGit,
 ): Promise<GitResult> {
   const fail = (
     kind: GitErrorKind,
@@ -155,11 +199,16 @@ export async function runGit(
   if (!path.isAbsolute(repoPath)) {
     return fail('rejected', `repo path must be absolute: ${repoPath}`);
   }
+  // `locateGit` returns an absolute path from absolute folders only, so
+  // `execFile` does no lookup of its own and a relative PATH entry such as `.`
+  // can't pick a git inside the scanned repo.
+  const git = locate();
+  if (git === null) return fail('not_found', GIT_NOT_FOUND_MESSAGE);
 
   let filterOptions: string[] = [];
   let gitArgs = args;
   if (args[0] === 'status') {
-    const overrides = await filterOverrides(repoPath, args, spawner);
+    const overrides = await filterOverrides(repoPath, args, spawner, git);
     if (!overrides.ok) return overrides.result;
     filterOptions = overrides.options;
     // filterOverrides reads only the superproject's config, so a submodule
@@ -187,9 +236,11 @@ export async function runGit(
 
   return new Promise((resolve) => {
     try {
-      spawner('git', argv, options, (error, stdout, stderr) => {
+      spawner(git, argv, options, (error, stdout, stderr) => {
         if (!error) {
           resolve({ ok: true, stdout });
+        } else if (typeof error.code === 'number' && isShimWithoutTools(git, stderr)) {
+          resolve(fail('not_found', GIT_NOT_FOUND_MESSAGE, stderr, error.code));
         } else if (typeof error.code === 'number') {
           resolve(fail('exit', `git exited with code ${error.code}`, stderr, error.code));
         } else if (error.killed || error.signal) {
@@ -198,7 +249,7 @@ export async function runGit(
           // Node also reports ENOENT when the cwd is missing, not just git.
           resolve(
             existsSync(repoPath)
-              ? fail('not_found', 'git binary not found on PATH', stderr)
+              ? fail('not_found', GIT_NOT_FOUND_MESSAGE, stderr)
               : fail('spawn', `repo path does not exist: ${repoPath}`, stderr),
           );
         } else {

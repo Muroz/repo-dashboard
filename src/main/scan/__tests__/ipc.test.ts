@@ -4,8 +4,10 @@ import { registerScanIpc, type ScanEventTarget } from '../ipc';
 import { runScan, type ScanRequest, type ScanResult } from '../orchestrator';
 import type { walkRoots } from '../walker';
 
-vi.mock('../../git/runGit', () => ({
+vi.mock('../../git/runGit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../git/runGit')>()),
   runGit: vi.fn(async () => ({ ok: true, stdout: '' })),
+  locateGit: () => '/usr/bin/git',
 }));
 
 function setup(getSettings = () => ({ roots: ['/root'], skipList: ['node_modules'], ignorePatterns: ['**/tmp'] })) {

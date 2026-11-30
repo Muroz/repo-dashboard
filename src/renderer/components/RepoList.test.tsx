@@ -177,6 +177,41 @@ describe('App', () => {
     expect(within(screen.getByRole('list', { name: 'Repositories' })).queryByText('a')).not.toBeNull();
   });
 
+  it('shows a missing git once for the scan, not on each card', () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    const message = 'git was not found. Install it with `xcode-select --install` or `brew install git`, then refresh.';
+    emit(
+      { type: 'scanStarted', roots: ['/code'] },
+      { type: 'scanError', code: 'GIT_NOT_FOUND', message },
+      found('/code/a'),
+      found('/code/b'),
+      found('/code/c'),
+      { type: 'scanFinished' },
+    );
+
+    expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([message]);
+    expect(screen.getAllByText(message)).toHaveLength(1);
+    const list = screen.getByRole('list', { name: 'Repositories' });
+    expect(listedNames()).toEqual(['a', 'b', 'c']);
+    expect(within(list).queryAllByRole('status', { name: 'Loading details' })).toEqual([]);
+
+    // A scan that finds git clears the message.
+    emit({ type: 'scanStarted', roots: ['/code'] }, { type: 'scanFinished' });
+    expect(screen.queryByText(message)).toBeNull();
+  });
+
+  it('shows the missing git message when no repos were found', () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    emit(
+      { type: 'scanStarted', roots: ['/code'] },
+      { type: 'scanError', code: 'GIT_NOT_FOUND', message: 'git was not found.' },
+      { type: 'scanFinished' },
+    );
+    expect(screen.getByRole('alert').textContent).toBe('git was not found.');
+  });
+
   it('shows no folder error line when the scan reports none', () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);

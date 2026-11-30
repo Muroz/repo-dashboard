@@ -66,6 +66,7 @@ describe('e2eLogger', () => {
 });
 
 describe('runGit with E2E_GIT_LOG set', () => {
+  const locate = () => '/usr/bin/git';
   const okSpawner = () =>
     vi.fn<Spawner>((_file, args, _options, callback) =>
       callback(null, args.includes('rev-parse') ? '.git\n.git\n' : '', ''),
@@ -85,7 +86,7 @@ describe('runGit with E2E_GIT_LOG set', () => {
     process.env[E2E_GIT_LOG] = file;
     const spawner = okSpawner();
 
-    await runGit(dir, ['status', '--porcelain=v2', '--branch'], spawner);
+    await runGit(dir, ['status', '--porcelain=v2', '--branch'], spawner, locate);
 
     const lines = readLines(file);
     expect(lines).toEqual(spawner.mock.calls.map(([, argv, options]) => ({
@@ -105,7 +106,7 @@ describe('runGit with E2E_GIT_LOG set', () => {
     const file = path.join(dir, 'git.jsonl');
     process.env[E2E_GIT_LOG] = file;
     const spawner = okSpawner();
-    await runGit(dir, ['fetch'], spawner);
+    await runGit(dir, ['fetch'], spawner, locate);
     expect(spawner).not.toHaveBeenCalled();
     expect(() => readFileSync(file)).toThrow();
   });
@@ -113,7 +114,7 @@ describe('runGit with E2E_GIT_LOG set', () => {
   it('writes no log when the variable is unset', async () => {
     delete process.env[E2E_GIT_LOG];
     const spawner = okSpawner();
-    await runGit(dir, ['remote', '-v'], spawner);
+    await runGit(dir, ['remote', '-v'], spawner, locate);
     expect(spawner).toHaveBeenCalledOnce();
     expect(() => readFileSync(path.join(dir, 'git.jsonl'))).toThrow();
   });

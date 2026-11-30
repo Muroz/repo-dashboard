@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { EXTRA_DIRS } from '../programPath';
+import { fakeProgramFs } from './fakeProgramFs';
 
 const mocks = vi.hoisted(() => ({
   spawn: vi.fn(),
@@ -24,7 +26,7 @@ vi.mock('node:child_process', () => ({
 }));
 vi.mock('electron', () => ({ shell: { showItemInFolder: mocks.showItemInFolder } }));
 
-const { CODE_FALLBACK_DIRS, openInVSCode, openTerminal, resolveCodeBinary, revealInFinder } = await import('../openers');
+const { VSCODE_BUNDLED_CODE, openInVSCode, openTerminal, resolveCodeBinary, revealInFinder } = await import('../openers');
 
 const FOLDER = '/Users/bob/Coding/app';
 
@@ -35,7 +37,13 @@ function fakeChild(event: 'spawn' | 'error', error?: NodeJS.ErrnoException) {
   return child;
 }
 
-const only = (...files: string[]) => ({ isExecutable: (file: string) => files.includes(file) });
+const FINDER_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
+
+/** Options for an app opened from Finder, where only `executables` exist. */
+const only = (...executables: string[]) => ({
+  env: { PATH: FINDER_PATH },
+  fs: fakeProgramFs({ dirs: ['/usr/bin', '/bin'], executables }),
+});
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
@@ -43,28 +51,28 @@ beforeEach(() => {
 
 describe('resolveCodeBinary', () => {
   it('takes the first PATH folder that has an executable code', () => {
-    expect(resolveCodeBinary({ envPath: '/a:/b:/c', ...only('/b/code', '/c/code', '/usr/local/bin/code') })).toBe('/b/code');
+    const fs = fakeProgramFs({ executables: ['/b/code', '/c/code', '/usr/local/bin/code'] });
+    expect(resolveCodeBinary({ env: { PATH: '/a:/b:/c' }, fs })).toBe('/b/code');
   });
 
-  it.each(CODE_FALLBACK_DIRS)('falls back to %s when code is not on PATH', (dir) => {
-    expect(resolveCodeBinary({ envPath: '/usr/bin:/bin', ...only(`${dir}/code`) })).toBe(`${dir}/code`);
+  it.each(EXTRA_DIRS)('finds code in %s when it is not on PATH', (dir) => {
+    expect(resolveCodeBinary(only(`${dir}/code`))).toBe(`${dir}/code`);
   });
 
-  it('checks the fallbacks in order', () => {
-    expect(resolveCodeBinary({ envPath: '', ...only('/opt/homebrew/bin/code', '/usr/local/bin/code') })).toBe(
-      '/usr/local/bin/code',
-    );
+  it('prefers Homebrew on Apple silicon to /usr/local/bin', () => {
+    expect(resolveCodeBinary(only('/opt/homebrew/bin/code', '/usr/local/bin/code'))).toBe('/opt/homebrew/bin/code');
   });
 
-  it('skips relative PATH entries', () => {
-    const isExecutable = vi.fn((_file: string) => false);
-    resolveCodeBinary({ envPath: '.:bin:/a', isExecutable });
-    const checked = isExecutable.mock.calls.map(([file]) => file);
-    expect(checked).toEqual(['/a/code', ...CODE_FALLBACK_DIRS.map((dir) => `${dir}/code`)]);
+  it('falls back to the copy inside VS Code.app', () => {
+    expect(resolveCodeBinary(only(VSCODE_BUNDLED_CODE))).toBe(VSCODE_BUNDLED_CODE);
+  });
+
+  it('prefers code on the search path to the copy inside VS Code.app', () => {
+    expect(resolveCodeBinary(only(VSCODE_BUNDLED_CODE, '/usr/local/bin/code'))).toBe('/usr/local/bin/code');
   });
 
   it('returns null when no folder has it', () => {
-    expect(resolveCodeBinary({ envPath: '/a', isExecutable: () => false })).toBeNull();
+    expect(resolveCodeBinary(only())).toBeNull();
   });
 
   it('by default accepts only an executable regular file', async () => {
@@ -77,10 +85,11 @@ describe('resolveCodeBinary', () => {
       await writeFile(path.join(plain!, 'code'), '#!/bin/sh\n', { mode: 0o644 });
       await mkdir(path.join(folder!, 'code'), { recursive: true });
 
-      expect(resolveCodeBinary({ envPath: [plain, folder, good].join(path.delimiter) })).toBe(path.join(good!, 'code'));
-      // This machine may have a real `code` in a fallback folder, so accept that or `null`, but never a file from the temp folders.
-      const found = resolveCodeBinary({ envPath: [plain, folder].join(path.delimiter) });
-      expect(found === null || CODE_FALLBACK_DIRS.includes(path.dirname(found))).toBe(true);
+      const env = (...dirs: string[]) => ({ env: { PATH: dirs.join(path.delimiter) } });
+      expect(resolveCodeBinary(env(plain!, folder!, good!))).toBe(path.join(good!, 'code'));
+      // This machine may have a real `code` in a Homebrew folder or VS Code.app, so accept that or `null`, but never a file from the temp folders.
+      const found = resolveCodeBinary(env(plain!, folder!));
+      expect(found === null || !found.startsWith(root)).toBe(true);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -92,7 +101,7 @@ describe('openInVSCode', () => {
     const child = fakeChild('spawn');
     mocks.spawn.mockReturnValue(child);
 
-    await expect(openInVSCode(FOLDER, { envPath: '', ...only('/opt/homebrew/bin/code') })).resolves.toEqual({ ok: true });
+    await expect(openInVSCode(FOLDER, only('/opt/homebrew/bin/code'))).resolves.toEqual({ ok: true });
 
     expect(mocks.spawn).toHaveBeenCalledTimes(1);
     expect(mocks.spawn).toHaveBeenCalledWith('/opt/homebrew/bin/code', [FOLDER], {
@@ -104,7 +113,7 @@ describe('openInVSCode', () => {
   });
 
   it('returns ENOENT without spawning when no code binary exists', async () => {
-    await expect(openInVSCode(FOLDER, { envPath: '', isExecutable: () => false })).resolves.toEqual({
+    await expect(openInVSCode(FOLDER, only())).resolves.toEqual({
       ok: false,
       code: 'ENOENT',
     });

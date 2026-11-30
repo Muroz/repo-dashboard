@@ -29,6 +29,9 @@ const styles = stylex.create({
     color: '#b00020',
     fontSize: 13,
   },
+  scanError: {
+    marginBlock: '0 12px',
+  },
   rootErrors: {
     display: 'flex',
     flexDirection: 'column',
@@ -43,6 +46,8 @@ export interface RepoListProps {
   folderErrors: ReadonlyMap<FolderErrorGroup, readonly FolderError[]>;
   /** Roots of the last finished scan; `null` until one finishes. */
   finishedRoots: readonly string[] | null;
+  /** The message of a failure that stopped every git job, such as a missing git. */
+  scanError?: string | null;
   prefs: ListPrefs;
   onPrefsChange(patch: Partial<ListPrefs>): void;
   onAddRoot: RepoListEmptyStateProps['onAddRoot'];
@@ -54,11 +59,17 @@ export function RepoList({
   rootErrors,
   folderErrors,
   finishedRoots,
+  scanError = null,
   prefs,
   onPrefsChange,
   onAddRoot,
   onOpenSettings,
 }: RepoListProps) {
+  const scanErrorAlert = scanError !== null && (
+    <p role="alert" {...stylex.props(styles.error, styles.scanError)}>
+      {scanError}
+    </p>
+  );
   // Search text is never saved, unlike the sort and filter, so it starts empty on every load.
   const [query, setQuery] = useState('');
   const { visible, total } = useMemo(
@@ -72,6 +83,7 @@ export function RepoList({
     // shows. Folder errors still show: they explain why a root looks empty.
     return (
       <>
+        {scanErrorAlert}
         <FolderErrorList folderErrors={folderErrors} />
         <RepoListEmptyState
           kind={view}
@@ -85,6 +97,7 @@ export function RepoList({
 
   return (
     <section>
+      {scanErrorAlert}
       {rootErrors.length > 0 && (
         <div {...stylex.props(styles.rootErrors)}>
           {rootErrors.map((rootError) => (

@@ -10,7 +10,7 @@ import type { ProjectType, RepoDetails, ScanEvent } from '../../shared/types';
 import { getHeadCommit } from '../git/commitInfo';
 import { getStatus } from '../git/getStatus';
 import { getRemote } from '../git/remote';
-import type { GitError } from '../git/runGit';
+import { GitNotFoundError, locateGit, type GitError } from '../git/runGit';
 import { getWorktrees, isLinkedWorktree } from '../git/worktrees';
 import { detectProjectTypes, type ProjectType as DetectedType } from '../project/detectProjectTypes';
 import { createPool, DEFAULT_CONCURRENCY } from './pool';
@@ -24,6 +24,8 @@ export interface ScanDeps {
   walk?: typeof walkRoots;
   concurrency?: number;
   homeDir?: string;
+  /** Finds the git binary before any job is queued. */
+  locateGit?: () => string | null;
 }
 
 export interface ScannedRepo {
@@ -75,8 +77,8 @@ class ReaderError extends Error {
 }
 
 function unwrap<T extends { ok: true }>(result: T | { ok: false; error: GitError }): T {
-  if (!result.ok) throw new ReaderError(result.error);
-  return result;
+  if (result.ok) return result;
+  throw result.error.kind === 'not_found' ? new GitNotFoundError() : new ReaderError(result.error);
 }
 
 /**
@@ -128,6 +130,19 @@ export async function runScan(
 
   emit({ type: 'scanStarted', roots: [...request.roots] });
 
+  // A missing git would fail every repo the same way, so the scan reports it
+  // once and runs no more git jobs. The walk still lists every repo.
+  let gitMissing = false;
+  const reportGitMissing = (): void => {
+    if (gitMissing) return;
+    gitMissing = true;
+    emit({ type: 'scanError', code: 'GIT_NOT_FOUND', message: new GitNotFoundError().message });
+  };
+  if ((deps.locateGit ?? locateGit)() === null) reportGitMissing();
+  // A job still queued when git goes missing ends without running.
+  const runJob = <T>(job: () => Promise<T>): Promise<T> =>
+    pool.run(() => (gitMissing ? Promise.reject(new GitNotFoundError()) : job()));
+
   const entries = new Map<string, ScannedRepo>();
   const grouped: string[] = [];
   const rootErrors: string[] = [];
@@ -143,15 +158,20 @@ export async function runScan(
     walkDone = resolve;
   });
 
+  const reportFailure = (id: string, error: unknown): void => {
+    if (error instanceof GitNotFoundError) reportGitMissing();
+    else emit({ type: 'repoError', id, message: errorMessage(error) });
+  };
+
   const fillDetails = async (id: string, repoPath: string): Promise<boolean> => {
     try {
-      const details = await pool.run(() => readDetails(repoPath));
+      const details = await runJob(() => readDetails(repoPath));
       const entry = entries.get(id);
       if (entry) entry.remoteUrl = details.remoteUrl;
       emit({ type: 'repoDetails', id, details });
       return true;
     } catch (error) {
-      emit({ type: 'repoError', id, message: errorMessage(error) });
+      reportFailure(id, error);
       return false;
     }
   };
@@ -161,9 +181,9 @@ export async function runScan(
   const groupOrFill = async (id: string, repoPath: string): Promise<boolean> => {
     let mainRepoPath: string | null;
     try {
-      mainRepoPath = unwrap(await pool.run(() => isLinkedWorktree(repoPath))).mainRepoPath;
+      mainRepoPath = unwrap(await runJob(() => isLinkedWorktree(repoPath))).mainRepoPath;
     } catch (error) {
-      emit({ type: 'repoError', id, message: errorMessage(error) });
+      reportFailure(id, error);
       return false;
     }
     if (mainRepoPath !== null) {

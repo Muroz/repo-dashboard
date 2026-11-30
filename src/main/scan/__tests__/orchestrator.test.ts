@@ -2,14 +2,19 @@ import { rm } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixture, type Fixture } from '../../../../test/main/scan/fixtures';
 import type { ScanEvent } from '../../../shared/types';
-import { runGit } from '../../git/runGit';
+import { GIT_NOT_FOUND_MESSAGE, runGit, type GitResult } from '../../git/runGit';
 import { getNotesStore } from '../../persistence/stores';
 import { createNotesStore } from '../../persistence/notesStore';
 import { runScan, toDisplayPath, type ScanRequest } from '../orchestrator';
 import { createPool } from '../pool';
 import { eventsOfType, fakeGit } from './fakeGit';
 
-vi.mock('../../git/runGit', () => ({ runGit: vi.fn() }));
+// The real locateGit would make these tests depend on the machine's git.
+vi.mock('../../git/runGit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../git/runGit')>()),
+  runGit: vi.fn(),
+  locateGit: () => '/usr/bin/git',
+}));
 vi.mock('../../persistence/stores', () => ({ getNotesStore: vi.fn(), getSettingsStore: vi.fn() }));
 vi.mock('../../persistence/notesStore', () => ({ createNotesStore: vi.fn() }));
 
@@ -289,6 +294,72 @@ describe('runScan', () => {
     expect(eventsOfType(second.events, 'repoFound').map((event) => event.name)).toEqual(['keep']);
     expect(getNotesStore).not.toHaveBeenCalled();
     expect(createNotesStore).not.toHaveBeenCalled();
+  });
+
+  describe('when git is missing', () => {
+    const notFound = async (_repoPath: string, args: readonly string[]): Promise<GitResult> => ({
+      ok: false,
+      error: { kind: 'not_found', message: GIT_NOT_FOUND_MESSAGE, args, stderr: '', exitCode: null },
+    });
+
+    const expectOneScanError = (events: ScanEvent[]) => {
+      expect(eventsOfType(events, 'scanError')).toEqual([
+        { type: 'scanError', code: 'GIT_NOT_FOUND', message: GIT_NOT_FOUND_MESSAGE },
+      ]);
+      expect(GIT_NOT_FOUND_MESSAGE).toContain('xcode-select --install');
+      expect(GIT_NOT_FOUND_MESSAGE).toContain('brew install git');
+      expect(eventsOfType(events, 'repoError')).toEqual([]);
+      expect(eventsOfType(events, 'repoDetails')).toEqual([]);
+      expect(events.at(-1)).toEqual({ type: 'scanFinished' });
+    };
+
+    it('reports one scan error and runs no git when the check before the walk fails', async () => {
+      for (const name of ['a', 'b', 'c']) await fx.repo(name);
+      const events: ScanEvent[] = [];
+
+      await runScan(request([fx.base]), (event) => events.push(event), { locateGit: () => null });
+
+      expectOneScanError(events);
+      expect(eventsOfType(events, 'repoFound')).toHaveLength(3);
+      expect(events[1]).toMatchObject({ type: 'scanError' });
+      expect(runGitMock).not.toHaveBeenCalled();
+    });
+
+    it('reports one scan error and cancels the queued jobs when git goes missing mid-scan', async () => {
+      for (const name of ['a', 'b', 'c']) await fx.repo(name);
+      runGitMock.mockImplementation(notFound);
+
+      const { events } = await scan([fx.base], 1);
+
+      expectOneScanError(events);
+      expect(eventsOfType(events, 'repoFound')).toHaveLength(3);
+      // The first job hit the missing git; the other two never ran.
+      expect(runGitMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports a scan error, not a repo error, when the worktree check finds git missing', async () => {
+      const worktree = await fx.repo('wt', 'file');
+      const ok = fakeGit();
+      runGitMock.mockImplementation((repoPath, args) => (repoPath === worktree ? notFound(repoPath, args) : ok(repoPath, args)));
+
+      const { events } = await scan([fx.base]);
+
+      expect(eventsOfType(events, 'scanError')).toEqual([
+        { type: 'scanError', code: 'GIT_NOT_FOUND', message: GIT_NOT_FOUND_MESSAGE },
+      ]);
+      expect(eventsOfType(events, 'repoError')).toEqual([]);
+      expect(runGitMock.mock.calls.map(([, args]) => args[0])).toEqual(['rev-parse']);
+    });
+
+    it('still reports other failures per repo', async () => {
+      const bad = await fx.repo('bad');
+      runGitMock.mockImplementation(fakeGit({ failStatus: new Set([bad]) }));
+
+      const { events } = await scan([fx.base]);
+
+      expect(eventsOfType(events, 'scanError')).toEqual([]);
+      expect(eventsOfType(events, 'repoError').map((event) => event.id)).toEqual([bad]);
+    });
   });
 
   it('emits scanFinished even if the walk throws', async () => {

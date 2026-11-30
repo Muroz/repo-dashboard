@@ -72,7 +72,7 @@ export interface RepoEntry {
  * Events the main process streams to the renderer during a scan. Per
  * ADR-0003, `repoFound` arrives before any git command runs for that repo.
  * Exactly one of `repoDetails`, `repoError` or `repoGrouped` follows once its
- * git job finishes.
+ * git job finishes, unless a `scanError` stops the git jobs first.
  */
 export type ScanEvent =
   | { type: 'scanStarted'; roots: string[] }
@@ -106,6 +106,13 @@ export type ScanEvent =
   | { type: 'rootError'; path: string; code: string; message: string }
   /** A folder below a root that the scan could not read or skipped (ADR-0007 clause 2). */
   | { type: 'dirError'; path: string; code: string; message: string }
+  /**
+   * A failure that stops every git job in the scan, sent at most once per
+   * scan. `GIT_NOT_FOUND` means no git binary was found; the walk still lists
+   * each repo, but no `repoDetails` or `repoError` follows for the ones whose
+   * job had not finished.
+   */
+  | { type: 'scanError'; code: 'GIT_NOT_FOUND'; message: string }
   | { type: 'scanFinished' };
 
 export type SortOrder = 'name' | 'lastCommit';
