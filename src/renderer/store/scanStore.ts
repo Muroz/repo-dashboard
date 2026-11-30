@@ -20,6 +20,13 @@ export interface ScanState {
   seen: ReadonlySet<string>;
   /** Roots the current or last scan reported an error for. */
   seenRootErrors: ReadonlySet<string>;
+  /** Roots the current or last scan walked, from `scanStarted`. */
+  scanRoots: readonly string[];
+  /**
+   * Roots the last finished scan walked; `null` until a scan finishes. The
+   * empty states read this, so a running scan never flips them early.
+   */
+  finishedRoots: readonly string[] | null;
 }
 
 export const initialScanState: ScanState = {
@@ -28,6 +35,8 @@ export const initialScanState: ScanState = {
   rootErrors: {},
   seen: new Set(),
   seenRootErrors: new Set(),
+  scanRoots: [],
+  finishedRoots: null,
 };
 
 function withEntry(map: ReadonlyMap<string, RepoEntry>, entry: RepoEntry): Map<string, RepoEntry> {
@@ -53,7 +62,7 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
     case 'scanStarted':
       // Keep the last scan's entries and root errors on screen until this
       // scan finishes, so a Refresh doesn't blank the list.
-      return { ...state, scanning: true, seen: new Set(), seenRootErrors: new Set() };
+      return { ...state, scanning: true, seen: new Set(), seenRootErrors: new Set(), scanRoots: [...event.roots] };
 
     case 'repoFound': {
       const seen = new Set(state.seen).add(event.id);
@@ -103,7 +112,7 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
       const rootErrors = Object.fromEntries(
         Object.entries(state.rootErrors).filter(([root]) => state.seenRootErrors.has(root)),
       );
-      return { ...state, scanning: false, entries, rootErrors };
+      return { ...state, scanning: false, entries, rootErrors, finishedRoots: state.scanRoots };
     }
   }
 }

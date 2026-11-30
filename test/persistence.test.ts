@@ -141,8 +141,9 @@ describe('settings store', () => {
       filter: 'all',
     });
     expect(settings.roots).toHaveLength(1);
-    // Loading alone writes nothing.
-    expect(files(userDataDir)).toEqual([]);
+    // A first launch saves the defaults, and only that file.
+    expect(files(userDataDir)).toEqual(['settings.json']);
+    expect(JSON.parse(readFileSync(path.join(userDataDir, 'settings.json'), 'utf8'))).toEqual(settings);
   });
 
   it('keeps a saved empty roots list after reload', async () => {
@@ -181,8 +182,10 @@ describe('settings store', () => {
   it('refuses to save invalid settings', async () => {
     const store = createSettingsStore({ userDataDir, homeDir });
     await store.load();
+    const before = readFileSync(path.join(userDataDir, 'settings.json'), 'utf8');
     await expect(store.save({ ...store.get(), sort: 'size' } as unknown as Settings)).rejects.toThrow();
-    expect(files(userDataDir)).toEqual([]);
+    expect(files(userDataDir)).toEqual(['settings.json']);
+    expect(readFileSync(path.join(userDataDir, 'settings.json'), 'utf8')).toBe(before);
   });
 
   it('keeps the old settings in memory and on disk when a save fails', async () => {

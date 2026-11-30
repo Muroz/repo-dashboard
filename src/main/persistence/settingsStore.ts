@@ -1,8 +1,9 @@
 // Holds `settings.json` (ADR-0004). Defaults fill any field the file leaves
 // out. A missing file, or one with a bad value, gets the defaults for every
-// field. A saved field is used as written, apart from dropping repeated list
-// items, so a user who removes every root gets no roots after relaunch, not
-// ~/Coding.
+// field. On first launch, when `settings.json` is missing, `load()` writes the
+// defaults to it. A saved field is used as written, apart from dropping
+// repeated list items, so a user who removes every root gets no roots after
+// relaunch, not ~/Coding.
 
 import { mkdir } from 'node:fs/promises';
 import type { ListFilter, Settings, SortOrder } from '../../shared/types';
@@ -129,7 +130,18 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
         return { settings: copy(current), source: 'file' };
       }
       current = defaults;
-      if (result.kind === 'missing') return { settings: copy(current), source: 'defaults' };
+      if (result.kind === 'missing') {
+        // First launch: save the defaults, so the default root stays put even
+        // if the home folder changes later (requirement R-8 in `docs/prd.md`).
+        // The app never creates the root folder itself. A failed save still
+        // lets the app run on the defaults; the next edit tries again.
+        try {
+          await enqueue(() => write(copy(defaults)));
+        } catch (error) {
+          console.warn('Could not save the default settings', error);
+        }
+        return { settings: copy(current), source: 'defaults' };
+      }
       // Valid JSON in the wrong shape is as unusable as broken JSON.
       const backupPath =
         result.kind === 'corrupt' ? result.backupPath : await quarantine(settingsFile, fs);

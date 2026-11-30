@@ -1,0 +1,154 @@
+// Drives the real IPC wiring from `appIpc.ts` against stores in a fresh temp
+// userData folder and a temp HOME, as on a first launch.
+
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { IPC_CHANNELS, type ScanEvent } from '../../shared/types';
+import { registerAppIpc } from '../appIpc';
+import type { FolderPickResult } from '../ipc/settingsHandlers';
+import { createNotesStore } from '../persistence/notesStore';
+import { createSettingsStore } from '../persistence/settingsStore';
+import type { ScanEventTarget } from '../scan/ipc';
+import type { ScanRequest, ScanResult } from '../scan/orchestrator';
+
+vi.mock('electron', () => ({ shell: { showItemInFolder: vi.fn() } }));
+
+let base: string;
+let userDataDir: string;
+let homeDir: string;
+
+beforeEach(() => {
+  base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'app-ipc-')));
+  userDataDir = path.join(base, 'userData');
+  homeDir = path.join(base, 'home');
+  mkdirSync(homeDir);
+});
+
+afterEach(() => {
+  rmSync(base, { recursive: true, force: true });
+});
+
+const emptyResult = (roots: readonly string[]): ScanResult => ({
+  roots: [...roots],
+  repos: [],
+  grouped: [],
+  rootErrors: [],
+  dirErrors: [],
+});
+
+async function launch(runScan?: (request: ScanRequest, emit: (event: ScanEvent) => void) => Promise<ScanResult>) {
+  const dirs = { userDataDir, homeDir };
+  const settings = createSettingsStore(dirs);
+  const notes = createNotesStore(dirs);
+  await Promise.all([settings.load(), notes.load()]);
+
+  const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
+  const listeners = new Map<string, (event: { sender: ScanEventTarget }) => void>();
+  const showOpenDialog = vi.fn(
+    async (_event: unknown, _options: unknown): Promise<FolderPickResult> => ({ canceled: true, filePaths: [] }),
+  );
+  const scan = registerAppIpc({
+    ipcMain: {
+      handle: (channel, fn) => handlers.set(channel, fn),
+      on: (channel, fn) => listeners.set(channel, fn),
+    },
+    getSettingsStore: () => settings,
+    getNotesStore: () => notes,
+    showOpenDialog,
+    ...(runScan === undefined ? {} : { runScan }),
+  });
+  const sent: ScanEvent[] = [];
+  const sender: ScanEventTarget = { send: (_channel, event) => sent.push(event), isDestroyed: () => false };
+  return {
+    scan,
+    sent,
+    showOpenDialog,
+    settings,
+    startScan: () => listeners.get(IPC_CHANNELS.scanStart)!({ sender }),
+    pickFolder: () => handlers.get(IPC_CHANNELS.settingsAddRootViaPicker)!({ sender }),
+  };
+}
+
+describe('first launch', () => {
+  it('gives the first scan exactly one root, HOME/Coding', async () => {
+    const runScan = vi.fn(async (request: ScanRequest) => emptyResult(request.roots));
+    const app = await launch(runScan);
+    app.startScan();
+    await app.scan.idle();
+
+    expect(runScan).toHaveBeenCalledTimes(1);
+    expect(runScan.mock.calls[0]![0].roots).toEqual([path.join(homeDir, 'Coding')]);
+  });
+
+  it('finishes the scan with an ENOENT rootError when HOME/Coding is missing, and writes only inside userData', async () => {
+    const app = await launch();
+    app.startScan();
+    await app.scan.idle();
+
+    const coding = path.join(homeDir, 'Coding');
+    expect(app.sent).toEqual([
+      { type: 'scanStarted', roots: [coding] },
+      { type: 'rootError', path: coding, code: 'ENOENT', message: expect.any(String) },
+      { type: 'scanFinished' },
+    ]);
+    expect(readdirSync(homeDir)).toEqual([]);
+    expect(readdirSync(base).sort()).toEqual(['home', 'userData']);
+    expect(readdirSync(userDataDir)).toEqual(['settings.json']);
+  });
+});
+
+describe('adding a root through the picker', () => {
+  it('saves the chosen folder and starts a scan of the saved roots for the asking window', async () => {
+    const picked = path.join(base, 'work');
+    const runScan = vi.fn(async (request: ScanRequest, emit: (event: ScanEvent) => void) => {
+      emit({ type: 'scanStarted', roots: [...request.roots] });
+      emit({ type: 'scanFinished' });
+      return emptyResult(request.roots);
+    });
+    const app = await launch(runScan);
+    app.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [picked] });
+
+    await expect(app.pickFolder()).resolves.toEqual([path.join(homeDir, 'Coding'), picked]);
+    await app.scan.idle();
+
+    expect(runScan).toHaveBeenCalledTimes(1);
+    expect(runScan.mock.calls[0]![0].roots).toEqual([path.join(homeDir, 'Coding'), picked]);
+    expect(app.sent).toEqual([
+      { type: 'scanStarted', roots: [path.join(homeDir, 'Coding'), picked] },
+      { type: 'scanFinished' },
+    ]);
+  });
+
+  it('starts no scan when the user cancels the picker', async () => {
+    const runScan = vi.fn(async (request: ScanRequest) => emptyResult(request.roots));
+    const app = await launch(runScan);
+
+    await expect(app.pickFolder()).resolves.toBeNull();
+    await app.scan.idle();
+
+    expect(runScan).not.toHaveBeenCalled();
+    expect(app.settings.get().roots).toEqual([path.join(homeDir, 'Coding')]);
+  });
+
+  it('drops the scan request while another scan runs (ADR-0003 clause 7)', async () => {
+    let finish!: () => void;
+    const runScan = vi.fn(
+      (request: ScanRequest) =>
+        new Promise<ScanResult>((resolve) => {
+          finish = () => resolve(emptyResult(request.roots));
+        }),
+    );
+    const app = await launch(runScan);
+    app.startScan();
+    app.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/work'] });
+
+    await expect(app.pickFolder()).resolves.toEqual([path.join(homeDir, 'Coding'), '/work']);
+    finish();
+    await app.scan.idle();
+
+    expect(runScan).toHaveBeenCalledTimes(1);
+    expect(app.settings.get().roots).toEqual([path.join(homeDir, 'Coding'), '/work']);
+  });
+});

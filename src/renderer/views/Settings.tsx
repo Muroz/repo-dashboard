@@ -1,6 +1,7 @@
 // Edits the roots, ignore patterns and skip list in `settings.json`. Main
 // checks and saves every change and returns the saved list, which this view
-// then shows. Changes apply from the next scan, automatic or Refresh.
+// then shows. Changes apply from the next scan, automatic or Refresh. Adding a
+// root through the folder picker starts that scan.
 
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useState, type FormEvent } from 'react';
@@ -183,9 +184,11 @@ async function applyEdit(
 
 export interface SettingsViewProps {
   api: SettingsApi;
+  /** The view reads the settings again when this changes, for edits made outside it. */
+  reloadKey?: number;
 }
 
-export function SettingsView({ api }: SettingsViewProps) {
+export function SettingsView({ api, reloadKey = 0 }: SettingsViewProps) {
   const [settings, setSettings] = useState<ScanSettings | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [rootsError, setRootsError] = useState<string | null>(null);
@@ -206,7 +209,7 @@ export function SettingsView({ api }: SettingsViewProps) {
     return () => {
       mounted = false;
     };
-  }, [api]);
+  }, [api, reloadKey]);
 
   if (loadError) return <p role="alert" {...stylex.props(styles.error)}>Could not read settings.</p>;
   if (settings === null) return <p {...stylex.props(styles.help)}>Loading settings…</p>;
@@ -236,7 +239,9 @@ export function SettingsView({ api }: SettingsViewProps) {
 
   return (
     <div {...stylex.props(styles.view)}>
-      <p {...stylex.props(styles.help)}>Changes apply from the next scan. Use Refresh to scan now.</p>
+      <p {...stylex.props(styles.help)}>
+        Changes apply from the next scan. Adding a root starts a scan; after other changes, use Refresh to scan now.
+      </p>
 
       <section aria-labelledby="settings-roots" {...stylex.props(styles.section)}>
         <h2 id="settings-roots" {...stylex.props(styles.heading)}>

@@ -38,7 +38,6 @@ async function setup() {
     },
   };
   const showOpenDialog = vi.fn(async (): Promise<FolderPickResult> => ({ canceled: true, filePaths: [] }));
-  registerSettingsHandlers({ ipcMain, getStore: () => store, showOpenDialog });
 
   // Records what the orchestrator hands the walker, and can hold the walk open.
   let hold: Promise<void> | null = null;
@@ -60,7 +59,13 @@ async function setup() {
 
   const sent: ScanEvent[] = [];
   const sender: ScanEventTarget = { send: (_channel, event) => sent.push(event), isDestroyed: () => false };
-  const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args) as Promise<unknown>;
+  registerSettingsHandlers({
+    ipcMain,
+    getStore: () => store,
+    showOpenDialog,
+    startScan: (event) => ipc.start((event as { sender: ScanEventTarget }).sender),
+  });
+  const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!({ sender }, ...args) as Promise<unknown>;
 
   return {
     store,
@@ -89,22 +94,27 @@ describe('settings edits and the next scan', () => {
     const t = await setup();
     t.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/work'] });
     await t.invoke(IPC_CHANNELS.settingsAddRootViaPicker);
+    await t.idle();
+    // Adding a root through the picker scans the saved roots right away.
+    expect(t.scan).toHaveBeenCalledTimes(1);
+    expect(t.scan.mock.calls[0]![0].roots).toEqual([path.join(base, 'Coding'), '/work']);
+    expect(t.sent[0]).toEqual({ type: 'scanStarted', roots: [path.join(base, 'Coding'), '/work'] });
+
     await t.invoke(IPC_CHANNELS.settingsRemoveRoot, path.join(base, 'Coding'));
     await t.invoke(IPC_CHANNELS.settingsAddIgnorePattern, '**/archive');
     await t.invoke(IPC_CHANNELS.settingsAddSkipEntry, 'tmp');
     await t.invoke(IPC_CHANNELS.settingsRemoveSkipEntry, 'vendor');
 
-    // No edit starts a scan.
-    expect(t.scan).not.toHaveBeenCalled();
+    // No other edit starts a scan.
+    expect(t.scan).toHaveBeenCalledTimes(1);
 
     t.startScan();
     await t.idle();
 
     const skipList = [...DEFAULT_SKIP_LIST.filter((entry) => entry !== 'vendor'), 'tmp'];
-    expect(t.scan).toHaveBeenCalledTimes(1);
-    expect(t.scan.mock.calls[0]![0]).toEqual({ roots: ['/work'], ignorePatterns: ['**/archive'], skipList });
-    expect(t.walkCalls).toEqual([{ roots: ['/work'], options: { ignorePatterns: ['**/archive'], skipList } }]);
-    expect(t.sent[0]).toEqual({ type: 'scanStarted', roots: ['/work'] });
+    expect(t.scan).toHaveBeenCalledTimes(2);
+    expect(t.scan.mock.calls[1]![0]).toEqual({ roots: ['/work'], ignorePatterns: ['**/archive'], skipList });
+    expect(t.walkCalls[1]).toEqual({ roots: ['/work'], options: { ignorePatterns: ['**/archive'], skipList } });
   });
 
   it('reads the settings again for every scan instead of keeping the first ones', async () => {
@@ -165,6 +175,7 @@ describe('settings edits and the next scan', () => {
     for (const root of [rootA, rootB]) {
       t.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [root] });
       await t.invoke(IPC_CHANNELS.settingsAddRootViaPicker);
+      await t.idle();
     }
     await t.invoke(IPC_CHANNELS.settingsAddIgnorePattern, 'clients/*/old');
     await t.invoke(IPC_CHANNELS.settingsAddSkipEntry, 'tmp');

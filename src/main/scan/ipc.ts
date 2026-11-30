@@ -29,16 +29,26 @@ export interface ScanIpcDeps {
   onScanResult(result: ScanResult): Promise<void>;
 }
 
+export interface ScanIpc {
+  /**
+   * Starts a scan that streams to `sender`, as a `scan:start` request does.
+   * Main calls it after the user adds a root through the folder picker.
+   */
+  start(sender: ScanEventTarget): void;
+  /** Resolves when the running scan, if any, ends, including its `onScanResult` step. */
+  idle(): Promise<ScanResult | null>;
+}
+
 /**
  * Registers the `scan:start` handler. A request that arrives while a scan is
- * running is dropped, not queued (ADR-0003 clause 7). `idle()` resolves when
- * the running scan, if any, ends, including its `onScanResult` step.
+ * running is dropped, not queued (ADR-0003 clause 7), whether it comes from
+ * the renderer or from `start`.
  */
-export function registerScanIpc(deps: ScanIpcDeps): { idle(): Promise<ScanResult | null> } {
+export function registerScanIpc(deps: ScanIpcDeps): ScanIpc {
   const runScan = deps.runScan ?? defaultRunScan;
   let inFlight: Promise<ScanResult | null> | null = null;
 
-  deps.ipcMain.on(IPC_CHANNELS.scanStart, ({ sender }) => {
+  const start = (sender: ScanEventTarget): void => {
     if (inFlight !== null) return;
     const emit = (event: ScanEvent): void => {
       deps.onScanEvent?.(event);
@@ -48,7 +58,7 @@ export function registerScanIpc(deps: ScanIpcDeps): { idle(): Promise<ScanResult
     const run = (async () => {
       let settings: ReturnType<ScanIpcDeps['getSettings']>;
       // Read per scan, never cached, so a Settings edit applies from the next
-      // scan. An edit never starts a scan itself.
+      // scan. Only adding a root through the picker starts a scan itself.
       try {
         settings = deps.getSettings();
       } catch (error) {
@@ -85,7 +95,9 @@ export function registerScanIpc(deps: ScanIpcDeps): { idle(): Promise<ScanResult
     void run.finally(() => {
       inFlight = null;
     });
-  });
+  };
 
-  return { idle: () => inFlight ?? Promise.resolve(null) };
+  deps.ipcMain.on(IPC_CHANNELS.scanStart, ({ sender }) => start(sender));
+
+  return { start, idle: () => inFlight ?? Promise.resolve(null) };
 }

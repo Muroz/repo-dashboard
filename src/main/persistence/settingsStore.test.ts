@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultJsonFs, type JsonFs } from './atomicJson';
 import { DEFAULT_SKIP_LIST, createSettingsStore } from './settingsStore';
 
@@ -114,14 +114,16 @@ describe('settings store edits', () => {
 
   it('rejects an update that produces invalid settings and writes nothing', async () => {
     const store = await loadedStore();
+    const before = readFileSync(settingsFile(), 'utf8');
     await expect(store.update((s) => ({ ...s, roots: 'oops' as unknown as string[] }))).rejects.toThrow(
       'Invalid settings',
     );
-    expect(readdirSync(base)).toEqual([]);
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+    expect(readdirSync(userDataDir)).toEqual(['settings.json']);
   });
 
   it('keeps the old settings when a save fails and still applies the next edit', async () => {
-    let failNext = true;
+    let failNext = false;
     const flaky: JsonFs = {
       ...defaultJsonFs,
       rename: async (...args) => {
@@ -133,6 +135,7 @@ describe('settings store edits', () => {
       },
     };
     const store = await loadedStore(flaky);
+    failNext = true;
     await expect(store.addRoot('/lost')).rejects.toThrow('simulated rename failure');
     expect(store.get().roots).toEqual([path.join(homeDir, 'Coding')]);
     expect((await store.addRoot('/kept')).roots).toEqual([path.join(homeDir, 'Coding'), '/kept']);
@@ -142,6 +145,44 @@ describe('settings store edits', () => {
     const store = createSettingsStore({ userDataDir, homeDir });
     expect(() => store.get()).toThrow(/not loaded/);
     await expect(store.addRoot('/a')).rejects.toThrow(/not loaded/);
+  });
+});
+
+describe('first launch', () => {
+  it('saves exactly HOME/Coding as the only root and never creates that folder', async () => {
+    const { settings, source } = await createSettingsStore({ userDataDir, homeDir }).load();
+
+    expect(source).toBe('defaults');
+    expect(settings.roots).toEqual([path.join(homeDir, 'Coding')]);
+    expect(onDisk()).toEqual(settings);
+    expect(readdirSync(userDataDir)).toEqual(['settings.json']);
+    // Only userData exists under the temp folder: no home, no Coding.
+    expect(readdirSync(base)).toEqual(['userData']);
+  });
+
+  it('reads the saved root on the next launch even if the home folder changes', async () => {
+    await createSettingsStore({ userDataDir, homeDir }).load();
+    const { settings, source } = await createSettingsStore({ userDataDir, homeDir: '/elsewhere' }).load();
+    expect(source).toBe('file');
+    expect(settings.roots).toEqual([path.join(homeDir, 'Coding')]);
+  });
+
+  it('still loads the defaults when saving them fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const failing: JsonFs = {
+      ...defaultJsonFs,
+      rename: async () => {
+        throw new Error('read-only disk');
+      },
+    };
+    const store = createSettingsStore({ userDataDir, homeDir }, failing);
+    const { settings, source } = await store.load();
+
+    expect(source).toBe('defaults');
+    expect(settings.roots).toEqual([path.join(homeDir, 'Coding')]);
+    expect(store.get()).toEqual(settings);
+    expect(warn).toHaveBeenCalledWith('Could not save the default settings', expect.any(Error));
+    warn.mockRestore();
   });
 });
 

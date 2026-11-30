@@ -1,6 +1,7 @@
 // Wires the Settings view's edit channels to the settings store. Every change
-// lands in `settings.json` and applies from the next scan; no change starts a
-// scan. It takes its Electron objects as arguments so a test can drive it
+// lands in `settings.json` and applies from the next scan. Adding a root
+// through the folder picker also starts that scan, so the repos under a new
+// root show up without a Refresh. It takes its Electron objects as arguments so a test can drive it
 // without Electron.
 
 import { IPC_CHANNELS, type ListEditResult } from '../../shared/types';
@@ -30,6 +31,11 @@ export interface SettingsHandlersDeps {
    * dialog to the window that asked.
    */
   showOpenDialog(event: unknown, options: { properties: ['openDirectory'] }): Promise<FolderPickResult>;
+  /**
+   * Starts a scan that streams to the window that sent `event`. The scan IPC
+   * ignores it while a scan runs (ADR-0003 clause 7).
+   */
+  startScan(event: unknown): void;
 }
 
 type SkipCheck = { ok: true; entry: string } | { ok: false; error: string };
@@ -57,7 +63,12 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
     // Saved as picked, symlinks and all: the scanner resolves the root itself
     // (ADR-0007 clause 1) and reports a missing or unreadable one
     // (requirement R-7 in `docs/prd.md`).
-    return (await store().addRoot(picked)).roots;
+    const { roots } = await store().addRoot(picked);
+    // Scan only once the root is on disk, since the scan reads the saved roots.
+    // Scan even when the root was already saved: the user may have just
+    // created a root that the last scan found missing.
+    deps.startScan(event);
+    return roots;
   });
 
   // The renderer is untrusted, so a removal payload that is not a string

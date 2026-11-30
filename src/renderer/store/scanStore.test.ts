@@ -25,6 +25,20 @@ const started: ScanEvent = { type: 'scanStarted', roots: ['/code'] };
 const finished: ScanEvent = { type: 'scanFinished' };
 
 describe('reduceScan', () => {
+  it('keeps the last finished scan roots until the next scan finishes', () => {
+    expect(initialScanState.finishedRoots).toBeNull();
+    const first = apply([started]);
+    expect(first.scanRoots).toEqual(['/code']);
+    expect(first.finishedRoots).toBeNull();
+
+    const done = apply([finished], first);
+    expect(done.finishedRoots).toEqual(['/code']);
+
+    const second = apply([{ type: 'scanStarted', roots: ['/code', '/work'] }], done);
+    expect(second.finishedRoots).toEqual(['/code']);
+    expect(apply([finished], second).finishedRoots).toEqual(['/code', '/work']);
+  });
+
   it('lists a repo as loading on repoFound', () => {
     const state = apply([started, found('/code/a')]);
     expect(state.entries.get('/code/a')).toEqual({

@@ -33,14 +33,20 @@ async function setup() {
     canceled: true,
     filePaths: [],
   }));
+  // Records the saved roots at the moment the scan starts.
+  const scansStarted: { event: unknown; savedRoots: string[] }[] = [];
+  const startScan = vi.fn((scanEvent: unknown) => {
+    scansStarted.push({ event: scanEvent, savedRoots: onDisk().roots });
+  });
   registerSettingsHandlers({
     ipcMain: { handle: (channel, listener) => handlers.set(channel, listener) },
     getStore: () => store,
     showOpenDialog,
+    startScan,
   });
   const event = { sender: 'window-1' };
   const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!(event, ...args) as Promise<unknown>;
-  return { store, handlers, showOpenDialog, invoke, event };
+  return { store, handlers, showOpenDialog, invoke, event, startScan, scansStarted };
 }
 
 const onDisk = () => JSON.parse(readFileSync(path.join(userDataDir, 'settings.json'), 'utf8'));
@@ -61,27 +67,32 @@ describe('settings handlers', () => {
 
   describe('settings:addRootViaPicker', () => {
     it('opens a folder picker for the asking window and returns null when cancelled', async () => {
-      const { invoke, showOpenDialog, store, event } = await setup();
+      const { invoke, showOpenDialog, store, event, startScan } = await setup();
+      const before = readFileSync(path.join(userDataDir, 'settings.json'), 'utf8');
       await expect(invoke(IPC_CHANNELS.settingsAddRootViaPicker)).resolves.toBeNull();
       expect(showOpenDialog).toHaveBeenCalledWith(event, { properties: ['openDirectory'] });
       expect(store.get().roots).toEqual([HOME_CODING()]);
+      expect(readFileSync(path.join(userDataDir, 'settings.json'), 'utf8')).toBe(before);
+      expect(startScan).not.toHaveBeenCalled();
     });
 
     it('returns null when the dialog returns no paths without reporting a cancel', async () => {
-      const { invoke, showOpenDialog } = await setup();
+      const { invoke, showOpenDialog, startScan } = await setup();
       showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [] });
       await expect(invoke(IPC_CHANNELS.settingsAddRootViaPicker)).resolves.toBeNull();
+      expect(startScan).not.toHaveBeenCalled();
     });
 
     it('returns null when cancelled even if the dialog also lists a path', async () => {
-      const { invoke, showOpenDialog, store } = await setup();
+      const { invoke, showOpenDialog, store, startScan } = await setup();
       showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: ['/ghost'] });
       await expect(invoke(IPC_CHANNELS.settingsAddRootViaPicker)).resolves.toBeNull();
       expect(store.get().roots).not.toContain('/ghost');
+      expect(startScan).not.toHaveBeenCalled();
     });
 
-    it('adds the chosen folder exactly as picked, saves it and returns the roots', async () => {
-      const { invoke, showOpenDialog } = await setup();
+    it('adds the chosen folder exactly as picked, saves it, starts a scan for the asking window and returns the roots', async () => {
+      const { invoke, showOpenDialog, event, startScan, scansStarted } = await setup();
       // This path doesn't exist. The scan reports that, not this handler (R-7).
       showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/Volumes/link/../code'] });
       await expect(invoke(IPC_CHANNELS.settingsAddRootViaPicker)).resolves.toEqual([
@@ -89,21 +100,30 @@ describe('settings handlers', () => {
         '/Volumes/link/../code',
       ]);
       expect(onDisk().roots).toEqual([HOME_CODING(), '/Volumes/link/../code']);
+      expect(startScan).toHaveBeenCalledTimes(1);
+      // The scan starts only after the new root is saved.
+      expect(scansStarted).toEqual([{ event, savedRoots: [HOME_CODING(), '/Volumes/link/../code'] }]);
     });
 
-    it('does not add the same folder twice', async () => {
-      const { invoke, showOpenDialog } = await setup();
+    it('does not add the same folder twice, but still scans so a root created since the last scan shows up', async () => {
+      const { invoke, showOpenDialog, startScan } = await setup();
       showOpenDialog.mockResolvedValue({ canceled: false, filePaths: ['/work'] });
       await invoke(IPC_CHANNELS.settingsAddRootViaPicker);
       await expect(invoke(IPC_CHANNELS.settingsAddRootViaPicker)).resolves.toEqual([HOME_CODING(), '/work']);
       expect(onDisk().roots).toEqual([HOME_CODING(), '/work']);
+      expect(startScan).toHaveBeenCalledTimes(2);
+      // Picking the default root, which the first scan may have found missing.
+      showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [HOME_CODING()] });
+      await expect(invoke(IPC_CHANNELS.settingsAddRootViaPicker)).resolves.toEqual([HOME_CODING(), '/work']);
+      expect(startScan).toHaveBeenCalledTimes(3);
     });
 
     it('rejects when the save fails, so the renderer can say so', async () => {
-      const { invoke, showOpenDialog, store } = await setup();
+      const { invoke, showOpenDialog, store, startScan } = await setup();
       vi.spyOn(store, 'addRoot').mockRejectedValueOnce(new Error('disk full'));
       showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/work'] });
       await expect(invoke(IPC_CHANNELS.settingsAddRootViaPicker)).rejects.toThrow('disk full');
+      expect(startScan).not.toHaveBeenCalled();
     });
   });
 
@@ -162,11 +182,12 @@ describe('settings handlers', () => {
       'rejects the invalid pattern %j and saves nothing',
       async (pattern) => {
         const { invoke, store } = await setup();
+        const before = readFileSync(path.join(userDataDir, 'settings.json'), 'utf8');
         const result = (await invoke(IPC_CHANNELS.settingsAddIgnorePattern, pattern)) as { ok: boolean; error?: string };
         expect(result.ok).toBe(false);
         expect(result.error).toEqual(expect.any(String));
         expect(store.get().ignorePatterns).toEqual([]);
-        expect(() => readFileSync(path.join(userDataDir, 'settings.json'))).toThrow(/ENOENT/);
+        expect(readFileSync(path.join(userDataDir, 'settings.json'), 'utf8')).toBe(before);
       },
     );
 

@@ -1,9 +1,11 @@
 import * as stylex from '@stylexjs/stylex';
 import { useMemo, useState } from 'react';
 import type { ListPrefs, RepoEntry } from '../../shared/types';
+import { selectListView } from '../selectors/listView';
 import { selectVisibleEntries } from '../selectors/repoList';
 import type { RootError } from '../store/scanStore';
 import { ListToolbar } from './ListToolbar';
+import { RepoListEmptyState, type RepoListEmptyStateProps } from './RepoListEmptyState';
 import { RepoCard } from './repoCard/RepoCard';
 
 const styles = stylex.create({
@@ -37,17 +39,42 @@ const styles = stylex.create({
 export interface RepoListProps {
   entries: readonly RepoEntry[];
   rootErrors: readonly RootError[];
+  /** Roots of the last finished scan; `null` until one finishes. */
+  finishedRoots: readonly string[] | null;
   prefs: ListPrefs;
   onPrefsChange(patch: Partial<ListPrefs>): void;
+  onAddRoot: RepoListEmptyStateProps['onAddRoot'];
+  onOpenSettings(): void;
 }
 
-export function RepoList({ entries, rootErrors, prefs, onPrefsChange }: RepoListProps) {
+export function RepoList({
+  entries,
+  rootErrors,
+  finishedRoots,
+  prefs,
+  onPrefsChange,
+  onAddRoot,
+  onOpenSettings,
+}: RepoListProps) {
   // Search text is never saved, unlike the sort and filter, so it starts empty on every load.
   const [query, setQuery] = useState('');
   const { visible, total } = useMemo(
     () => selectVisibleEntries(entries, { query, dirtyOnly: prefs.filter === 'changes', sort: prefs.sort }),
     [entries, query, prefs.filter, prefs.sort],
   );
+
+  const view = selectListView({ entries, rootErrors, finishedRoots });
+  if (view !== 'list') {
+    // The add-root prompt replaces the missing-root errors, so no error shows.
+    return (
+      <RepoListEmptyState
+        kind={view}
+        roots={finishedRoots ?? []}
+        onAddRoot={onAddRoot}
+        onOpenSettings={onOpenSettings}
+      />
+    );
+  }
 
   return (
     <section>

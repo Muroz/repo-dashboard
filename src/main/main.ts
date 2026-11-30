@@ -2,15 +2,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, dialog, ipcMain, net, protocol, session, type IpcMainInvokeEvent } from 'electron';
+import { registerAppIpc } from './appIpc';
 import { RENDERER_URL, installWindowGuards, resolveBundlePath } from './bundle';
 import { E2E_NET_LOG, e2eLogger } from './e2eLog';
 import { createFolderPicker } from './ipc/folderPicker';
-import { registerSettingsHandlers } from './ipc/settingsHandlers';
 import { APP_SCHEME, installNetworkLockdown } from './network';
-import { registerOpenIpc } from './openIpc';
-import { registerSettingsIpc } from './persistence/settingsIpc';
 import { getNotesStore, getSettingsStore, initStores } from './persistence/stores';
-import { registerScanAndNotesIpc } from './scanAndNotesIpc';
 import { openWhenStoresLoad } from './startup';
 
 const RENDERER_DIR = path.join(__dirname, '../renderer');
@@ -52,23 +49,15 @@ app.whenReady().then(async () => {
   const netLog = e2eLogger(process.env[E2E_NET_LOG]);
   installNetworkLockdown(session.defaultSession, netLog && ((url) => netLog({ url })));
   serveRendererBundle();
-  // The handler reads settings only when a request arrives, and the renderer
-  // can only send one after the stores load and the window opens.
-  const { knownPaths } = registerScanAndNotesIpc({
+  registerAppIpc({
     ipcMain,
-    getSettings: () => getSettingsStore().get(),
+    getSettingsStore,
     getNotesStore,
-  });
-  registerSettingsIpc({ ipcMain, getStore: getSettingsStore });
-  registerSettingsHandlers({
-    ipcMain,
-    getStore: getSettingsStore,
     showOpenDialog: createFolderPicker({
       fromWebContents: (sender) => BrowserWindow.fromWebContents(sender as IpcMainInvokeEvent['sender']),
       dialog,
     }),
   });
-  registerOpenIpc({ ipcMain, knownPaths });
   await openWhenStoresLoad({
     dirs: { userDataDir: app.getPath('userData'), homeDir: os.homedir() },
     initStores,

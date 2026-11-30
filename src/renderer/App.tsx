@@ -92,6 +92,16 @@ export function App({ api, store: givenStore }: AppProps) {
 
   const [view, setView] = useState<View>('repos');
 
+  // Settings reads the roots only on mount. Bump `rootsAdded` after a picker
+  // add so it reads them again.
+  const [rootsAdded, setRootsAdded] = useState(0);
+  const addRoot = useCallback(async () => {
+    const roots = await api.addRootViaPicker();
+    if (roots !== null) setRootsAdded((count) => count + 1);
+    return roots;
+  }, [api]);
+  const openSettings = useCallback(() => setView('settings'), []);
+
   return (
     <main {...stylex.props(styles.main)}>
       <header {...stylex.props(styles.header)}>
@@ -115,7 +125,15 @@ export function App({ api, store: givenStore }: AppProps) {
       <div hidden={view !== 'repos'}>
         <OpenersProvider value={api}>
           <NotesProvider value={notes}>
-            <RepoList entries={entries} rootErrors={rootErrors} prefs={listPrefs} onPrefsChange={updateListPrefs} />
+            <RepoList
+              entries={entries}
+              rootErrors={rootErrors}
+              finishedRoots={state.finishedRoots}
+              prefs={listPrefs}
+              onPrefsChange={updateListPrefs}
+              onAddRoot={addRoot}
+              onOpenSettings={openSettings}
+            />
           </NotesProvider>
         </OpenersProvider>
       </div>
@@ -129,7 +147,7 @@ export function App({ api, store: givenStore }: AppProps) {
         />
       </div>
       <div hidden={view !== 'settings'}>
-        <SettingsView api={api} />
+        <SettingsView api={api} reloadKey={rootsAdded} />
       </div>
     </main>
   );

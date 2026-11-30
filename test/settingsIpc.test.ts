@@ -93,7 +93,7 @@ describe('settings IPC', () => {
   });
 
   it('rejects when the save fails and still handles the next update', async () => {
-    let failNext = true;
+    let failNext = false;
     const flakyFs: JsonFs = {
       ...defaultJsonFs,
       rename: async (...args) => {
@@ -105,6 +105,8 @@ describe('settings IPC', () => {
       },
     };
     const { update, store } = await setup(flakyFs);
+    // Fail the first edit, not the save of the defaults on load.
+    failNext = true;
     await expect(update({ sort: 'lastCommit' })).rejects.toThrow('simulated rename failure');
     expect(store.get().sort).toBe('name');
     await expect(update({ filter: 'changes' })).resolves.toEqual({ sort: 'name', filter: 'changes' });

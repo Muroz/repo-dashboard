@@ -1,0 +1,44 @@
+// Registers every IPC handler the app uses, as `main.ts` wires them, so a test
+// can drive the real wiring with a fake `ipcMain`. It never imports Electron.
+
+import type { ScanEventTarget } from './scan/ipc';
+import { registerOpenIpc, type OpenIpcDeps } from './openIpc';
+import type { NotesStore } from './persistence/notesStore';
+import { registerSettingsIpc } from './persistence/settingsIpc';
+import type { SettingsStore } from './persistence/settingsStore';
+import { registerSettingsHandlers, type SettingsHandlersDeps } from './ipc/settingsHandlers';
+import { registerScanAndNotesIpc, type ScanAndNotesIpcDeps } from './scanAndNotesIpc';
+
+/** The parts of `ipcMain` the handlers use. */
+export type AppIpcMain = ScanAndNotesIpcDeps['ipcMain'] & SettingsHandlersDeps['ipcMain'];
+
+export interface AppIpcDeps {
+  ipcMain: AppIpcMain;
+  getSettingsStore(): SettingsStore;
+  getNotesStore(): NotesStore;
+  showOpenDialog: SettingsHandlersDeps['showOpenDialog'];
+  runScan?: ScanAndNotesIpcDeps['runScan'];
+  openers?: OpenIpcDeps['openers'];
+}
+
+export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScanAndNotesIpc> {
+  const { ipcMain } = deps;
+  // The handlers read settings only when a request arrives, and the renderer
+  // can only send one after the stores load and the window opens.
+  const scan = registerScanAndNotesIpc({
+    ipcMain,
+    getSettings: () => deps.getSettingsStore().get(),
+    getNotesStore: deps.getNotesStore,
+    ...(deps.runScan === undefined ? {} : { runScan: deps.runScan }),
+  });
+  registerSettingsIpc({ ipcMain, getStore: deps.getSettingsStore });
+  registerSettingsHandlers({
+    ipcMain,
+    getStore: deps.getSettingsStore,
+    showOpenDialog: deps.showOpenDialog,
+    // Electron passes an invoke event whose `sender` is the asking window.
+    startScan: (event) => scan.startScan((event as { sender: ScanEventTarget }).sender),
+  });
+  registerOpenIpc({ ipcMain, knownPaths: scan.knownPaths, ...(deps.openers === undefined ? {} : { openers: deps.openers }) });
+  return scan;
+}
