@@ -14,6 +14,12 @@ const api: RepoDashboardApi = {
       ipcRenderer.removeListener(IPC_CHANNELS.scanEvent, handler);
     };
   },
+  getListPrefs() {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsGet);
+  },
+  updateListPrefs(patch) {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsUpdate, patch);
+  },
 };
 
 contextBridge.exposeInMainWorld('repoDashboard', api);

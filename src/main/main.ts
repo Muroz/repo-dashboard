@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, dialog, ipcMain, net, protocol, session } from 'electron';
 import { RENDERER_URL, installWindowGuards, resolveBundlePath } from './bundle';
 import { APP_SCHEME, installNetworkLockdown } from './network';
+import { registerSettingsIpc } from './persistence/settingsIpc';
 import { getSettingsStore, initStores } from './persistence/stores';
 import { registerScanIpc } from './scan/ipc';
 import { openWhenStoresLoad } from './startup';
@@ -49,6 +50,7 @@ app.whenReady().then(async () => {
   // The handler reads settings only when a request arrives, and the renderer
   // can only send one after the stores load and the window opens.
   registerScanIpc({ ipcMain, getSettings: () => getSettingsStore().get() });
+  registerSettingsIpc({ ipcMain, getStore: getSettingsStore });
   await openWhenStoresLoad({
     dirs: { userDataDir: app.getPath('userData'), homeDir: os.homedir() },
     initStores,

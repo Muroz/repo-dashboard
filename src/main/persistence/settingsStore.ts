@@ -9,8 +9,8 @@ import { defaultSettings } from './defaultSettings';
 import { assertInsideUserData, resolveStorePaths, type StoreDirs } from './paths';
 import { createWriteQueue } from './writeQueue';
 
-const SORT_ORDERS: readonly SortOrder[] = ['name', 'lastCommit'];
-const LIST_FILTERS: readonly ListFilter[] = ['all', 'changes'];
+export const SORT_ORDERS: readonly SortOrder[] = ['name', 'lastCommit'];
+export const LIST_FILTERS: readonly ListFilter[] = ['all', 'changes'];
 
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');

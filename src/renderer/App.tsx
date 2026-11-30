@@ -3,6 +3,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { RepoDashboardApi } from '../shared/types';
 import { RefreshButton } from './components/RefreshButton';
 import { RepoList } from './components/RepoList';
+import { useListPrefs } from './hooks/useListPrefs';
 import { createScanStore, type ScanStore } from './store/scanStore';
 
 const styles = stylex.create({
@@ -40,6 +41,7 @@ export function App({ api, store: givenStore }: AppProps) {
     return unsubscribe;
   }, [api, store]);
 
+  const [listPrefs, updateListPrefs] = useListPrefs(api);
   const entries = useMemo(() => [...state.entries.values()], [state.entries]);
   const rootErrors = useMemo(() => Object.values(state.rootErrors), [state.rootErrors]);
 
@@ -49,7 +51,7 @@ export function App({ api, store: givenStore }: AppProps) {
         <h1 {...stylex.props(styles.title)}>Repo Dashboard</h1>
         <RefreshButton scanning={state.scanning} onRefresh={() => api.startScan()} />
       </header>
-      <RepoList entries={entries} rootErrors={rootErrors} />
+      <RepoList entries={entries} rootErrors={rootErrors} prefs={listPrefs} onPrefsChange={updateListPrefs} />
     </main>
   );
 }

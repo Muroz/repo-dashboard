@@ -123,6 +123,9 @@ export interface Settings {
   filter: ListFilter;
 }
 
+/** The settings the repo list toolbar reads and changes over IPC. */
+export type ListPrefs = Pick<Settings, 'sort' | 'filter'>;
+
 /** One entry in `notes.json` in userData (ADR-0004 clause 4). */
 export interface NoteRecord {
   id: string;
@@ -160,6 +163,10 @@ export const IPC_CHANNELS = {
   scanStart: 'scan:start',
   /** Main to renderer. Carries one `ScanEvent`. */
   scanEvent: 'scan:event',
+  /** Renderer to main, invoke. Resolves to the saved `ListPrefs`. */
+  settingsGet: 'settings:get',
+  /** Renderer to main, invoke. Saves a `Partial<ListPrefs>` and resolves to the result. */
+  settingsUpdate: 'settings:update',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -169,4 +176,7 @@ export interface RepoDashboardApi {
   startScan(): void;
   /** Returns a function that removes the listener. */
   onScanEvent(listener: (event: ScanEvent) => void): () => void;
+  getListPrefs(): Promise<ListPrefs>;
+  /** Saves the given fields to `settings.json` and resolves to the saved values. */
+  updateListPrefs(patch: Partial<ListPrefs>): Promise<ListPrefs>;
 }

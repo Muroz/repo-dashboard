@@ -1,6 +1,9 @@
 import * as stylex from '@stylexjs/stylex';
-import type { RepoEntry } from '../../shared/types';
+import { useMemo, useState } from 'react';
+import type { ListPrefs, RepoEntry } from '../../shared/types';
+import { selectVisibleEntries } from '../selectors/repoList';
 import type { RootError } from '../store/scanStore';
+import { ListToolbar } from './ListToolbar';
 import { RepoCard } from './repoCard/RepoCard';
 
 const styles = stylex.create({
@@ -34,9 +37,18 @@ const styles = stylex.create({
 export interface RepoListProps {
   entries: readonly RepoEntry[];
   rootErrors: readonly RootError[];
+  prefs: ListPrefs;
+  onPrefsChange(patch: Partial<ListPrefs>): void;
 }
 
-export function RepoList({ entries, rootErrors }: RepoListProps) {
+export function RepoList({ entries, rootErrors, prefs, onPrefsChange }: RepoListProps) {
+  // Search text is never saved, unlike the sort and filter, so it starts empty on every load.
+  const [query, setQuery] = useState('');
+  const { visible, total } = useMemo(
+    () => selectVisibleEntries(entries, { query, dirtyOnly: prefs.filter === 'changes', sort: prefs.sort }),
+    [entries, query, prefs.filter, prefs.sort],
+  );
+
   return (
     <section>
       {rootErrors.length > 0 && (
@@ -48,8 +60,16 @@ export function RepoList({ entries, rootErrors }: RepoListProps) {
           ))}
         </div>
       )}
+      <ListToolbar
+        query={query}
+        onQueryChange={setQuery}
+        prefs={prefs}
+        onPrefsChange={onPrefsChange}
+        shown={visible.length}
+        total={total}
+      />
       <ul aria-label="Repositories" {...stylex.props(styles.list)}>
-        {entries.map((entry) => (
+        {visible.map((entry) => (
           <li key={entry.id} {...stylex.props(styles.entry)}>
             <RepoCard entry={entry} />
           </li>

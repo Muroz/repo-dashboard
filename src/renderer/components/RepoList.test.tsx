@@ -2,27 +2,34 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { RepoDashboardApi, ScanEvent } from '../../shared/types';
+import type { ListPrefs, RepoDashboardApi, RepoDetails, ScanEvent } from '../../shared/types';
 import { App } from '../App';
 import { createScanStore } from '../store/scanStore';
 
-function fakeApi() {
+/** A fake preload bridge. `saved` stands in for `settings.json`, so it outlives a remount. */
+function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all' }) {
   let listener: ((event: ScanEvent) => void) | null = null;
   const unsubscribe = vi.fn(() => {
     listener = null;
   });
+  const store = { prefs: { ...saved } };
   const api = {
     startScan: vi.fn(),
     onScanEvent: vi.fn((next: (event: ScanEvent) => void) => {
       listener = next;
       return unsubscribe;
     }),
+    getListPrefs: vi.fn(async () => ({ ...store.prefs })),
+    updateListPrefs: vi.fn(async (patch: Partial<ListPrefs>) => {
+      store.prefs = { ...store.prefs, ...patch };
+      return { ...store.prefs };
+    }),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {
       for (const event of events) listener?.(event);
     });
-  return { api, emit, unsubscribe };
+  return { api, emit, unsubscribe, store };
 }
 
 function found(id: string): ScanEvent {
@@ -30,7 +37,49 @@ function found(id: string): ScanEvent {
   return { type: 'repoFound', id, name, path: id, realpath: id, displayPath: id, maybeWorktree: false };
 }
 
-afterEach(cleanup);
+function details(date: string | null, dirty = false): RepoDetails {
+  return {
+    head: { kind: 'branch', name: 'main' },
+    changes: { staged: 0, modified: dirty ? 2 : 0, untracked: 0 },
+    upstream: null,
+    lastCommit: date === null ? null : { subject: 'Commit', author: 'Ada', date },
+    remoteUrl: null,
+    worktrees: [],
+    projectTypes: [],
+  };
+}
+
+/** Three loaded repos: `alpha` (clean, oldest), `beta` (dirty, newest), `gamma` (clean, middle). */
+function scanThreeRepos(emit: ReturnType<typeof fakeApi>['emit']) {
+  emit(
+    { type: 'scanStarted', roots: ['/code'] },
+    found('/code/alpha'),
+    found('/code/beta'),
+    found('/code/gamma'),
+    { type: 'repoDetails', id: '/code/alpha', details: details('2025-01-01T00:00:00Z') },
+    { type: 'repoDetails', id: '/code/beta', details: details('2026-06-01T00:00:00Z', true) },
+    { type: 'repoDetails', id: '/code/gamma', details: details('2025-06-01T00:00:00Z') },
+    { type: 'scanFinished' },
+  );
+}
+
+const listedNames = () =>
+  within(screen.getByRole('list', { name: 'Repositories' }))
+    .queryAllByTestId('repo-name')
+    .map((name) => name.textContent);
+
+const counter = () => screen.getByText(/ of \d+ repos$/).textContent;
+const sortSelect = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Sort' });
+const changesBox = () => screen.getByRole<HTMLInputElement>('checkbox', { name: 'Has changes' });
+const searchBox = () => screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search repos' });
+
+/** Lets the `getListPrefs` promise resolve and React apply it. */
+const settle = () => act(async () => {});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe('App', () => {
   it('starts a scan on mount and unsubscribes on unmount', () => {
@@ -96,5 +145,145 @@ describe('App', () => {
     expect(alert.textContent).toContain('/missing');
     expect(alert.textContent).toContain('no such folder');
     expect(within(screen.getByRole('list', { name: 'Repositories' })).queryByText('a')).not.toBeNull();
+  });
+});
+
+describe('list toolbar', () => {
+  it('filters on every keystroke, shows N of M and restores all entries when cleared', async () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+    expect(counter()).toBe('3 of 3 repos');
+
+    fireEvent.change(searchBox(), { target: { value: 'A' } });
+    expect(listedNames()).toEqual(['alpha', 'beta', 'gamma']);
+    fireEvent.change(searchBox(), { target: { value: 'AL' } });
+    expect(listedNames()).toEqual(['alpha']);
+    expect(counter()).toBe('1 of 3 repos');
+
+    fireEvent.change(searchBox(), { target: { value: '' } });
+    expect(listedNames()).toEqual(['alpha', 'beta', 'gamma']);
+    expect(counter()).toBe('3 of 3 repos');
+    // Search text never reaches settings.
+    expect(api.updateListPrefs).not.toHaveBeenCalled();
+  });
+
+  it('combines Has changes with search and saves the filter', async () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+
+    fireEvent.click(changesBox());
+    expect(listedNames()).toEqual(['beta']);
+    expect(counter()).toBe('1 of 3 repos');
+    expect(api.updateListPrefs).toHaveBeenLastCalledWith({ filter: 'changes' });
+
+    fireEvent.change(searchBox(), { target: { value: 'gam' } });
+    expect(listedNames()).toEqual([]);
+    expect(counter()).toBe('0 of 3 repos');
+
+    fireEvent.click(changesBox());
+    expect(listedNames()).toEqual(['gamma']);
+    expect(api.updateListPrefs).toHaveBeenLastCalledWith({ filter: 'all' });
+  });
+
+  it('sorts by last commit, newest first, and saves the sort', async () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+    expect(sortSelect().value).toBe('name');
+
+    fireEvent.change(sortSelect(), { target: { value: 'lastCommit' } });
+    expect(listedNames()).toEqual(['beta', 'gamma', 'alpha']);
+    expect(api.updateListPrefs).toHaveBeenCalledTimes(1);
+    expect(api.updateListPrefs).toHaveBeenCalledWith({ sort: 'lastCommit' });
+  });
+
+  it('restores the saved sort and filter after a remount, with an empty search box', async () => {
+    const { api, emit, store } = fakeApi();
+    const first = render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+    fireEvent.change(sortSelect(), { target: { value: 'lastCommit' } });
+    fireEvent.click(changesBox());
+    fireEvent.change(searchBox(), { target: { value: 'beta' } });
+    await settle();
+    expect(store.prefs).toEqual({ sort: 'lastCommit', filter: 'changes' });
+    first.unmount();
+
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    expect(sortSelect().value).toBe('lastCommit');
+    expect(changesBox().checked).toBe(true);
+    expect(searchBox().value).toBe('');
+  });
+
+  it.each([
+    {
+      field: 'sort',
+      saved: { sort: 'lastCommit', filter: 'changes' },
+      change: () => fireEvent.change(sortSelect(), { target: { value: 'name' } }),
+      expected: { sort: 'name', changes: true },
+    },
+    {
+      field: 'filter',
+      saved: { sort: 'lastCommit', filter: 'all' },
+      change: () => fireEvent.click(changesBox()),
+      expected: { sort: 'lastCommit', changes: true },
+    },
+    {
+      field: 'filter, changed twice',
+      saved: { sort: 'lastCommit', filter: 'changes' },
+      change: () => {
+        fireEvent.click(changesBox());
+        fireEvent.click(changesBox());
+      },
+      expected: { sort: 'lastCommit', changes: false },
+    },
+  ] satisfies {
+    field: string;
+    saved: ListPrefs;
+    change: () => void;
+    expected: { sort: string; changes: boolean };
+  }[])('keeps an early change to $field and takes the other fields from settings', async ({ saved, change, expected }) => {
+    const { api } = fakeApi(saved);
+    let resolve!: (prefs: ListPrefs) => void;
+    api.getListPrefs.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    render(<App api={api} store={createScanStore()} />);
+
+    change();
+    await act(async () => resolve(saved));
+    expect(sortSelect().value).toBe(expected.sort);
+    expect(changesBox().checked).toBe(expected.changes);
+  });
+
+  it('uses the defaults when the saved values cannot be read', async () => {
+    const { api, emit } = fakeApi();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    api.getListPrefs.mockRejectedValueOnce(new Error('ipc down'));
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+    expect(sortSelect().value).toBe('name');
+    expect(changesBox().checked).toBe(false);
+    expect(counter()).toBe('3 of 3 repos');
+    expect(error).toHaveBeenCalledWith('Could not read the list sort and filter', expect.any(Error));
+  });
+
+  it('keeps the new sort on screen when saving it fails', async () => {
+    const { api, emit } = fakeApi();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    api.updateListPrefs.mockRejectedValueOnce(new Error('disk full'));
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+    fireEvent.change(sortSelect(), { target: { value: 'lastCommit' } });
+    await settle();
+    expect(sortSelect().value).toBe('lastCommit');
+    expect(listedNames()).toEqual(['beta', 'gamma', 'alpha']);
+    expect(error).toHaveBeenCalledWith('Could not save the list sort and filter', expect.any(Error));
   });
 });
