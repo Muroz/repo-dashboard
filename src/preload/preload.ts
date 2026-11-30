@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import { IPC_CHANNELS, type RepoDashboardApi, type ScanEvent } from '../shared/types';
+import { IPC_CHANNELS, type RepoDashboardApi, type ScanEvent, type Settings } from '../shared/types';
 
 const api: RepoDashboardApi = {
   startScan() {
@@ -14,8 +14,34 @@ const api: RepoDashboardApi = {
       ipcRenderer.removeListener(IPC_CHANNELS.scanEvent, handler);
     };
   },
-  getListPrefs() {
-    return ipcRenderer.invoke(IPC_CHANNELS.settingsGet);
+  async getListPrefs() {
+    const { sort, filter }: Settings = await ipcRenderer.invoke(IPC_CHANNELS.settingsGet);
+    return { sort, filter };
+  },
+  async getScanSettings() {
+    const { roots, ignorePatterns, skipList }: Settings = await ipcRenderer.invoke(IPC_CHANNELS.settingsGet);
+    return { roots, ignorePatterns, skipList };
+  },
+  addRootViaPicker() {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsAddRootViaPicker);
+  },
+  removeRoot(root) {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsRemoveRoot, root);
+  },
+  addIgnorePattern(pattern) {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsAddIgnorePattern, pattern);
+  },
+  removeIgnorePattern(pattern) {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsRemoveIgnorePattern, pattern);
+  },
+  addSkipEntry(entry) {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsAddSkipEntry, entry);
+  },
+  removeSkipEntry(entry) {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsRemoveSkipEntry, entry);
+  },
+  resetSkipList() {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsResetSkipList);
   },
   updateListPrefs(patch) {
     return ipcRenderer.invoke(IPC_CHANNELS.settingsUpdate, patch);

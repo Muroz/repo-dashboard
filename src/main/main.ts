@@ -1,8 +1,10 @@
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, app, dialog, ipcMain, net, protocol, session } from 'electron';
+import { BrowserWindow, app, dialog, ipcMain, net, protocol, session, type IpcMainInvokeEvent } from 'electron';
 import { RENDERER_URL, installWindowGuards, resolveBundlePath } from './bundle';
+import { createFolderPicker } from './ipc/folderPicker';
+import { registerSettingsHandlers } from './ipc/settingsHandlers';
 import { createKnownPaths } from './knownPaths';
 import { APP_SCHEME, installNetworkLockdown } from './network';
 import { registerOpenIpc } from './openIpc';
@@ -54,6 +56,14 @@ app.whenReady().then(async () => {
   const knownPaths = createKnownPaths();
   registerScanIpc({ ipcMain, getSettings: () => getSettingsStore().get(), onScanEvent: knownPaths.observe });
   registerSettingsIpc({ ipcMain, getStore: getSettingsStore });
+  registerSettingsHandlers({
+    ipcMain,
+    getStore: getSettingsStore,
+    showOpenDialog: createFolderPicker({
+      fromWebContents: (sender) => BrowserWindow.fromWebContents(sender as IpcMainInvokeEvent['sender']),
+      dialog,
+    }),
+  });
   registerOpenIpc({ ipcMain, knownPaths });
   await openWhenStoresLoad({
     dirs: { userDataDir: app.getPath('userData'), homeDir: os.homedir() },

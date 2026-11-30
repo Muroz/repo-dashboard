@@ -1,13 +1,17 @@
-// Holds `settings.json` (ADR-0004). Defaults apply only when the file is
-// absent or unreadable as settings. A saved file is used as written, so a
-// user who removes every root gets no roots after relaunch, not ~/Coding.
+// Holds `settings.json` (ADR-0004). Defaults fill any field the file leaves
+// out. A missing file, or one with a bad value, gets the defaults for every
+// field. A saved field is used as written, apart from dropping repeated list
+// items, so a user who removes every root gets no roots after relaunch, not
+// ~/Coding.
 
 import { mkdir } from 'node:fs/promises';
 import type { ListFilter, Settings, SortOrder } from '../../shared/types';
 import { defaultJsonFs, quarantine, readJson, writeJsonAtomic, type JsonFs } from './atomicJson';
-import { defaultSettings } from './defaultSettings';
+import { DEFAULT_SKIP_LIST, defaultSettings } from './defaultSettings';
 import { assertInsideUserData, resolveStorePaths, type StoreDirs } from './paths';
 import { createWriteQueue } from './writeQueue';
+
+export { DEFAULT_SKIP_LIST };
 
 export const SORT_ORDERS: readonly SortOrder[] = ['name', 'lastCommit'];
 export const LIST_FILTERS: readonly ListFilter[] = ['all', 'changes'];
@@ -15,20 +19,49 @@ export const LIST_FILTERS: readonly ListFilter[] = ['all', 'changes'];
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
 
+const FIELD_CHECKS: { [K in keyof Settings]: (value: unknown) => boolean } = {
+  roots: isStringArray,
+  ignorePatterns: isStringArray,
+  skipList: isStringArray,
+  sort: (value) => SORT_ORDERS.includes(value as SortOrder),
+  filter: (value) => LIST_FILTERS.includes(value as ListFilter),
+};
+
+const FIELDS = Object.keys(FIELD_CHECKS) as (keyof Settings)[];
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 export function isSettings(value: unknown): value is Settings {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const v = value as Record<string, unknown>;
-  return (
-    isStringArray(v.roots) &&
-    isStringArray(v.ignorePatterns) &&
-    isStringArray(v.skipList) &&
-    SORT_ORDERS.includes(v.sort as SortOrder) &&
-    LIST_FILTERS.includes(v.filter as ListFilter)
-  );
+  return isPlainObject(value) && FIELDS.every((field) => FIELD_CHECKS[field](value[field]));
+}
+
+/**
+ * Reads settings from parsed file contents. A missing field takes its default,
+ * so a file from an older version still loads. A field with a bad value makes
+ * the whole file unusable and returns `null`. Unknown fields are dropped.
+ */
+export function settingsFromFile(value: unknown, defaults: Settings): Settings | null {
+  if (!isPlainObject(value)) return null;
+  const merged: Record<string, unknown> = {};
+  for (const field of FIELDS) {
+    if (!(field in value)) merged[field] = defaults[field];
+    else if (FIELD_CHECKS[field](value[field])) merged[field] = value[field];
+    else return null;
+  }
+  // A hand-edited file can repeat an item; the UI keys list rows by value.
+  for (const field of ['roots', 'ignorePatterns', 'skipList'] as const) {
+    merged[field] = [...new Set(merged[field] as string[])];
+  }
+  return merged as unknown as Settings;
 }
 
 /** How `load()` found the file. */
 export type LoadSource = 'file' | 'defaults' | 'recovered';
+
+const withItem = (list: readonly string[], item: string): string[] =>
+  list.includes(item) ? [...list] : [...list, item];
+const withoutItem = (list: readonly string[], item: string): string[] => list.filter((entry) => entry !== item);
 
 export interface SettingsStore {
   readonly file: string;
@@ -37,6 +70,23 @@ export interface SettingsStore {
   get(): Settings;
   /** Writes the whole object and resolves once it is on disk. */
   save(settings: Settings): Promise<void>;
+  /**
+   * Applies `change` to the settings as they are once every earlier write has
+   * landed, so two edits that arrive together both survive. Writes nothing when
+   * the result equals the current settings. Resolves to the new settings.
+   */
+  update(change: (current: Settings) => Settings): Promise<Settings>;
+  /** Adds `root` exactly as given. A root already in the list, by exact string, changes nothing. */
+  addRoot(root: string): Promise<Settings>;
+  removeRoot(root: string): Promise<Settings>;
+  setIgnorePatterns(patterns: readonly string[]): Promise<Settings>;
+  addIgnorePattern(pattern: string): Promise<Settings>;
+  removeIgnorePattern(pattern: string): Promise<Settings>;
+  setSkipList(entries: readonly string[]): Promise<Settings>;
+  addSkipEntry(entry: string): Promise<Settings>;
+  removeSkipEntry(entry: string): Promise<Settings>;
+  /** Restores `DEFAULT_SKIP_LIST`. */
+  resetSkipList(): Promise<Settings>;
 }
 
 export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs): SettingsStore {
@@ -46,16 +96,39 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
 
   const copy = (settings: Settings): Settings => structuredClone(settings);
 
+  const loaded = (): Settings => {
+    if (current === null) throw new Error('Settings not loaded; call load() first');
+    return current;
+  };
+
+  const write = async (next: Settings): Promise<void> => {
+    assertInsideUserData(settingsFile, userDataDir);
+    await mkdir(userDataDir, { recursive: true });
+    await writeJsonAtomic(settingsFile, next, fs);
+    current = next;
+  };
+
+  const update: SettingsStore['update'] = (change) =>
+    enqueue(async () => {
+      const before = loaded();
+      const next = change(copy(before));
+      if (!isSettings(next)) throw new Error('Invalid settings');
+      if (JSON.stringify(next) !== JSON.stringify(before)) await write(copy(next));
+      return copy(loaded());
+    });
+
   return {
     file: settingsFile,
 
     async load() {
+      const defaults = defaultSettings(dirs.homeDir);
       const result = await readJson(settingsFile, fs);
-      if (result.kind === 'ok' && isSettings(result.value)) {
-        current = result.value;
+      const fromFile = result.kind === 'ok' ? settingsFromFile(result.value, defaults) : null;
+      if (fromFile !== null) {
+        current = fromFile;
         return { settings: copy(current), source: 'file' };
       }
-      current = defaultSettings(dirs.homeDir);
+      current = defaults;
       if (result.kind === 'missing') return { settings: copy(current), source: 'defaults' };
       // Valid JSON in the wrong shape is as unusable as broken JSON.
       const backupPath =
@@ -64,19 +137,25 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
     },
 
     get() {
-      if (current === null) throw new Error('Settings not loaded; call load() first');
-      return copy(current);
+      return copy(loaded());
     },
 
     save(settings) {
       if (!isSettings(settings)) return Promise.reject(new Error('Invalid settings'));
       const next = copy(settings);
-      return enqueue(async () => {
-        assertInsideUserData(settingsFile, userDataDir);
-        await mkdir(userDataDir, { recursive: true });
-        await writeJsonAtomic(settingsFile, next, fs);
-        current = next;
-      });
+      return enqueue(() => write(next));
     },
+
+    update,
+    addRoot: (root) => update((s) => ({ ...s, roots: withItem(s.roots, root) })),
+    removeRoot: (root) => update((s) => ({ ...s, roots: withoutItem(s.roots, root) })),
+    setIgnorePatterns: (patterns) => update((s) => ({ ...s, ignorePatterns: [...new Set(patterns)] })),
+    addIgnorePattern: (pattern) => update((s) => ({ ...s, ignorePatterns: withItem(s.ignorePatterns, pattern) })),
+    removeIgnorePattern: (pattern) =>
+      update((s) => ({ ...s, ignorePatterns: withoutItem(s.ignorePatterns, pattern) })),
+    setSkipList: (entries) => update((s) => ({ ...s, skipList: [...new Set(entries)] })),
+    addSkipEntry: (entry) => update((s) => ({ ...s, skipList: withItem(s.skipList, entry) })),
+    removeSkipEntry: (entry) => update((s) => ({ ...s, skipList: withoutItem(s.skipList, entry) })),
+    resetSkipList: () => update((s) => ({ ...s, skipList: [...DEFAULT_SKIP_LIST] })),
   };
 }

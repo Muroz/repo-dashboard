@@ -1,0 +1,187 @@
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { defaultJsonFs, type JsonFs } from './atomicJson';
+import { DEFAULT_SKIP_LIST, createSettingsStore } from './settingsStore';
+
+let base: string;
+let userDataDir: string;
+let homeDir: string;
+
+beforeEach(() => {
+  base = mkdtempSync(path.join(os.tmpdir(), 'settings-store-'));
+  userDataDir = path.join(base, 'userData');
+  homeDir = path.join(base, 'home');
+});
+
+afterEach(() => {
+  rmSync(base, { recursive: true, force: true });
+});
+
+const settingsFile = () => path.join(userDataDir, 'settings.json');
+const onDisk = () => JSON.parse(readFileSync(settingsFile(), 'utf8'));
+
+async function loadedStore(fs: JsonFs = defaultJsonFs) {
+  const store = createSettingsStore({ userDataDir, homeDir }, fs);
+  await store.load();
+  return store;
+}
+
+describe('settings store edits', () => {
+  it('round-trips roots, ignore patterns and the skip list through a new store instance', async () => {
+    const first = await loadedStore();
+    await first.removeRoot(path.join(homeDir, 'Coding'));
+    await first.addRoot('/work');
+    await first.addRoot('~/symlinked/code');
+    await first.addIgnorePattern('**/archive');
+    await first.addIgnorePattern('clients/*/old');
+    await first.removeSkipEntry('vendor');
+    await first.addSkipEntry('tmp');
+
+    const second = createSettingsStore({ userDataDir, homeDir });
+    const { settings, source } = await second.load();
+    expect(source).toBe('file');
+    expect(settings.roots).toEqual(['/work', '~/symlinked/code']);
+    expect(settings.ignorePatterns).toEqual(['**/archive', 'clients/*/old']);
+    expect(settings.skipList).toEqual([...DEFAULT_SKIP_LIST.filter((entry) => entry !== 'vendor'), 'tmp']);
+    expect(readdirSync(userDataDir)).toEqual(['settings.json']);
+  });
+
+  it('stores a root exactly as given, without resolving it', async () => {
+    const store = await loadedStore();
+    const { roots } = await store.addRoot('/code/../code/./app/');
+    expect(roots).toContain('/code/../code/./app/');
+  });
+
+  it('treats adding an existing root as a no-op and does not rewrite the file', async () => {
+    const store = await loadedStore();
+    await store.addRoot('/work');
+    const before = statSync(settingsFile()).mtimeMs;
+    const text = readFileSync(settingsFile(), 'utf8');
+
+    const { roots } = await store.addRoot('/work');
+
+    expect(roots).toEqual([path.join(homeDir, 'Coding'), '/work']);
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(text);
+    expect(statSync(settingsFile()).mtimeMs).toBe(before);
+  });
+
+  it('dedupes by exact string only', async () => {
+    const store = await loadedStore();
+    await store.addRoot('/work');
+    const { roots } = await store.addRoot('/work/');
+    expect(roots).toEqual([path.join(homeDir, 'Coding'), '/work', '/work/']);
+  });
+
+  it('removes a root and saves that, and ignores a root it does not have', async () => {
+    const store = await loadedStore();
+    await store.addRoot('/work');
+    expect((await store.removeRoot(path.join(homeDir, 'Coding'))).roots).toEqual(['/work']);
+    expect(onDisk().roots).toEqual(['/work']);
+    expect((await store.removeRoot('/nope')).roots).toEqual(['/work']);
+  });
+
+  it('adds, dedupes, removes and replaces ignore patterns', async () => {
+    const store = await loadedStore();
+    await store.addIgnorePattern('a/*');
+    expect((await store.addIgnorePattern('a/*')).ignorePatterns).toEqual(['a/*']);
+    expect((await store.setIgnorePatterns(['x', 'y', 'x'])).ignorePatterns).toEqual(['x', 'y']);
+    expect((await store.removeIgnorePattern('x')).ignorePatterns).toEqual(['y']);
+    expect(onDisk().ignorePatterns).toEqual(['y']);
+  });
+
+  it('resetSkipList restores the defaults after edits', async () => {
+    const store = await loadedStore();
+    await store.setSkipList(['only-this']);
+    expect(onDisk().skipList).toEqual(['only-this']);
+
+    const { skipList } = await store.resetSkipList();
+
+    expect(skipList).toEqual([...DEFAULT_SKIP_LIST]);
+    expect(onDisk().skipList).toEqual([...DEFAULT_SKIP_LIST]);
+  });
+
+  it('keeps both changes when two edits arrive together', async () => {
+    const store = await loadedStore();
+    await Promise.all([store.addRoot('/a'), store.addIgnorePattern('p'), store.addSkipEntry('s'), store.addRoot('/b')]);
+    expect(onDisk()).toMatchObject({
+      roots: [path.join(homeDir, 'Coding'), '/a', '/b'],
+      ignorePatterns: ['p'],
+      skipList: [...DEFAULT_SKIP_LIST, 's'],
+    });
+  });
+
+  it('rejects an update that produces invalid settings and writes nothing', async () => {
+    const store = await loadedStore();
+    await expect(store.update((s) => ({ ...s, roots: 'oops' as unknown as string[] }))).rejects.toThrow(
+      'Invalid settings',
+    );
+    expect(readdirSync(base)).toEqual([]);
+  });
+
+  it('keeps the old settings when a save fails and still applies the next edit', async () => {
+    let failNext = true;
+    const flaky: JsonFs = {
+      ...defaultJsonFs,
+      rename: async (...args) => {
+        if (failNext) {
+          failNext = false;
+          throw new Error('simulated rename failure');
+        }
+        return defaultJsonFs.rename(...args);
+      },
+    };
+    const store = await loadedStore(flaky);
+    await expect(store.addRoot('/lost')).rejects.toThrow('simulated rename failure');
+    expect(store.get().roots).toEqual([path.join(homeDir, 'Coding')]);
+    expect((await store.addRoot('/kept')).roots).toEqual([path.join(homeDir, 'Coding'), '/kept']);
+  });
+
+  it('throws when used before load()', async () => {
+    const store = createSettingsStore({ userDataDir, homeDir });
+    expect(() => store.get()).toThrow(/not loaded/);
+    await expect(store.addRoot('/a')).rejects.toThrow(/not loaded/);
+  });
+});
+
+describe('loading a file with missing fields', () => {
+  it('fills each missing field from the defaults and keeps the saved ones', async () => {
+    mkdirSync(userDataDir, { recursive: true });
+    writeFileSync(settingsFile(), JSON.stringify({ roots: [], ignorePatterns: ['x/**'], extra: true }));
+
+    const { settings, source } = await createSettingsStore({ userDataDir, homeDir }).load();
+
+    expect(source).toBe('file');
+    expect(settings).toEqual({
+      roots: [],
+      ignorePatterns: ['x/**'],
+      skipList: [...DEFAULT_SKIP_LIST],
+      sort: 'name',
+      filter: 'all',
+    });
+  });
+
+  it('drops repeated items from each list field, keeping the first', async () => {
+    mkdirSync(userDataDir, { recursive: true });
+    writeFileSync(
+      settingsFile(),
+      JSON.stringify({ roots: ['/a', '/b', '/a'], ignorePatterns: ['x', 'x'], skipList: ['s', 't', 's', 't'] }),
+    );
+
+    const { settings } = await createSettingsStore({ userDataDir, homeDir }).load();
+
+    expect(settings).toMatchObject({ roots: ['/a', '/b'], ignorePatterns: ['x'], skipList: ['s', 't'] });
+  });
+
+  it('still moves the file aside when a field it has holds a bad value', async () => {
+    mkdirSync(userDataDir, { recursive: true });
+    writeFileSync(settingsFile(), JSON.stringify({ roots: ['/a'], skipList: [1, 2] }));
+
+    const result = await createSettingsStore({ userDataDir, homeDir }).load();
+
+    expect(result.source).toBe('recovered');
+    expect(result.settings.skipList).toEqual([...DEFAULT_SKIP_LIST]);
+    expect(result.backupPath).toMatch(/settings\.json\.corrupt-\d+$/);
+  });
+});

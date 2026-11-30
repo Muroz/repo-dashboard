@@ -60,9 +60,10 @@ describe('parseListPrefsPatch', () => {
 });
 
 describe('settings IPC', () => {
-  it('returns only the sort and filter', async () => {
-    const { get } = await setup();
-    expect(get()).toEqual({ sort: 'name', filter: 'all' });
+  it('returns every setting', async () => {
+    const { get, store } = await setup();
+    expect(get()).toEqual(store.get());
+    expect(get()).toMatchObject({ sort: 'name', filter: 'all', roots: [path.join(homeDir, 'Coding')] });
   });
 
   it('saves an update to settings.json in userData and nowhere else', async () => {
@@ -73,7 +74,7 @@ describe('settings IPC', () => {
     });
     expect(onDisk()).toMatchObject({ sort: 'lastCommit', filter: 'all', roots: [path.join(homeDir, 'Coding')] });
     expect(store.get().sort).toBe('lastCommit');
-    expect(get()).toEqual({ sort: 'lastCommit', filter: 'all' });
+    expect(get()).toMatchObject({ sort: 'lastCommit', filter: 'all' });
     expect(readdirSync(userDataDir)).toEqual(['settings.json']);
     expect(readdirSync(base).sort()).toEqual(['userData']);
   });

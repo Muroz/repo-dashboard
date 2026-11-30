@@ -1,0 +1,94 @@
+// Wires the Settings view's edit channels to the settings store. Every change
+// lands in `settings.json` and applies from the next scan; no change starts a
+// scan. It takes its Electron objects as arguments so a test can drive it
+// without Electron.
+
+import { IPC_CHANNELS, type ListEditResult } from '../../shared/types';
+import type { SettingsStore } from '../persistence/settingsStore';
+import { MAX_ITEM_LENGTH, MAX_LIST_LENGTH, checkIgnorePattern } from '../scan/ignorePatterns';
+
+const LIST_FULL = { ok: false, error: `The list holds at most ${MAX_LIST_LENGTH} items.` } as const;
+
+const isFull = (list: readonly string[], item: string) => list.length >= MAX_LIST_LENGTH && !list.includes(item);
+
+/** The part of `ipcMain` this module uses. */
+export interface SettingsHandlersIpcMain {
+  handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): unknown;
+}
+
+/** The part of Electron's `OpenDialogReturnValue` this module reads. */
+export interface FolderPickResult {
+  canceled: boolean;
+  filePaths: string[];
+}
+
+export interface SettingsHandlersDeps {
+  ipcMain: SettingsHandlersIpcMain;
+  getStore(): SettingsStore;
+  /**
+   * `dialog.showOpenDialog`, given the IPC event so `main.ts` can attach the
+   * dialog to the window that asked.
+   */
+  showOpenDialog(event: unknown, options: { properties: ['openDirectory'] }): Promise<FolderPickResult>;
+}
+
+type SkipCheck = { ok: true; entry: string } | { ok: false; error: string };
+
+/** The walker compares skip entries with single folder names (ADR-0003 clause 3). */
+export function checkSkipEntry(input: unknown): SkipCheck {
+  if (typeof input !== 'string' || input.trim() === '') return { ok: false, error: 'Enter a folder name.' };
+  const entry = input.trim();
+  if (entry.length > MAX_ITEM_LENGTH) return { ok: false, error: `Use at most ${MAX_ITEM_LENGTH} characters.` };
+  if (/[/\\]/.test(entry)) {
+    return { ok: false, error: 'Enter a single folder name, without "/". Use an ignore pattern to skip a path.' };
+  }
+  if (entry === '.' || entry === '..') return { ok: false, error: 'Enter a folder name.' };
+  return { ok: true, entry };
+}
+
+export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
+  const { ipcMain } = deps;
+  const store = () => deps.getStore();
+
+  ipcMain.handle(IPC_CHANNELS.settingsAddRootViaPicker, async (event) => {
+    const result = await deps.showOpenDialog(event, { properties: ['openDirectory'] });
+    const picked = result.filePaths[0];
+    if (result.canceled || picked === undefined) return null;
+    // Saved as picked, symlinks and all: the scanner resolves the root itself
+    // (ADR-0007 clause 1) and reports a missing or unreadable one
+    // (requirement R-7 in `docs/prd.md`).
+    return (await store().addRoot(picked)).roots;
+  });
+
+  // The renderer is untrusted, so a removal payload that is not a string
+  // changes nothing and returns the current list.
+  ipcMain.handle(IPC_CHANNELS.settingsRemoveRoot, async (_event, root) =>
+    typeof root === 'string' ? (await store().removeRoot(root)).roots : store().get().roots,
+  );
+
+  ipcMain.handle(IPC_CHANNELS.settingsAddIgnorePattern, async (_event, input): Promise<ListEditResult> => {
+    const check = checkIgnorePattern(input);
+    if (!check.ok) return check;
+    if (isFull(store().get().ignorePatterns, check.pattern)) return LIST_FULL;
+    return { ok: true, list: (await store().addIgnorePattern(check.pattern)).ignorePatterns };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.settingsRemoveIgnorePattern, async (_event, pattern) =>
+    typeof pattern === 'string'
+      ? (await store().removeIgnorePattern(pattern)).ignorePatterns
+      : store().get().ignorePatterns,
+  );
+
+  ipcMain.handle(IPC_CHANNELS.settingsAddSkipEntry, async (_event, input): Promise<ListEditResult> => {
+    const check = checkSkipEntry(input);
+    if (!check.ok) return check;
+    if (isFull(store().get().skipList, check.entry)) return LIST_FULL;
+    return { ok: true, list: (await store().addSkipEntry(check.entry)).skipList };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.settingsRemoveSkipEntry, async (_event, entry) =>
+    typeof entry === 'string' ? (await store().removeSkipEntry(entry)).skipList : store().get().skipList,
+  );
+
+  ipcMain.handle(IPC_CHANNELS.settingsResetSkipList, async () => (await store().resetSkipList()).skipList);
+}

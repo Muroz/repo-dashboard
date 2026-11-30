@@ -27,6 +27,14 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all' }) {
     openInVSCode: vi.fn(async () => ({ ok: true as const })),
     revealInFinder: vi.fn(async () => ({ ok: true as const })),
     openTerminal: vi.fn(async () => ({ ok: true as const })),
+    getScanSettings: vi.fn(async () => ({ roots: ['/code'], ignorePatterns: [], skipList: [] })),
+    addRootViaPicker: vi.fn(async () => null),
+    removeRoot: vi.fn(async () => []),
+    addIgnorePattern: vi.fn(async () => ({ ok: true as const, list: [] })),
+    removeIgnorePattern: vi.fn(async () => []),
+    addSkipEntry: vi.fn(async () => ({ ok: true as const, list: [] })),
+    removeSkipEntry: vi.fn(async () => []),
+    resetSkipList: vi.fn(async () => []),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {
@@ -148,6 +156,26 @@ describe('App', () => {
     expect(alert.textContent).toContain('/missing');
     expect(alert.textContent).toContain('no such folder');
     expect(within(screen.getByRole('list', { name: 'Repositories' })).queryByText('a')).not.toBeNull();
+  });
+
+  it('switches to Settings and back without losing the search or starting a scan', async () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+    fireEvent.change(searchBox(), { target: { value: 'be' } });
+    api.startScan.mockClear();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(screen.queryByRole('list', { name: 'Repositories' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Roots' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Settings' }).getAttribute('aria-current')).toBe('page');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Repos' }));
+    expect(screen.queryByRole('region', { name: 'Roots' })).toBeNull();
+    expect(searchBox().value).toBe('be');
+    expect(listedNames()).toEqual(['beta']);
+    expect(api.startScan).not.toHaveBeenCalled();
   });
 });
 

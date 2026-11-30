@@ -1,0 +1,228 @@
+// @vitest-environment jsdom
+
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ListEditResult, ScanSettings, SettingsApi } from '../../shared/types';
+import { SettingsView } from './Settings';
+
+const DEFAULTS = ['node_modules', 'dist'];
+
+function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [], skipList: [...DEFAULTS] }) {
+  const saved = structuredClone(initial);
+  const api = {
+    getScanSettings: vi.fn(async () => structuredClone(saved)),
+    addRootViaPicker: vi.fn(async (): Promise<string[] | null> => null),
+    removeRoot: vi.fn(async (root: string) => (saved.roots = saved.roots.filter((r) => r !== root))),
+    addIgnorePattern: vi.fn(async (pattern: string): Promise<ListEditResult> => {
+      if (pattern.includes('[')) return { ok: false, error: 'Invalid pattern: Missing closing: "]"' };
+      saved.ignorePatterns = [...saved.ignorePatterns, pattern];
+      return { ok: true, list: saved.ignorePatterns };
+    }),
+    removeIgnorePattern: vi.fn(
+      async (pattern: string) => (saved.ignorePatterns = saved.ignorePatterns.filter((p) => p !== pattern)),
+    ),
+    addSkipEntry: vi.fn(async (entry: string): Promise<ListEditResult> => {
+      if (entry.includes('/')) return { ok: false, error: 'Enter a single folder name.' };
+      saved.skipList = [...saved.skipList, entry];
+      return { ok: true, list: saved.skipList };
+    }),
+    removeSkipEntry: vi.fn(async (entry: string) => (saved.skipList = saved.skipList.filter((e) => e !== entry))),
+    resetSkipList: vi.fn(async () => (saved.skipList = [...DEFAULTS])),
+  } satisfies SettingsApi;
+  return { api, saved };
+}
+
+const settle = () => act(async () => {});
+
+async function renderView(api: SettingsApi) {
+  render(<SettingsView api={api} />);
+  await settle();
+}
+
+const section = (name: string) => screen.getByRole('region', { name });
+const items = (name: string) =>
+  within(section(name))
+    .queryAllByRole('listitem')
+    .map((item) => item.querySelector('span')?.textContent);
+
+function addThrough(sectionName: string, inputName: string, value: string) {
+  const area = within(section(sectionName));
+  fireEvent.change(area.getByRole('textbox', { name: inputName }), { target: { value } });
+  fireEvent.click(area.getByRole('button', { name: 'Add' }));
+}
+
+afterEach(cleanup);
+
+describe('Settings view', () => {
+  it('shows the saved roots, patterns and skip list', async () => {
+    const { api } = fakeApi({ roots: ['/code', '/work'], ignorePatterns: ['**/archive'], skipList: [...DEFAULTS] });
+    await renderView(api);
+    expect(items('Roots')).toEqual(['/code', '/work']);
+    expect(items('Ignore patterns')).toEqual(['**/archive']);
+    expect(items('Skip list')).toEqual(DEFAULTS);
+  });
+
+  it('says it is loading until settings arrive, and reports a read failure', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { api } = fakeApi();
+    let reject!: (reason: unknown) => void;
+    api.getScanSettings.mockImplementationOnce(() => new Promise((_resolve, r) => (reject = r)));
+    render(<SettingsView api={api} />);
+    expect(screen.getByText('Loading settings…')).toBeTruthy();
+    await act(async () => reject(new Error('ipc down')));
+    expect(screen.getByRole('alert').textContent).toBe('Could not read settings.');
+    error.mockRestore();
+  });
+
+  describe('roots', () => {
+    it('adds the picked folder from what main returns', async () => {
+      const { api } = fakeApi();
+      api.addRootViaPicker.mockResolvedValueOnce(['/code', '/picked']);
+      await renderView(api);
+      fireEvent.click(screen.getByRole('button', { name: 'Add folder…' }));
+      await settle();
+      expect(api.addRootViaPicker).toHaveBeenCalledTimes(1);
+      expect(items('Roots')).toEqual(['/code', '/picked']);
+    });
+
+    it('changes nothing when the picker is cancelled', async () => {
+      const { api } = fakeApi();
+      await renderView(api);
+      fireEvent.click(screen.getByRole('button', { name: 'Add folder…' }));
+      await settle();
+      expect(items('Roots')).toEqual(['/code']);
+      expect(within(section('Roots')).queryByRole('alert')).toBeNull();
+    });
+
+    it('removes a root and shows an empty list', async () => {
+      const { api } = fakeApi();
+      await renderView(api);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove /code' }));
+      await settle();
+      expect(api.removeRoot).toHaveBeenCalledWith('/code');
+      expect(within(section('Roots')).getByText('No roots yet.')).toBeTruthy();
+    });
+
+    it('says so when a save fails', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = fakeApi();
+      api.removeRoot.mockRejectedValueOnce(new Error('disk full'));
+      await renderView(api);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove /code' }));
+      await settle();
+      expect(within(section('Roots')).getByRole('alert').textContent).toMatch(/Could not save/);
+      expect(items('Roots')).toEqual(['/code']);
+      error.mockRestore();
+    });
+  });
+
+  describe('ignore patterns', () => {
+    it('says patterns are matched relative to each root', async () => {
+      await renderView(fakeApi().api);
+      expect(within(section('Ignore patterns')).getByText(/Patterns are matched relative to each root\./)).toBeTruthy();
+    });
+
+    it('adds a pattern and clears the input', async () => {
+      const { api } = fakeApi();
+      await renderView(api);
+      addThrough('Ignore patterns', 'New ignore pattern', '**/archive');
+      await settle();
+      expect(api.addIgnorePattern).toHaveBeenCalledWith('**/archive');
+      expect(items('Ignore patterns')).toEqual(['**/archive']);
+      expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'New ignore pattern' }).value).toBe('');
+    });
+
+    it('shows main’s rejection inline, keeps the input, and clears the error on typing', async () => {
+      const { api } = fakeApi();
+      await renderView(api);
+      addThrough('Ignore patterns', 'New ignore pattern', '**/[oops');
+      await settle();
+      const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'New ignore pattern' });
+      const alert = within(section('Ignore patterns')).getByRole('alert');
+      expect(alert.textContent).toMatch(/Missing closing/);
+      expect(input.value).toBe('**/[oops');
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(input.getAttribute('aria-describedby')).toBe(alert.id);
+      expect(within(section('Ignore patterns')).getByText('No ignore patterns.')).toBeTruthy();
+
+      fireEvent.change(input, { target: { value: '**/fixed' } });
+      expect(within(section('Ignore patterns')).queryByRole('alert')).toBeNull();
+    });
+
+    it('shows a save failure inline', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = fakeApi();
+      api.addIgnorePattern.mockRejectedValueOnce(new Error('disk full'));
+      await renderView(api);
+      addThrough('Ignore patterns', 'New ignore pattern', 'a/*');
+      await settle();
+      expect(within(section('Ignore patterns')).getByRole('alert').textContent).toMatch(/Could not save/);
+      error.mockRestore();
+    });
+
+    it('ignores a second submit while the first is in flight', async () => {
+      const { api } = fakeApi();
+      let resolve!: (result: ListEditResult) => void;
+      api.addIgnorePattern.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+      await renderView(api);
+      addThrough('Ignore patterns', 'New ignore pattern', 'a/*');
+      const area = within(section('Ignore patterns'));
+      const button = area.getByRole<HTMLButtonElement>('button', { name: 'Add' });
+      expect(button.disabled).toBe(true);
+      // The disabled button blocks clicks, so submit the form itself to reach the guard.
+      fireEvent.submit(button.closest('form')!);
+      expect(api.addIgnorePattern).toHaveBeenCalledTimes(1);
+
+      await act(async () => resolve({ ok: true, list: ['a/*'] }));
+      expect(button.disabled).toBe(false);
+      expect(items('Ignore patterns')).toEqual(['a/*']);
+    });
+
+    it('removes a pattern', async () => {
+      const { api } = fakeApi({ roots: [], ignorePatterns: ['a/*', 'b/*'], skipList: [] });
+      await renderView(api);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove a/*' }));
+      await settle();
+      expect(items('Ignore patterns')).toEqual(['b/*']);
+    });
+  });
+
+  describe('skip list', () => {
+    it('adds, removes and resets entries', async () => {
+      const { api } = fakeApi();
+      await renderView(api);
+      addThrough('Skip list', 'New skip list entry', 'tmp');
+      await settle();
+      expect(items('Skip list')).toEqual([...DEFAULTS, 'tmp']);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remove node_modules' }));
+      await settle();
+      expect(items('Skip list')).toEqual(['dist', 'tmp']);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reset to defaults' }));
+      await settle();
+      expect(api.resetSkipList).toHaveBeenCalledTimes(1);
+      expect(items('Skip list')).toEqual(DEFAULTS);
+    });
+
+    it('shows a rejected entry inline', async () => {
+      const { api } = fakeApi();
+      await renderView(api);
+      addThrough('Skip list', 'New skip list entry', 'a/b');
+      await settle();
+      expect(within(section('Skip list')).getByRole('alert').textContent).toBe('Enter a single folder name.');
+      expect(items('Skip list')).toEqual(DEFAULTS);
+    });
+
+    it('reports a failed reset', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = fakeApi();
+      api.resetSkipList.mockRejectedValueOnce(new Error('disk full'));
+      await renderView(api);
+      fireEvent.click(screen.getByRole('button', { name: 'Reset to defaults' }));
+      await settle();
+      expect(within(section('Skip list')).getByRole('alert').textContent).toMatch(/Could not save/);
+      error.mockRestore();
+    });
+  });
+});

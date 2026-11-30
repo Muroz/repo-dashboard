@@ -1,11 +1,12 @@
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { RepoDashboardApi } from '../shared/types';
 import { OpenersProvider } from './components/OpenActions';
 import { RefreshButton } from './components/RefreshButton';
 import { RepoList } from './components/RepoList';
 import { useListPrefs } from './hooks/useListPrefs';
 import { createScanStore, type ScanStore } from './store/scanStore';
+import { SettingsView } from './views/Settings';
 
 const styles = stylex.create({
   main: {
@@ -24,7 +25,35 @@ const styles = stylex.create({
     fontSize: 20,
     margin: 0,
   },
+  nav: {
+    display: 'flex',
+    gap: 4,
+    marginInlineStart: 'auto',
+    marginInlineEnd: 12,
+  },
+  navButton: {
+    backgroundColor: 'transparent',
+    borderColor: 'transparent',
+    borderRadius: 4,
+    borderStyle: 'solid',
+    borderWidth: 1,
+    cursor: 'pointer',
+    font: 'inherit',
+    paddingBlock: 4,
+    paddingInline: 10,
+  },
+  navButtonCurrent: {
+    borderColor: '#888',
+    fontWeight: 600,
+  },
 });
+
+type View = 'repos' | 'settings';
+
+const VIEWS: readonly { id: View; label: string }[] = [
+  { id: 'repos', label: 'Repos' },
+  { id: 'settings', label: 'Settings' },
+];
 
 export interface AppProps {
   api: RepoDashboardApi;
@@ -46,15 +75,36 @@ export function App({ api, store: givenStore }: AppProps) {
   const entries = useMemo(() => [...state.entries.values()], [state.entries]);
   const rootErrors = useMemo(() => Object.values(state.rootErrors), [state.rootErrors]);
 
+  const [view, setView] = useState<View>('repos');
+
   return (
     <main {...stylex.props(styles.main)}>
       <header {...stylex.props(styles.header)}>
         <h1 {...stylex.props(styles.title)}>Repo Dashboard</h1>
+        <nav aria-label="Views" {...stylex.props(styles.nav)}>
+          {VIEWS.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              aria-current={view === id ? 'page' : undefined}
+              onClick={() => setView(id)}
+              {...stylex.props(styles.navButton, view === id && styles.navButtonCurrent)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
         <RefreshButton scanning={state.scanning} onRefresh={() => api.startScan()} />
       </header>
-      <OpenersProvider value={api}>
-        <RepoList entries={entries} rootErrors={rootErrors} prefs={listPrefs} onPrefsChange={updateListPrefs} />
-      </OpenersProvider>
+      {/* Both views stay mounted, so the search text survives a visit to Settings. */}
+      <div hidden={view !== 'repos'}>
+        <OpenersProvider value={api}>
+          <RepoList entries={entries} rootErrors={rootErrors} prefs={listPrefs} onPrefsChange={updateListPrefs} />
+        </OpenersProvider>
+      </div>
+      <div hidden={view !== 'settings'}>
+        <SettingsView api={api} />
+      </div>
     </main>
   );
 }

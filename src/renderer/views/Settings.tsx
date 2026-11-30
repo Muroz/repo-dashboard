@@ -1,0 +1,333 @@
+// Edits the roots, ignore patterns and skip list in `settings.json`. Main
+// checks and saves every change and returns the saved list, which this view
+// then shows. Changes apply from the next scan, automatic or Refresh.
+
+import * as stylex from '@stylexjs/stylex';
+import { useEffect, useId, useState, type FormEvent } from 'react';
+import type { ListEditResult, ScanSettings, SettingsApi } from '../../shared/types';
+
+const styles = stylex.create({
+  view: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 24,
+  },
+  section: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 8,
+  },
+  heading: {
+    fontSize: 16,
+    margin: 0,
+  },
+  help: {
+    color: '#555',
+    fontSize: 13,
+    margin: 0,
+  },
+  list: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 4,
+    listStyle: 'none',
+    margin: 0,
+    padding: 0,
+  },
+  row: {
+    alignItems: 'center',
+    display: 'flex',
+    gap: 8,
+    justifyContent: 'space-between',
+  },
+  value: {
+    fontFamily: 'ui-monospace, monospace',
+    fontSize: 13,
+    overflowWrap: 'anywhere',
+  },
+  empty: {
+    color: '#555',
+    fontSize: 13,
+    fontStyle: 'italic',
+  },
+  form: {
+    alignItems: 'center',
+    display: 'flex',
+    gap: 8,
+  },
+  input: {
+    flexGrow: 1,
+    font: 'inherit',
+    paddingBlock: 4,
+    paddingInline: 8,
+  },
+  button: {
+    font: 'inherit',
+    paddingBlock: 4,
+    paddingInline: 10,
+  },
+  actions: {
+    display: 'flex',
+    gap: 8,
+  },
+  error: {
+    color: '#b00020',
+    fontSize: 13,
+    margin: 0,
+  },
+});
+
+const SAVE_FAILED = 'Could not save the change. Try again.';
+
+function logged(context: string, error: unknown): string {
+  console.error(context, error);
+  return SAVE_FAILED;
+}
+
+interface ValueListProps {
+  label: string;
+  values: string[];
+  emptyText: string;
+  onRemove(value: string): void;
+}
+
+function ValueList({ label, values, emptyText, onRemove }: ValueListProps) {
+  if (values.length === 0) return <p {...stylex.props(styles.empty)}>{emptyText}</p>;
+  return (
+    <ul aria-label={label} {...stylex.props(styles.list)}>
+      {values.map((value) => (
+        <li key={value} {...stylex.props(styles.row)}>
+          <span {...stylex.props(styles.value)}>{value}</span>
+          <button
+            type="button"
+            aria-label={`Remove ${value}`}
+            onClick={() => onRemove(value)}
+            {...stylex.props(styles.button)}
+          >
+            Remove
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+interface AddFormProps {
+  inputLabel: string;
+  placeholder: string;
+  /** Resolves to the error to show, or `null` once the value is saved. */
+  onAdd(value: string): Promise<string | null>;
+}
+
+/** A text input and Add button that show main's rejection next to the input. */
+function AddForm({ inputLabel, placeholder, onAdd }: AddFormProps) {
+  const [value, setValue] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const errorId = useId();
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    const nextError = await onAdd(value);
+    setBusy(false);
+    setError(nextError);
+    if (nextError === null) setValue('');
+  };
+
+  return (
+    <>
+      <form onSubmit={(event) => void submit(event)} {...stylex.props(styles.form)}>
+        <input
+          type="text"
+          aria-label={inputLabel}
+          placeholder={placeholder}
+          value={value}
+          aria-invalid={error !== null}
+          aria-describedby={error === null ? undefined : errorId}
+          onChange={(event) => {
+            setValue(event.target.value);
+            setError(null);
+          }}
+          {...stylex.props(styles.input)}
+        />
+        <button type="submit" disabled={busy} {...stylex.props(styles.button)}>
+          Add
+        </button>
+      </form>
+      {error !== null && (
+        <p id={errorId} role="alert" {...stylex.props(styles.error)}>
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Turns a `ListEditResult` into the list to show and the error for the form. */
+async function applyEdit(
+  edit: () => Promise<ListEditResult>,
+  setList: (list: string[]) => void,
+  context: string,
+): Promise<string | null> {
+  try {
+    const result = await edit();
+    if (!result.ok) return result.error;
+    setList(result.list);
+    return null;
+  } catch (error) {
+    return logged(context, error);
+  }
+}
+
+export interface SettingsViewProps {
+  api: SettingsApi;
+}
+
+export function SettingsView({ api }: SettingsViewProps) {
+  const [settings, setSettings] = useState<ScanSettings | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [rootsError, setRootsError] = useState<string | null>(null);
+  const [patternsError, setPatternsError] = useState<string | null>(null);
+  const [skipError, setSkipError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    api.getScanSettings().then(
+      (saved) => {
+        if (mounted) setSettings(saved);
+      },
+      (error: unknown) => {
+        console.error('Could not read settings', error);
+        if (mounted) setLoadError(true);
+      },
+    );
+    return () => {
+      mounted = false;
+    };
+  }, [api]);
+
+  if (loadError) return <p role="alert" {...stylex.props(styles.error)}>Could not read settings.</p>;
+  if (settings === null) return <p {...stylex.props(styles.help)}>Loading settings…</p>;
+
+  const setField = (field: keyof ScanSettings) => (list: string[]) =>
+    setSettings((current) => (current === null ? current : { ...current, [field]: list }));
+  const setRoots = setField('roots');
+  const setPatterns = setField('ignorePatterns');
+  const setSkipList = setField('skipList');
+
+  /** Runs an edit that resolves to a list, showing a failure in `setError`. */
+  const run = (
+    edit: () => Promise<string[] | null>,
+    setList: (list: string[]) => void,
+    setError: (error: string | null) => void,
+    context: string,
+  ) => {
+    setError(null);
+    edit().then(
+      (list) => {
+        // `null` means the user cancelled the folder picker.
+        if (list !== null) setList(list);
+      },
+      (error: unknown) => setError(logged(context, error)),
+    );
+  };
+
+  return (
+    <div {...stylex.props(styles.view)}>
+      <p {...stylex.props(styles.help)}>Changes apply from the next scan. Use Refresh to scan now.</p>
+
+      <section aria-labelledby="settings-roots" {...stylex.props(styles.section)}>
+        <h2 id="settings-roots" {...stylex.props(styles.heading)}>
+          Roots
+        </h2>
+        <p {...stylex.props(styles.help)}>The folders the app scans for git repos.</p>
+        <ValueList
+          label="Roots"
+          values={settings.roots}
+          emptyText="No roots yet."
+          onRemove={(root) => run(() => api.removeRoot(root), setRoots, setRootsError, 'Could not remove root')}
+        />
+        <div {...stylex.props(styles.actions)}>
+          <button
+            type="button"
+            onClick={() => run(() => api.addRootViaPicker(), setRoots, setRootsError, 'Could not add root')}
+            {...stylex.props(styles.button)}
+          >
+            Add folder…
+          </button>
+        </div>
+        {rootsError !== null && (
+          <p role="alert" {...stylex.props(styles.error)}>
+            {rootsError}
+          </p>
+        )}
+      </section>
+
+      <section aria-labelledby="settings-patterns" {...stylex.props(styles.section)}>
+        <h2 id="settings-patterns" {...stylex.props(styles.heading)}>
+          Ignore patterns
+        </h2>
+        <p {...stylex.props(styles.help)}>
+          Patterns are matched relative to each root. The scan never enters a matching folder, for example{' '}
+          <code>**/archive</code> or <code>clients/*/old</code>.
+        </p>
+        <ValueList
+          label="Ignore patterns"
+          values={settings.ignorePatterns}
+          emptyText="No ignore patterns."
+          onRemove={(pattern) =>
+            run(() => api.removeIgnorePattern(pattern), setPatterns, setPatternsError, 'Could not remove pattern')
+          }
+        />
+        <AddForm
+          inputLabel="New ignore pattern"
+          placeholder="**/archive"
+          onAdd={(value) => applyEdit(() => api.addIgnorePattern(value), setPatterns, 'Could not add pattern')}
+        />
+        {patternsError !== null && (
+          <p role="alert" {...stylex.props(styles.error)}>
+            {patternsError}
+          </p>
+        )}
+      </section>
+
+      <section aria-labelledby="settings-skip" {...stylex.props(styles.section)}>
+        <h2 id="settings-skip" {...stylex.props(styles.heading)}>
+          Skip list
+        </h2>
+        <p {...stylex.props(styles.help)}>
+          Folder names the scan never enters, at any depth. It always skips <code>.git</code>.
+        </p>
+        <ValueList
+          label="Skip list"
+          values={settings.skipList}
+          emptyText="The skip list is empty."
+          onRemove={(entry) =>
+            run(() => api.removeSkipEntry(entry), setSkipList, setSkipError, 'Could not remove skip entry')
+          }
+        />
+        <AddForm
+          inputLabel="New skip list entry"
+          placeholder="node_modules"
+          onAdd={(value) => applyEdit(() => api.addSkipEntry(value), setSkipList, 'Could not add skip entry')}
+        />
+        <div {...stylex.props(styles.actions)}>
+          <button
+            type="button"
+            onClick={() => run(() => api.resetSkipList(), setSkipList, setSkipError, 'Could not reset skip list')}
+            {...stylex.props(styles.button)}
+          >
+            Reset to defaults
+          </button>
+        </div>
+        {skipError !== null && (
+          <p role="alert" {...stylex.props(styles.error)}>
+            {skipError}
+          </p>
+        )}
+      </section>
+    </div>
+  );
+}

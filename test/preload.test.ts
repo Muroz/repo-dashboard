@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ListPrefs, RepoDashboardApi } from '../src/shared/types';
+import type { ListPrefs, RepoDashboardApi, Settings } from '../src/shared/types';
 
 const electron = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -43,6 +43,47 @@ describe('preload list prefs bridge', () => {
   ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
     electron.invoke.mockResolvedValueOnce(saved);
     await expect(call()).resolves.toEqual(saved);
+    expect(electron.invoke).toHaveBeenCalledTimes(1);
+    expect(electron.invoke).toHaveBeenCalledWith(...args);
+  });
+});
+
+describe('preload settings bridge', () => {
+  const settings: Settings = {
+    roots: ['/code'],
+    ignorePatterns: ['**/archive'],
+    skipList: ['node_modules'],
+    sort: 'lastCommit',
+    filter: 'changes',
+  };
+
+  it('getListPrefs and getScanSettings read settings:get and return only their fields', async () => {
+    electron.invoke.mockResolvedValue(settings);
+    await expect(api.getListPrefs()).resolves.toEqual({ sort: 'lastCommit', filter: 'changes' });
+    await expect(api.getScanSettings()).resolves.toEqual({
+      roots: ['/code'],
+      ignorePatterns: ['**/archive'],
+      skipList: ['node_modules'],
+    });
+    expect(electron.invoke.mock.calls).toEqual([['settings:get'], ['settings:get']]);
+  });
+
+  it.each([
+    { method: 'addRootViaPicker', call: () => api.addRootViaPicker(), args: ['settings:addRootViaPicker'] },
+    { method: 'removeRoot', call: () => api.removeRoot('/code'), args: ['settings:removeRoot', '/code'] },
+    { method: 'addIgnorePattern', call: () => api.addIgnorePattern('a/*'), args: ['settings:addIgnorePattern', 'a/*'] },
+    {
+      method: 'removeIgnorePattern',
+      call: () => api.removeIgnorePattern('a/*'),
+      args: ['settings:removeIgnorePattern', 'a/*'],
+    },
+    { method: 'addSkipEntry', call: () => api.addSkipEntry('tmp'), args: ['settings:addSkipEntry', 'tmp'] },
+    { method: 'removeSkipEntry', call: () => api.removeSkipEntry('tmp'), args: ['settings:removeSkipEntry', 'tmp'] },
+    { method: 'resetSkipList', call: () => api.resetSkipList(), args: ['settings:resetSkipList'] },
+  ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
+    const reply = { ok: true, list: ['x'] };
+    electron.invoke.mockResolvedValueOnce(reply);
+    await expect(call()).resolves.toBe(reply);
     expect(electron.invoke).toHaveBeenCalledTimes(1);
     expect(electron.invoke).toHaveBeenCalledWith(...args);
   });

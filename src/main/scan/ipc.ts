@@ -41,6 +41,8 @@ export function registerScanIpc(deps: ScanIpcDeps): { idle(): Promise<ScanResult
     };
     const run = (async () => {
       let settings: ReturnType<ScanIpcDeps['getSettings']>;
+      // Read per scan, never cached, so a Settings edit applies from the next
+      // scan. An edit never starts a scan itself.
       try {
         settings = deps.getSettings();
       } catch (error) {

@@ -1,7 +1,8 @@
-// Wires `settings:get` and `settings:update` to the settings store. The
-// renderer can read and change only the list sort and filter here, never the
-// roots or skip rules. It takes its Electron objects as arguments so a test
-// can drive it without Electron.
+// Wires `settings:get` and `settings:update` to the settings store.
+// `settings:get` returns every setting; `settings:update` changes only the list
+// sort and filter. `src/main/ipc/settingsHandlers.ts` edits the roots and skip
+// rules. It takes its Electron objects as arguments so a test can drive it
+// without Electron.
 
 import { IPC_CHANNELS, type ListFilter, type ListPrefs, type Settings, type SortOrder } from '../../shared/types';
 import { defaultSettings } from './defaultSettings';
@@ -14,7 +15,7 @@ export interface SettingsIpcMain {
 
 export interface SettingsIpcDeps {
   ipcMain: SettingsIpcMain;
-  getStore(): Pick<SettingsStore, 'get' | 'save'>;
+  getStore(): Pick<SettingsStore, 'get' | 'update'>;
 }
 
 const pickListPrefs = ({ sort, filter }: Settings): ListPrefs => ({ sort, filter });
@@ -43,22 +44,10 @@ export function parseListPrefsPatch(payload: unknown): Partial<ListPrefs> {
 }
 
 export function registerSettingsIpc(deps: SettingsIpcDeps): void {
-  // The store updates its in-memory copy only after the write lands. Without
-  // this chain, a second update that arrives during the first write would read
-  // the old settings and undo the first change.
-  let last: Promise<unknown> = Promise.resolve();
+  deps.ipcMain.handle(IPC_CHANNELS.settingsGet, () => deps.getStore().get());
 
-  deps.ipcMain.handle(IPC_CHANNELS.settingsGet, () => pickListPrefs(deps.getStore().get()));
-
-  deps.ipcMain.handle(IPC_CHANNELS.settingsUpdate, (_event, payload) => {
+  deps.ipcMain.handle(IPC_CHANNELS.settingsUpdate, async (_event, payload) => {
     const patch = parseListPrefsPatch(payload);
-    const run = last.then(async () => {
-      const store = deps.getStore();
-      const next = { ...store.get(), ...patch };
-      await store.save(next);
-      return pickListPrefs(next);
-    });
-    last = run.catch(() => undefined);
-    return run;
+    return pickListPrefs(await deps.getStore().update((current) => ({ ...current, ...patch })));
   });
 }

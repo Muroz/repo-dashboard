@@ -126,6 +126,12 @@ export interface Settings {
 /** The settings the repo list toolbar reads and changes over IPC. */
 export type ListPrefs = Pick<Settings, 'sort' | 'filter'>;
 
+/**
+ * The result of adding an ignore pattern or skip list entry. Main checks the
+ * value and saves nothing when it is invalid; `error` says why, for display.
+ */
+export type ListEditResult = { ok: true; list: string[] } | { ok: false; error: string };
+
 /** One entry in `notes.json` in userData (ADR-0004 clause 4). */
 export interface NoteRecord {
   id: string;
@@ -163,10 +169,24 @@ export const IPC_CHANNELS = {
   scanStart: 'scan:start',
   /** Main to renderer. Carries one `ScanEvent`. */
   scanEvent: 'scan:event',
-  /** Renderer to main, invoke. Resolves to the saved `ListPrefs`. */
+  /** Renderer to main, invoke. Resolves to the saved `Settings`. */
   settingsGet: 'settings:get',
   /** Renderer to main, invoke. Saves a `Partial<ListPrefs>` and resolves to the result. */
   settingsUpdate: 'settings:update',
+  /** Renderer to main, invoke. Opens a folder picker; resolves to the new roots, or `null` if cancelled. */
+  settingsAddRootViaPicker: 'settings:addRootViaPicker',
+  /** Renderer to main, invoke. Removes a root; resolves to the new roots. */
+  settingsRemoveRoot: 'settings:removeRoot',
+  /** Renderer to main, invoke. Resolves to a `ListEditResult` for the ignore patterns. */
+  settingsAddIgnorePattern: 'settings:addIgnorePattern',
+  /** Renderer to main, invoke. Resolves to the new ignore patterns. */
+  settingsRemoveIgnorePattern: 'settings:removeIgnorePattern',
+  /** Renderer to main, invoke. Resolves to a `ListEditResult` for the skip list. */
+  settingsAddSkipEntry: 'settings:addSkipEntry',
+  /** Renderer to main, invoke. Resolves to the new skip list. */
+  settingsRemoveSkipEntry: 'settings:removeSkipEntry',
+  /** Renderer to main, invoke. Restores the default skip list and resolves to it. */
+  settingsResetSkipList: 'settings:resetSkipList',
   /** Renderer to main, invoke. Opens a scanned repo or worktree path in VS Code; resolves to an `OpenResult`. */
   openVSCode: 'open:vscode',
   /** Renderer to main, invoke. Shows a scanned path in Finder; resolves to an `OpenResult`. */
@@ -197,7 +217,33 @@ export interface RepoDashboardApi {
   openInVSCode(path: string): Promise<OpenResult>;
   revealInFinder(path: string): Promise<OpenResult>;
   openTerminal(path: string): Promise<OpenResult>;
+  /** The roots, ignore patterns and skip list the Settings view edits. */
+  getScanSettings(): Promise<ScanSettings>;
+  /** Resolves to the new roots, or `null` when the user cancels the picker. */
+  addRootViaPicker(): Promise<string[] | null>;
+  removeRoot(root: string): Promise<string[]>;
+  addIgnorePattern(pattern: string): Promise<ListEditResult>;
+  removeIgnorePattern(pattern: string): Promise<string[]>;
+  addSkipEntry(entry: string): Promise<ListEditResult>;
+  removeSkipEntry(entry: string): Promise<string[]>;
+  resetSkipList(): Promise<string[]>;
 }
+
+/** The settings that decide what a scan walks (ADR-0003 clause 3). */
+export type ScanSettings = Pick<Settings, 'roots' | 'ignorePatterns' | 'skipList'>;
 
 /** The part of `RepoDashboardApi` that opens a folder in another app. */
 export type OpenersApi = Pick<RepoDashboardApi, 'openInVSCode' | 'revealInFinder' | 'openTerminal'>;
+
+/** The part of `RepoDashboardApi` the Settings view uses. */
+export type SettingsApi = Pick<
+  RepoDashboardApi,
+  | 'getScanSettings'
+  | 'addRootViaPicker'
+  | 'removeRoot'
+  | 'addIgnorePattern'
+  | 'removeIgnorePattern'
+  | 'addSkipEntry'
+  | 'removeSkipEntry'
+  | 'resetSkipList'
+>;
