@@ -313,6 +313,12 @@ export const IPC_CHANNELS = {
    */
   notesDeleteOrphan: 'notes:deleteOrphan',
   /**
+   * Renderer to main, invoke. Takes a URL from a link in a note; resolves to
+   * an `OpenLinkResult`. Main opens only http, https and mailto URLs, in the
+   * user's default app.
+   */
+  notesOpenExternal: 'notes:openExternal',
+  /**
    * Renderer to main, invoke. Takes a `CommitsBetweenRequest`; resolves to a
    * `CommitsBetweenResult`. The only channel that runs the ranged log (ADR-0010).
    */
@@ -332,6 +338,13 @@ export const IPC_CHANNELS = {
  * because the path is not a folder.
  */
 export type OpenResult = { ok: true } | { ok: false; code: 'ENOENT' | 'UNKNOWN_PATH' | 'FAILED' };
+
+/**
+ * The result of opening a link from a note. `REFUSED` means the URL is not an
+ * http, https or mailto URL, so main opened nothing. `FAILED` means the
+ * system could not open it.
+ */
+export type OpenLinkResult = { ok: true } | { ok: false; code: 'REFUSED' | 'FAILED' };
 
 /** Which count's commits to list: `ahead` is in HEAD but not its upstream, `behind` the reverse. */
 export type CommitSide = 'ahead' | 'behind';
@@ -429,6 +442,8 @@ export interface RepoDashboardApi {
   listOrphanedNotes(): Promise<NoteRecord[]>;
   reattachNote(request: NoteReattachRequest): Promise<NoteReattachResult>;
   deleteOrphanedNote(noteId: string): Promise<NoteDeleteResult>;
+  /** Opens a link from a note in the user's browser or mail app. */
+  openNoteLink(url: string): Promise<OpenLinkResult>;
   /** Lists the commits behind a card's ahead or behind count. Runs git only when called. */
   getCommitsBetween(request: CommitsBetweenRequest): Promise<CommitsBetweenResult>;
   getAllowFastForward(): Promise<boolean>;
@@ -446,6 +461,9 @@ export type CommitsApi = Pick<RepoDashboardApi, 'getCommitsBetween'>;
 
 /** The part of `RepoDashboardApi` that reads and saves notes. */
 export type NotesApi = Pick<RepoDashboardApi, 'getNotes' | 'saveNote'>;
+
+/** The part of `RepoDashboardApi` that opens links in a note. */
+export type NoteLinksApi = Pick<RepoDashboardApi, 'openNoteLink'>;
 
 /** The part of `RepoDashboardApi` the Orphaned notes view uses. */
 export type OrphansApi = Pick<RepoDashboardApi, 'listOrphanedNotes' | 'reattachNote' | 'deleteOrphanedNote'>;

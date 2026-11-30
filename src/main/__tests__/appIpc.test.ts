@@ -14,7 +14,8 @@ import { createSettingsStore } from '../persistence/settingsStore';
 import type { ScanEventTarget } from '../scan/ipc';
 import type { ScanRequest, ScanResult } from '../scan/orchestrator';
 
-vi.mock('electron', () => ({ shell: { showItemInFolder: vi.fn() } }));
+const shell = vi.hoisted(() => ({ showItemInFolder: vi.fn(), openExternal: vi.fn(async () => {}) }));
+vi.mock('electron', () => ({ shell }));
 // The scans here are fakes, so the only git call is the commit list's.
 vi.mock('../git/runGit', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../git/runGit')>()),
@@ -78,8 +79,20 @@ async function launch(runScan?: (request: ScanRequest, emit: (event: ScanEvent) 
     listCommits: (request: unknown) => handlers.get(IPC_CHANNELS.gitCommitsBetween)!({ sender }, request),
     fastForward: (request: unknown) => handlers.get(IPC_CHANNELS.repoFastForward)!({ sender }, request),
     setAllowFastForward: (on: unknown) => handlers.get(IPC_CHANNELS.settingsSetAllowFastForward)!({ sender }, on),
+    openNoteLink: (url: unknown) => handlers.get(IPC_CHANNELS.notesOpenExternal)!({ sender }, url),
   };
 }
+
+describe('the note link channel', () => {
+  it('opens only http, https and mailto links with shell.openExternal', async () => {
+    const app = await launch();
+    shell.openExternal.mockClear();
+    await expect(app.openNoteLink('file:///etc/passwd')).resolves.toEqual({ ok: false, code: 'REFUSED' });
+    expect(shell.openExternal).not.toHaveBeenCalled();
+    await expect(app.openNoteLink('https://example.com/docs')).resolves.toEqual({ ok: true });
+    expect(shell.openExternal.mock.calls).toEqual([['https://example.com/docs']]);
+  });
+});
 
 describe('the commit list channel', () => {
   it('runs git only for a repo path the scan reported', async () => {

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -97,6 +98,25 @@ function fakeWebContents() {
   return { webContents, navigate, openWindow };
 }
 
+describe('the renderer page', () => {
+  // ADR-0002 clause 1: even if a note slipped an image past the editor, the
+  // page could load it only from the bundle.
+  it('sets a Content-Security-Policy that loads no remote content', () => {
+    const html = readFileSync(path.resolve('src/renderer/index.html'), 'utf8');
+    const csp = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)?.[1];
+    const directives = new Map(
+      (csp ?? '').split(';').map((part) => {
+        const [name = '', ...values] = part.trim().split(/\s+/);
+        return [name, values] as const;
+      }),
+    );
+    expect(directives.get('default-src')).toEqual(["'self'"]);
+    expect(directives.get('img-src')).toEqual(["'self'"]);
+    expect(directives.get('connect-src')).toEqual(["'self'"]);
+    expect(directives.get('script-src')).toEqual(["'self'"]);
+  });
+});
+
 describe('installWindowGuards', () => {
   it('denies every new window', () => {
     const { webContents, openWindow } = fakeWebContents();
@@ -104,21 +124,19 @@ describe('installWindowGuards', () => {
     expect(openWindow()).toEqual({ action: 'deny' });
   });
 
+  // A link in a note must never move the window, not even to a bundle page.
   it.each([
     'https://example.com/',
     'http://localhost:3000/',
+    'mailto:someone@example.com',
     'file:///Users/x/Downloads/evil.html',
     'devtools://devtools/bundled/inspector.html',
     'app://other/index.html',
+    RENDERER_URL,
+    'app://bundle/settings.html#x',
   ])('blocks navigation to %s', (url) => {
     const { webContents, navigate } = fakeWebContents();
     installWindowGuards(webContents);
     expect(navigate(url).prevented).toBe(true);
-  });
-
-  it('allows navigation inside the bundle', () => {
-    const { webContents, navigate } = fakeWebContents();
-    installWindowGuards(webContents);
-    expect(navigate(RENDERER_URL).prevented).toBe(false);
   });
 });

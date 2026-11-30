@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import '../notes/testDom';
+import * as stylex from '@stylexjs/stylex';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { Editor } from '@tiptap/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MAX_NOTE_LENGTH, type NoteSaveResult } from '../../shared/types';
 import type { NotesState } from '../hooks/useNotes';
+import { noteDialogStyles } from '../notes/NoteDialog';
 import { EntryNote, NotesProvider, PREVIEW_LENGTH, notePreview } from './EntryNote';
 
 afterEach(() => {
@@ -12,7 +16,7 @@ afterEach(() => {
 });
 
 function renderNote(texts: Record<string, string> = {}, overrides: Partial<NotesState> = {}) {
-  const save = vi.fn(async (): Promise<NoteSaveResult> => ({ ok: true, note: null }));
+  const save = vi.fn<NotesState['save']>(async () => ({ ok: true, note: null }));
   const notes: NotesState = { status: 'ready', texts: new Map(Object.entries(texts)), save, ...overrides };
   render(
     <NotesProvider value={notes}>
@@ -22,13 +26,23 @@ function renderNote(texts: Record<string, string> = {}, overrides: Partial<Notes
   return { save: (overrides.save ?? save) as typeof save };
 }
 
-const toggle = () => screen.getByRole<HTMLButtonElement>('button', { name: /note for app$/ });
-const editor = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note for app' });
+const toggle = () => screen.getByRole<HTMLButtonElement>('button', { name: /^(Add|Edit|Close) note for app$/ });
+const viewButton = () => screen.queryByRole('button', { name: 'View note for app' });
+const editorElement = () => screen.getByRole('textbox', { name: 'Note for app' });
+// Tiptap puts its editor on the element it edits. Its commands run real
+// transactions, as typing does.
+const editor = () => (editorElement() as HTMLElement & { editor: Editor }).editor;
+const type = (text: string) => act(() => void editor().commands.insertContent(text));
+const replaceAll = (text: string) => act(() => void editor().commands.setContent(text, { emitUpdate: true }));
 const settle = () => act(async () => {});
 
 describe('notePreview', () => {
   it('returns the first non-blank line, trimmed', () => {
     expect(notePreview('\n  \n  first line  \nsecond')).toBe('first line');
+  });
+
+  it('drops Markdown syntax', () => {
+    expect(notePreview('# **Fix** the `build` in [CI](https://ci.example.com)')).toBe('Fix the build in CI');
   });
 
   it('cuts a long line with an ellipsis', () => {
@@ -43,9 +57,10 @@ describe('notePreview', () => {
 });
 
 describe('EntryNote', () => {
-  it('shows no preview and an Add button when the entry has no note', () => {
+  it('shows no preview, no View button and an Add button when the entry has no note', () => {
     renderNote();
     expect(screen.queryByTestId('note-preview')).toBeNull();
+    expect(viewButton()).toBeNull();
     expect(toggle().textContent).toBe('Add note');
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
   });
@@ -57,47 +72,118 @@ describe('EntryNote', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
-  it('shows no preview for a note that is only whitespace', () => {
-    renderNote({ '/code/app': '   \n' });
-    expect(screen.queryByTestId('note-preview')).toBeNull();
+  it('shows the first line of a Markdown note as plain text, without Markdown symbols', () => {
+    renderNote({ '/code/app': '## **Release** `v2` [notes](https://example.com)\n\n- [ ] tag it' });
+    const preview = screen.getByTestId('note-preview');
+    expect(preview.textContent).toBe('Release v2 notes');
+    expect(preview.querySelector('strong, code, a, h2')).toBeNull();
   });
 
-  it('expands into a plain textarea holding the note, and collapses back to the preview', () => {
-    renderNote({ '/code/app': 'Fix the build' });
+  it('shows no preview and no View button for a note that is only whitespace', () => {
+    renderNote({ '/code/app': '   \n' });
+    expect(screen.queryByTestId('note-preview')).toBeNull();
+    expect(viewButton()).toBeNull();
+  });
+
+  it('expands into a rich text editor holding the rendered note, and collapses back to the preview', () => {
+    renderNote({ '/code/app': '# Fix the build' });
     fireEvent.click(toggle());
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
-    expect(editor().value).toBe('Fix the build');
+    expect(toggle().getAttribute('aria-controls')).toBe(editorElement().parentElement!.id);
+    expect(editorElement().querySelector('h1')?.textContent).toBe('Fix the build');
+    expect(screen.getByRole('toolbar', { name: 'Formatting for app' })).toBeTruthy();
     expect(screen.queryByTestId('note-preview')).toBeNull();
+    expect(viewButton()).toBeNull();
 
     fireEvent.click(toggle());
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getByTestId('note-preview').textContent).toBe('Fix the build');
   });
 
-  it('saves after typing stops, not on each keystroke', () => {
+  it('never saves a note the user opened and closed without editing', () => {
+    vi.useFakeTimers();
+    const text = 'Plain *text*  with odd   spacing\n\n\n\n- and a list\n* mixed markers';
+    const { save } = renderNote({ '/code/app': text });
+    fireEvent.click(toggle());
+    act(() => void editor().commands.focus('start'));
+    fireEvent.blur(editorElement());
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    fireEvent.click(toggle());
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('saves Markdown after typing stops, not on each keystroke', () => {
     vi.useFakeTimers();
     const { save } = renderNote();
     fireEvent.click(toggle());
-    for (const value of ['a', 'ab', 'abc']) {
-      fireEvent.change(editor(), { target: { value } });
+    for (const text of ['a', 'b', 'c']) {
+      type(text);
       act(() => {
         vi.advanceTimersByTime(100);
       });
     }
+    act(() => void editor().chain().selectAll().toggleBold().run());
+    act(() => {
+      vi.advanceTimersByTime(700);
+    });
     expect(save).not.toHaveBeenCalled();
     act(() => {
-      vi.advanceTimersByTime(650);
+      vi.advanceTimersByTime(100);
     });
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith('/code/app', 'abc');
+    expect(save).toHaveBeenCalledWith('/code/app', '**abc**');
   });
 
   it('saves at once on blur', () => {
     const { save } = renderNote();
     fireEvent.click(toggle());
-    fireEvent.change(editor(), { target: { value: 'quick' } });
-    fireEvent.blur(editor());
+    type('quick');
+    fireEvent.blur(editorElement());
     expect(save).toHaveBeenCalledWith('/code/app', 'quick');
+  });
+
+  it('saves at once when the note closes', () => {
+    const { save } = renderNote({ '/code/app': 'one' });
+    fireEvent.click(toggle());
+    act(() => void editor().commands.focus('end'));
+    type(' two');
+    fireEvent.click(toggle());
+    expect(save).toHaveBeenCalledWith('/code/app', 'one two');
+  });
+
+  it('counts MAX_NOTE_LENGTH on the Markdown, and saves nothing longer', () => {
+    vi.useFakeTimers();
+    const { save } = renderNote();
+    fireEvent.click(toggle());
+    // The text fits, but its Markdown is four characters longer.
+    const text = 'x'.repeat(MAX_NOTE_LENGTH - 2);
+    replaceAll(text);
+    act(() => void editor().chain().selectAll().toggleBold().run());
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByRole('alert').textContent).toMatch(/too long/);
+    expect(save.mock.calls).toEqual([['/code/app', text]]);
+
+    // At exactly the limit it saves, and the message goes away.
+    replaceAll(`**${'x'.repeat(MAX_NOTE_LENGTH - 4)}**`);
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1]![1]).toHaveLength(MAX_NOTE_LENGTH);
+  });
+
+  it('clears the too-long message when the note closes', () => {
+    renderNote();
+    fireEvent.click(toggle());
+    replaceAll('x'.repeat(MAX_NOTE_LENGTH + 1));
+    expect(screen.getByRole('alert').textContent).toMatch(/too long/);
+    fireEvent.click(toggle());
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it.each([
@@ -111,8 +197,8 @@ describe('EntryNote', () => {
   ])('shows why a save failed: $result.code', async ({ result, message }) => {
     renderNote({}, { save: vi.fn(async () => result) });
     fireEvent.click(toggle());
-    fireEvent.change(editor(), { target: { value: 'x' } });
-    fireEvent.blur(editor());
+    type('x');
+    fireEvent.blur(editorElement());
     await settle();
     expect(screen.getByRole('alert').textContent).toMatch(message);
   });
@@ -124,13 +210,13 @@ describe('EntryNote', () => {
       .mockResolvedValueOnce({ ok: true, note: null });
     renderNote({}, { save });
     fireEvent.click(toggle());
-    fireEvent.change(editor(), { target: { value: 'x' } });
-    fireEvent.blur(editor());
+    type('x');
+    fireEvent.blur(editorElement());
     await settle();
     expect(screen.getByRole('alert').textContent).toBe('Could not save the note.');
 
-    fireEvent.change(editor(), { target: { value: 'xy' } });
-    fireEvent.blur(editor());
+    type('y');
+    fireEvent.blur(editorElement());
     await settle();
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -143,10 +229,10 @@ describe('EntryNote', () => {
       .mockResolvedValueOnce({ ok: true, note: null });
     renderNote({}, { save });
     fireEvent.click(toggle());
-    fireEvent.change(editor(), { target: { value: 'one' } });
-    fireEvent.blur(editor());
-    fireEvent.change(editor(), { target: { value: 'two' } });
-    fireEvent.blur(editor());
+    type('one');
+    fireEvent.blur(editorElement());
+    type('two');
+    fireEvent.blur(editorElement());
     await settle();
     await act(async () => finishFirst({ ok: false, code: 'FAILED' }));
     expect(screen.queryByRole('alert')).toBeNull();
@@ -160,5 +246,46 @@ describe('EntryNote', () => {
   it('throws without a NotesProvider', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() => render(<EntryNote realpath="/code/app" label="app" />)).toThrow('NotesProvider');
+  });
+});
+
+describe('the View note dialog', () => {
+  const longNote = `# Release plan\n\n${Array.from({ length: 60 }, (_, i) => `- [ ] step ${i + 1}`).join('\n')}\n\nLast line.`;
+
+  const dialog = () => screen.getByRole('dialog', { name: 'Note for app' });
+
+  it('shows the whole note rendered, in a scrollable body', () => {
+    renderNote({ '/code/app': longNote });
+    fireEvent.click(viewButton()!);
+    const body = within(dialog()).getByTestId('note-dialog-body');
+    expect(body.querySelector('h1')?.textContent).toBe('Release plan');
+    expect(body.querySelectorAll('li input[type="checkbox"]')).toHaveLength(60);
+    expect(body.textContent).toContain('Last line.');
+    // jsdom applies no StyleX CSS, so check that the body carries the scrolling style.
+    expect(body.className).toBe(stylex.props(noteDialogStyles.body).className);
+  });
+
+  it('closes on Escape and leaves the card collapsed', () => {
+    renderNote({ '/code/app': longNote });
+    fireEvent.click(viewButton()!);
+    fireEvent.keyDown(dialog(), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('closes on Close', () => {
+    renderNote({ '/code/app': longNote });
+    fireEvent.click(viewButton()!);
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('Edit closes the dialog and opens the card in edit mode', () => {
+    renderNote({ '/code/app': longNote });
+    fireEvent.click(viewButton()!);
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Edit' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(editorElement().querySelector('h1')?.textContent).toBe('Release plan');
   });
 });

@@ -44,12 +44,14 @@ export interface GuardedWebContents {
 }
 
 /**
- * Denies every new window and keeps navigation inside the bundle. The network
- * filter still allows `file:` and `devtools:`, so it can't guard navigation.
+ * Denies every new window and every navigation, even inside the bundle: the
+ * app is one page, and a link in a note opens through `notes:openExternal`
+ * instead. The network filter still allows `file:` and `devtools:`, so it
+ * can't guard navigation.
  */
 export function installWindowGuards(webContents: GuardedWebContents): void {
   webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  webContents.on('will-navigate', (event, url) => {
-    if (!isBundleUrl(url)) event.preventDefault();
+  webContents.on('will-navigate', (event) => {
+    event.preventDefault();
   });
 }

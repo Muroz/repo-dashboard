@@ -1,8 +1,11 @@
 // Registers every IPC handler the app uses, as `main.ts` wires them, so a test
-// can drive the real wiring with a fake `ipcMain`. It never imports Electron.
+// can drive the real wiring with a fake `ipcMain`. This file never imports
+// Electron. The default openers in `openers.ts` and `ipc/openExternal.ts`
+// import `shell` from `electron`, so a test of this file mocks `electron`.
 
 import { registerCommitsIpc } from './commitsIpc';
 import { registerFastForwardIpc } from './ipc/fastForward';
+import { registerOpenExternalIpc } from './ipc/openExternal';
 import type { ScanEventTarget } from './scan/ipc';
 import { registerOpenIpc, type OpenIpcDeps } from './openIpc';
 import type { NotesStore } from './persistence/notesStore';
@@ -43,6 +46,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
   });
   registerOpenIpc({ ipcMain, knownPaths: scan.knownPaths, ...(deps.openers === undefined ? {} : { openers: deps.openers }) });
   registerCommitsIpc({ ipcMain, knownPaths: scan.knownPaths });
+  registerOpenExternalIpc({ ipcMain });
   // Only repos, not the worktree paths `knownPaths` also holds: updating a
   // worktree is not allowed yet.
   registerFastForwardIpc({

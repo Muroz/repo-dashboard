@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import '../notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -116,6 +117,27 @@ describe('Orphaned notes view', () => {
     expect(within(other!).getByTestId('orphan-remote').textContent).toBe('None');
   });
 
+  it('renders each note as Markdown, as the card and the View note dialog do', async () => {
+    const markdown = '# Plan\n\n- [ ] **rebase** onto `main`\n\n<script>alert(1)</script> ![x](https://example.com/x.png)';
+    const { api } = fakeApi([{ ...orphan, text: markdown }]);
+    await renderView(api);
+    const text = within(rows()[0]!).getByTestId('orphan-text');
+    expect(text.querySelector('h1')?.textContent).toBe('Plan');
+    expect(text.querySelector('input[type="checkbox"]')).not.toBeNull();
+    expect(text.querySelector('strong')?.textContent).toBe('rebase');
+    expect(text.querySelector('code')?.textContent).toBe('main');
+    expect(text.querySelector('script, img')).toBeNull();
+    expect(text.textContent).toContain('<script>alert(1)</script>');
+    expect(text.querySelector('a')?.getAttribute('href')).toBe('https://example.com/x.png');
+  });
+
+  it('renders Markdown in the delete confirmation too', async () => {
+    const { api } = fakeApi([{ ...orphan, text: '## Gone soon' }]);
+    await renderView(api);
+    click('Delete note from /old/app');
+    expect(within(screen.getByRole('alertdialog')).getByRole('heading', { name: 'Gone soon' })).toBeTruthy();
+  });
+
   it('shows an empty state when there are no orphans', async () => {
     const { api } = fakeApi([]);
     await renderView(api);
@@ -195,6 +217,16 @@ describe('Orphaned notes view', () => {
       expect(within(confirm).getByText('beta already has a note')).not.toBeNull();
       expect(within(confirm).getByLabelText('Current note').textContent).toBe('Beta note');
       expect(rowTexts()).toEqual(['Remember to rebase', 'Tool note']);
+    });
+
+    it('renders the current note as Markdown', async () => {
+      const { api } = fakeApi();
+      await renderView(api, { noteTexts: new Map([[beta.id, '# Beta plan\n\n**ship** it']]) });
+      await pickTarget('beta');
+      const current = within(screen.getByRole('alertdialog')).getByLabelText('Current note');
+      expect(within(current).getByRole('heading', { level: 1, name: 'Beta plan' })).toBeTruthy();
+      expect(current.querySelector('strong')?.textContent).toBe('ship');
+      expect(current.textContent).not.toMatch(/[#*]/);
     });
 
     it('Replace sends mode replace and moves the note', async () => {

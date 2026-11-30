@@ -10,6 +10,7 @@ import { RepoList } from './components/RepoList';
 import { FastForwardProvider } from './components/UpdateButton';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
+import { NoteLinksProvider } from './notes/NoteLinks';
 import { createScanStore, type ScanStore } from './store/scanStore';
 import { OrphanedNotesView } from './views/OrphanedNotes';
 import { SettingsView } from './views/Settings';
@@ -159,36 +160,38 @@ export function App({ api, store: givenStore }: AppProps) {
         <RefreshButton scanning={state.scanning} onRefresh={() => api.startScan()} />
       </header>
       {/* Both views stay mounted, so the search text survives a visit to Settings. */}
-      <div hidden={view !== 'repos'}>
-        <OpenersProvider value={api}>
-          <CommitsProvider value={api}>
-            <NotesProvider value={notes}>
-              <FastForwardProvider value={fastForward}>
-                <RepoList
-                  entries={entries}
-                  rootErrors={rootErrors}
-                  folderErrors={state.folderErrors}
-                  finishedRoots={state.finishedRoots}
-                  scanError={state.scanError}
-                  prefs={listPrefs}
-                  onPrefsChange={updateListPrefs}
-                  onAddRoot={addRoot}
-                  onOpenSettings={openSettings}
-                />
-              </FastForwardProvider>
-            </NotesProvider>
-          </CommitsProvider>
-        </OpenersProvider>
-      </div>
-      <div hidden={view !== 'orphans'}>
-        <OrphanedNotesView
-          api={api}
-          entries={entries}
-          noteTexts={notes.texts}
-          reloadKey={scansFinished}
-          onNotesChanged={onNotesChanged}
-        />
-      </div>
+      <NoteLinksProvider value={api}>
+        <div hidden={view !== 'repos'}>
+          <OpenersProvider value={api}>
+            <CommitsProvider value={api}>
+              <NotesProvider value={notes}>
+                <FastForwardProvider value={fastForward}>
+                  <RepoList
+                    entries={entries}
+                    rootErrors={rootErrors}
+                    folderErrors={state.folderErrors}
+                    finishedRoots={state.finishedRoots}
+                    scanError={state.scanError}
+                    prefs={listPrefs}
+                    onPrefsChange={updateListPrefs}
+                    onAddRoot={addRoot}
+                    onOpenSettings={openSettings}
+                  />
+                </FastForwardProvider>
+              </NotesProvider>
+            </CommitsProvider>
+          </OpenersProvider>
+        </div>
+        <div hidden={view !== 'orphans'}>
+          <OrphanedNotesView
+            api={api}
+            entries={entries}
+            noteTexts={notes.texts}
+            reloadKey={scansFinished}
+            onNotesChanged={onNotesChanged}
+          />
+        </div>
+      </NoteLinksProvider>
       <div hidden={view !== 'settings'}>
         <SettingsView api={api} reloadKey={rootsAdded} onAllowFastForwardChange={setAllowFastForward} />
       </div>

@@ -3,6 +3,9 @@ import { createContext, useCallback, useContext, useId, useRef, useState } from 
 import { MAX_NOTE_LENGTH, type NoteSaveResult } from '../../shared/types';
 import { useDebouncedNoteSave } from '../hooks/useDebouncedNoteSave';
 import type { NotesState } from '../hooks/useNotes';
+import { toPlainFirstLine } from '../notes/markdown';
+import { NoteDialog } from '../notes/NoteDialog';
+import { NoteEditor } from '../notes/NoteEditor';
 
 const styles = stylex.create({
   note: {
@@ -39,14 +42,6 @@ const styles = stylex.create({
   icon: {
     flexShrink: 0,
   },
-  textarea: {
-    font: 'inherit',
-    fontSize: 13,
-    minHeight: 80,
-    padding: 6,
-    resize: 'vertical',
-    width: '100%',
-  },
   message: {
     color: '#b00020',
     fontSize: 12,
@@ -61,9 +56,12 @@ export const NotesProvider = NotesContext.Provider;
 /** The preview's length cap, so a long first line cannot widen the card. */
 export const PREVIEW_LENGTH = 80;
 
-/** The first non-blank line, cut to `PREVIEW_LENGTH` with an ellipsis. Empty when the note is blank. */
+/**
+ * The first line with text, as plain text without Markdown syntax, cut to
+ * `PREVIEW_LENGTH` with an ellipsis. Empty when the note is blank.
+ */
 export function notePreview(text: string): string {
-  const line = text.split(/\r?\n/).find((candidate) => candidate.trim() !== '')?.trim() ?? '';
+  const line = toPlainFirstLine(text);
   return line.length > PREVIEW_LENGTH ? `${line.slice(0, PREVIEW_LENGTH - 1)}…` : line;
 }
 
@@ -81,16 +79,20 @@ export interface EntryNoteProps {
 }
 
 /**
- * A plain-text note for one entry. Collapsed, it shows the note's first line;
- * the toggle opens a textarea in place. Edits save after typing stops, and
- * at once when the textarea loses focus.
+ * A rich text note for one entry, stored as Markdown. Collapsed, it shows the
+ * note's first line as plain text, and View note opens the whole note in a
+ * dialog. The toggle opens an editor in place. Edits save after typing stops,
+ * and at once when the editor loses focus.
  */
 export function EntryNote({ realpath, label }: EntryNoteProps) {
   const notes = useContext(NotesContext);
   if (notes === null) throw new Error('EntryNote needs a NotesProvider');
   const { save: saveNote, status, texts } = notes;
   const saved = texts.get(realpath) ?? '';
+  // The text the editor opened with; `null` while the note is collapsed.
   const [draft, setDraft] = useState<string | null>(null);
+  const [viewing, setViewing] = useState(false);
+  const [tooLong, setTooLong] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const latestSave = useRef(0);
   const editorId = useId();
@@ -117,10 +119,21 @@ export function EntryNote({ realpath, label }: EntryNoteProps) {
     if (open) {
       flush();
       setDraft(null);
+      setTooLong(false);
     } else {
       setDraft(saved);
     }
   };
+
+  const onEdit = (markdown: string) => {
+    // Main refuses a note over the limit, so the editor keeps the last text
+    // that fits as the pending save and says why the rest did not save.
+    const over = markdown.length > MAX_NOTE_LENGTH;
+    setTooLong(over);
+    if (!over) schedule(markdown);
+  };
+
+  const shownMessage = tooLong ? FAILURE_MESSAGES.TOO_LONG : message;
 
   return (
     <div data-testid="entry-note" {...stylex.props(styles.note)}>
@@ -137,34 +150,39 @@ export function EntryNote({ realpath, label }: EntryNoteProps) {
         >
           {open ? 'Close note' : saved === '' ? 'Add note' : 'Edit note'}
         </button>
+        {!open && saved.trim() !== '' && (
+          <button
+            type="button"
+            aria-label={`View note for ${label}`}
+            onClick={() => setViewing(true)}
+            {...stylex.props(styles.toggle)}
+          >
+            View note
+          </button>
+        )}
         {!open && preview !== '' && (
-          <span data-testid="note-preview" title={saved} {...stylex.props(styles.preview)}>
+          <span data-testid="note-preview" {...stylex.props(styles.preview)}>
             <NoteIcon />
             <span {...stylex.props(styles.previewText)}>{preview}</span>
           </span>
         )}
       </div>
-      {open && (
-        <textarea
-          id={editorId}
-          aria-label={`Note for ${label}`}
-          value={draft}
-          maxLength={MAX_NOTE_LENGTH}
-          // The user opened the note to type in it.
-          autoFocus
-          onChange={(event) => {
-            setDraft(event.target.value);
-            schedule(event.target.value);
-          }}
-          onBlur={flush}
-          {...stylex.props(styles.textarea)}
-        />
-      )}
-      {message !== null && (
+      {open && <NoteEditor id={editorId} initialText={draft} label={label} onChange={onEdit} onBlur={flush} />}
+      {shownMessage !== null && (
         <span role="alert" {...stylex.props(styles.message)}>
-          {message}
+          {shownMessage}
         </span>
       )}
+      <NoteDialog
+        open={viewing}
+        onOpenChange={setViewing}
+        label={label}
+        text={saved}
+        onEdit={() => {
+          setViewing(false);
+          setDraft(saved);
+        }}
+      />
     </div>
   );
 }

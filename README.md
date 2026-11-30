@@ -123,6 +123,15 @@ The app keeps all its state in two JSON files in Electron's `userData` folder: `
 - **Unreadable files:** a file that fails to parse, or has the wrong shape, moves to `<name>.corrupt-<timestamp>`, and the app starts from defaults. You can open the backup to recover its contents.
 - **No writes elsewhere:** both stores check that the target sits inside `userData` before every write, and no store method takes a path.
 
+### Note text
+
+A note's `text` field holds Markdown. The card edits it with a Tiptap rich text editor, and both the editor and the read-only view build on `noteExtensions` in `src/renderer/notes/extensions.ts`. That setup keeps a note safe and its text stable:
+
+- **Supported elements:** bold, italic, headings 1 to 3, bulleted, numbered and task lists, links, inline code and code blocks.
+- **Plain-text notes:** each newline is a line break, so a note written before Markdown support shows its lines as typed. The editor reports a change only after a real edit, so a note you open and close is never rewritten.
+- **No raw HTML or images:** HTML in a note stays text, and `![alt](url)` shows as a link, so a note loads nothing (ADR-0002 clause 1).
+- **Links:** a click on a link never moves the window. The renderer sends http, https and mailto links over `notes:openExternal`, and main checks the scheme again before it calls `shell.openExternal`. The window also blocks every navigation and new window.
+
 ### Matching notes to repos after a scan
 
 A note belongs to a repo by its realpath, the repo folder's path with symlinks resolved. Repos move, so after every scan the main process runs `reconcileNotes` in `src/main/notes/reconcile.ts` over all notes, before it sends `scanFinished`. The renderer then loads the notes again. A note the step can't match gets `orphaned: true`, so the UI can show it apart.

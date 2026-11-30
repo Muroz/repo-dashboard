@@ -164,6 +164,13 @@ describe('preload notes bridge', () => {
     expect(electron.invoke.mock.calls).toEqual([['notes:deleteOrphan', 'n1']]);
   });
 
+  it('openNoteLink invokes notes:openExternal with the URL and returns what main resolves', async () => {
+    const reply = { ok: false, code: 'REFUSED' };
+    electron.invoke.mockResolvedValueOnce(reply);
+    await expect(api.openNoteLink('https://example.com')).resolves.toBe(reply);
+    expect(electron.invoke.mock.calls).toEqual([['notes:openExternal', 'https://example.com']]);
+  });
+
   it('exposes no other way to delete a note', () => {
     expect(Object.keys(api).filter((key) => /delete|remove/i.test(key) && /note/i.test(key))).toEqual([
       'deleteOrphanedNote',

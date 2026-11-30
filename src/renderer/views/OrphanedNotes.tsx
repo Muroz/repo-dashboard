@@ -16,6 +16,7 @@ import type {
   ReattachMode,
   RepoEntry,
 } from '../../shared/types';
+import { NoteView } from '../notes/NoteView';
 
 const styles = stylex.create({
   view: {
@@ -138,8 +139,9 @@ const styles = stylex.create({
     borderInlineStartStyle: 'solid',
     borderInlineStartWidth: 3,
     margin: 0,
+    maxHeight: 240,
+    overflowY: 'auto',
     paddingInlineStart: 8,
-    whiteSpace: 'pre-wrap',
   },
 });
 
@@ -262,9 +264,13 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
       <ul aria-label="Orphaned notes" {...stylex.props(styles.list)}>
         {orphans.map((note) => (
           <li key={note.id} data-testid="orphan" {...stylex.props(styles.row)}>
-            <p data-testid="orphan-text" {...stylex.props(styles.text)}>
-              {note.text === '' ? <em>Empty note</em> : note.text}
-            </p>
+            {note.text === '' ? (
+              <p data-testid="orphan-text" {...stylex.props(styles.text)}>
+                <em>Empty note</em>
+              </p>
+            ) : (
+              <NoteView data-testid="orphan-text" text={note.text} />
+            )}
             <dl {...stylex.props(styles.meta)}>
               <dt>Last known path</dt>
               <dd data-testid="orphan-path" {...stylex.props(styles.metaValue)}>
@@ -363,7 +369,7 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
             </AlertDialog.Description>
             {pending?.kind === 'conflict' && noteTexts.has(pending.target.id) && (
               <blockquote aria-label="Current note" {...stylex.props(styles.quote)}>
-                {noteTexts.get(pending.target.id)}
+                <NoteView text={noteTexts.get(pending.target.id) ?? ''} />
               </blockquote>
             )}
             <div {...stylex.props(styles.actions)}>
@@ -402,7 +408,9 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
               The note is removed for good. You cannot undo this.
             </AlertDialog.Description>
             {pending?.kind === 'delete' && pending.note.text !== '' && (
-              <blockquote {...stylex.props(styles.quote)}>{pending.note.text}</blockquote>
+              <blockquote {...stylex.props(styles.quote)}>
+                <NoteView text={pending.note.text} />
+              </blockquote>
             )}
             <div {...stylex.props(styles.actions)}>
               <AlertDialog.Cancel asChild>

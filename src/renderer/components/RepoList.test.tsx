@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
+import '../notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { Editor } from '@tiptap/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   CommitsBetweenRequest,
@@ -69,6 +71,7 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
     ),
     getAllowFastForward: vi.fn(async () => store.allowFastForward),
     setAllowFastForward: vi.fn(async (on: boolean) => (store.allowFastForward = on)),
+    openNoteLink: vi.fn(async () => ({ ok: true as const })),
     fastForward: vi.fn(
       async (_request: FastForwardRequest): Promise<FastForwardResult> => ({
         ok: false,
@@ -750,15 +753,17 @@ describe('App notes', () => {
     scanThreeRepos(emit);
 
     fireEvent.click(within(cardFor('beta')).getByRole('button', { name: 'Edit note for beta' }));
-    const editor = within(cardFor('beta')).getByRole<HTMLTextAreaElement>('textbox', { name: 'Note for beta' });
-    expect(editor.value).toBe('Waiting on review');
-    fireEvent.change(editor, { target: { value: 'Merged\nship it' } });
+    const editorElement = within(cardFor('beta')).getByRole('textbox', { name: 'Note for beta' });
+    expect(editorElement.textContent).toBe('Waiting on review');
+    // Tiptap puts its editor on the element it edits; its commands run real transactions.
+    const { editor } = editorElement as HTMLElement & { editor: Editor };
+    act(() => void editor.chain().selectAll().insertContent('Merged').setHardBreak().insertContent('**ship** it').run());
     expect(api.saveNote).not.toHaveBeenCalled();
     act(() => {
       vi.advanceTimersByTime(750);
     });
     expect(api.saveNote).toHaveBeenCalledTimes(1);
-    expect(api.saveNote).toHaveBeenCalledWith({ realpath: '/code/beta', text: 'Merged\nship it' });
+    expect(api.saveNote).toHaveBeenCalledWith({ realpath: '/code/beta', text: 'Merged\n**ship** it' });
 
     fireEvent.click(within(cardFor('beta')).getByRole('button', { name: 'Close note for beta' }));
     expect(previewOf('beta')).toBe('Merged');

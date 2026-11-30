@@ -80,6 +80,9 @@ const api: RepoDashboardApi = {
   deleteOrphanedNote(noteId) {
     return ipcRenderer.invoke(IPC_CHANNELS.notesDeleteOrphan, noteId);
   },
+  openNoteLink(url) {
+    return ipcRenderer.invoke(IPC_CHANNELS.notesOpenExternal, url);
+  },
   getCommitsBetween({ path, side }) {
     return ipcRenderer.invoke(IPC_CHANNELS.gitCommitsBetween, { path, side });
   },
