@@ -51,7 +51,12 @@ async function setup() {
     await hold;
   });
   const scan = vi.fn<typeof runScan>((request, emit) => runScan(request, emit, { walk }));
-  const ipc = registerScanIpc({ ipcMain, getSettings: () => store.get(), runScan: scan });
+  const ipc = registerScanIpc({
+    ipcMain,
+    getSettings: () => store.get(),
+    runScan: scan,
+    onScanResult: async () => undefined,
+  });
 
   const sent: ScanEvent[] = [];
   const sender: ScanEventTarget = { send: (_channel, event) => sent.push(event), isDestroyed: () => false };

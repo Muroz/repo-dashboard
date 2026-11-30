@@ -66,15 +66,21 @@ export function App({ api, store: givenStore }: AppProps) {
   const store = useMemo(() => givenStore ?? createScanStore(), [givenStore]);
   const state = useSyncExternalStore(store.subscribe, store.getState);
 
+  // Main reconciles notes before it sends `scanFinished`, so notes reload then.
+  const [scansFinished, setScansFinished] = useState(0);
+
   useEffect(() => {
-    const unsubscribe = api.onScanEvent(store.dispatch);
+    const unsubscribe = api.onScanEvent((event) => {
+      store.dispatch(event);
+      if (event.type === 'scanFinished') setScansFinished((count) => count + 1);
+    });
     // Subscribe first so no event from the launch scan is missed.
     api.startScan();
     return unsubscribe;
   }, [api, store]);
 
   const [listPrefs, updateListPrefs] = useListPrefs(api);
-  const notes = useNotes(api);
+  const notes = useNotes(api, scansFinished);
   const entries = useMemo(() => [...state.entries.values()], [state.entries]);
   const rootErrors = useMemo(() => Object.values(state.rootErrors), [state.rootErrors]);
 

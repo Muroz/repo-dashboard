@@ -31,14 +31,27 @@ export interface ScannedRepo {
   name: string;
   path: string;
   realpath: string;
+  /**
+   * The origin URL from `repoDetails`, with credentials removed; `null` when
+   * the repo has no remote, `undefined` when its git calls failed.
+   */
+  remoteUrl: string | null | undefined;
 }
 
 export interface ScanResult {
+  /** The roots this scan walked, as configured. */
+  roots: string[];
   /**
    * Every repo this scan found. A linked worktree whose main repo this scan
    * also found is left out, because it appears in that repo's `worktrees`.
    */
   repos: ScannedRepo[];
+  /** Realpaths of the linked worktrees left out of `repos`. */
+  grouped: string[];
+  /** Roots that ended with a `rootError`, as configured. */
+  rootErrors: string[];
+  /** Folders below a root that the walk could not read or skipped. */
+  dirErrors: string[];
 }
 
 const PROJECT_TYPES: Record<DetectedType, ProjectType> = {
@@ -116,6 +129,9 @@ export async function runScan(
   emit({ type: 'scanStarted', roots: [...request.roots] });
 
   const entries = new Map<string, ScannedRepo>();
+  const grouped: string[] = [];
+  const rootErrors: string[] = [];
+  const dirErrors: string[] = [];
   // Paths git may print for a repo found in this scan, mapped to its id.
   const knownPaths = new Map<string, string>();
   // Each entry's job, resolving to true when it ends in `repoDetails`.
@@ -129,7 +145,10 @@ export async function runScan(
 
   const fillDetails = async (id: string, repoPath: string): Promise<boolean> => {
     try {
-      emit({ type: 'repoDetails', id, details: await pool.run(() => readDetails(repoPath)) });
+      const details = await pool.run(() => readDetails(repoPath));
+      const entry = entries.get(id);
+      if (entry) entry.remoteUrl = details.remoteUrl;
+      emit({ type: 'repoDetails', id, details });
       return true;
     } catch (error) {
       emit({ type: 'repoError', id, message: errorMessage(error) });
@@ -161,6 +180,7 @@ export async function runScan(
         // details failed, the worktree stays an entry of its own.
         if (await mainJob) {
           entries.delete(id);
+          grouped.push(id);
           emit({ type: 'repoGrouped', id, mainId });
           return false;
         }
@@ -172,7 +192,7 @@ export async function runScan(
 
   const onRepo = (repo: FoundRepo): void => {
     const id = repo.realpath;
-    entries.set(id, { id, name: repo.name, path: repo.path, realpath: repo.realpath });
+    entries.set(id, { id, name: repo.name, path: repo.path, realpath: repo.realpath, remoteUrl: undefined });
     knownPaths.set(repo.realpath, id);
     knownPaths.set(repo.path, id);
     emit({
@@ -192,8 +212,10 @@ export async function runScan(
   try {
     await walk(request.roots, request, onRepo, (error) => {
       if (error.kind === 'rootError') {
+        rootErrors.push(error.root);
         emit({ type: 'rootError', path: error.root, code: error.code, message: error.message });
       } else {
+        dirErrors.push(error.path);
         emit({ type: 'dirError', path: error.path, code: error.code, message: error.message });
       }
     });
@@ -203,5 +225,5 @@ export async function runScan(
     // Even if the walk throws, so the renderer never waits on a scan forever.
     emit({ type: 'scanFinished' });
   }
-  return { repos: [...entries.values()] };
+  return { roots: [...request.roots], repos: [...entries.values()], grouped, rootErrors, dirErrors };
 }

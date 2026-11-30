@@ -149,8 +149,9 @@ export interface NoteRecord {
    * The repo's path as the scanner last reported it, for display. It differs
    * from `realpath` when the scanner reached the repo through a symlink. It
    * also lets an orphaned note show where its repo was. A note is orphaned
-   * when no scanned repo has its `realpath`, and either no repo or more than
-   * one repo has its `normalizedOriginUrl` (ADR-0004 clause 6).
+   * when no scanned repo has its `realpath`, and the scan found no single
+   * repo it can safely move to by `normalizedOriginUrl` (ADR-0004 clause 6).
+   * `reconcileNotes` in `src/main/notes/reconcile.ts` lists the rules.
    */
   lastKnownPath: string;
   /**
@@ -162,6 +163,12 @@ export interface NoteRecord {
   text: string;
   /** ISO 8601. */
   updatedAt: string;
+  /**
+   * `true` when the last scan that could read the note's location matched it
+   * to no repo (ADR-0004 clause 6). Absent otherwise, and in files saved
+   * before reconciliation existed.
+   */
+  orphaned?: true;
 }
 
 /** The longest note text main saves, so every save can rewrite `notes.json` quickly (ADR-0004). */

@@ -4,14 +4,12 @@ import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, dialog, ipcMain, net, protocol, session, type IpcMainInvokeEvent } from 'electron';
 import { RENDERER_URL, installWindowGuards, resolveBundlePath } from './bundle';
 import { createFolderPicker } from './ipc/folderPicker';
-import { registerNotesHandlers } from './ipc/notesHandlers';
 import { registerSettingsHandlers } from './ipc/settingsHandlers';
 import { APP_SCHEME, installNetworkLockdown } from './network';
 import { registerOpenIpc } from './openIpc';
 import { registerSettingsIpc } from './persistence/settingsIpc';
 import { getNotesStore, getSettingsStore, initStores } from './persistence/stores';
-import { registerScanIpc } from './scan/ipc';
-import { createScanIndexes } from './scanIndexes';
+import { registerScanAndNotesIpc } from './scanAndNotesIpc';
 import { openWhenStoresLoad } from './startup';
 
 const RENDERER_DIR = path.join(__dirname, '../renderer');
@@ -54,8 +52,11 @@ app.whenReady().then(async () => {
   serveRendererBundle();
   // The handler reads settings only when a request arrives, and the renderer
   // can only send one after the stores load and the window opens.
-  const { knownPaths, scannedRepos, onScanEvent } = createScanIndexes();
-  registerScanIpc({ ipcMain, getSettings: () => getSettingsStore().get(), onScanEvent });
+  const { knownPaths } = registerScanAndNotesIpc({
+    ipcMain,
+    getSettings: () => getSettingsStore().get(),
+    getNotesStore,
+  });
   registerSettingsIpc({ ipcMain, getStore: getSettingsStore });
   registerSettingsHandlers({
     ipcMain,
@@ -66,7 +67,6 @@ app.whenReady().then(async () => {
     }),
   });
   registerOpenIpc({ ipcMain, knownPaths });
-  registerNotesHandlers({ ipcMain, getStore: getNotesStore, scannedRepos });
   await openWhenStoresLoad({
     dirs: { userDataDir: app.getPath('userData'), homeDir: os.homedir() },
     initStores,

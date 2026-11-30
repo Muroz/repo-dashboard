@@ -3,10 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC_CHANNELS, type NoteSaveResult, type ScanEvent } from '../shared/types';
-import { registerNotesHandlers } from './ipc/notesHandlers';
 import { createNotesStore } from './persistence/notesStore';
-import { registerScanIpc, type ScanEventTarget } from './scan/ipc';
-import { createScanIndexes } from './scanIndexes';
+import type { ScanEventTarget } from './scan/ipc';
+import { registerScanAndNotesIpc } from './scanAndNotesIpc';
 
 let userDataDir: string;
 
@@ -32,33 +31,30 @@ const SCAN: ScanEvent[] = [
   { type: 'scanFinished' },
 ];
 
-// Wires the indexes as `main.ts` does: the scan feeds `onScanEvent`, and the
-// notes handlers read `scannedRepos`.
+// Uses the wiring `main.ts` uses: the scan feeds `onScanEvent`, and the notes
+// handlers read `scannedRepos`.
 async function setup() {
-  const { knownPaths, scannedRepos, onScanEvent } = createScanIndexes();
-  let startScan: ((event: { sender: ScanEventTarget }) => void) | undefined;
-  const scan = registerScanIpc({
-    ipcMain: { on: (_channel, listener) => (startScan = listener) },
-    getSettings: () => ({ roots: ['/code'], skipList: [], ignorePatterns: [] }),
-    runScan: async (_request, emit) => {
-      for (const event of SCAN) emit(event);
-      return { repos: [] };
-    },
-    onScanEvent,
-  });
   const store = createNotesStore({ userDataDir });
   await store.load();
+  let startScan: ((event: { sender: ScanEventTarget }) => void) | undefined;
   let saveHandler: ((event: unknown, payload: unknown) => unknown) | undefined;
-  registerNotesHandlers({
-    ipcMain: { handle: (channel, listener) => channel === IPC_CHANNELS.notesSave && (saveHandler = listener) },
-    getStore: () => store,
-    scannedRepos,
+  const { knownPaths, idle } = registerScanAndNotesIpc({
+    ipcMain: {
+      on: (_channel, listener) => (startScan = listener),
+      handle: (channel, listener) => channel === IPC_CHANNELS.notesSave && (saveHandler = listener),
+    },
+    getSettings: () => ({ roots: ['/code'], skipList: [], ignorePatterns: [] }),
+    getNotesStore: () => store,
+    runScan: async (_request, emit) => {
+      for (const event of SCAN) emit(event);
+      return { roots: ['/code'], repos: [], grouped: [], rootErrors: [], dirErrors: [] };
+    },
   });
   return {
     knownPaths,
     runScan: async () => {
       startScan!({ sender: { send: vi.fn(), isDestroyed: () => false } });
-      await scan.idle();
+      await idle();
     },
     save: () => saveHandler!({}, { realpath: '/real/app', text: 'hello' }) as Promise<NoteSaveResult>,
   };

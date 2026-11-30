@@ -21,12 +21,18 @@ export interface ScanIpcDeps {
   runScan?: typeof defaultRunScan;
   /** Sees every event the scan emits, even after the window closes. */
   onScanEvent?(event: ScanEvent): void;
+  /**
+   * Runs after every scan that returns a result, before `scanFinished` goes
+   * out. Main passes the notes handlers' `reconcileAfterScan`, so a renderer
+   * that reloads notes on `scanFinished` sees the reconciled notes.
+   */
+  onScanResult(result: ScanResult): Promise<void>;
 }
 
 /**
  * Registers the `scan:start` handler. A request that arrives while a scan is
  * running is dropped, not queued (ADR-0003 clause 7). `idle()` resolves when
- * the running scan, if any, ends.
+ * the running scan, if any, ends, including its `onScanResult` step.
  */
 export function registerScanIpc(deps: ScanIpcDeps): { idle(): Promise<ScanResult | null> } {
   const runScan = deps.runScan ?? defaultRunScan;
@@ -52,12 +58,25 @@ export function registerScanIpc(deps: ScanIpcDeps): { idle(): Promise<ScanResult
         emit({ type: 'scanFinished' });
         return null;
       }
+      const held: ScanEvent[] = [];
+      const holdFinished = (event: ScanEvent): void => {
+        if (event.type === 'scanFinished') held.push(event);
+        else emit(event);
+      };
       try {
         const { roots, skipList, ignorePatterns } = settings;
-        return await runScan({ roots, skipList, ignorePatterns }, emit);
+        const result = await runScan({ roots, skipList, ignorePatterns }, holdFinished);
+        try {
+          await deps.onScanResult(result);
+        } catch (error) {
+          console.error('Could not reconcile notes after the scan', error);
+        }
+        return result;
       } catch (error) {
         console.error('Scan failed', error);
         return null;
+      } finally {
+        for (const event of held) emit(event);
       }
     })();
     inFlight = run;

@@ -20,12 +20,15 @@ afterEach(() => {
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown;
 
-async function setup(repos: Record<string, ScannedRepo> = {}, store?: Pick<NotesStore, 'list' | 'set'>) {
+async function setup(
+  repos: Record<string, ScannedRepo> = {},
+  store?: Pick<NotesStore, 'list' | 'set' | 'reconcileAfterScan'>,
+) {
   const real = createNotesStore({ userDataDir });
   await real.load();
   const handlers = new Map<string, Handler>();
   let ids = 0;
-  registerNotesHandlers({
+  const notes = registerNotesHandlers({
     ipcMain: { handle: (channel, listener) => handlers.set(channel, listener) },
     getStore: () => store ?? real,
     scannedRepos: { get: (realpath) => (typeof realpath === 'string' ? repos[realpath] : undefined) },
@@ -34,7 +37,7 @@ async function setup(repos: Record<string, ScannedRepo> = {}, store?: Pick<Notes
   });
   const save = (payload: unknown) => handlers.get(IPC_CHANNELS.notesSave)!({}, payload) as Promise<NoteSaveResult>;
   const getAll = () => handlers.get(IPC_CHANNELS.notesGetAll)!({}) as NoteRecord[];
-  return { store: real, save, getAll };
+  return { store: real, save, getAll, reconcile: notes.reconcileAfterScan };
 }
 
 const app: ScannedRepo = { path: '/link/app', remoteUrl: 'git@github.com:acme/app.git' };
@@ -158,7 +161,11 @@ describe('notes:save', () => {
 
   it('reports FAILED when the store cannot write', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const failing = { list: () => [], set: vi.fn(async () => Promise.reject(new Error('disk full'))) };
+    const failing = {
+      list: () => [],
+      set: vi.fn(async () => Promise.reject(new Error('disk full'))),
+      reconcileAfterScan: vi.fn(async () => false),
+    };
     const t = await setup({ '/real/app': app }, failing);
     await expect(t.save({ realpath: '/real/app', text: 'x' })).resolves.toEqual({ ok: false, code: 'FAILED' });
     expect(console.error).toHaveBeenCalledWith('Could not save a note', expect.any(Error));
@@ -176,6 +183,36 @@ describe('notes:save', () => {
     const relaunched = createNotesStore({ userDataDir });
     await relaunched.load();
     expect(relaunched.list()).toEqual(t.getAll());
+  });
+});
+
+describe('reconcileAfterScan', () => {
+  it('runs after a save already queued, so it cannot move a note onto the repo that save attaches to', async () => {
+    const t = await setup({ '/real/new': app });
+    const old: NoteRecord = {
+      id: 'old',
+      realpath: '/real/gone',
+      normalizedOriginUrl: 'github.com/acme/app',
+      lastKnownPath: '/real/gone',
+      lastKnownRemote: app.remoteUrl ?? null,
+      text: 'old text',
+      updatedAt: '2026-11-01T00:00:00.000Z',
+    };
+    await t.store.set(old);
+    const scan = {
+      roots: ['/real'],
+      repos: [{ id: '/real/new', name: 'new', path: '/real/new', realpath: '/real/new', remoteUrl: app.remoteUrl }],
+      grouped: [],
+      rootErrors: [],
+      dirErrors: [],
+    };
+
+    await Promise.all([t.save({ realpath: '/real/new', text: 'new text' }), t.reconcile(scan)]);
+
+    expect(t.getAll()).toEqual([
+      { ...old, orphaned: true },
+      expect.objectContaining({ id: 'note-1', realpath: '/real/new', text: 'new text' }),
+    ]);
   });
 });
 

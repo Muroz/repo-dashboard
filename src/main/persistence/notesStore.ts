@@ -1,11 +1,12 @@
 // Holds `notes.json` (ADR-0004). The file is a JSON array of note records,
-// and every change rewrites the whole file. Matching notes to moved repos is
-// T-015's job; this store only keeps records by id. No method takes a path,
-// so a caller cannot point a write at a repo (ADR-0004 clause 3).
+// and every change rewrites the whole file. `reconcileAfterScan` matches notes
+// to moved repos through `notes/reconcile.ts`. No method takes a path to
+// write, so a caller cannot point a write at a repo (ADR-0004 clause 3).
 
 import { mkdir } from 'node:fs/promises';
 import type { NoteRecord } from '../../shared/types';
 import { stripCredentials } from '../git/remoteUrl';
+import { reconcileNotes, type ReconcileScan } from '../notes/reconcile';
 import { defaultJsonFs, quarantine, readJson, writeJsonAtomic, type JsonFs } from './atomicJson';
 import { assertInsideUserData, resolveStorePaths, type StoreDirs } from './paths';
 import { createWriteQueue } from './writeQueue';
@@ -24,7 +25,8 @@ export function isNoteRecord(value: unknown): value is NoteRecord {
     typeof v.lastKnownPath === 'string' &&
     isStringOrNull(v.lastKnownRemote) &&
     typeof v.text === 'string' &&
-    typeof v.updatedAt === 'string'
+    typeof v.updatedAt === 'string' &&
+    (v.orphaned === undefined || v.orphaned === true)
   );
 }
 
@@ -60,6 +62,11 @@ export interface NotesStore {
   /** Resolves `false` when no record had that id. */
   delete(id: string): Promise<boolean>;
   list(): NoteRecord[];
+  /**
+   * Matches every note to the repos `scan` found, using `reconcileNotes`, and
+   * saves the result when anything changed. Resolves `true` when it saved.
+   */
+  reconcileAfterScan(scan: ReconcileScan): Promise<boolean>;
 }
 
 export function createNotesStore(
@@ -135,6 +142,17 @@ export function createNotesStore(
 
     list() {
       return [...loaded().values()].map((record) => ({ ...record }));
+    },
+
+    reconcileAfterScan(scan) {
+      loaded();
+      // Inside the queue, so it reconciles the notes as the last save left them.
+      return enqueue(async () => {
+        const { notes: next, changed } = reconcileNotes([...loaded().values()], scan);
+        if (!changed) return false;
+        await persist(new Map(next.map((record) => [record.id, withoutCredentials(record)])));
+        return true;
+      });
     },
   };
 }

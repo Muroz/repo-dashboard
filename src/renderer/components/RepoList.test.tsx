@@ -348,17 +348,24 @@ describe('App notes', () => {
     vi.useRealTimers();
   });
 
-  it('loads notes once and joins them to entries by realpath again after a rescan', async () => {
+  it('joins notes to entries by realpath, and reloads them after each scan', async () => {
     const { api, emit } = fakeApi(undefined, [betaNote]);
     render(<App api={api} store={createScanStore()} />);
     await settle();
+    expect(api.getNotes).toHaveBeenCalledTimes(1);
     scanThreeRepos(emit);
+    await settle();
     expect(previewOf('beta')).toBe('Waiting on review');
     expect(previewOf('alpha')).toBeNull();
+    expect(api.getNotes).toHaveBeenCalledTimes(2);
 
+    // Main moved the note to `gamma` while reconciling after this scan.
+    api.getNotes.mockResolvedValue([{ ...betaNote, realpath: '/code/gamma', lastKnownPath: '/code/gamma' }]);
     scanThreeRepos(emit);
-    expect(previewOf('beta')).toBe('Waiting on review');
-    expect(api.getNotes).toHaveBeenCalledTimes(1);
+    await settle();
+    expect(api.getNotes).toHaveBeenCalledTimes(3);
+    expect(previewOf('gamma')).toBe('Waiting on review');
+    expect(previewOf('beta')).toBeNull();
   });
 
   it('saves an edit once typing stops and previews it when collapsed', async () => {

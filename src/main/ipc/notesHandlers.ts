@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { IPC_CHANNELS, MAX_NOTE_LENGTH, type NoteRecord, type NoteSaveResult } from '../../shared/types';
 import { normalizeRemoteUrl } from '../git/remoteUrl';
+import type { ReconcileScan } from '../notes/reconcile';
 import type { NotesStore } from '../persistence/notesStore';
 import { createWriteQueue } from '../persistence/writeQueue';
 import type { ScannedRepos } from '../scannedRepos';
@@ -18,7 +19,7 @@ export interface NotesHandlersIpcMain {
 
 export interface NotesHandlersDeps {
   ipcMain: NotesHandlersIpcMain;
-  getStore(): Pick<NotesStore, 'list' | 'set'>;
+  getStore(): Pick<NotesStore, 'list' | 'set' | 'reconcileAfterScan'>;
   scannedRepos: Pick<ScannedRepos, 'get'>;
   now?: () => Date;
   newId?: () => string;
@@ -39,11 +40,18 @@ function remoteFields(
   return { normalizedOriginUrl: scanned === null ? null : normalizeRemoteUrl(scanned), lastKnownRemote: scanned };
 }
 
-export function registerNotesHandlers(deps: NotesHandlersDeps): void {
+export interface NotesHandlers {
+  /** Pass as `registerScanIpc`'s `onScanResult`. */
+  reconcileAfterScan(scan: ReconcileScan): Promise<void>;
+}
+
+export function registerNotesHandlers(deps: NotesHandlersDeps): NotesHandlers {
   const now = deps.now ?? (() => new Date());
   const newId = deps.newId ?? randomUUID;
   // Finding the record and saving it must run as one step. Otherwise two
   // quick saves of a new note both miss the record and create two of them.
+  // Reconciling runs in the same queue, so it cannot move a note onto a repo
+  // between a save's lookup and its write, which would leave two notes there.
   const serial = createWriteQueue();
 
   deps.ipcMain.handle(IPC_CHANNELS.notesGetAll, () => deps.getStore().list());
@@ -81,4 +89,10 @@ export function registerNotesHandlers(deps: NotesHandlersDeps): void {
       return { ok: true, note: store.list().find((note) => note.id === record.id) ?? record };
     });
   });
+
+  return {
+    async reconcileAfterScan(scan) {
+      await serial(() => deps.getStore().reconcileAfterScan(scan));
+    },
+  };
 }

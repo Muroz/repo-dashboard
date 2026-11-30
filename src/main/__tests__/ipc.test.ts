@@ -214,9 +214,10 @@ describe('scan IPC feeds knownPaths', () => {
         for (const event of scanOf(found(REPO), { type: 'repoDetails', id: REPO, details: details([WORKTREE]) })) {
           emit(event);
         }
-        return { repos: [] };
+        return { roots: ['/code'], repos: [], grouped: [], rootErrors: [], dirErrors: [] };
       },
       onScanEvent: known.observe,
+      onScanResult: async () => undefined,
     });
     listener!({ sender: { send, isDestroyed: () => true } });
     await ipc.idle();

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { IPC_CHANNELS, type ScanEvent } from '../../../shared/types';
 import { registerScanIpc, type ScanEventTarget } from '../ipc';
-import { runScan, type ScanRequest } from '../orchestrator';
+import { runScan, type ScanRequest, type ScanResult } from '../orchestrator';
 import type { walkRoots } from '../walker';
 
 vi.mock('../../git/runGit', () => ({
@@ -17,10 +17,12 @@ function setup(getSettings = () => ({ roots: ['/root'], skipList: ['node_modules
     }),
   };
   const sent: ScanEvent[] = [];
+  const log: string[] = [];
   const sender: ScanEventTarget = {
     send: (channel, event) => {
       expect(channel).toBe(IPC_CHANNELS.scanEvent);
       sent.push(event);
+      log.push(event.type);
     },
     isDestroyed: () => false,
   };
@@ -36,11 +38,16 @@ function setup(getSettings = () => ({ roots: ['/root'], skipList: ['node_modules
     });
   });
   const scan = vi.fn<typeof runScan>((request, emit) => runScan(request, emit, { walk }));
-  const ipc = registerScanIpc({ ipcMain, getSettings, runScan: scan });
+  const onScanResult = vi.fn(async (_result: ScanResult) => {
+    log.push('onScanResult');
+  });
+  const ipc = registerScanIpc({ ipcMain, getSettings, runScan: scan, onScanResult });
 
   return {
     sent,
+    log,
     scan,
+    onScanResult,
     walkCalls,
     ipc,
     start: () => listener!({ sender }),
@@ -109,12 +116,83 @@ describe('scan:start', () => {
     errorLog.mockRestore();
   });
 
+  it('passes each scan result to onScanResult before it sends scanFinished, on every scan', async () => {
+    const t = setup();
+    for (const round of [1, 2]) {
+      t.start();
+      await vi.waitFor(() => expect(t.walkCalls).toHaveLength(round));
+      t.release();
+      await t.ipc.idle();
+    }
+
+    expect(t.log).toEqual([
+      'scanStarted',
+      'onScanResult',
+      'scanFinished',
+      'scanStarted',
+      'onScanResult',
+      'scanFinished',
+    ]);
+    expect(t.onScanResult).toHaveBeenNthCalledWith(1, { roots: ['/root'], repos: [], grouped: [], rootErrors: [], dirErrors: [] });
+  });
+
+  it('logs a failed onScanResult and still finishes the scan', async () => {
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const t = setup();
+    t.onScanResult.mockRejectedValueOnce(new Error('disk full'));
+    t.start();
+    await vi.waitFor(() => expect(t.walkCalls).toHaveLength(1));
+    t.release();
+    await t.ipc.idle();
+
+    expect(t.sent.map((event) => event.type)).toEqual(['scanStarted', 'scanFinished']);
+    expect(errorLog).toHaveBeenCalledWith('Could not reconcile notes after the scan', expect.any(Error));
+    errorLog.mockRestore();
+  });
+
+  it('sends scanFinished but skips onScanResult when the scan throws', async () => {
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let listener: ((event: { sender: ScanEventTarget }) => void) | undefined;
+    const sent: ScanEvent[] = [];
+    const onScanResult = vi.fn(async () => undefined);
+    const ipc = registerScanIpc({
+      ipcMain: { on: (_channel, fn) => (listener = fn) },
+      getSettings: () => ({ roots: ['/root'], skipList: [], ignorePatterns: [] }),
+      runScan: (request, emit) =>
+        runScan(request, emit, {
+          walk: async () => {
+            throw new Error('walk broke');
+          },
+        }),
+      onScanResult,
+    });
+    listener!({ sender: { send: (_channel, event) => sent.push(event), isDestroyed: () => false } });
+    await ipc.idle();
+
+    expect(onScanResult).not.toHaveBeenCalled();
+    expect(sent.map((event) => event.type)).toEqual(['scanStarted', 'scanFinished']);
+    expect(errorLog).toHaveBeenCalledWith('Scan failed', expect.any(Error));
+    errorLog.mockRestore();
+  });
+
+  it('skips onScanResult when the settings read fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const t = setup(() => {
+      throw new Error('not loaded');
+    });
+    t.start();
+    await t.ipc.idle();
+    expect(t.onScanResult).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
   it('stops sending once the window is gone', async () => {
     let listener: ((event: { sender: ScanEventTarget }) => void) | undefined;
     const send = vi.fn();
     const ipc = registerScanIpc({
       ipcMain: { on: (_channel, fn) => (listener = fn) },
       getSettings: () => ({ roots: [], skipList: [], ignorePatterns: [] }),
+      onScanResult: async () => undefined,
     });
     listener!({ sender: { send, isDestroyed: () => true } });
     await ipc.idle();

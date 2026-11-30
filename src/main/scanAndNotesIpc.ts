@@ -1,0 +1,34 @@
+// Wires the scan and notes handlers together, as `main.ts` uses them, so a
+// test can drive the real wiring. The notes handlers accept only realpaths
+// that the last scan reported, through `createScanIndexes`. Every scan result
+// goes through note reconciliation (ADR-0004 clauses 5 and 6) before the
+// renderer hears `scanFinished`.
+
+import { registerNotesHandlers, type NotesHandlersDeps, type NotesHandlersIpcMain } from './ipc/notesHandlers';
+import type { KnownPaths } from './knownPaths';
+import { registerScanIpc, type ScanIpcDeps, type ScanIpcMain } from './scan/ipc';
+import type { ScanResult } from './scan/orchestrator';
+import { createScanIndexes } from './scanIndexes';
+
+export interface ScanAndNotesIpcDeps {
+  ipcMain: ScanIpcMain & NotesHandlersIpcMain;
+  getSettings: ScanIpcDeps['getSettings'];
+  getNotesStore: NotesHandlersDeps['getStore'];
+  runScan?: ScanIpcDeps['runScan'];
+}
+
+export function registerScanAndNotesIpc(deps: ScanAndNotesIpcDeps): {
+  knownPaths: KnownPaths;
+  idle(): Promise<ScanResult | null>;
+} {
+  const { knownPaths, scannedRepos, onScanEvent } = createScanIndexes();
+  const notes = registerNotesHandlers({ ipcMain: deps.ipcMain, getStore: deps.getNotesStore, scannedRepos });
+  const scan = registerScanIpc({
+    ipcMain: deps.ipcMain,
+    getSettings: deps.getSettings,
+    onScanEvent,
+    onScanResult: notes.reconcileAfterScan,
+    ...(deps.runScan === undefined ? {} : { runScan: deps.runScan }),
+  });
+  return { knownPaths, idle: scan.idle };
+}

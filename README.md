@@ -70,6 +70,23 @@ The app keeps all its state in two JSON files in Electron's `userData` folder: `
 - **Unreadable files:** a file that fails to parse, or has the wrong shape, moves to `<name>.corrupt-<timestamp>`, and the app starts from defaults. You can open the backup to recover its contents.
 - **No writes elsewhere:** both stores check that the target sits inside `userData` before every write, and no store method takes a path.
 
+### Matching notes to repos after a scan
+
+A note belongs to a repo by its realpath, the repo folder's path with symlinks resolved. Repos move, so after every scan the main process runs `reconcileNotes` in `src/main/notes/reconcile.ts` over all notes, before it sends `scanFinished`. The renderer then loads the notes again. A note the step can't match gets `orphaned: true`, so the UI can show it apart.
+
+1. If the scan found the note's realpath, the note stays. Its last known path and remote take the scan's values, and any orphaned flag clears.
+2. If not, the note moves to the one repo whose origin URL, normalized by `normalizeRemoteUrl` in `src/main/git/remoteUrl.ts`, equals the note's. Its realpath and last known path take that repo's values.
+3. Otherwise the note gets `orphaned: true` and keeps its old paths. A later scan can still match it.
+
+The step never deletes a note, and it prefers an orphan to a guess. A note does not move when another note already has that repo's realpath, or when a second unmatched note would also move to it. It also does not move when the scan could not read some repo's remote, since that repo could be a second match.
+
+A scan that could not read part of the disk does not orphan the notes there:
+
+- **Every root failed:** when each configured root ended with a root error, for example because its drive is unmounted, reconciliation skips and changes no note.
+- **Some roots or folders failed:** a note whose last known path or realpath lies under a root or folder the scan could not read stays exactly as it was.
+
+The store saves the result with the same atomic write, and only when a note changed. `src/main/notes/reconcile.test.ts` and `src/main/notes/reconcileAfterScan.test.ts` cover these rules.
+
 ## Project layout
 
 | Folder | Runs in | Contents |

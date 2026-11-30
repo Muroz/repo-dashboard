@@ -255,6 +255,27 @@ describe('runScan', () => {
     expect(events.at(-1)).toEqual({ type: 'scanFinished' });
   });
 
+  it('returns each repo remote, the grouped worktrees and the root and folder errors', async () => {
+    const main = await fx.repo('main');
+    const worktree = await fx.repo('a-worktree', 'file');
+    const bad = await fx.repo('bad');
+    await fx.dir('locked');
+    await fx.lock('locked');
+    const missing = fx.abs('does-not-exist');
+    runGitMock.mockImplementation(fakeGit({ linked: new Map([[worktree, main]]), failStatus: new Set([bad]) }));
+
+    const { result } = await scan([missing, fx.base]);
+
+    expect(result.roots).toEqual([missing, fx.base]);
+    expect(Object.fromEntries(result.repos.map((repo) => [repo.id, repo.remoteUrl]))).toEqual({
+      [main]: 'https://example.com/r.git',
+      [bad]: undefined,
+    });
+    expect(result.grouped).toEqual([worktree]);
+    expect(result.rootErrors).toEqual([missing]);
+    expect(result.dirErrors).toEqual([fx.abs('locked')]);
+  });
+
   it('leaves a removed repo out of the next scan and never touches notes', async () => {
     await fx.repo('keep');
     await fx.repo('gone');

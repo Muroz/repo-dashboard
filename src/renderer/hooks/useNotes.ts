@@ -18,11 +18,12 @@ function textsByRealpath(records: readonly NoteRecord[]): Map<string, string> {
 }
 
 /**
- * Loads every note once and keeps them by realpath, apart from the scan
- * store. A rescan rebuilds the entries, and each one finds its note again
- * by `id`.
+ * Loads every note and keeps them by realpath, apart from the scan store. A
+ * rescan rebuilds the entries, and each one finds its note again by `id`.
+ * Pass a `reloadKey` that changes after each scan: main may have moved notes
+ * to new realpaths after a scan, so the hook loads them again.
  */
-export function useNotes(api: NotesApi): NotesState {
+export function useNotes(api: NotesApi, reloadKey: unknown = 0): NotesState {
   const [status, setStatus] = useState<NotesState['status']>('loading');
   const [texts, setTexts] = useState<ReadonlyMap<string, string>>(() => new Map());
   // Per realpath: the text main last confirmed, and the newest save started.
@@ -32,22 +33,44 @@ export function useNotes(api: NotesApi): NotesState {
 
   useEffect(() => {
     let live = true;
+    const asOf = seq.current;
     api.getNotes().then(
       (records) => {
         if (!live) return;
+        // The result may miss a save started after this call, or one main had
+        // not written yet. For those realpaths, the text on screen is newer.
+        const keepLocal = new Set<string>();
+        for (const [realpath, latest] of newest.current) {
+          const inFlight = !latest.failed && latest.seq > (confirmed.current.get(realpath)?.seq ?? 0);
+          if (latest.seq > asOf || inFlight) keepLocal.add(realpath);
+        }
         const loaded = textsByRealpath(records);
-        confirmed.current = new Map([...loaded].map(([realpath, text]) => [realpath, { seq: 0, text }]));
-        setTexts(loaded);
+        const nextConfirmed = new Map<string, { seq: number; text: string }>();
+        for (const [realpath, text] of loaded) if (!keepLocal.has(realpath)) nextConfirmed.set(realpath, { seq: asOf, text });
+        for (const realpath of keepLocal) {
+          const last = confirmed.current.get(realpath);
+          if (last !== undefined) nextConfirmed.set(realpath, last);
+        }
+        confirmed.current = nextConfirmed;
+        setTexts((current) => {
+          const next = new Map([...loaded].filter(([realpath]) => !keepLocal.has(realpath)));
+          for (const realpath of keepLocal) {
+            const text = current.get(realpath);
+            if (text !== undefined) next.set(realpath, text);
+          }
+          return next;
+        });
         setStatus('ready');
       },
       () => {
-        if (live) setStatus('error');
+        // A failed reload keeps the notes already shown.
+        if (live) setStatus((current) => (current === 'ready' ? current : 'error'));
       },
     );
     return () => {
       live = false;
     };
-  }, [api]);
+  }, [api, reloadKey]);
 
   const save = useCallback(
     (realpath: string, text: string) => {
