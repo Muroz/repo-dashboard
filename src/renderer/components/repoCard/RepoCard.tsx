@@ -3,7 +3,12 @@ import type { RepoDetails, RepoEntry, WorktreeInfo } from '../../../shared/types
 import { PROJECT_TYPE_LABELS, typeColorStyle } from '../../theme/projectTypeColors';
 import { EntryNote } from '../EntryNote';
 import { OpenActions } from '../OpenActions';
+import { TermLabel } from '../TermLabel';
+import { termLookStyle } from '../termLook';
 import { abbreviateHome, formatRelative, homeDirFromDisplayPath } from './format';
+
+const mono = termLookStyle('mono');
+const muted = termLookStyle('muted');
 
 const pulse = stylex.keyframes({
   '0%': { opacity: 0.4 },
@@ -27,11 +32,6 @@ const styles = stylex.create({
   name: {
     fontWeight: 600,
   },
-  mono: {
-    color: '#666',
-    fontFamily: 'ui-monospace, monospace',
-    fontSize: 12,
-  },
   row: {
     alignItems: 'baseline',
     display: 'flex',
@@ -44,21 +44,6 @@ const styles = stylex.create({
     fontSize: 11,
     paddingBlock: 1,
     paddingInline: 6,
-  },
-  label: {
-    borderColor: '#b0b0b0',
-    borderRadius: 4,
-    borderStyle: 'solid',
-    borderWidth: 1,
-    fontSize: 11,
-    paddingInline: 4,
-  },
-  muted: {
-    color: '#777',
-  },
-  hint: {
-    color: '#777',
-    fontSize: 11,
   },
   worktrees: {
     display: 'flex',
@@ -105,7 +90,7 @@ export function RepoCard({ entry, now }: RepoCardProps) {
         </span>
         <OpenActions path={entry.path} label={entry.name} />
       </div>
-      <span data-testid="repo-path" {...stylex.props(styles.mono)}>
+      <span data-testid="repo-path" {...stylex.props(mono)}>
         {entry.displayPath}
       </span>
       {entry.status === 'loading' && (
@@ -141,52 +126,66 @@ function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetai
 
       <div {...stylex.props(styles.row)}>
         {head.kind === 'branch' ? (
-          <span data-testid="branch">{head.name}</span>
+          <TermLabel term="branch" testId="branch">
+            {head.name}
+          </TermLabel>
         ) : (
           <span data-testid="detached">
-            <span {...stylex.props(styles.label)}>Detached</span>{' '}
-            <span {...stylex.props(styles.mono)}>{head.shortHash}</span>
+            <TermLabel term="detached">Detached</TermLabel>{' '}
+            <span {...stylex.props(mono)}>{head.shortHash}</span>
           </span>
         )}
         {clean ? (
-          <span data-testid="clean">Clean</span>
+          <TermLabel term="clean" testId="clean">
+            Clean
+          </TermLabel>
         ) : (
           <>
-            <span data-testid="staged">{changes.staged} staged</span>
-            <span data-testid="modified">{changes.modified} modified</span>
-            <span data-testid="untracked">{changes.untracked} untracked</span>
+            <TermLabel term="staged" testId="staged">
+              {changes.staged} staged
+            </TermLabel>
+            <TermLabel term="modified" testId="modified">
+              {changes.modified} modified
+            </TermLabel>
+            <TermLabel term="untracked" testId="untracked">
+              {changes.untracked} untracked
+            </TermLabel>
           </>
         )}
       </div>
 
       <div data-testid="upstream" {...stylex.props(styles.row)}>
         {upstream === null ? (
-          <span {...stylex.props(styles.muted)}>No upstream</span>
+          <TermLabel term="noUpstream">No upstream</TermLabel>
         ) : (
           <>
-            <span {...stylex.props(styles.mono)}>{upstream.name}</span>
-            <span data-testid="ahead">{upstream.ahead} ahead</span>
-            <span data-testid="behind">{upstream.behind} behind</span>
+            <TermLabel term="upstream">{upstream.name}</TermLabel>
+            <TermLabel term="ahead" testId="ahead">
+              {upstream.ahead} ahead
+            </TermLabel>
+            <TermLabel term="behind" testId="behind">
+              {upstream.behind} behind
+            </TermLabel>
             {/* The app never fetches (ADR-0002 clause 4), so the counts can be stale. */}
-            <span {...stylex.props(styles.hint)}>as of last fetch</span>
+            <TermLabel term="asOfLastFetch">as of last fetch</TermLabel>
           </>
         )}
       </div>
 
       <div data-testid="commit" {...stylex.props(styles.row)}>
         {lastCommit === null ? (
-          <span {...stylex.props(styles.muted)}>No commits yet</span>
+          <span {...stylex.props(muted)}>No commits yet</span>
         ) : (
           <>
             <span data-testid="commit-subject">{lastCommit.subject}</span>
-            <span data-testid="commit-author" {...stylex.props(styles.muted)}>
+            <span data-testid="commit-author" {...stylex.props(muted)}>
               {lastCommit.author}
             </span>
             <time
               data-testid="commit-date"
               dateTime={lastCommit.date}
               title={lastCommit.date}
-              {...stylex.props(styles.muted)}
+              {...stylex.props(muted)}
             >
               {formatRelative(lastCommit.date, now)}
             </time>
@@ -196,9 +195,9 @@ function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetai
 
       <div data-testid="remote" {...stylex.props(styles.row)}>
         {remoteUrl === null ? (
-          <span {...stylex.props(styles.muted)}>No remote</span>
+          <TermLabel term="noRemote">No remote</TermLabel>
         ) : (
-          <span {...stylex.props(styles.mono)}>{remoteUrl}</span>
+          <TermLabel term="remote">{remoteUrl}</TermLabel>
         )}
       </div>
 
@@ -220,16 +219,18 @@ function WorktreeRow({ worktree, homeDir }: { worktree: WorktreeInfo; homeDir: s
   return (
     <li data-testid="worktree" {...stylex.props(styles.row)}>
       <span data-testid="worktree-info" {...stylex.props(styles.row)}>
-        <span data-testid="worktree-path" {...stylex.props(styles.mono)}>
+        <span data-testid="worktree-path" {...stylex.props(mono)}>
           {shownPath}
         </span>
         {worktree.branch === null ? (
-          <span {...stylex.props(styles.label)}>Detached</span>
+          <TermLabel term="detached">Detached</TermLabel>
         ) : (
-          <span data-testid="worktree-branch">{worktree.branch}</span>
+          <TermLabel term="branch" testId="worktree-branch">
+            {worktree.branch}
+          </TermLabel>
         )}
-        {worktree.prunable && <span {...stylex.props(styles.label)}>prunable</span>}
-        {worktree.missing && <span {...stylex.props(styles.label)}>missing</span>}
+        {worktree.prunable && <TermLabel term="prunable">prunable</TermLabel>}
+        {worktree.missing && <TermLabel term="missing">missing</TermLabel>}
       </span>
       <OpenActions path={worktree.path} label={`worktree ${shownPath}`} />
     </li>

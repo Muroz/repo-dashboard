@@ -2,6 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { RepoDashboardApi } from '../shared/types';
 import { NotesProvider } from './components/EntryNote';
+import { LegendDialog } from './components/LegendDialog';
 import { OpenersProvider } from './components/OpenActions';
 import { RefreshButton } from './components/RefreshButton';
 import { RepoList } from './components/RepoList';
@@ -119,6 +120,7 @@ export function App({ api, store: givenStore }: AppProps) {
             </button>
           ))}
         </nav>
+        <LegendDialog />
         <RefreshButton scanning={state.scanning} onRefresh={() => api.startScan()} />
       </header>
       {/* Both views stay mounted, so the search text survives a visit to Settings. */}
