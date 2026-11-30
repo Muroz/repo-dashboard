@@ -69,6 +69,22 @@ describe('scan:start', () => {
     expect(t.walkCalls[0]!.options).toMatchObject({ skipList: ['node_modules'], ignorePatterns: ['**/tmp'] });
   });
 
+  it.each([
+    { saved: undefined, passed: false },
+    { saved: false, passed: false },
+    { saved: true, passed: true },
+  ])('passes fetchOnRefresh $passed to the scan when settings hold $saved', async ({ saved, passed }) => {
+    const t = setup(() => ({
+      roots: [],
+      skipList: [],
+      ignorePatterns: [],
+      ...(saved === undefined ? {} : { fetchOnRefresh: saved }),
+    }));
+    t.start();
+    await t.ipc.idle();
+    expect(t.scan.mock.calls[0]![0].fetchOnRefresh).toBe(passed);
+  });
+
   it('ignores a request while a scan runs, and brackets each run', async () => {
     const t = setup();
     t.start();

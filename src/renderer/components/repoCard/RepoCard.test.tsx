@@ -77,6 +77,18 @@ describe('RepoCard', () => {
     expect(notes.save).not.toHaveBeenCalled();
   });
 
+  it('shows a failed fetch on the card next to the details that still loaded', () => {
+    const card = renderCard(fx.fetchFailed);
+    expect(text(card, 'fetch-error')).toBe(fx.fetchFailed.details!.fetchError);
+    expect(text(card, 'branch')).toBe('main');
+    expect(text(card, 'behind')).toBe('1 behind');
+  });
+
+  it('shows no fetch error when the scan did not fetch or the fetch worked', () => {
+    const card = renderCard(fx.cleanWithUpstream);
+    expect(within(card).queryByTestId('fetch-error')).toBeNull();
+  });
+
   it('shows the note preview for the entry with a note, found by its realpath id', () => {
     const card = renderCard(fx.cleanWithUpstream);
     expect(text(card, 'note-preview')).toBe('Release on Friday');

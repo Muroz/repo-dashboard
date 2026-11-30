@@ -43,6 +43,13 @@ const api: RepoDashboardApi = {
   resetSkipList() {
     return ipcRenderer.invoke(IPC_CHANNELS.settingsResetSkipList);
   },
+  async getFetchOnRefresh() {
+    const { fetchOnRefresh }: Settings = await ipcRenderer.invoke(IPC_CHANNELS.settingsGet);
+    return fetchOnRefresh;
+  },
+  setFetchOnRefresh(on) {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsSetFetchOnRefresh, on);
+  },
   updateListPrefs(patch) {
     return ipcRenderer.invoke(IPC_CHANNELS.settingsUpdate, patch);
   },

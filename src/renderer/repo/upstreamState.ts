@@ -1,6 +1,6 @@
 // How a branch stands against its upstream, from the counts the scan already
-// read from `git status --porcelain=v2 --branch`. The app never fetches, so
-// the state is only as fresh as the last fetch the user ran.
+// read from `git status --porcelain=v2 --branch`. The app fetches only with
+// Fetch on refresh on (ADR-0008), so the state is only as fresh as the last fetch.
 
 import type { RepoDetails } from '../../shared/types';
 

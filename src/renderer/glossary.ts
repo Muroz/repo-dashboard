@@ -73,7 +73,7 @@ export const glossary = {
   asOfLastFetch: {
     label: 'As of last fetch',
     explanation:
-      'Ahead and behind compare with the upstream as git last fetched it. The app never fetches, so the server may have changed since.',
+      'Ahead and behind compare with the upstream as git last fetched it. The app fetches only when Fetch on refresh is on in Settings, so the server may have changed since.',
     sample: 'as of last fetch',
     look: 'hint',
   },

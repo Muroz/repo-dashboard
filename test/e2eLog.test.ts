@@ -117,6 +117,26 @@ describe('runGit with E2E_GIT_LOG set', () => {
     ]);
   });
 
+  it("keeps the user's credential helper strings out of the fetch argv it logs", async () => {
+    const file = path.join(dir, 'git.jsonl');
+    process.env[E2E_GIT_LOG] = file;
+    const spawner = okSpawner();
+
+    await runGit(dir, ['fetch', '--quiet', '--no-recurse-submodules', 'origin'], spawner, locate, {
+      credentialHelpers: async () => ({ ok: true, helpers: ['store --file=/secret/token', ''] }),
+    });
+
+    const fetchArgv = spawner.mock.calls.find(([, argv]) => argv.includes('fetch'))![1];
+    expect(fetchArgv).toContain('credential.helper=store --file=/secret/token');
+    const logged = (readLines(file) as { argv: string[] }[]).find((line) => line.argv.includes('fetch'))!.argv;
+    expect(logged.filter((arg) => arg.startsWith('credential.helper='))).toEqual([
+      'credential.helper=',
+      'credential.helper=<redacted>',
+      'credential.helper=',
+    ]);
+    expect(JSON.stringify(logged)).not.toContain('secret');
+  });
+
   it('logs nothing for a call the allowlist rejects', async () => {
     const file = path.join(dir, 'git.jsonl');
     process.env[E2E_GIT_LOG] = file;

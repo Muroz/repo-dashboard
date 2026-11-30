@@ -15,7 +15,10 @@ export interface WorkingTreeChanges {
   untracked: number;
 }
 
-/** Counts against the locally known upstream ref. The app never fetches. */
+/**
+ * Counts against the locally known upstream ref. The app fetches only when
+ * the user turns on Fetch on refresh (ADR-0008).
+ */
 export interface UpstreamStatus {
   name: string;
   ahead: number;
@@ -49,6 +52,11 @@ export interface RepoDetails {
   /** Linked worktrees only; the main working tree is the entry itself. */
   worktrees: WorktreeInfo[];
   projectTypes: ProjectType[];
+  /**
+   * Why this scan's fetch failed or was stopped (ADR-0008 clause 5). Absent
+   * when the scan did not fetch or the fetch worked.
+   */
+  fetchError?: string;
 }
 
 export type RepoStatus = 'loading' | 'loaded' | 'error';
@@ -136,6 +144,11 @@ export interface Settings {
    * the type filter off and shows every repo.
    */
   typeFilter: ProjectType[];
+  /**
+   * When `true`, each scan runs `git fetch` in each repo before reading it.
+   * Off by default, since it contacts each repo's remote (ADR-0002, ADR-0008).
+   */
+  fetchOnRefresh: boolean;
 }
 
 /** The settings the repo list toolbar reads and changes over IPC. */
@@ -264,6 +277,8 @@ export const IPC_CHANNELS = {
   settingsRemoveSkipEntry: 'settings:removeSkipEntry',
   /** Renderer to main, invoke. Restores the default skip list and resolves to it. */
   settingsResetSkipList: 'settings:resetSkipList',
+  /** Renderer to main, invoke. Takes a boolean; resolves to the saved `fetchOnRefresh`. */
+  settingsSetFetchOnRefresh: 'settings:setFetchOnRefresh',
   /** Renderer to main, invoke. Opens a scanned repo or worktree path in VS Code; resolves to an `OpenResult`. */
   openVSCode: 'open:vscode',
   /** Renderer to main, invoke. Shows a scanned path in Finder; resolves to an `OpenResult`. */
@@ -357,6 +372,9 @@ export interface RepoDashboardApi {
   addSkipEntry(entry: string): Promise<ListEditResult>;
   removeSkipEntry(entry: string): Promise<string[]>;
   resetSkipList(): Promise<string[]>;
+  getFetchOnRefresh(): Promise<boolean>;
+  /** Resolves to the saved value. */
+  setFetchOnRefresh(on: boolean): Promise<boolean>;
   getNotes(): Promise<NoteRecord[]>;
   saveNote(request: NoteSaveRequest): Promise<NoteSaveResult>;
   listOrphanedNotes(): Promise<NoteRecord[]>;
@@ -392,4 +410,6 @@ export type SettingsApi = Pick<
   | 'addSkipEntry'
   | 'removeSkipEntry'
   | 'resetSkipList'
+  | 'getFetchOnRefresh'
+  | 'setFetchOnRefresh'
 >;

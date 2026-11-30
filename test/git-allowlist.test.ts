@@ -64,6 +64,62 @@ describe('validateGitArgs', () => {
   });
 });
 
+describe('the fetch and credential helper reads (ADR-0008 clauses 3 and 6)', () => {
+  const FETCH = ['fetch', '--quiet', '--no-recurse-submodules'];
+
+  it.each(['origin', 'upstream', 'my-fork', 'Fork_2', 'a.b', 'x'])('accepts a fetch of the remote %s', (remote) => {
+    expect(validateGitArgs([...FETCH, remote])).toEqual({ ok: true });
+  });
+
+  it.each([
+    { name: 'no remote', args: [...FETCH] },
+    { name: 'a bare fetch', args: ['fetch', 'origin'] },
+    { name: 'reordered flags', args: ['fetch', '--no-recurse-submodules', '--quiet', 'origin'] },
+    { name: '--prune', args: [...FETCH, '--prune', 'origin'] },
+    { name: '--tags', args: [...FETCH, '--tags', 'origin'] },
+    { name: 'a refspec', args: [...FETCH, 'origin', 'main:main'] },
+    { name: 'two remotes', args: [...FETCH, 'origin', 'upstream'] },
+    { name: '--all', args: [...FETCH, '--all'] },
+    { name: 'a trailing -c', args: [...FETCH, 'origin', '-c', 'core.sshCommand=evil'] },
+    { name: 'a leading -c', args: ['-c', 'core.sshCommand=evil', ...FETCH, 'origin'] },
+    { name: '--upload-pack', args: ['fetch', '--quiet', '--upload-pack=evil', 'origin'] },
+    { name: 'the remote -x', args: [...FETCH, '-x'] },
+    { name: 'the remote --all', args: [...FETCH, '--all'] },
+    { name: 'a remote with a space', args: [...FETCH, 'a b'] },
+    { name: 'the remote ext::sh', args: [...FETCH, 'ext::sh'] },
+    { name: 'the remote ../x', args: [...FETCH, '../x'] },
+    { name: 'the remote .', args: [...FETCH, '.'] },
+    { name: 'the remote ..', args: [...FETCH, '..'] },
+    { name: 'a URL', args: [...FETCH, 'https://example.com/x.git'] },
+    { name: 'a remote with a slash', args: [...FETCH, 'team/fork'] },
+    { name: 'an empty remote', args: [...FETCH, ''] },
+    { name: 'a remote with a line break', args: [...FETCH, 'origin\n'] },
+  ])('rejects a fetch with $name', ({ args }) => {
+    expect(validateGitArgs(args).ok).toBe(false);
+  });
+
+  it.each([
+    [['config', '--global', '--get-all', 'credential.helper']],
+    [['config', '--system', '--get-all', 'credential.helper']],
+  ])('accepts %j', (args) => {
+    expect(validateGitArgs(args)).toEqual({ ok: true });
+  });
+
+  it.each([
+    [['config', '--local', '--get-all', 'credential.helper']],
+    [['config', '--get-all', 'credential.helper']],
+    [['config', '--global', '--get', 'credential.helper']],
+    [['config', '--global', '--get-all', 'core.sshCommand']],
+    [['config', '--global', '--get-all', 'credential.helper', 'extra']],
+    [['config', '--global', 'credential.helper', 'evil']],
+    [['config', '--global', '--add', 'credential.helper', 'evil']],
+    [['config', '--file', '/x', '--get-all', 'credential.helper']],
+    [['config', '--list']],
+  ])('rejects %j', (args) => {
+    expect(validateGitArgs(args).ok).toBe(false);
+  });
+});
+
 const FORMAT = `--format=${COMMIT_LOG_FORMAT}`;
 
 describe('the ranged commit log (ADR-0010)', () => {

@@ -15,8 +15,8 @@ export interface RepoStatus {
   upstream: string | null;
   /**
    * `null` when git printed no `# branch.ab` line (no upstream, or the
-   * upstream branch is gone) or one not in the `+N -M` form. The counts reflect the user's last fetch only;
-   * the app never fetches (ADR-0001 clause 4).
+   * upstream branch is gone) or one not in the `+N -M` form. The counts reflect the last fetch, by the
+   * user or by the app with Fetch on refresh on (ADR-0008).
    */
   ahead: number | null;
   /** Same as `ahead`. */

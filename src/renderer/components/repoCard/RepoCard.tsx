@@ -237,11 +237,17 @@ function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetai
             <TermLabel term="behind" testId="behind">
               {upstream.behind} behind
             </TermLabel>
-            {/* The app never fetches (ADR-0002 clause 4), so the counts can be stale. */}
+            {/* The app fetches only with Fetch on refresh on (ADR-0008), so the counts can be stale. */}
             <TermLabel term="asOfLastFetch">as of last fetch</TermLabel>
           </>
         )}
       </div>
+
+      {details.fetchError !== undefined && (
+        <span data-testid="fetch-error" {...stylex.props(styles.error)}>
+          {details.fetchError}
+        </span>
+      )}
 
       <div data-testid="commit" {...stylex.props(styles.row)}>
         {lastCommit === null ? (

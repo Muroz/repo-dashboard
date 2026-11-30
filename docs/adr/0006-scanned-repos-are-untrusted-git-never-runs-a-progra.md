@@ -13,6 +13,9 @@ Proposed
 - Related to [ADR-0010](0010-the-read-only-allowlist-accepts-a-capped-log-of-th.md)
 - Amended by [ADR-0011](0011-rungit-blocks-every-transport-so-a-promisor-remote-c.md) clause 10
 - Amended by [ADR-0012](0012-rungit-sets-git-no-lazy-fetch-so-a-remote-helper-c.md) clause 9
+- Amended by [ADR-0013](0013-a-fetch-sets-git-allow-protocol-and-git-proxy-comma.md) clause 10
+- Amended by [ADR-0014](0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md) clause 7
+- Amended by [ADR-0014](0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md) clause 10
 
 ## Context
 The scanner runs git in every repo under the user's roots (ADR-0003), including repos cloned from strangers or unpacked from an archive. Git reads each repo's own config, attributes and submodules, and some settings there name a program that even a read-only command such as `git status` or `git log` then runs. A planted repo could use that to run code as the user the moment the dashboard scans it.

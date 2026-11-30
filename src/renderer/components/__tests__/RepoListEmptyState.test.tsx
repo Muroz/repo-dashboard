@@ -32,6 +32,8 @@ function fakeApi() {
     addSkipEntry: vi.fn(async () => ({ ok: true as const, list: [] })),
     removeSkipEntry: vi.fn(async () => []),
     resetSkipList: vi.fn(async () => []),
+    getFetchOnRefresh: vi.fn(async () => false),
+    setFetchOnRefresh: vi.fn(async (on: boolean) => on),
     getNotes: vi.fn(async () => []),
     saveNote: vi.fn(async () => ({ ok: true as const, note: null })),
     listOrphanedNotes: vi.fn(async () => []),

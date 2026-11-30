@@ -102,4 +102,10 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
   );
 
   ipcMain.handle(IPC_CHANNELS.settingsResetSkipList, async () => (await store().resetSkipList()).skipList);
+
+  // Only a real boolean changes the setting, so a stray payload can't turn
+  // network access on (ADR-0002 clause 2).
+  ipcMain.handle(IPC_CHANNELS.settingsSetFetchOnRefresh, async (_event, on) =>
+    typeof on === 'boolean' ? (await store().setFetchOnRefresh(on)).fetchOnRefresh : store().get().fetchOnRefresh,
+  );
 }

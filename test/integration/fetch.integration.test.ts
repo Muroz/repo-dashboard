@@ -1,0 +1,457 @@
+// A fetch through runGit against real git, real transports and repos whose
+// config names a program (ADR-0008 clause 6, ADR-0013). Each row first runs
+// plain git in the same repo to prove the planted program really runs, then
+// runs the fetch through runGit and checks that it did not.
+
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import https from 'node:https';
+import net from 'node:net';
+import tls from 'node:tls';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createCredentialHelperReader, gitEnv, runGit, type Spawner } from '../../src/main/git/runGit';
+
+function canRun(file: string, args: string[]): boolean {
+  try {
+    execFileSync(file, args, { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasGitDaemon(): boolean {
+  try {
+    const execPath = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
+    return existsSync(path.join(execPath, 'git-daemon'));
+  } catch {
+    return false;
+  }
+}
+
+const MISSING = [
+  ...(process.platform === 'win32' ? ['a POSIX shell (this is Windows)'] : []),
+  ...(canRun('git', ['--version']) ? [] : ['git']),
+  ...(canRun('openssl', ['version']) ? [] : ['openssl']),
+  ...(hasGitDaemon() ? [] : ['git-daemon']),
+];
+
+// A skipped suite would pass CI without checking any path, so CI fails here.
+it.runIf(Boolean(process.env.CI))('finds every tool the fetch integration tests need', () => {
+  expect(MISSING, `missing: ${MISSING.join(', ')}`).toEqual([]);
+});
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as net.AddressInfo;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitForPort(port: number): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const open = await new Promise<boolean>((resolve) => {
+      const socket = net.connect(port, '127.0.0.1');
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve(true);
+      });
+      socket.once('error', () => resolve(false));
+    });
+    if (open) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`nothing listened on port ${port}`);
+}
+
+describe.skipIf(MISSING.length > 0)('a fetch through runGit runs no program the repo names', () => {
+  let root = '';
+  let home = '';
+  let bin = '';
+  let markers = '';
+  let cert = '';
+  let daemonPort = 0;
+  let httpsPort = 0;
+  let untrustedPort = 0;
+  let proxyPort = 0;
+  let daemon: ChildProcess | undefined;
+  const servers: net.Server[] = [];
+  let remoteHead = '';
+
+  // A hermetic environment: the temp HOME holds the "user's" global config,
+  // and no system config applies. `bin` holds a planted remote helper.
+  const hermetic = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
+    ...env,
+    HOME: home,
+    XDG_CONFIG_HOME: path.join(home, '.config'),
+    GIT_CONFIG_NOSYSTEM: '1',
+    PATH: `${bin}${path.delimiter}${env.PATH ?? ''}`,
+  });
+
+  const spawner: Spawner = (file, args, options, callback) =>
+    execFile(file, args, { ...options, env: hermetic(options.env) }, callback);
+
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', args, { cwd, env: hermetic(gitEnv()), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+
+  /** A script that records that it ran under `name`, then fails. */
+  const plant = (name: string): string => {
+    const script = path.join(root, 'scripts', name);
+    writeFileSync(script, `#!/bin/sh\ntouch '${path.join(markers, name)}'\nexit 1\n`, { mode: 0o755 });
+    return script;
+  };
+  const ran = (name: string) => existsSync(path.join(markers, name));
+
+  beforeAll(async () => {
+    root = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-fetch-'));
+    home = path.join(root, 'home');
+    bin = path.join(root, 'bin');
+    markers = path.join(root, 'markers');
+    for (const dir of [home, bin, markers, path.join(root, 'scripts')]) mkdirSync(dir);
+
+    // The remote: a bare repo with one commit, served over git://.
+    const seed = path.join(root, 'seed');
+    mkdirSync(seed);
+    git(seed, 'init', '-q', '-b', 'main');
+    git(seed, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'first');
+    git(root, 'clone', '-q', '--bare', seed, 'remote.git');
+    remoteHead = git(seed, 'rev-parse', 'HEAD').trim();
+
+    daemonPort = await freePort();
+    daemon = spawn(
+      'git',
+      ['daemon', '--reuseaddr', '--export-all', `--base-path=${root}`, '--listen=127.0.0.1', `--port=${daemonPort}`, root],
+      { env: hermetic(gitEnv()), stdio: 'ignore' },
+    );
+    await waitForPort(daemonPort);
+
+    // A self-signed certificate that is its own CA, valid for 127.0.0.1.
+    const key = path.join(root, 'key.pem');
+    cert = path.join(root, 'cert.pem');
+    const sslConfig = path.join(root, 'openssl.cnf');
+    writeFileSync(
+      sslConfig,
+      '[req]\ndistinguished_name = dn\nx509_extensions = ext\nprompt = no\n[dn]\nCN = 127.0.0.1\n' +
+        '[ext]\nsubjectAltName = IP:127.0.0.1\nbasicConstraints = critical,CA:TRUE\n',
+    );
+    execFileSync(
+      'openssl',
+      ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-config', sslConfig],
+      { stdio: 'ignore' },
+    );
+    const tlsOptions = { key: readFileSync(key), cert: readFileSync(cert) };
+    // Serves the remote over dumb http, which needs this index.
+    git(path.join(root, 'remote.git'), 'update-server-info');
+
+    // Both https servers record what git reached, as marker files:
+    // - the server name git sent, so a row can show where git connected;
+    // - `/<marker>/...` paths, so a row can show that git trusted the server;
+    // - `/cookie/remote.git/...` serves the remote and sets a cookie;
+    // - any other path asks for a password, so git runs credential helpers.
+    const listen = (server: net.Server): Promise<number> =>
+      new Promise((resolve) => {
+        servers.push(server);
+        server.listen(0, '127.0.0.1', () => resolve((server.address() as net.AddressInfo).port));
+      });
+    const httpsServer = () =>
+      https.createServer(
+        {
+          ...tlsOptions,
+          SNICallback: (name, done) => {
+            writeFileSync(path.join(markers, name), '');
+            done(null, tls.createSecureContext(tlsOptions));
+          },
+        },
+        (request, response) => {
+          const url = request.url ?? '/';
+          const cookiePath = /^\/cookie\/remote\.git\/([^?]*)/.exec(url);
+          const marker = /^\/([a-z-]+)\//.exec(url)?.[1];
+          if (cookiePath) {
+            const file = path.join(root, 'remote.git', cookiePath[1]!);
+            if (!existsSync(file) || cookiePath[1]!.includes('..')) {
+              response.writeHead(404);
+              return response.end();
+            }
+            response.writeHead(200, { 'Set-Cookie': 'session=1; Path=/', 'Content-Type': 'application/octet-stream' });
+            response.end(readFileSync(file));
+          } else if (marker) {
+            writeFileSync(path.join(markers, marker), '');
+            response.writeHead(404);
+            response.end();
+          } else {
+            response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="test"' });
+            response.end();
+          }
+        },
+      );
+    // The user's global config trusts this server's certificate, not the other.
+    httpsPort = await listen(httpsServer());
+    untrustedPort = await listen(httpsServer());
+    // A proxy that records the host of each CONNECT request, then hangs up.
+    proxyPort = await listen(
+      net.createServer((socket) => {
+        socket.once('data', (data) => {
+          const host = /^CONNECT ([^:\s]+)/.exec(data.toString())?.[1];
+          if (host) writeFileSync(path.join(markers, host), '');
+          socket.destroy();
+        });
+      }),
+    );
+
+    // The user's own helper, which a fetch must keep, and the user's own trust
+    // in the test server, which ADR-0014 leaves alone.
+    writeFileSync(
+      path.join(home, '.gitconfig'),
+      `[credential]\n\thelper = ${plant('user-helper')}\n[http "https://127.0.0.1:${httpsPort}"]\n\tsslVerify = false\n`,
+    );
+    // A remote helper on PATH, for a repo that names it.
+    writeFileSync(path.join(bin, 'git-remote-evil'), `#!/bin/sh\ntouch '${path.join(markers, 'remote-helper')}'\nexit 1\n`, {
+      mode: 0o755,
+    });
+  }, 30_000);
+
+  afterAll(async () => {
+    daemon?.kill();
+    await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
+
+  const newRepo = (name: string, config: [string, string][]): string => {
+    const repo = path.join(root, 'repos', name);
+    mkdirSync(repo, { recursive: true });
+    git(repo, 'init', '-q', '-b', 'main');
+    for (const [key, value] of config) git(repo, 'config', key, value);
+    return repo;
+  };
+
+  const hooks = (): string => {
+    const dir = path.join(root, 'hooks');
+    if (!existsSync(dir)) {
+      mkdirSync(dir);
+      for (const hook of ['reference-transaction', 'post-checkout', 'post-merge', 'pre-auto-gc']) {
+        writeFileSync(path.join(dir, hook), `#!/bin/sh\ntouch '${path.join(markers, 'hook')}'\n`, { mode: 0o755 });
+      }
+    }
+    return dir;
+  };
+
+  // Async, so the https server in this process can answer while git runs.
+  // Most rows fail; the marker is what counts.
+  const plainFetch = (repo: string) =>
+    new Promise<void>((resolve) => {
+      execFile(
+        'git',
+        ['fetch', '--quiet', '--no-recurse-submodules', 'origin'],
+        { cwd: repo, env: { ...hermetic(gitEnv()), GIT_TERMINAL_PROMPT: '0' }, timeout: 20_000 },
+        () => resolve(),
+      );
+    });
+
+  const daemonUrl = () => `git://127.0.0.1:${daemonPort}/remote.git`;
+  const httpsUrl = () => `https://127.0.0.1:${httpsPort}/remote.git`;
+
+  interface Row {
+    name: string;
+    marker: string;
+    /** Repo config to set; `script` is the planted program. */
+    config(script: string): [string, string][];
+    prepare?(repo: string): void;
+    /** The fetch itself should work; only the program must not run. */
+    succeeds?: boolean;
+    /** runGit refuses the fetch over the repo's config (ADR-0014). */
+    refused?: boolean;
+  }
+
+  const untrustedUrl = (marker: string) => `https://127.0.0.1:${untrustedPort}/${marker}/remote.git`;
+
+  it.for<Row>([
+    {
+      name: 'core.sshCommand',
+      marker: 'ssh-command',
+      config: (script: string): [string, string][] => [
+        ['remote.origin.url', 'ssh://git@127.0.0.1:1/remote.git'],
+        ['core.sshCommand', script],
+      ],
+    },
+    {
+      name: 'core.gitProxy',
+      marker: 'git-proxy',
+      config: (script: string): [string, string][] => [
+        ['remote.origin.url', 'git://127.0.0.1:1/remote.git'],
+        ['core.gitProxy', script],
+      ],
+    },
+    {
+      name: 'a credential helper the repo adds',
+      marker: 'repo-helper',
+      config: (script: string): [string, string][] => [
+        ['remote.origin.url', httpsUrl()],
+        ['credential.helper', script],
+      ],
+    },
+    {
+      name: 'a credential helper the repo adds for one URL',
+      marker: 'repo-url-helper',
+      config: (script: string): [string, string][] => [
+        ['remote.origin.url', httpsUrl()],
+        [`credential.https://127.0.0.1:${httpsPort}.helper`, script],
+      ],
+    },
+    {
+      name: 'core.askPass',
+      marker: 'askpass',
+      config: (script: string): [string, string][] => [
+        ['remote.origin.url', httpsUrl()],
+        ['core.askPass', script],
+      ],
+    },
+    {
+      name: 'an ext:: insteadOf rewrite, with the repo allowing ext',
+      marker: 'ext',
+      config: (script: string): [string, string][] => [
+        ['remote.origin.url', 'https://example.invalid/remote.git'],
+        [`url.ext::${script} .insteadOf`, 'https://example.invalid/'],
+        ['protocol.ext.allow', 'always'],
+      ],
+    },
+    {
+      name: 'remote.origin.uploadpack on a local path, with the repo allowing file',
+      marker: 'uploadpack',
+      config: (script: string): [string, string][] => [
+        ['remote.origin.url', path.join(root, 'remote.git')],
+        ['remote.origin.uploadpack', script],
+        ['protocol.file.allow', 'always'],
+      ],
+    },
+    {
+      name: 'a remote helper the repo names with remote.origin.vcs',
+      marker: 'remote-helper',
+      config: (): [string, string][] => [
+        ['remote.origin.url', 'x'],
+        ['remote.origin.vcs', 'evil'],
+        ['protocol.evil.allow', 'always'],
+      ],
+    },
+    {
+      name: 'core.hooksPath, on a fetch that succeeds',
+      marker: 'hook',
+      config: (): [string, string][] => [
+        ['remote.origin.url', daemonUrl()],
+        ['remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'],
+        ['core.hooksPath', hooks()],
+      ],
+      succeeds: true,
+    },
+    {
+      name: 'core.alternateRefsCommand, on a fetch that succeeds',
+      marker: 'alternate-refs',
+      config: (script: string): [string, string][] => [
+        ['remote.origin.url', daemonUrl()],
+        ['remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'],
+        ['core.alternateRefsCommand', script],
+      ],
+      prepare: (repo: string) =>
+        writeFileSync(path.join(repo, '.git', 'objects', 'info', 'alternates'), `${path.join(root, 'seed', '.git', 'objects')}\n`),
+      succeeds: true,
+    },
+    // ADR-0014: the marker shows that git used the repo's http setting.
+    {
+      name: 'http.<url>.cookieFile with saveCookies, which writes outside .git',
+      marker: 'cookie-file',
+      config: (): [string, string][] => {
+        const url = `https://127.0.0.1:${httpsPort}/cookie/`;
+        return [
+          ['remote.origin.url', `${url}remote.git`],
+          ['remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'],
+          [`http.${url}.cookieFile`, path.join(markers, 'cookie-file')],
+          [`http.${url}.saveCookies`, 'true'],
+        ];
+      },
+      refused: true,
+    },
+    {
+      name: 'http.sslVerify=false',
+      marker: 'ssl-verify',
+      config: (): [string, string][] => [
+        ['remote.origin.url', untrustedUrl('ssl-verify')],
+        ['http.sslVerify', 'false'],
+      ],
+      refused: true,
+    },
+    {
+      name: 'http.sslCAInfo',
+      marker: 'ca-info',
+      config: (): [string, string][] => [
+        ['remote.origin.url', untrustedUrl('ca-info')],
+        ['http.sslCAInfo', cert],
+      ],
+      refused: true,
+    },
+    {
+      name: 'http.proxy',
+      marker: 'http-proxy.invalid',
+      config: (): [string, string][] => [
+        ['remote.origin.url', 'https://http-proxy.invalid/remote.git'],
+        ['http.proxy', `http://127.0.0.1:${proxyPort}`],
+      ],
+      refused: true,
+    },
+    {
+      name: 'remote.origin.proxy',
+      marker: 'remote-proxy.invalid',
+      config: (): [string, string][] => [
+        ['remote.origin.url', 'https://remote-proxy.invalid/remote.git'],
+        ['remote.origin.proxy', `http://127.0.0.1:${proxyPort}`],
+      ],
+      refused: true,
+    },
+    {
+      name: 'http.curloptResolve',
+      marker: 'resolve.invalid',
+      config: (): [string, string][] => [
+        ['remote.origin.url', `https://resolve.invalid:${untrustedPort}/remote.git`],
+        ['http.curloptResolve', `resolve.invalid:${untrustedPort}:127.0.0.1`],
+      ],
+      refused: true,
+    },
+  ])('does not run $name', { timeout: 30_000 }, async ({ name, marker, config, prepare, succeeds = false, refused = false }) => {
+    const script = plant(marker);
+    const repo = newRepo(name.replace(/\W+/g, '-'), config(script));
+    prepare?.(repo);
+
+    await plainFetch(repo);
+    expect(ran(marker), 'plain git runs the planted program').toBe(true);
+    // Deleting the ref runs the reference-transaction hook too, so do it
+    // before clearing the markers.
+    if (succeeds) git(repo, 'update-ref', '-d', 'refs/remotes/origin/main');
+    rmSync(path.join(markers, marker));
+    rmSync(path.join(markers, 'user-helper'), { force: true });
+
+    const result = await runGit(repo, ['fetch', '--quiet', '--no-recurse-submodules', 'origin'], spawner, undefined, {
+      credentialHelpers: createCredentialHelperReader(spawner),
+    });
+
+    expect(ran(marker)).toBe(false);
+    expect(result.ok).toBe(succeeds);
+    if (!result.ok) expect(result.error.kind === 'rejected').toBe(refused);
+    if (succeeds) expect(git(repo, 'rev-parse', 'refs/remotes/origin/main').trim()).toBe(remoteHead);
+  });
+
+  it('still runs the credential helper from the user’s own config', async () => {
+    const repo = newRepo('user-helper', [['remote.origin.url', httpsUrl()]]);
+    rmSync(path.join(markers, 'user-helper'), { force: true });
+
+    const result = await runGit(repo, ['fetch', '--quiet', '--no-recurse-submodules', 'origin'], spawner, undefined, {
+      credentialHelpers: createCredentialHelperReader(spawner),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(ran('user-helper')).toBe(true);
+  }, 30_000);
+});

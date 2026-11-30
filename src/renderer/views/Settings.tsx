@@ -1,4 +1,4 @@
-// Edits the roots, ignore patterns and skip list in `settings.json`. Main
+// Edits the roots, ignore patterns, skip list and Fetch on refresh in `settings.json`. Main
 // checks and saves every change and returns the saved list, which this view
 // then shows. Changes apply from the next scan, automatic or Refresh. Adding a
 // root through the folder picker starts that scan.
@@ -188,8 +188,64 @@ export interface SettingsViewProps {
   reloadKey?: number;
 }
 
+interface FetchSwitchProps {
+  api: Pick<SettingsApi, 'setFetchOnRefresh'>;
+  on: boolean;
+  onSaved(on: boolean): void;
+}
+
+/** The Fetch on refresh switch (ADR-0008 clause 1). It shows the value main saved. */
+function FetchSwitch({ api, on, onSaved }: FetchSwitchProps) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const helpId = useId();
+
+  const toggle = (next: boolean) => {
+    setError(null);
+    setBusy(true);
+    api.setFetchOnRefresh(next).then(
+      (saved) => {
+        setBusy(false);
+        onSaved(saved);
+      },
+      (failure: unknown) => {
+        setBusy(false);
+        setError(logged('Could not save Fetch on refresh', failure));
+      },
+    );
+  };
+
+  return (
+    <section aria-labelledby="settings-fetch" {...stylex.props(styles.section)}>
+      <h2 id="settings-fetch" {...stylex.props(styles.heading)}>
+        Fetch on refresh
+      </h2>
+      <label {...stylex.props(styles.form)}>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={on}
+          disabled={busy}
+          aria-describedby={helpId}
+          onChange={(event) => toggle(event.target.checked)}
+        />
+        Fetch on refresh
+      </label>
+      <p id={helpId} {...stylex.props(styles.help)}>
+        Contacts each repo's remote on every Refresh. Automatic scans fetch too.
+      </p>
+      {error !== null && (
+        <p role="alert" {...stylex.props(styles.error)}>
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function SettingsView({ api, reloadKey = 0 }: SettingsViewProps) {
   const [settings, setSettings] = useState<ScanSettings | null>(null);
+  const [fetchOnRefresh, setFetchOnRefresh] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [rootsError, setRootsError] = useState<string | null>(null);
   const [patternsError, setPatternsError] = useState<string | null>(null);
@@ -197,9 +253,11 @@ export function SettingsView({ api, reloadKey = 0 }: SettingsViewProps) {
 
   useEffect(() => {
     let mounted = true;
-    api.getScanSettings().then(
-      (saved) => {
-        if (mounted) setSettings(saved);
+    Promise.all([api.getScanSettings(), api.getFetchOnRefresh()]).then(
+      ([saved, fetchOn]) => {
+        if (!mounted) return;
+        setSettings(saved);
+        setFetchOnRefresh(fetchOn);
       },
       (error: unknown) => {
         console.error('Could not read settings', error);
@@ -333,6 +391,8 @@ export function SettingsView({ api, reloadKey = 0 }: SettingsViewProps) {
           </p>
         )}
       </section>
+
+      <FetchSwitch api={api} on={fetchOnRefresh} onSaved={setFetchOnRefresh} />
     </div>
   );
 }

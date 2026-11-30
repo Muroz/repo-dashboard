@@ -48,6 +48,21 @@ describe('settings store edits', () => {
     expect(readdirSync(userDataDir)).toEqual(['settings.json']);
   });
 
+  it('defaults Fetch on refresh to off and round-trips it through a new store instance', async () => {
+    const first = await loadedStore();
+    expect(first.get().fetchOnRefresh).toBe(false);
+    expect(onDisk().fetchOnRefresh).toBe(false);
+
+    expect((await first.setFetchOnRefresh(true)).fetchOnRefresh).toBe(true);
+    expect(onDisk().fetchOnRefresh).toBe(true);
+    const second = createSettingsStore({ userDataDir, homeDir });
+    expect((await second.load()).settings.fetchOnRefresh).toBe(true);
+
+    await second.setFetchOnRefresh(false);
+    const third = createSettingsStore({ userDataDir, homeDir });
+    expect((await third.load()).settings.fetchOnRefresh).toBe(false);
+  });
+
   it('stores a root exactly as given, without resolving it', async () => {
     const store = await loadedStore();
     const { roots } = await store.addRoot('/code/../code/./app/');
@@ -201,6 +216,7 @@ describe('loading a file with missing fields', () => {
       sort: 'name',
       filter: 'all',
       typeFilter: [],
+      fetchOnRefresh: false,
     });
   });
 
@@ -218,7 +234,17 @@ describe('loading a file with missing fields', () => {
     const { settings, source } = await createSettingsStore({ userDataDir, homeDir }).load();
 
     expect(source).toBe('file');
-    expect(settings).toEqual({ ...legacy, typeFilter: [] });
+    expect(settings).toEqual({ ...legacy, typeFilter: [], fetchOnRefresh: false });
+  });
+
+  it.each(['true', 1, null])('moves the file aside when fetchOnRefresh is %j, and keeps the fetch off', async (value) => {
+    mkdirSync(userDataDir, { recursive: true });
+    writeFileSync(settingsFile(), JSON.stringify({ roots: ['/a'], fetchOnRefresh: value }));
+
+    const result = await createSettingsStore({ userDataDir, homeDir }).load();
+
+    expect(result.source).toBe('recovered');
+    expect(result.settings.fetchOnRefresh).toBe(false);
   });
 
   it('drops repeated items from each list field, keeping the first', async () => {

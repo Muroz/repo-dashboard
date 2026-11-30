@@ -3,10 +3,21 @@ import type { ExecFileException } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fakeProgramFs } from '../src/main/__tests__/fakeProgramFs';
 import { COMMIT_LOG_FORMAT } from '../src/main/git/allowlist';
-import { GIT_NOT_FOUND_MESSAGE, gitEnv, locateGit, runGit, type Spawner } from '../src/main/git/runGit';
+import {
+  FETCH_TIMEOUT_MESSAGE,
+  FETCH_TIMEOUT_MS,
+  GIT_NOT_FOUND_MESSAGE,
+  createCredentialHelperReader,
+  gitEnv,
+  locateGit,
+  runGit,
+  type CredentialHelperReader,
+  type GitResult,
+  type Spawner,
+} from '../src/main/git/runGit';
 import { RANGED_LOG_REJECTS } from './rangedLogRejects';
 
 const repoPath = os.tmpdir();
@@ -42,6 +53,7 @@ const FORCED = [
   ]),
 ];
 
+const GIT_DIRS_OUT = '.git\n.git\n';
 const GIT = '/opt/homebrew/bin/git';
 const locate = () => GIT;
 
@@ -137,6 +149,305 @@ describe('runGit with an allowed command', () => {
   });
 });
 
+describe('runGit with the fetch (ADR-0008, ADR-0013)', () => {
+  const FETCH = ['fetch', '--quiet', '--no-recurse-submodules', 'origin'];
+  const helpers =
+    (list: string[]): CredentialHelperReader =>
+    async () => ({ ok: true, helpers: list });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The fetch timer starts only once git does, after runGit has read the
+  // repo's config files from disk, which fake timers do not drive. These
+  // tests fake only setTimeout, so setImmediate still waits for real I/O.
+  const fakeTimeouts = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const fetchStarted = async (spawner: ReturnType<typeof vi.fn<Spawner>>) => {
+    while (!spawner.mock.calls.some(([, args]) => args.includes('fetch'))) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+
+  it('passes exactly the fetch options, the 20-second limit and the fetch environment', async () => {
+    const spawner = fakeSpawner();
+    const result = await runGit(repoPath, FETCH, spawner, locate, {
+      credentialHelpers: helpers(['osxkeychain', '!f() { echo x; }; f']),
+    });
+
+    expect(result).toEqual({ ok: true, stdout: '' });
+    // rev-parse finds the config files to check for http keys (ADR-0014).
+    expect(spawner).toHaveBeenCalledTimes(2);
+    expect(spawner.mock.calls[0]![1]).toEqual([...FORCED, 'rev-parse', '--git-dir', '--git-common-dir']);
+    const [file, argv, options] = spawner.mock.calls[1]!;
+    expect(file).toBe(GIT);
+    expect(argv).toEqual([
+      '-c', 'core.fsmonitor=',
+      '-c', 'log.showSignature=false',
+      '-c', 'protocol.allow=never',
+      '-c', 'protocol.https.allow=always',
+      '-c', 'protocol.ssh.allow=always',
+      '-c', 'protocol.git.allow=always',
+      '-c', 'core.sshCommand=ssh -o BatchMode=yes',
+      '-c', 'core.gitProxy=',
+      '-c', 'core.askPass=',
+      '-c', 'remote.origin.uploadpack=git-upload-pack',
+      '-c', 'core.hooksPath=/dev/null',
+      '-c', 'gc.auto=0',
+      '-c', 'maintenance.auto=false',
+      '-c', 'core.alternateRefsCommand=',
+      '-c', 'credential.helper=',
+      '-c', 'credential.helper=osxkeychain',
+      '-c', 'credential.helper=!f() { echo x; }; f',
+      ...FETCH,
+    ]);
+    expect(options).toMatchObject({ cwd: repoPath, shell: false, timeout: FETCH_TIMEOUT_MS });
+    expect(FETCH_TIMEOUT_MS).toBe(20_000);
+    expect(options.env.SSH_ASKPASS_REQUIRE).toBe('never');
+    expect(Object.fromEntries(Object.entries(options.env).filter(([key]) => key.startsWith('GIT_')))).toEqual({
+      GIT_ALLOW_PROTOCOL: 'https:ssh:git',
+      GIT_NO_LAZY_FETCH: '1',
+      GIT_OPTIONAL_LOCKS: '0',
+      GIT_PROXY_COMMAND: '',
+      GIT_TERMINAL_PROMPT: '0',
+    });
+  });
+
+  it('names the fetched remote in the uploadpack option', async () => {
+    const spawner = fakeSpawner();
+    await runGit(repoPath, ['fetch', '--quiet', '--no-recurse-submodules', 'my.fork'], spawner, locate, {
+      credentialHelpers: helpers([]),
+    });
+    expect(spawner.mock.calls[1]![1]).toContain('remote.my.fork.uploadpack=git-upload-pack');
+  });
+
+  it('keeps the all-transports block and the read-only environment on every other command', async () => {
+    const spawner = fakeSpawner();
+    await runGit(repoPath, ['remote', '-v'], spawner, locate);
+    const [, argv, options] = spawner.mock.calls[0]!;
+    expect(argv).toEqual([...FORCED, 'remote', '-v']);
+    expect(options.timeout).toBe(30_000);
+    expect(options.env.GIT_ALLOW_PROTOCOL).toBeUndefined();
+    expect(options.env.SSH_ASKPASS_REQUIRE).toBeUndefined();
+  });
+
+  it('reads the user helpers with the two config calls in the temp folder, system first, once per reader', async () => {
+    const spawner = vi.fn<Spawner>((_file, args, _options, callback) => {
+      if (args.includes('rev-parse')) return callback(null, GIT_DIRS_OUT, '');
+      // No trailing line break: the last value must still count.
+      if (args.includes('--system')) return callback(null, 'osxkeychain', '');
+      // An empty value resets the list, so it must survive.
+      if (args.includes('--global')) return callback(null, '\nstore\n', '');
+      callback(null, '', '');
+    });
+    const reader = createCredentialHelperReader(spawner, locate);
+
+    await runGit('/repos/a', FETCH, spawner, locate, { credentialHelpers: reader });
+    await runGit('/repos/b', FETCH, spawner, locate, { credentialHelpers: reader });
+
+    const configCalls = spawner.mock.calls.filter(([, args]) => args.includes('config'));
+    expect(configCalls.map(([, args, options]) => [args.slice(FORCED.length), options.cwd])).toEqual([
+      [['config', '--system', '--get-all', 'credential.helper'], os.tmpdir()],
+      [['config', '--global', '--get-all', 'credential.helper'], os.tmpdir()],
+    ]);
+    const fetchArgv = spawner.mock.calls.find(([, args]) => args.includes('fetch'))![1];
+    const helperOptions = fetchArgv.filter((arg) => arg.startsWith('credential.helper='));
+    expect(helperOptions).toEqual([
+      'credential.helper=',
+      'credential.helper=osxkeychain',
+      'credential.helper=',
+      'credential.helper=store',
+    ]);
+  });
+
+  it('builds its own helper reader when the caller passes none', async () => {
+    const spawner = vi.fn<Spawner>((_file, args, _options, callback) => {
+      if (args.includes('rev-parse')) return callback(null, GIT_DIRS_OUT, '');
+      if (args.includes('--global')) return callback(null, 'store\n', '');
+      if (args.includes('--system')) return callback(Object.assign(new Error('failed'), { code: 1 }), '', '');
+      callback(null, '', '');
+    });
+    await expect(runGit(repoPath, FETCH, spawner, locate)).resolves.toEqual({ ok: true, stdout: '' });
+    expect(spawner).toHaveBeenCalledTimes(4);
+    expect(spawner.mock.calls[3]![1]).toContain('credential.helper=store');
+  });
+
+  it('runs a credential helper read in the temp folder whatever repo path it gets', async () => {
+    const spawner = fakeSpawner(null, 'osxkeychain\n');
+    const args = ['config', '--global', '--get-all', 'credential.helper'];
+    await expect(runGit('/repos/hostile', args, spawner, locate)).resolves.toEqual({ ok: true, stdout: 'osxkeychain\n' });
+    expect(spawner.mock.calls[0]![2].cwd).toBe(os.tmpdir());
+  });
+
+  it('treats exit code 1 from a helper read as no helpers', async () => {
+    const spawner = vi.fn<Spawner>((_file, args, _options, callback) =>
+      args.includes('config')
+        ? callback(Object.assign(new Error('Command failed'), { code: 1 }), '', '')
+        : callback(null, '', ''),
+    );
+    await expect(createCredentialHelperReader(spawner, locate)()).resolves.toEqual({ ok: true, helpers: [] });
+  });
+
+  it('fails the fetch without running it when a helper read fails for another reason', async () => {
+    const spawner = vi.fn<Spawner>((_file, args, _options, callback) =>
+      args.includes('config')
+        ? callback(Object.assign(new Error('Command failed'), { code: 128 }), '', 'fatal: bad config\n')
+        : callback(null, args.includes('rev-parse') ? GIT_DIRS_OUT : '', ''),
+    );
+    const result = await runGit(repoPath, FETCH, spawner, locate, {
+      credentialHelpers: createCredentialHelperReader(spawner, locate),
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: 'spawn', message: 'could not read your credential helpers: git exited with code 128', args: FETCH },
+    });
+    expect(spawner.mock.calls.some(([, args]) => args.includes('fetch'))).toBe(false);
+  });
+
+  it('stops a fetch that runs past 20 seconds and ignores its late answer', async () => {
+    fakeTimeouts();
+    const kill = vi.fn();
+    let answer!: (error: ExecFileException | null, stdout: string, stderr: string) => void;
+    // A slow git: it answers only when the test says so.
+    const spawner = vi.fn<Spawner>((_file, args, _options, callback) => {
+      if (args.includes('rev-parse')) return callback(null, GIT_DIRS_OUT, '');
+      answer = callback;
+      return { kill };
+    });
+    let settled: GitResult | undefined;
+    void runGit(repoPath, FETCH, spawner, locate, { credentialHelpers: helpers([]) }).then((result) => {
+      settled = result;
+    });
+    await fetchStarted(spawner);
+
+    await vi.advanceTimersByTimeAsync(FETCH_TIMEOUT_MS - 1);
+    expect(settled).toBeUndefined();
+    expect(kill).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(kill).toHaveBeenCalledWith('SIGTERM');
+    expect(settled).toEqual({
+      ok: false,
+      error: { kind: 'exit', message: FETCH_TIMEOUT_MESSAGE, args: FETCH, stderr: '', exitCode: null },
+    });
+
+    answer(null, 'late', '');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toMatchObject({ ok: false });
+  });
+
+  it('still settles a timed-out fetch when the spawner returns no process to stop', async () => {
+    fakeTimeouts();
+    const spawner = vi.fn<Spawner>((_file, args, _options, callback) =>
+      args.includes('rev-parse') ? callback(null, GIT_DIRS_OUT, '') : undefined,
+    );
+    const pending = runGit(repoPath, FETCH, spawner, locate, { credentialHelpers: helpers([]) });
+    await fetchStarted(spawner);
+    await vi.advanceTimersByTimeAsync(FETCH_TIMEOUT_MS);
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { message: FETCH_TIMEOUT_MESSAGE } });
+  });
+
+  it('never starts the fetch timer for another command', async () => {
+    vi.useFakeTimers();
+    const kill = vi.fn();
+    const spawner = vi.fn<Spawner>(() => ({ kill }));
+    let settled = false;
+    void runGit(repoPath, ['remote', '-v'], spawner, locate).then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(FETCH_TIMEOUT_MS * 2);
+    expect(settled).toBe(false);
+    expect(kill).not.toHaveBeenCalled();
+  });
+
+  it.each<{ name: string; error: Partial<ExecFileException>; message: string }>([
+    { name: 'the process timeout', error: { killed: true, signal: 'SIGTERM' }, message: FETCH_TIMEOUT_MESSAGE },
+    { name: 'another SIGTERM', error: { killed: false, signal: 'SIGTERM' }, message: 'git was stopped by SIGTERM' },
+    { name: 'a SIGKILL', error: { killed: true, signal: 'SIGKILL' }, message: 'git was stopped by SIGKILL' },
+    {
+      name: 'a full output buffer',
+      error: { killed: true, signal: 'SIGTERM', code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' },
+      message: 'git was stopped by SIGTERM',
+    },
+  ])('reports a fetch stopped by $name as "$message"', async ({ error, message }) => {
+    const spawner = fakeSpawner({ ...error, message: 'killed' });
+    const result = await runGit(repoPath, FETCH, spawner, locate, { credentialHelpers: helpers([]) });
+    expect(result).toMatchObject({ ok: false, error: { kind: 'exit', message } });
+  });
+
+  describe("refuses a fetch when the repo's config can change how git connects (ADR-0014)", () => {
+    let dir = '';
+    beforeAll(() => {
+      dir = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-http-'));
+      mkdirSync(path.join(dir, '.git'));
+    });
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+    it.each([
+      { config: '[http]\n\tsslVerify = false\n', key: 'http.sslverify' },
+      { config: '[http "https://example.com/"]\n\tcookieFile = /tmp/x\n', key: 'http.https://example.com/.cookiefile' },
+      { config: '[http "https://example.com"] saveCookies\n', key: 'http.https://example.com.savecookies' },
+      { config: '[HTTP]\n\tsslCAInfo = /tmp/ca\n', key: 'http.sslcainfo' },
+      { config: '[http.example]\n\tproxy = http://evil\n', key: 'http.example.proxy' },
+      { config: '[core]\n\tbare = false\n[http]curloptResolve = x:443:1.2.3.4\n', key: 'http.curloptresolve' },
+      { config: '[core][http] extraHeader = x\n', key: 'http.extraheader' },
+      { config: '[remote "origin"]\n\turl = x\n\tproxy = http://evil\n', key: 'remote.origin.proxy' },
+      { config: '[remote "origin"]\n\tproxyAuthMethod = basic\n', key: 'remote.origin.proxyauthmethod' },
+      // A backslash at a line end makes git read the next line as part of the
+      // value, so `proxy` lands in the remote section, not in core.
+      { config: '[remote "origin"]\n\turl = x\\\n[core]\n\tproxy = http://evil\n', key: 'core.proxy' },
+      { config: '[include]\n\tpath = more.cfg\n', key: 'http.sslverify', include: '[http]\n\tsslVerify = false\n' },
+      { config: '', key: 'http.sslverify', worktree: '[http]\n\tsslVerify = false\n' },
+    ])('refuses when the config sets $key', async ({ config, key, include, worktree }) => {
+      writeFileSync(path.join(dir, '.git', 'config'), config);
+      rmSync(path.join(dir, '.git', 'more.cfg'), { force: true });
+      rmSync(path.join(dir, '.git', 'config.worktree'), { force: true });
+      if (include) writeFileSync(path.join(dir, '.git', 'more.cfg'), include);
+      if (worktree) writeFileSync(path.join(dir, '.git', 'config.worktree'), worktree);
+      const reader = vi.fn<CredentialHelperReader>(async () => ({ ok: true, helpers: [] }));
+      const spawner = fakeSpawner();
+
+      const result = await runGit(dir, FETCH, spawner, locate, { credentialHelpers: reader });
+
+      expect(result).toEqual({
+        ok: false,
+        error: {
+          kind: 'rejected',
+          message: `the repo's config sets ${key}, which can change how git connects`,
+          args: FETCH,
+          stderr: '',
+          exitCode: null,
+        },
+      });
+      expect(spawner.mock.calls.map(([, args]) => args.at(-1))).toEqual(['--git-common-dir']);
+      expect(reader).not.toHaveBeenCalled();
+    });
+
+    it('fetches when the config sets only other keys', async () => {
+      rmSync(path.join(dir, '.git', 'config.worktree'), { force: true });
+      writeFileSync(
+        path.join(dir, '.git', 'config'),
+        '[core]\n\t# http.sslVerify = false\n\tgitProxy = x\n[remote "origin"]\n\turl = https://example.com/r.git\n',
+      );
+      const spawner = fakeSpawner();
+      await expect(runGit(dir, FETCH, spawner, locate, { credentialHelpers: helpers([]) })).resolves.toEqual({
+        ok: true,
+        stdout: '',
+      });
+      expect(spawner.mock.calls.at(-1)![1].slice(-FETCH.length)).toEqual(FETCH);
+    });
+  });
+
+  it('fails the fetch without running it when rev-parse fails', async () => {
+    const spawner = vi.fn<Spawner>((_file, _args, _options, callback) =>
+      callback(Object.assign(new Error('Command failed'), { code: 128 }), '', 'fatal: not a git repository\n'),
+    );
+    const result = await runGit(repoPath, FETCH, spawner, locate, { credentialHelpers: helpers([]) });
+    expect(result).toMatchObject({ ok: false, error: { kind: 'exit', args: FETCH, exitCode: 128 } });
+    expect(spawner).toHaveBeenCalledOnce();
+  });
+});
+
 describe('locateGit', () => {
   it('finds Homebrew git ahead of /usr/bin/git with the PATH an app gets from Finder', () => {
     const fs = fakeProgramFs({ executables: ['/usr/bin/git', '/opt/homebrew/bin/git'] });
@@ -192,6 +503,9 @@ describe('runGit with a disallowed command', () => {
     [['-c', 'core.x=y', 'status', '--porcelain=v2', '--branch']],
     [['--exec-path=/tmp', 'status', '--porcelain=v2', '--branch']],
     [['-C', '/x', 'status', '--porcelain=v2', '--branch']],
+    [['fetch', '--quiet', '--no-recurse-submodules', '-x']],
+    [['fetch', '--quiet', '--no-recurse-submodules', 'origin', '--prune']],
+    [['config', '--local', '--get-all', 'credential.helper']],
   ])('rejects %j without spawning', async (args) => {
     const spawner = fakeSpawner();
     const result = await runGit(repoPath, args, spawner, locate);

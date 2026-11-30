@@ -8,8 +8,10 @@ import { SettingsView } from './Settings';
 const DEFAULTS = ['node_modules', 'dist'];
 
 function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [], skipList: [...DEFAULTS] }) {
-  const saved = structuredClone(initial);
+  const saved = { ...structuredClone(initial), fetchOnRefresh: false };
   const api = {
+    getFetchOnRefresh: vi.fn(async () => saved.fetchOnRefresh),
+    setFetchOnRefresh: vi.fn(async (on: boolean) => (saved.fetchOnRefresh = on)),
     getScanSettings: vi.fn(async () => structuredClone(saved)),
     addRootViaPicker: vi.fn(async (): Promise<string[] | null> => null),
     removeRoot: vi.fn(async (root: string) => (saved.roots = saved.roots.filter((r) => r !== root))),
@@ -184,6 +186,66 @@ describe('Settings view', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Remove a/*' }));
       await settle();
       expect(items('Ignore patterns')).toEqual(['b/*']);
+    });
+  });
+
+  describe('Fetch on refresh', () => {
+    const fetchSwitch = () => screen.getByRole<HTMLInputElement>('switch', { name: 'Fetch on refresh' });
+
+    it('shows the saved value, off by default, with a line saying it contacts each remote', async () => {
+      await renderView(fakeApi().api);
+      expect(fetchSwitch().checked).toBe(false);
+      const help = within(section('Fetch on refresh')).getByText(
+        "Contacts each repo's remote on every Refresh. Automatic scans fetch too.",
+      );
+      expect(fetchSwitch().getAttribute('aria-describedby')).toBe(help.id);
+    });
+
+    it('reports a read failure when the saved value cannot be read', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = fakeApi();
+      api.getFetchOnRefresh.mockRejectedValueOnce(new Error('ipc down'));
+      await renderView(api);
+      expect(screen.getByRole('alert').textContent).toBe('Could not read settings.');
+      expect(screen.queryByRole('switch', { name: 'Fetch on refresh' })).toBeNull();
+      error.mockRestore();
+    });
+
+    it('saves a toggle and shows what main saved', async () => {
+      const { api, saved } = fakeApi();
+      await renderView(api);
+      fireEvent.click(fetchSwitch());
+      await settle();
+      expect(api.setFetchOnRefresh).toHaveBeenLastCalledWith(true);
+      expect(saved.fetchOnRefresh).toBe(true);
+      expect(fetchSwitch().checked).toBe(true);
+
+      fireEvent.click(fetchSwitch());
+      await settle();
+      expect(api.setFetchOnRefresh).toHaveBeenLastCalledWith(false);
+      expect(fetchSwitch().checked).toBe(false);
+    });
+
+    it('shows a saved true after a reload', async () => {
+      const { api, saved } = fakeApi();
+      saved.fetchOnRefresh = true;
+      await renderView(api);
+      expect(fetchSwitch().checked).toBe(true);
+    });
+
+    it('stays as saved and says so when the save fails, and is disabled while saving', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = fakeApi();
+      let reject!: (reason: unknown) => void;
+      api.setFetchOnRefresh.mockImplementationOnce(() => new Promise((_resolve, r) => (reject = r)));
+      await renderView(api);
+      fireEvent.click(fetchSwitch());
+      expect(fetchSwitch().disabled).toBe(true);
+      await act(async () => reject(new Error('disk full')));
+      expect(fetchSwitch().disabled).toBe(false);
+      expect(fetchSwitch().checked).toBe(false);
+      expect(within(section('Fetch on refresh')).getByRole('alert').textContent).toMatch(/Could not save/);
+      error.mockRestore();
     });
   });
 

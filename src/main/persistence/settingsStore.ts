@@ -30,6 +30,7 @@ const FIELD_CHECKS: { [K in keyof Settings]: (value: unknown) => boolean } = {
   sort: (value) => SORT_ORDERS.includes(value as SortOrder),
   filter: (value) => LIST_FILTERS.includes(value as ListFilter),
   typeFilter: isProjectTypeList,
+  fetchOnRefresh: (value) => typeof value === 'boolean',
 };
 
 const FIELDS = Object.keys(FIELD_CHECKS) as (keyof Settings)[];
@@ -92,6 +93,7 @@ export interface SettingsStore {
   removeSkipEntry(entry: string): Promise<Settings>;
   /** Restores `DEFAULT_SKIP_LIST`. */
   resetSkipList(): Promise<Settings>;
+  setFetchOnRefresh(on: boolean): Promise<Settings>;
 }
 
 export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs): SettingsStore {
@@ -173,5 +175,6 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
     addSkipEntry: (entry) => update((s) => ({ ...s, skipList: withItem(s.skipList, entry) })),
     removeSkipEntry: (entry) => update((s) => ({ ...s, skipList: withoutItem(s.skipList, entry) })),
     resetSkipList: () => update((s) => ({ ...s, skipList: [...DEFAULT_SKIP_LIST] })),
+    setFetchOnRefresh: (on) => update((s) => ({ ...s, fetchOnRefresh: on })),
   };
 }

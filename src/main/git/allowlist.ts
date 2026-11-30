@@ -1,5 +1,6 @@
 // The only git argument lists `runGit` will run. ADR-0001 limits the app to
-// these read-only commands. Each shape matches the whole argument list, so a
+// these read-only commands, plus the one fetch shape and the credential helper
+// reads that ADR-0008 allows. Each shape matches the whole argument list, so a
 // leading global option such as `-c` or `--exec-path`, or any extra argument,
 // fails the check.
 
@@ -57,6 +58,36 @@ function checkRangedLog(rest: readonly string[]): string | null {
   return null;
 }
 
+/** The only fetch shape, before the remote name (ADR-0008 clause 3). */
+export const FETCH_PREFIX = ['fetch', '--quiet', '--no-recurse-submodules'] as const;
+
+// ADR-0008 clause 3's pattern. A leading `-` would read as an option, and git
+// takes `.` or `..` as a path to a repo rather than a remote name.
+const REMOTE_NAME = /^[A-Za-z0-9._-]+$/;
+
+export function isFetchableRemoteName(name: string): boolean {
+  return REMOTE_NAME.test(name) && !name.startsWith('-') && name !== '.' && name !== '..';
+}
+
+/** Reads the user's credential helpers, outside any repo (ADR-0008 clause 6). */
+export const CREDENTIAL_HELPER_READS: readonly (readonly string[])[] = [
+  ['config', '--global', '--get-all', 'credential.helper'],
+  ['config', '--system', '--get-all', 'credential.helper'],
+];
+
+export function isCredentialHelperRead(args: readonly string[]): boolean {
+  return CREDENTIAL_HELPER_READS.some((allowed) => sameArgs(args, allowed));
+}
+
+/** True for `fetch --quiet --no-recurse-submodules <remote>` with an allowed remote name. */
+export function isAllowedFetch(args: readonly string[]): boolean {
+  return (
+    args.length === FETCH_PREFIX.length + 1 &&
+    FETCH_PREFIX.every((arg, i) => args[i] === arg) &&
+    isFetchableRemoteName(args[FETCH_PREFIX.length]!)
+  );
+}
+
 function sameArgs(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((arg, i) => arg === b[i]);
 }
@@ -102,6 +133,18 @@ export function validateGitArgs(args: readonly string[]): ValidationResult {
   }
 
   if (FIXED_COMMANDS.some((allowed) => sameArgs(args, allowed))) return { ok: true };
+
+  if (command === 'fetch') {
+    return isAllowedFetch(args)
+      ? { ok: true }
+      : { ok: false, reason: 'fetch must be exactly: fetch --quiet --no-recurse-submodules <remote>' };
+  }
+
+  if (command === 'config') {
+    return isCredentialHelperRead(args)
+      ? { ok: true }
+      : { ok: false, reason: 'config must be exactly: config --global|--system --get-all credential.helper' };
+  }
 
   if (command === 'log') {
     if (rest[0] === '--no-show-signature') {

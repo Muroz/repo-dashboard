@@ -2,8 +2,11 @@ import { stripCredentials } from './remoteUrl';
 import { runGit, type GitError } from './runGit';
 
 export type RemoteResult =
-  /** `url` is `null` when the repo has no remotes, or `stripCredentials` cannot parse the URL. */
-  | { ok: true; url: string | null }
+  /**
+   * `name` is the remote the card shows, `null` when the repo has no remotes.
+   * `url` is also `null` when `stripCredentials` cannot parse the URL.
+   */
+  | { ok: true; name: string | null; url: string | null }
   | { ok: false; error: GitError };
 
 /** Returns each remote's fetch URL, raw. Keep the result inside this module. */
@@ -27,6 +30,6 @@ export async function getRemote(repoPath: string): Promise<RemoteResult> {
   if (!result.ok) return { ok: false, error: { ...result.error, stderr: '' } };
   const urls = parseFetchUrls(result.stdout);
   const name = urls.has('origin') ? 'origin' : [...urls.keys()].sort()[0];
-  if (name === undefined) return { ok: true, url: null };
-  return { ok: true, url: stripCredentials(urls.get(name)!) };
+  if (name === undefined) return { ok: true, name: null, url: null };
+  return { ok: true, name, url: stripCredentials(urls.get(name)!) };
 }

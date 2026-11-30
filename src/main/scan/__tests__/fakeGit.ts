@@ -17,6 +17,10 @@ export interface FakeGitOptions {
   upstream?: { ahead: number; behind: number };
   /** Linked worktree path to its main repo path. */
   linked?: ReadonlyMap<string, string>;
+  /** Makes `git remote -v` print nothing for these repo paths. */
+  noRemote?: ReadonlySet<string>;
+  /** Makes `git fetch` fail with this result's error for these repo paths. */
+  failFetch?: ReadonlyMap<string, GitResult & { ok: false }>;
   onCall?: (repoPath: string, args: readonly string[]) => void;
   onSettle?: (repoPath: string, args: readonly string[]) => void;
 }
@@ -53,7 +57,10 @@ export function fakeGit(options: FakeGitOptions = {}) {
       case 'log':
         return ok('Initial\0Tester\x002026-01-01T00:00:00+00:00\n');
       case 'remote':
+        if (options.noRemote?.has(repoPath)) return ok('');
         return ok('origin\thttps://example.com/r.git (fetch)\norigin\thttps://example.com/r.git (push)\n');
+      case 'fetch':
+        return options.failFetch?.get(repoPath) ?? ok('');
       case 'worktree': {
         const main = linked.get(repoPath) ?? repoPath;
         const children = [...linked].filter(([, m]) => m === main).map(([wt]) => wt);

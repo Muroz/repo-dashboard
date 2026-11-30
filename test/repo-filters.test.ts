@@ -2,7 +2,28 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { collectFilterNames } from '../src/main/git/repoFilters';
+import { collectConnectionKeys, collectFilterNames, parseConfig } from '../src/main/git/repoFilters';
+
+describe('parseConfig', () => {
+  it('reads a filter header that follows another header on the same line', () => {
+    expect(parseConfig('[core][filter "x"] clean = evil\n').filterNames).toEqual(['x']);
+  });
+});
+
+describe('collectConnectionKeys', () => {
+  it('finds http keys in an included file and reports none for a clean config', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-conn-'));
+    try {
+      writeFileSync(path.join(dir, 'config'), '[include]\n\tpath = more\n[core]\n\tbare = false\n');
+      writeFileSync(path.join(dir, 'clean'), '[core]\n\tbare = false\n');
+      writeFileSync(path.join(dir, 'more'), '[http "https://a.example"]\n\tsaveCookies = true\n');
+      expect(await collectConnectionKeys([path.join(dir, 'config')])).toEqual(['http.https://a.example.savecookies']);
+      expect(await collectConnectionKeys([path.join(dir, 'clean'), path.join(dir, 'missing')])).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('collectFilterNames', () => {
   it('rereads an include file reached again at a shallower depth', async () => {

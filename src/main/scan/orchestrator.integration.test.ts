@@ -113,8 +113,31 @@ describe('settings edits and the next scan', () => {
 
     const skipList = [...DEFAULT_SKIP_LIST.filter((entry) => entry !== 'vendor'), 'tmp'];
     expect(t.scan).toHaveBeenCalledTimes(2);
-    expect(t.scan.mock.calls[1]![0]).toEqual({ roots: ['/work'], ignorePatterns: ['**/archive'], skipList });
+    expect(t.scan.mock.calls[1]![0]).toEqual({
+      roots: ['/work'],
+      ignorePatterns: ['**/archive'],
+      skipList,
+      fetchOnRefresh: false,
+    });
     expect(t.walkCalls[1]).toEqual({ roots: ['/work'], options: { ignorePatterns: ['**/archive'], skipList } });
+  });
+
+  it('passes Fetch on refresh to the next scan only after the user turns it on, and ignores a non-boolean', async () => {
+    const t = await setup();
+    t.startScan();
+    await t.idle();
+
+    await expect(t.invoke(IPC_CHANNELS.settingsSetFetchOnRefresh, 'yes')).resolves.toBe(false);
+    t.startScan();
+    await t.idle();
+
+    await expect(t.invoke(IPC_CHANNELS.settingsSetFetchOnRefresh, true)).resolves.toBe(true);
+    // Turning it on starts no scan by itself.
+    expect(t.scan).toHaveBeenCalledTimes(2);
+    t.startScan();
+    await t.idle();
+
+    expect(t.scan.mock.calls.map(([request]) => request.fetchOnRefresh)).toEqual([false, false, true]);
   });
 
   it('reads the settings again for every scan instead of keeping the first ones', async () => {

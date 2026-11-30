@@ -21,6 +21,8 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'src/main/git/getStatus.integration.test.ts',
   'src/main/ipc/notesHandlers.integration.test.ts',
   'test/gitReaders.test.ts',
+  // Builds hostile repos and serves them over git:// for the fetch tests.
+  'test/integration/fetch.integration.test.ts',
   // Records the status parser fixtures from temp repos it builds.
   'scripts/record-status-fixtures.mts',
   // Records the worktree parser fixtures the same way.

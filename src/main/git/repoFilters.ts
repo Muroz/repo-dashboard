@@ -1,4 +1,5 @@
-// Finds the filter drivers a scanned repo defines in its own config.
+// Finds the filter drivers a scanned repo defines in its own config, and the
+// keys that would change how a fetch connects (ADR-0006 clause 7, ADR-0014).
 //
 // A filter driver is a `[filter "<name>"]` config section whose `clean`,
 // `smudge` or `process` key names a command. `.gitattributes` picks the driver
@@ -18,8 +19,18 @@ const PATH_KEY = /^\s*path\s*=(.*)$/i;
 
 export interface ParsedConfig {
   filterNames: string[];
+  /**
+   * Keys that change how a fetch connects: every key in an `http` section,
+   * with or without a URL, and every `proxy` or `proxyAuthMethod` key, such
+   * as `remote.<name>.proxy` (ADR-0014).
+   */
+  connectionKeys: string[];
   includePaths: string[];
 }
+
+// A key line: the key name, up to whitespace, `=` or a comment.
+const KEY = /^\s*([^\s=#;]+)/;
+const PROXY_KEYS = new Set(['proxy', 'proxyauthmethod']);
 
 function unescape(text: string): string {
   return text.replace(/\\(.)/g, '$1');
@@ -39,25 +50,35 @@ function parseValue(raw: string): string {
   return value.trim();
 }
 
-/** Reads filter names and include paths from the text of one config file. */
+/**
+ * Reads filter names, connection keys and include paths from the text of one
+ * config file.
+ */
 export function parseConfig(text: string): ParsedConfig {
   const filterNames: string[] = [];
+  const connectionKeys: string[] = [];
   const includePaths: string[] = [];
   let section = '';
+  let subsection: string | undefined;
 
   for (const line of text.split(/\r?\n/)) {
     let body = line;
-    const header = SECTION_HEADER.exec(line);
-    if (header) {
+    // git reads a second header right after the first, as in `[core][http]`.
+    for (let header = SECTION_HEADER.exec(body); header; header = SECTION_HEADER.exec(body)) {
       const [, rawName, quotedSub, rest] = header;
       const name = rawName!.toLowerCase();
       const dot = name.indexOf('.');
       // `[filter.x]` is the old spelling of `[filter "x"]`; git lowercases it.
       section = dot === -1 ? name : name.slice(0, dot);
-      const subsection =
-        quotedSub !== undefined ? unescape(quotedSub) : dot === -1 ? undefined : name.slice(dot + 1);
+      subsection = quotedSub !== undefined ? unescape(quotedSub) : dot === -1 ? undefined : name.slice(dot + 1);
       if (section === 'filter' && subsection !== undefined) filterNames.push(subsection);
       body = rest ?? '';
+    }
+    // Over-collecting only refuses a fetch, so any key counts, even a line git
+    // would read as the rest of a value. A `proxy` key counts in any section.
+    const key = KEY.exec(body)?.[1]?.toLowerCase();
+    if (key !== undefined && (section === 'http' || PROXY_KEYS.has(key))) {
+      connectionKeys.push([section, subsection, key].filter((part) => part !== undefined).join('.'));
     }
     // Over-collecting is harmless, so every includeIf path counts whatever
     // its condition.
@@ -66,7 +87,7 @@ export function parseConfig(text: string): ParsedConfig {
       if (match) includePaths.push(parseValue(match[1]!));
     }
   }
-  return { filterNames, includePaths };
+  return { filterNames, connectionKeys, includePaths };
 }
 
 function resolveInclude(includePath: string, fromFile: string): string {
@@ -81,6 +102,22 @@ function resolveInclude(includePath: string, fromFile: string): string {
  * include. Missing or unreadable files count as empty.
  */
 export async function collectFilterNames(configFiles: readonly string[]): Promise<string[]> {
+  return collect(configFiles, (parsed) => parsed.filterNames);
+}
+
+/**
+ * Collects the connection keys (see `ParsedConfig`) from the given config
+ * files and every file they include, so runGit can refuse a fetch the repo's
+ * config could steer (ADR-0014).
+ */
+export async function collectConnectionKeys(configFiles: readonly string[]): Promise<string[]> {
+  return collect(configFiles, (parsed) => parsed.connectionKeys);
+}
+
+async function collect(
+  configFiles: readonly string[],
+  pick: (parsed: ParsedConfig) => string[],
+): Promise<string[]> {
   const names = new Set<string>();
   // Shallowest depth each file was read at. A file first reached deep in the
   // walk may hit the depth limit before its own includes are read, so a
@@ -99,7 +136,7 @@ export async function collectFilterNames(configFiles: readonly string[]): Promis
       return;
     }
     const parsed = parseConfig(text);
-    for (const name of parsed.filterNames) names.add(name);
+    for (const name of pick(parsed)) names.add(name);
     for (const include of parsed.includePaths) {
       if (include) await visit(resolveInclude(include, file), depth + 1);
     }

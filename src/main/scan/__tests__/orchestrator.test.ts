@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixture, type Fixture } from '../../../../test/main/scan/fixtures';
 import type { ScanEvent } from '../../../shared/types';
-import { GIT_NOT_FOUND_MESSAGE, runGit, type GitResult } from '../../git/runGit';
+import { FETCH_TIMEOUT_MESSAGE, GIT_NOT_FOUND_MESSAGE, runGit, type GitResult } from '../../git/runGit';
 import { getNotesStore } from '../../persistence/stores';
 import { createNotesStore } from '../../persistence/notesStore';
 import { runScan, toDisplayPath, type ScanRequest } from '../orchestrator';
@@ -383,6 +383,177 @@ describe('runScan', () => {
 
       expect(eventsOfType(events, 'scanError')).toEqual([]);
       expect(eventsOfType(events, 'repoError').map((event) => event.id)).toEqual([bad]);
+    });
+  });
+
+  describe('Fetch on refresh (ADR-0008)', () => {
+    const FETCH = ['fetch', '--quiet', '--no-recurse-submodules', 'origin'];
+    const fetchScan = async (fetchOnRefresh: boolean | undefined) => {
+      const events: ScanEvent[] = [];
+      const result = await runScan(
+        { ...request([fx.base]), ...(fetchOnRefresh === undefined ? {} : { fetchOnRefresh }) },
+        (event) => events.push(event),
+        { homeDir: '/nonexistent-home' },
+      );
+      return { events, result };
+    };
+    const callsFor = (repoPath: string) =>
+      runGitMock.mock.calls.filter(([p]) => p === repoPath).map(([, args]) => args.join(' '));
+    const fetchCalls = () => runGitMock.mock.calls.filter(([, args]) => args[0] === 'fetch');
+
+    it.each([false, undefined])('runs no fetch when the setting is %s', async (fetchOnRefresh) => {
+      for (const name of ['a', 'b', 'c']) await fx.repo(name);
+
+      const { events } = await fetchScan(fetchOnRefresh);
+
+      expect(fetchCalls()).toEqual([]);
+      expect(eventsOfType(events, 'repoDetails')).toHaveLength(3);
+      for (const event of eventsOfType(events, 'repoDetails')) expect(event.details).not.toHaveProperty('fetchError');
+    });
+
+    it('fetches each repo with a remote once, before its status, never more than 8 at a time', async () => {
+      const repos: string[] = [];
+      for (let i = 0; i < 20; i++) repos.push(await fx.repo(`r${i}`));
+      const local = await fx.repo('local-only');
+      let inFlight = 0;
+      let peak = 0;
+      runGitMock.mockImplementation(
+        fakeGit({
+          delayMs: 5,
+          noRemote: new Set([local]),
+          onCall: () => {
+            inFlight++;
+            peak = Math.max(peak, inFlight);
+          },
+          onSettle: () => {
+            inFlight--;
+          },
+        }),
+      );
+
+      const { events } = await fetchScan(true);
+
+      expect(peak).toBe(8);
+      for (const repo of repos) {
+        expect(callsFor(repo)).toEqual([
+          'remote -v',
+          FETCH.join(' '),
+          'status --porcelain=v2 --branch',
+          'log -1 --format=%s%x00%an%x00%aI',
+          'worktree list --porcelain',
+        ]);
+      }
+      expect(callsFor(local)).not.toContain(FETCH.join(' '));
+      expect(fetchCalls()).toHaveLength(20);
+      // One credential helper reader for the whole scan.
+      const readers = new Set(fetchCalls().map((call) => (call[4] as { credentialHelpers: unknown }).credentialHelpers));
+      expect(readers.size).toBe(1);
+      expect([...readers][0]).toEqual(expect.any(Function));
+      expect(eventsOfType(events, 'repoDetails')).toHaveLength(21);
+    });
+
+    it('fetches a submodule but not a linked worktree, which shares its main repo refs', async () => {
+      const main = await fx.repo('main');
+      const worktree = await fx.repo('a-worktree', 'file');
+      const submodule = await fx.repo('main/sub', 'file');
+      const outsideMain = await fx.repo('elsewhere/main');
+      const strayWorktree = await fx.repo('root/wt', 'file');
+      runGitMock.mockImplementation(
+        fakeGit({
+          linked: new Map([
+            [worktree, main],
+            [strayWorktree, outsideMain],
+          ]),
+        }),
+      );
+
+      const events: ScanEvent[] = [];
+      await runScan({ ...request([fx.abs('main'), fx.abs('a-worktree'), fx.abs('root')]), fetchOnRefresh: true }, (e) =>
+        events.push(e),
+      );
+
+      expect(fetchCalls().map(([p]) => p).sort()).toEqual([main, submodule].sort());
+      expect(eventsOfType(events, 'repoGrouped')).toEqual([{ type: 'repoGrouped', id: worktree, mainId: main }]);
+      expect(eventsOfType(events, 'repoDetails').map((event) => event.id).sort()).toEqual(
+        [main, submodule, strayWorktree].sort(),
+      );
+    });
+
+    it.each([
+      {
+        name: 'fails',
+        error: { kind: 'exit', message: 'git exited with code 128', stderr: "fatal: Authentication failed for 'https://example.com/r.git/'\n", exitCode: 128 },
+        shown: "git fetch failed: fatal: Authentication failed for 'https://example.com/r.git/'",
+      },
+      {
+        name: 'is stopped by the time limit',
+        error: { kind: 'exit', message: FETCH_TIMEOUT_MESSAGE, stderr: '', exitCode: null },
+        shown: FETCH_TIMEOUT_MESSAGE,
+      },
+      {
+        name: "cannot read the user's credential helpers",
+        error: { kind: 'spawn', message: 'could not read your credential helpers: git exited with code 128', stderr: '', exitCode: null },
+        shown: 'git fetch failed: could not read your credential helpers: git exited with code 128',
+      },
+      {
+        name: "is refused over the repo's http config",
+        error: { kind: 'rejected', message: "the repo's config sets http.sslverify, which can change how git connects", stderr: '', exitCode: null },
+        shown: "git fetch skipped: the repo's config sets http.sslverify, which can change how git connects",
+      },
+    ] as const)('shows the error on the card and still loads the details when the fetch $name', async ({ error, shown }) => {
+      const bad = await fx.repo('bad');
+      const good = await fx.repo('good');
+      runGitMock.mockImplementation(
+        fakeGit({ failFetch: new Map([[bad, { ok: false, error: { ...error, args: FETCH } }]]) }),
+      );
+
+      const { events } = await fetchScan(true);
+
+      expect(eventsOfType(events, 'repoError')).toEqual([]);
+      const details = Object.fromEntries(eventsOfType(events, 'repoDetails').map((event) => [event.id, event.details]));
+      expect(details[bad]).toMatchObject({
+        fetchError: shown,
+        head: { kind: 'branch', name: 'main' },
+        remoteUrl: 'https://example.com/r.git',
+        lastCommit: { subject: 'Initial' },
+      });
+      expect(details[good]).not.toHaveProperty('fetchError');
+      expect(callsFor(bad).slice(1, 3)).toEqual([FETCH.join(' '), 'status --porcelain=v2 --branch']);
+    });
+
+    it('reports a scan error when the fetch finds git missing', async () => {
+      const repo = await fx.repo('a');
+      runGitMock.mockImplementation(
+        fakeGit({
+          failFetch: new Map([
+            [repo, { ok: false, error: { kind: 'not_found', message: GIT_NOT_FOUND_MESSAGE, args: FETCH, stderr: '', exitCode: null } }],
+          ]),
+        }),
+      );
+
+      const { events } = await fetchScan(true);
+
+      expect(eventsOfType(events, 'scanError')).toEqual([
+        { type: 'scanError', code: 'GIT_NOT_FOUND', message: GIT_NOT_FOUND_MESSAGE },
+      ]);
+      expect(eventsOfType(events, 'repoDetails')).toEqual([]);
+    });
+
+    it('reports a repo error when reading the remote before the fetch fails', async () => {
+      const repo = await fx.repo('a');
+      const failRemote = fakeGit();
+      runGitMock.mockImplementation(async (repoPath, args) =>
+        args[0] === 'remote'
+          ? { ok: false, error: { kind: 'exit', message: 'git exited with code 128', args, stderr: '', exitCode: 128 } }
+          : failRemote(repoPath, args),
+      );
+
+      const { events } = await fetchScan(true);
+
+      expect(eventsOfType(events, 'repoError')).toEqual([
+        { type: 'repoError', id: repo, message: 'git remote failed: git exited with code 128' },
+      ]);
+      expect(fetchCalls()).toEqual([]);
     });
   });
 

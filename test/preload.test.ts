@@ -61,7 +61,14 @@ describe('preload settings bridge', () => {
     sort: 'lastCommit',
     filter: 'changes',
     typeFilter: ['node', 'go'],
+    fetchOnRefresh: true,
   };
+
+  it('getFetchOnRefresh reads settings:get and returns only that field', async () => {
+    electron.invoke.mockResolvedValue(settings);
+    await expect(api.getFetchOnRefresh()).resolves.toBe(true);
+    expect(electron.invoke.mock.calls).toEqual([['settings:get']]);
+  });
 
   it('getListPrefs and getScanSettings read settings:get and return only their fields', async () => {
     electron.invoke.mockResolvedValue(settings);
@@ -90,6 +97,11 @@ describe('preload settings bridge', () => {
     { method: 'addSkipEntry', call: () => api.addSkipEntry('tmp'), args: ['settings:addSkipEntry', 'tmp'] },
     { method: 'removeSkipEntry', call: () => api.removeSkipEntry('tmp'), args: ['settings:removeSkipEntry', 'tmp'] },
     { method: 'resetSkipList', call: () => api.resetSkipList(), args: ['settings:resetSkipList'] },
+    {
+      method: 'setFetchOnRefresh',
+      call: () => api.setFetchOnRefresh(true),
+      args: ['settings:setFetchOnRefresh', true],
+    },
   ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
     const reply = { ok: true, list: ['x'] };
     electron.invoke.mockResolvedValueOnce(reply);

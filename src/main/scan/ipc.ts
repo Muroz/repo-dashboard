@@ -17,7 +17,7 @@ export interface ScanIpcMain {
 
 export interface ScanIpcDeps {
   ipcMain: ScanIpcMain;
-  getSettings(): Pick<Settings, 'roots' | 'skipList' | 'ignorePatterns'>;
+  getSettings(): Pick<Settings, 'roots' | 'skipList' | 'ignorePatterns'> & Partial<Pick<Settings, 'fetchOnRefresh'>>;
   runScan?: typeof defaultRunScan;
   /** Sees every event the scan emits, even after the window closes. */
   onScanEvent?(event: ScanEvent): void;
@@ -75,7 +75,9 @@ export function registerScanIpc(deps: ScanIpcDeps): ScanIpc {
       };
       try {
         const { roots, skipList, ignorePatterns } = settings;
-        const result = await runScan({ roots, skipList, ignorePatterns }, holdFinished);
+        // Only a saved `true` turns the fetch on (ADR-0002 clause 3).
+        const fetchOnRefresh = settings.fetchOnRefresh === true;
+        const result = await runScan({ roots, skipList, ignorePatterns, fetchOnRefresh }, holdFinished);
         try {
           await deps.onScanResult(result);
         } catch (error) {

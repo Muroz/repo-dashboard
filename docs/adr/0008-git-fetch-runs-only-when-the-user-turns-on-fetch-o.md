@@ -10,6 +10,9 @@ Proposed
 - Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 10: adds the paths through which `git fetch` can start a program.
 - Related to [ADR-0002](0002-the-app-makes-no-network-requests-any-future-fetch.md)
 - Related to [ADR-0009](0009-a-branch-that-is-only-behind-its-upstream-may-be-f.md)
+- Amended by [ADR-0013](0013-a-fetch-sets-git-allow-protocol-and-git-proxy-comma.md) clause 6
+- Amended by [ADR-0013](0013-a-fetch-sets-git-allow-protocol-and-git-proxy-comma.md) clause 7
+- Amended by [ADR-0014](0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md) clause 2
 
 ## Context
 Ahead and behind counts come from the last fetch the user ran in a terminal, so they go stale (R-15). QA asked for Refresh to fetch each repo. ADR-0002 clauses 2 to 4 allow a fetch only behind a setting that defaults to off, and only once an ADR amends ADR-0001 clause 4. A fetch reads more of a repo's config than `git status` does, and several of those settings name a program, so ADR-0006's list of closed paths has to grow with it.

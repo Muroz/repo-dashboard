@@ -71,7 +71,7 @@ describe('getHeadCommit', () => {
 
 describe('getRemote', () => {
   it('returns null when there are no remotes', async () => {
-    expect(await getRemote(scratchRepo('no-remotes'))).toEqual({ ok: true, url: null });
+    expect(await getRemote(scratchRepo('no-remotes'))).toEqual({ ok: true, name: null, url: null });
   });
 
   it("prefers origin's fetch URL over other remotes", async () => {
@@ -85,7 +85,7 @@ describe('getRemote', () => {
 
     const result = await getRemote(dir);
 
-    expect(result).toEqual({ ok: true, url: 'https://github.com/acme/x.git' });
+    expect(result).toEqual({ ok: true, name: 'origin', url: 'https://github.com/acme/x.git' });
     expect(JSON.stringify(result)).not.toContain(TOKEN);
   });
 
@@ -97,7 +97,7 @@ describe('getRemote', () => {
 
     const result = await getRemote(dir);
 
-    expect(result).toEqual({ ok: true, url: 'https://github.com/acme/alpha.git' });
+    expect(result).toEqual({ ok: true, name: 'alpha', url: 'https://github.com/acme/alpha.git' });
     expect(JSON.stringify(result)).not.toContain(TOKEN);
   });
 
@@ -106,7 +106,7 @@ describe('getRemote', () => {
 
     const result = await getRemote(dir);
 
-    expect(result).toEqual({ ok: true, url: null });
+    expect(result).toEqual({ ok: true, name: 'origin', url: null });
     expect(JSON.stringify(result)).not.toContain('hunt');
   });
 

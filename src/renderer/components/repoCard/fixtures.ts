@@ -39,6 +39,11 @@ export const behindOnly = entry('behind-only', { upstream: { name: 'origin/main'
 
 export const diverged = entry('diverged', { upstream: { name: 'origin/main', ahead: 2, behind: 3 } });
 
+export const fetchFailed = entry('fetch-failed', {
+  upstream: { name: 'origin/main', ahead: 0, behind: 1 },
+  fetchError: "git fetch failed: fatal: Authentication failed for 'https://github.com/bob/app.git/'",
+});
+
 export const dirty =entry('dirty', { changes: { staged: 3, modified: 0, untracked: 5 } });
 
 export const stagedOnly = entry('staged-only', { changes: { staged: 1, modified: 0, untracked: 0 } });

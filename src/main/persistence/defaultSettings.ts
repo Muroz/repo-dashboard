@@ -26,5 +26,7 @@ export function defaultSettings(homeDir: string): Settings {
     sort: 'name',
     filter: 'all',
     typeFilter: [],
+    // Off until the user turns it on: a fetch contacts the network (ADR-0002 clause 3).
+    fetchOnRefresh: false,
   };
 }

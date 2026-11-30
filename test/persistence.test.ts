@@ -140,6 +140,7 @@ describe('settings store', () => {
       sort: 'name',
       filter: 'all',
       typeFilter: [],
+      fetchOnRefresh: false,
     });
     expect(settings.roots).toHaveLength(1);
     // A first launch saves the defaults, and only that file.
@@ -411,6 +412,7 @@ describe('relaunch', () => {
       sort: 'lastCommit',
       filter: 'changes',
       typeFilter: ['rust', 'go'],
+      fetchOnRefresh: true,
     };
     const notes = [note('a'), note('b', { text: 'multi\nline "quoted" ünïcode' })];
 

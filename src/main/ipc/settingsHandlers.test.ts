@@ -62,7 +62,23 @@ describe('settings handlers', () => {
       'settings:addSkipEntry',
       'settings:removeSkipEntry',
       'settings:resetSkipList',
+      'settings:setFetchOnRefresh',
     ]);
+  });
+
+  it('settings:setFetchOnRefresh saves a boolean and ignores anything else', async () => {
+    const { invoke, startScan } = await setup();
+    await expect(invoke(IPC_CHANNELS.settingsSetFetchOnRefresh, true)).resolves.toBe(true);
+    expect(onDisk().fetchOnRefresh).toBe(true);
+    for (const payload of ['false', 0, null, undefined, {}]) {
+      await expect(invoke(IPC_CHANNELS.settingsSetFetchOnRefresh, payload)).resolves.toBe(true);
+    }
+    await expect(invoke(IPC_CHANNELS.settingsSetFetchOnRefresh, false)).resolves.toBe(false);
+    for (const payload of ['true', 1]) {
+      await expect(invoke(IPC_CHANNELS.settingsSetFetchOnRefresh, payload)).resolves.toBe(false);
+    }
+    expect(onDisk().fetchOnRefresh).toBe(false);
+    expect(startScan).not.toHaveBeenCalled();
   });
 
   describe('settings:addRootViaPicker', () => {
