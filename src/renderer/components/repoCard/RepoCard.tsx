@@ -7,6 +7,7 @@ import { CommitCountButton } from '../CommitListDialog';
 import { EntryNote } from '../EntryNote';
 import { OpenActions } from '../OpenActions';
 import { TermLabel } from '../TermLabel';
+import { UpdateButton } from '../UpdateButton';
 import { termLookStyle } from '../termLook';
 import { abbreviateHome, formatRelative, homeDirFromDisplayPath } from './format';
 
@@ -92,7 +93,8 @@ export interface RepoCardProps {
  * Shows one repo from data the scan already sent. The card never runs git and
  * reads no IPC; its open buttons call the bridge from `OpenersProvider` and
  * its ahead and behind counts the one from `CommitsProvider`, only when
- * clicked, and its note saves through `NotesProvider`. It shows the
+ * clicked, and its note saves through `NotesProvider`. Its Update button
+ * calls the one from `FastForwardProvider`, only after a confirmation. It shows the
  * remote URL as received: the main process strips credentials (ADR-0004
  * clause 7).
  */
@@ -248,6 +250,8 @@ function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetai
           {details.fetchError}
         </span>
       )}
+
+      <UpdateButton id={entry.id} name={entry.name} details={details} />
 
       <div data-testid="commit" {...stylex.props(styles.row)}>
         {lastCommit === null ? (

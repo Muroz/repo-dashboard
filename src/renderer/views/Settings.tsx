@@ -1,4 +1,5 @@
-// Edits the roots, ignore patterns, skip list and Fetch on refresh in `settings.json`. Main
+// Edits the roots, ignore patterns, skip list, Fetch on refresh and Allow
+// fast-forward in `settings.json`. Main
 // checks and saves every change and returns the saved list, which this view
 // then shows. Changes apply from the next scan, automatic or Refresh. Adding a
 // root through the folder picker starts that scan.
@@ -186,16 +187,23 @@ export interface SettingsViewProps {
   api: SettingsApi;
   /** The view reads the settings again when this changes, for edits made outside it. */
   reloadKey?: number;
+  /** Called with the value main saved, so the repo cards can show or hide Update. */
+  onAllowFastForwardChange?(on: boolean): void;
 }
 
-interface FetchSwitchProps {
-  api: Pick<SettingsApi, 'setFetchOnRefresh'>;
+interface SettingSwitchProps {
+  /** The heading's element id. */
+  id: string;
+  title: string;
+  help: string;
   on: boolean;
+  /** Saves the value and resolves to the one main saved. */
+  save(on: boolean): Promise<boolean>;
   onSaved(on: boolean): void;
 }
 
-/** The Fetch on refresh switch (ADR-0008 clause 1). It shows the value main saved. */
-function FetchSwitch({ api, on, onSaved }: FetchSwitchProps) {
+/** A switch for one boolean setting. It shows the value main saved. */
+function SettingSwitch({ id, title, help, on, save, onSaved }: SettingSwitchProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const helpId = useId();
@@ -203,22 +211,22 @@ function FetchSwitch({ api, on, onSaved }: FetchSwitchProps) {
   const toggle = (next: boolean) => {
     setError(null);
     setBusy(true);
-    api.setFetchOnRefresh(next).then(
+    save(next).then(
       (saved) => {
         setBusy(false);
         onSaved(saved);
       },
       (failure: unknown) => {
         setBusy(false);
-        setError(logged('Could not save Fetch on refresh', failure));
+        setError(logged(`Could not save ${title}`, failure));
       },
     );
   };
 
   return (
-    <section aria-labelledby="settings-fetch" {...stylex.props(styles.section)}>
-      <h2 id="settings-fetch" {...stylex.props(styles.heading)}>
-        Fetch on refresh
+    <section aria-labelledby={id} {...stylex.props(styles.section)}>
+      <h2 id={id} {...stylex.props(styles.heading)}>
+        {title}
       </h2>
       <label {...stylex.props(styles.form)}>
         <input
@@ -229,10 +237,10 @@ function FetchSwitch({ api, on, onSaved }: FetchSwitchProps) {
           aria-describedby={helpId}
           onChange={(event) => toggle(event.target.checked)}
         />
-        Fetch on refresh
+        {title}
       </label>
       <p id={helpId} {...stylex.props(styles.help)}>
-        Contacts each repo's remote on every Refresh. Automatic scans fetch too.
+        {help}
       </p>
       {error !== null && (
         <p role="alert" {...stylex.props(styles.error)}>
@@ -243,9 +251,10 @@ function FetchSwitch({ api, on, onSaved }: FetchSwitchProps) {
   );
 }
 
-export function SettingsView({ api, reloadKey = 0 }: SettingsViewProps) {
+export function SettingsView({ api, reloadKey = 0, onAllowFastForwardChange }: SettingsViewProps) {
   const [settings, setSettings] = useState<ScanSettings | null>(null);
   const [fetchOnRefresh, setFetchOnRefresh] = useState(false);
+  const [allowFastForward, setAllowFastForward] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [rootsError, setRootsError] = useState<string | null>(null);
   const [patternsError, setPatternsError] = useState<string | null>(null);
@@ -253,11 +262,12 @@ export function SettingsView({ api, reloadKey = 0 }: SettingsViewProps) {
 
   useEffect(() => {
     let mounted = true;
-    Promise.all([api.getScanSettings(), api.getFetchOnRefresh()]).then(
-      ([saved, fetchOn]) => {
+    Promise.all([api.getScanSettings(), api.getFetchOnRefresh(), api.getAllowFastForward()]).then(
+      ([saved, fetchOn, fastForwardOn]) => {
         if (!mounted) return;
         setSettings(saved);
         setFetchOnRefresh(fetchOn);
+        setAllowFastForward(fastForwardOn);
       },
       (error: unknown) => {
         console.error('Could not read settings', error);
@@ -392,7 +402,28 @@ export function SettingsView({ api, reloadKey = 0 }: SettingsViewProps) {
         )}
       </section>
 
-      <FetchSwitch api={api} on={fetchOnRefresh} onSaved={setFetchOnRefresh} />
+      {/* ADR-0008 clause 1. */}
+      <SettingSwitch
+        id="settings-fetch"
+        title="Fetch on refresh"
+        help="Contacts each repo's remote on every Refresh. Automatic scans fetch too."
+        on={fetchOnRefresh}
+        save={(on) => api.setFetchOnRefresh(on)}
+        onSaved={setFetchOnRefresh}
+      />
+
+      {/* ADR-0009 clause 1. */}
+      <SettingSwitch
+        id="settings-fast-forward"
+        title="Allow fast-forward"
+        help="Lets you fast-forward a branch that is only behind. This changes files in the repo."
+        on={allowFastForward}
+        save={(on) => api.setAllowFastForward(on)}
+        onSaved={(on) => {
+          setAllowFastForward(on);
+          onAllowFastForwardChange?.(on);
+        }}
+      />
     </div>
   );
 }

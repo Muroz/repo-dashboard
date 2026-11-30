@@ -83,6 +83,16 @@ const api: RepoDashboardApi = {
   getCommitsBetween({ path, side }) {
     return ipcRenderer.invoke(IPC_CHANNELS.gitCommitsBetween, { path, side });
   },
+  async getAllowFastForward() {
+    const { allowFastForward }: Settings = await ipcRenderer.invoke(IPC_CHANNELS.settingsGet);
+    return allowFastForward;
+  },
+  setAllowFastForward(on) {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsSetAllowFastForward, on);
+  },
+  fastForward({ realpath }) {
+    return ipcRenderer.invoke(IPC_CHANNELS.repoFastForward, { realpath });
+  },
 };
 
 contextBridge.exposeInMainWorld('repoDashboard', api);

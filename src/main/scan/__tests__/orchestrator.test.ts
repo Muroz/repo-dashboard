@@ -1,4 +1,4 @@
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixture, type Fixture } from '../../../../test/main/scan/fixtures';
 import type { ScanEvent } from '../../../shared/types';
@@ -113,6 +113,55 @@ describe('runScan', () => {
       ['log', '-1', '--format=%s%x00%an%x00%aI'],
       ['log', '-1', '--format=%s%x00%an%x00%aI'],
     ]);
+  });
+
+  describe('the filter check behind the Update button (ADR-0009 clause 5)', () => {
+    it('reads the config only for a branch that is only behind, and reports whether it defines a filter', async () => {
+      await fx.repo('plain');
+      await fx.repo('filtered');
+      await writeFile(fx.abs('filtered/.git/config'), '[filter "lfs"]\n\tsmudge = git-lfs smudge %f\n');
+      runGitMock.mockImplementation(fakeGit({ upstream: { ahead: 0, behind: 3 } }));
+
+      const { events } = await scan([fx.base]);
+
+      const byId = new Map(eventsOfType(events, 'repoDetails').map((event) => [event.id, event.details]));
+      expect(byId.get(fx.abs('plain'))?.definesFilters).toBe(false);
+      expect(byId.get(fx.abs('filtered'))?.definesFilters).toBe(true);
+      const lookups = runGitMock.mock.calls.filter(([, args]) => args.join(' ') === 'rev-parse --git-dir --git-common-dir');
+      expect(lookups.map(([repoPath]) => repoPath).sort()).toEqual([fx.abs('filtered'), fx.abs('plain')]);
+      // A scan never updates a repo, even one it could (ADR-0009 clause 4).
+      expect(runGitMock.mock.calls.map(([, args]) => args[0])).not.toContain('merge');
+    });
+
+    it.each([
+      { name: 'ahead and behind', upstream: { ahead: 1, behind: 3 } },
+      { name: 'up to date', upstream: { ahead: 0, behind: 0 } },
+    ])('runs no extra git call and leaves the field out when the branch is $name', async ({ upstream }) => {
+      await fx.repo('app');
+      runGitMock.mockImplementation(fakeGit({ upstream }));
+
+      const { events } = await scan([fx.base]);
+
+      expect(eventsOfType(events, 'repoDetails')[0]!.details).not.toHaveProperty('definesFilters');
+      expect(runGitMock.mock.calls.map(([, args]) => args[0])).not.toContain('rev-parse');
+    });
+
+    it.each([
+      { name: 'rev-parse fails', options: (app: string) => ({ failRevParse: new Set([app]) }) },
+      { name: 'rev-parse prints one folder', options: (app: string) => ({ gitDirsStdout: `${app}/.git\n` }) },
+      { name: 'rev-parse prints nothing', options: () => ({ gitDirsStdout: '' }) },
+    ])('keeps the details and leaves the field out when $name', async ({ options }) => {
+      await fx.repo('app');
+      runGitMock.mockImplementation(fakeGit({ upstream: { ahead: 0, behind: 1 }, ...options(fx.abs('app')) }));
+
+      const { events } = await scan([fx.base]);
+
+      expect(eventsOfType(events, 'repoError')).toEqual([]);
+      const [details] = eventsOfType(events, 'repoDetails');
+      expect(details?.id).toBe(fx.abs('app'));
+      expect(details?.details).not.toHaveProperty('definesFilters');
+      expect(details?.details.upstream).toEqual({ name: 'origin/main', ahead: 0, behind: 1 });
+    });
   });
 
   it('never has more than 8 git detail jobs in flight', async () => {

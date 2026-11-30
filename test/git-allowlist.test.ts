@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COMMIT_LOG_FORMAT, validateGitArgs } from '../src/main/git/allowlist';
+import { COMMIT_LOG_FORMAT, FAST_FORWARD_ARGS, validateGitArgs } from '../src/main/git/allowlist';
 import { RANGED_LOG_REJECTS } from './rangedLogRejects';
 
 describe('validateGitArgs', () => {
@@ -116,6 +116,48 @@ describe('the fetch and credential helper reads (ADR-0008 clauses 3 and 6)', () 
     [['config', '--file', '/x', '--get-all', 'credential.helper']],
     [['config', '--list']],
   ])('rejects %j', (args) => {
+    expect(validateGitArgs(args).ok).toBe(false);
+  });
+});
+
+describe('the fast-forward (ADR-0009 clause 2, amended by ADR-0015 clause 1)', () => {
+  const MERGE = ['merge', '--ff-only', '--quiet', '@{upstream}'];
+
+  it('accepts exactly the one merge shape', () => {
+    expect(FAST_FORWARD_ARGS).toEqual(MERGE);
+    expect(validateGitArgs(MERGE)).toEqual({ ok: true });
+  });
+
+  it.each([
+    { name: 'a bare merge', args: ['merge', '@{upstream}'] },
+    { name: 'no --ff-only', args: ['merge', '--quiet', '@{upstream}'] },
+    { name: '--no-ff', args: ['merge', '--no-ff', '--quiet', '@{upstream}'] },
+    { name: '--no-ff after --ff-only', args: ['merge', '--ff-only', '--no-ff', '--quiet', '@{upstream}'] },
+    { name: '--squash', args: ['merge', '--squash', '--quiet', '@{upstream}'] },
+    { name: '--squash with --ff-only', args: ['merge', '--ff-only', '--squash', '--quiet', '@{upstream}'] },
+    { name: '--ff instead of --ff-only', args: ['merge', '--ff', '--quiet', '@{upstream}'] },
+    { name: 'reordered flags', args: ['merge', '--quiet', '--ff-only', '@{upstream}'] },
+    { name: 'no --quiet', args: ['merge', '--ff-only', '@{upstream}'] },
+    { name: 'ADR-0009 clause 2 as written', args: ['merge', '--ff-only', '--quiet', '--no-recurse-submodules', '@{upstream}'] },
+    { name: '--recurse-submodules', args: ['merge', '--ff-only', '--quiet', '--recurse-submodules', '@{upstream}'] },
+    { name: 'no ref', args: ['merge', '--ff-only', '--quiet'] },
+    { name: 'a named ref', args: ['merge', '--ff-only', '--quiet', 'origin/main'] },
+    { name: 'the short @{u}', args: ['merge', '--ff-only', '--quiet', '@{u}'] },
+    { name: 'FETCH_HEAD', args: ['merge', '--ff-only', '--quiet', 'FETCH_HEAD'] },
+    { name: 'a second ref', args: [...MERGE, 'origin/other'] },
+    { name: 'an extra flag', args: [...MERGE, '--autostash'] },
+    { name: 'a strategy', args: ['merge', '--ff-only', '--quiet', '-s', 'ours', '@{upstream}'] },
+    { name: 'a trailing -c', args: [...MERGE, '-c', 'core.hooksPath=evil'] },
+    { name: 'a leading -c', args: ['-c', 'core.hooksPath=evil', ...MERGE] },
+    { name: '--no-verify-signatures', args: ['merge', '--ff-only', '--quiet', '--no-verify-signatures', '@{upstream}'] },
+    { name: 'pull', args: ['pull', '--ff-only', '--quiet', '--no-recurse-submodules'] },
+    { name: 'pull with the merge flags', args: ['pull', ...MERGE.slice(1)] },
+    { name: 'rebase', args: ['rebase', '@{upstream}'] },
+    { name: 'rebase with the merge flags', args: ['rebase', ...MERGE.slice(1)] },
+    { name: 'stash', args: ['stash'] },
+    { name: 'reset to the upstream', args: ['reset', '--hard', '@{upstream}'] },
+    { name: 'push', args: ['push'] },
+  ])('rejects $name', ({ args }) => {
     expect(validateGitArgs(args).ok).toBe(false);
   });
 });

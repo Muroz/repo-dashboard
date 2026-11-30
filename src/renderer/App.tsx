@@ -1,12 +1,13 @@
 import * as stylex from '@stylexjs/stylex';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import type { RepoDashboardApi } from '../shared/types';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { RepoDashboardApi, RepoDetails } from '../shared/types';
 import { CommitsProvider } from './components/CommitListDialog';
 import { NotesProvider } from './components/EntryNote';
 import { LegendDialog } from './components/LegendDialog';
 import { OpenersProvider } from './components/OpenActions';
 import { RefreshButton } from './components/RefreshButton';
 import { RepoList } from './components/RepoList';
+import { FastForwardProvider } from './components/UpdateButton';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { createScanStore, type ScanStore } from './store/scanStore';
@@ -73,8 +74,16 @@ export function App({ api, store: givenStore }: AppProps) {
   // Main reconciles notes before it sends `scanFinished`, so notes reload then.
   const [scansFinished, setScansFinished] = useState(0);
 
+  // Repos updated since the last scan started. That scan may have read them
+  // before the merge, so App drops its result for them.
+  const updatedSinceScanStart = useRef(new Set<string>());
+
   useEffect(() => {
     const unsubscribe = api.onScanEvent((event) => {
+      if (event.type === 'scanStarted') updatedSinceScanStart.current.clear();
+      if ((event.type === 'repoDetails' || event.type === 'repoError') && updatedSinceScanStart.current.has(event.id)) {
+        return;
+      }
       store.dispatch(event);
       if (event.type === 'scanFinished') setScansFinished((count) => count + 1);
     });
@@ -104,6 +113,31 @@ export function App({ api, store: givenStore }: AppProps) {
   }, [api]);
   const openSettings = useCallback(() => setView('settings'), []);
 
+  const [allowFastForward, setAllowFastForward] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    api.getAllowFastForward().then(
+      (on) => mounted && setAllowFastForward(on),
+      (error: unknown) => console.error('Could not read Allow fast-forward', error),
+    );
+    return () => {
+      mounted = false;
+    };
+  }, [api]);
+  // Main reads the repo again after an update (ADR-0009 clause 7); the card
+  // takes those details as if a scan had sent them.
+  const fastForward = useMemo(
+    () => ({
+      api,
+      enabled: allowFastForward,
+      onUpdated: (id: string, details: RepoDetails) => {
+        updatedSinceScanStart.current.add(id);
+        store.dispatch({ type: 'repoDetails', id, details });
+      },
+    }),
+    [api, allowFastForward, store],
+  );
+
   return (
     <main {...stylex.props(styles.main)}>
       <header {...stylex.props(styles.header)}>
@@ -129,17 +163,19 @@ export function App({ api, store: givenStore }: AppProps) {
         <OpenersProvider value={api}>
           <CommitsProvider value={api}>
             <NotesProvider value={notes}>
-              <RepoList
-                entries={entries}
-                rootErrors={rootErrors}
-                folderErrors={state.folderErrors}
-                finishedRoots={state.finishedRoots}
-                scanError={state.scanError}
-                prefs={listPrefs}
-                onPrefsChange={updateListPrefs}
-                onAddRoot={addRoot}
-                onOpenSettings={openSettings}
-              />
+              <FastForwardProvider value={fastForward}>
+                <RepoList
+                  entries={entries}
+                  rootErrors={rootErrors}
+                  folderErrors={state.folderErrors}
+                  finishedRoots={state.finishedRoots}
+                  scanError={state.scanError}
+                  prefs={listPrefs}
+                  onPrefsChange={updateListPrefs}
+                  onAddRoot={addRoot}
+                  onOpenSettings={openSettings}
+                />
+              </FastForwardProvider>
             </NotesProvider>
           </CommitsProvider>
         </OpenersProvider>
@@ -154,7 +190,7 @@ export function App({ api, store: givenStore }: AppProps) {
         />
       </div>
       <div hidden={view !== 'settings'}>
-        <SettingsView api={api} reloadKey={rootsAdded} />
+        <SettingsView api={api} reloadKey={rootsAdded} onAllowFastForwardChange={setAllowFastForward} />
       </div>
     </main>
   );

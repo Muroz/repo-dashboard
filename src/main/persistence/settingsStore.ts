@@ -31,6 +31,7 @@ const FIELD_CHECKS: { [K in keyof Settings]: (value: unknown) => boolean } = {
   filter: (value) => LIST_FILTERS.includes(value as ListFilter),
   typeFilter: isProjectTypeList,
   fetchOnRefresh: (value) => typeof value === 'boolean',
+  allowFastForward: (value) => typeof value === 'boolean',
 };
 
 const FIELDS = Object.keys(FIELD_CHECKS) as (keyof Settings)[];
@@ -94,6 +95,7 @@ export interface SettingsStore {
   /** Restores `DEFAULT_SKIP_LIST`. */
   resetSkipList(): Promise<Settings>;
   setFetchOnRefresh(on: boolean): Promise<Settings>;
+  setAllowFastForward(on: boolean): Promise<Settings>;
 }
 
 export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs): SettingsStore {
@@ -176,5 +178,6 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
     removeSkipEntry: (entry) => update((s) => ({ ...s, skipList: withoutItem(s.skipList, entry) })),
     resetSkipList: () => update((s) => ({ ...s, skipList: [...DEFAULT_SKIP_LIST] })),
     setFetchOnRefresh: (on) => update((s) => ({ ...s, fetchOnRefresh: on })),
+    setAllowFastForward: (on) => update((s) => ({ ...s, allowFastForward: on })),
   };
 }

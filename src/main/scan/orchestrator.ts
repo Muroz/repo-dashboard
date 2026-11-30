@@ -7,15 +7,19 @@
 
 import os from 'node:os';
 import path from 'node:path';
+import { canFastForward, type FastForwardFacts } from '../../shared/canFastForward';
 import type { ProjectType, RepoDetails, ScanEvent } from '../../shared/types';
 import { getHeadCommit } from '../git/commitInfo';
 import { fetchRemote } from '../git/fetch';
 import { getStatus } from '../git/getStatus';
+import type { RepoStatus } from '../git/parseStatus';
 import { getRemote } from '../git/remote';
 import {
   GitNotFoundError,
   createCredentialHelperReader,
+  findFilterNames,
   locateGit,
+  runGit,
   type CredentialHelperReader,
   type GitError,
 } from '../git/runGit';
@@ -108,6 +112,25 @@ async function fetchFirst(
   return result.message;
 }
 
+/** The card's branch, file counts and upstream, from `git status`. */
+export function statusFacts(status: RepoStatus): FastForwardFacts {
+  return {
+    head: status.detached
+      ? { kind: 'detached', shortHash: status.shortHash ?? '' }
+      : { kind: 'branch', name: status.branch ?? '' },
+    changes: { staged: status.staged, modified: status.modified, untracked: status.untracked },
+    upstream:
+      status.upstream !== null && status.ahead !== null && status.behind !== null
+        ? { name: status.upstream, ahead: status.ahead, behind: status.behind }
+        : null,
+  };
+}
+
+/** Reads one repo's details again, with no fetch, for example after an update (ADR-0009 clause 7). */
+export function readRepoDetails(repoPath: string): Promise<RepoDetails> {
+  return readDetails(repoPath, null);
+}
+
 /**
  * Reads one repo's details. With `fetchHelpers`, it first fetches, before
  * `git status` (ADR-0008 clause 2). The git calls run one after another, so
@@ -127,17 +150,19 @@ async function readDetails(repoPath: string, fetchHelpers: CredentialHelperReade
   const { url } = fetched ?? unwrap(await getRemote(repoPath));
   const { worktrees } = unwrap(await getWorktrees(repoPath));
   const types = await detectProjectTypes(repoPath);
+  const facts = statusFacts(status);
+  // Only a branch that could be fast-forwarded needs the filter check, so
+  // most repos cost no extra git call. A failed check leaves it unknown rather
+  // than failing the card: the update handler checks again and refuses then.
+  const filters = canFastForward(facts, false)
+    ? await findFilterNames(repoPath, (args) => runGit(repoPath, args))
+    : undefined;
+  const definesFilters = filters?.ok ? filters.names.length > 0 : undefined;
 
   return {
     ...(fetchError === undefined ? {} : { fetchError }),
-    head: status.detached
-      ? { kind: 'detached', shortHash: status.shortHash ?? '' }
-      : { kind: 'branch', name: status.branch ?? '' },
-    changes: { staged: status.staged, modified: status.modified, untracked: status.untracked },
-    upstream:
-      status.upstream !== null && status.ahead !== null && status.behind !== null
-        ? { name: status.upstream, ahead: status.ahead, behind: status.behind }
-        : null,
+    ...(definesFilters === undefined ? {} : { definesFilters }),
+    ...facts,
     lastCommit:
       'noCommits' in commit
         ? null

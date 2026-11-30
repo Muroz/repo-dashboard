@@ -16,6 +16,9 @@ Proposed
 - Amended by [ADR-0013](0013-a-fetch-sets-git-allow-protocol-and-git-proxy-comma.md) clause 10
 - Amended by [ADR-0014](0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md) clause 7
 - Amended by [ADR-0014](0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md) clause 10
+- Amended by [ADR-0015](0015-the-fast-forward-drops-no-recurse-submodules-and-swi.md) clause 10
+- Amended by [ADR-0016](0016-the-fast-forward-is-refused-when-the-repo-s-config-could-steer-a-global-filter-or-move-the-work-tree.md) clause 7
+- Amended by [ADR-0016](0016-the-fast-forward-is-refused-when-the-repo-s-config-could-steer-a-global-filter-or-move-the-work-tree.md) clause 10
 
 ## Context
 The scanner runs git in every repo under the user's roots (ADR-0003), including repos cloned from strangers or unpacked from an archive. Git reads each repo's own config, attributes and submodules, and some settings there name a program that even a read-only command such as `git status` or `git log` then runs. A planted repo could use that to run code as the user the moment the dashboard scans it.

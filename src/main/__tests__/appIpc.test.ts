@@ -76,6 +76,8 @@ async function launch(runScan?: (request: ScanRequest, emit: (event: ScanEvent) 
     startScan: () => listeners.get(IPC_CHANNELS.scanStart)!({ sender }),
     pickFolder: () => handlers.get(IPC_CHANNELS.settingsAddRootViaPicker)!({ sender }),
     listCommits: (request: unknown) => handlers.get(IPC_CHANNELS.gitCommitsBetween)!({ sender }, request),
+    fastForward: (request: unknown) => handlers.get(IPC_CHANNELS.repoFastForward)!({ sender }, request),
+    setAllowFastForward: (on: unknown) => handlers.get(IPC_CHANNELS.settingsSetAllowFastForward)!({ sender }, on),
   };
 }
 
@@ -106,6 +108,38 @@ describe('the commit list channel', () => {
     await expect(app.listCommits({ path: repo, side: 'ahead' })).resolves.toEqual({ ok: true, commits: [] });
     expect(runGitMock).toHaveBeenCalledTimes(1);
     expect(runGitMock.mock.calls[0]![0]).toBe(repo);
+  });
+});
+
+describe('the fast-forward channel', () => {
+  it('accepts only a scanned repo, honours the saved setting, and reads status before any merge', async () => {
+    const repo = path.join(base, 'app');
+    mkdirSync(repo);
+    const runScan = vi.fn(async (request: ScanRequest, emit: (event: ScanEvent) => void) => {
+      emit({ type: 'scanStarted', roots: [...request.roots] });
+      emit({ type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false });
+      emit({ type: 'scanFinished' });
+      return emptyResult(request.roots);
+    });
+    const app = await launch(runScan);
+    runGitMock.mockClear();
+
+    await expect(app.fastForward({ realpath: repo })).resolves.toMatchObject({ ok: false, code: 'UNKNOWN_REPO' });
+    app.startScan();
+    await app.scan.idle();
+    await expect(app.fastForward({ realpath: repo })).resolves.toMatchObject({ ok: false, code: 'DISABLED' });
+    expect(runGitMock).not.toHaveBeenCalled();
+
+    await app.setAllowFastForward(true);
+    expect(app.settings.get().allowFastForward).toBe(true);
+    // The fake git names the repo as its work tree, then prints an empty
+    // status: no branch or upstream to move.
+    runGitMock.mockResolvedValueOnce({ ok: true, stdout: `${repo}\n` });
+    await expect(app.fastForward({ realpath: repo })).resolves.toMatchObject({ ok: false, code: 'NOT_ELIGIBLE' });
+    expect(runGitMock.mock.calls).toEqual([
+      [repo, ['rev-parse', '--show-toplevel']],
+      [repo, ['status', '--porcelain=v2', '--branch']],
+    ]);
   });
 });
 

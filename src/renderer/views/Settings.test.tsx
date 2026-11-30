@@ -8,10 +8,12 @@ import { SettingsView } from './Settings';
 const DEFAULTS = ['node_modules', 'dist'];
 
 function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [], skipList: [...DEFAULTS] }) {
-  const saved = { ...structuredClone(initial), fetchOnRefresh: false };
+  const saved = { ...structuredClone(initial), fetchOnRefresh: false, allowFastForward: false };
   const api = {
     getFetchOnRefresh: vi.fn(async () => saved.fetchOnRefresh),
     setFetchOnRefresh: vi.fn(async (on: boolean) => (saved.fetchOnRefresh = on)),
+    getAllowFastForward: vi.fn(async () => saved.allowFastForward),
+    setAllowFastForward: vi.fn(async (on: boolean) => (saved.allowFastForward = on)),
     getScanSettings: vi.fn(async () => structuredClone(saved)),
     addRootViaPicker: vi.fn(async (): Promise<string[] | null> => null),
     removeRoot: vi.fn(async (root: string) => (saved.roots = saved.roots.filter((r) => r !== root))),
@@ -245,6 +247,60 @@ describe('Settings view', () => {
       expect(fetchSwitch().disabled).toBe(false);
       expect(fetchSwitch().checked).toBe(false);
       expect(within(section('Fetch on refresh')).getByRole('alert').textContent).toMatch(/Could not save/);
+      error.mockRestore();
+    });
+  });
+
+  describe('Allow fast-forward (ADR-0009 clause 1)', () => {
+    const fastForwardSwitch = () => screen.getByRole<HTMLInputElement>('switch', { name: 'Allow fast-forward' });
+
+    it('shows the saved value, off by default, with the line saying it changes files', async () => {
+      await renderView(fakeApi().api);
+      expect(fastForwardSwitch().checked).toBe(false);
+      const help = within(section('Allow fast-forward')).getByText(
+        'Lets you fast-forward a branch that is only behind. This changes files in the repo.',
+      );
+      expect(fastForwardSwitch().getAttribute('aria-describedby')).toBe(help.id);
+    });
+
+    it('shows a saved true after a reload', async () => {
+      const { api, saved } = fakeApi();
+      saved.allowFastForward = true;
+      await renderView(api);
+      expect(fastForwardSwitch().checked).toBe(true);
+    });
+
+    it('saves a toggle, shows what main saved and reports it to the app', async () => {
+      const { api, saved } = fakeApi();
+      const onChange = vi.fn();
+      render(<SettingsView api={api} onAllowFastForwardChange={onChange} />);
+      await settle();
+      fireEvent.click(fastForwardSwitch());
+      await settle();
+      expect(api.setAllowFastForward).toHaveBeenLastCalledWith(true);
+      expect(saved.allowFastForward).toBe(true);
+      expect(fastForwardSwitch().checked).toBe(true);
+      expect(onChange).toHaveBeenLastCalledWith(true);
+      expect(api.setFetchOnRefresh).not.toHaveBeenCalled();
+
+      fireEvent.click(fastForwardSwitch());
+      await settle();
+      expect(onChange).toHaveBeenLastCalledWith(false);
+      expect(fastForwardSwitch().checked).toBe(false);
+    });
+
+    it('stays as saved and says so when the save fails', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = fakeApi();
+      const onChange = vi.fn();
+      api.setAllowFastForward.mockRejectedValueOnce(new Error('disk full'));
+      render(<SettingsView api={api} onAllowFastForwardChange={onChange} />);
+      await settle();
+      fireEvent.click(fastForwardSwitch());
+      await settle();
+      expect(fastForwardSwitch().checked).toBe(false);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(within(section('Allow fast-forward')).getByRole('alert').textContent).toMatch(/Could not save/);
       error.mockRestore();
     });
   });

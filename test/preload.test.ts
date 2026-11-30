@@ -62,12 +62,21 @@ describe('preload settings bridge', () => {
     filter: 'changes',
     typeFilter: ['node', 'go'],
     fetchOnRefresh: true,
+    allowFastForward: true,
   };
 
   it('getFetchOnRefresh reads settings:get and returns only that field', async () => {
     electron.invoke.mockResolvedValue(settings);
     await expect(api.getFetchOnRefresh()).resolves.toBe(true);
     expect(electron.invoke.mock.calls).toEqual([['settings:get']]);
+  });
+
+  it('getAllowFastForward reads settings:get and returns only that field', async () => {
+    electron.invoke.mockResolvedValue({ ...settings, allowFastForward: false });
+    await expect(api.getAllowFastForward()).resolves.toBe(false);
+    electron.invoke.mockResolvedValue(settings);
+    await expect(api.getAllowFastForward()).resolves.toBe(true);
+    expect(electron.invoke.mock.calls).toEqual([['settings:get'], ['settings:get']]);
   });
 
   it('getListPrefs and getScanSettings read settings:get and return only their fields', async () => {
@@ -101,6 +110,11 @@ describe('preload settings bridge', () => {
       method: 'setFetchOnRefresh',
       call: () => api.setFetchOnRefresh(true),
       args: ['settings:setFetchOnRefresh', true],
+    },
+    {
+      method: 'setAllowFastForward',
+      call: () => api.setAllowFastForward(true),
+      args: ['settings:setAllowFastForward', true],
     },
   ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
     const reply = { ok: true, list: ['x'] };
@@ -164,6 +178,16 @@ describe('preload commit list bridge', () => {
     const request = { path: '/code/app', side: 'behind' as const, extra: 'x' };
     await expect(api.getCommitsBetween(request)).resolves.toBe(reply);
     expect(electron.invoke.mock.calls).toEqual([['git:commitsBetween', { path: '/code/app', side: 'behind' }]]);
+  });
+});
+
+describe('preload fast-forward bridge', () => {
+  it('fastForward invokes repo:fastForward with only the realpath', async () => {
+    const reply = { ok: false, code: 'DISABLED', message: 'off' };
+    electron.invoke.mockResolvedValueOnce(reply);
+    const request = { realpath: '/code/app', extra: 'x' };
+    await expect(api.fastForward(request)).resolves.toBe(reply);
+    expect(electron.invoke.mock.calls).toEqual([['repo:fastForward', { realpath: '/code/app' }]]);
   });
 });
 

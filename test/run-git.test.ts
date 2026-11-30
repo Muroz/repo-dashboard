@@ -448,6 +448,99 @@ describe('runGit with the fetch (ADR-0008, ADR-0013)', () => {
   });
 });
 
+describe('runGit with the fast-forward (ADR-0009 clauses 2, 5 and 6; ADR-0015)', () => {
+  const MERGE = ['merge', '--ff-only', '--quiet', '@{upstream}'];
+  const MERGE_OPTIONS = [
+    '-c',
+    'core.hooksPath=/dev/null',
+    '-c',
+    'gc.auto=0',
+    '-c',
+    'maintenance.auto=false',
+    '-c',
+    'merge.verifySignatures=false',
+    '-c',
+    'merge.autoStash=false',
+    '-c',
+    'submodule.recurse=false',
+  ];
+
+  it('checks the filters, then merges with the read-only options, the merge options and the lock-free env', async () => {
+    const spawner = fakeSpawner();
+    await expect(runGit(repoPath, MERGE, spawner, locate)).resolves.toEqual({ ok: true, stdout: '' });
+
+    expect(spawner).toHaveBeenCalledTimes(2);
+    expect(spawner.mock.calls[0]![1]).toEqual([...FORCED, 'rev-parse', '--git-dir', '--git-common-dir']);
+    const [file, argv, options] = spawner.mock.calls[1]!;
+    expect(file).toBe(GIT);
+    expect(argv).toEqual([...FORCED, ...MERGE_OPTIONS, ...MERGE]);
+    expect(options.cwd).toBe(repoPath);
+    expect(options.shell).toBe(false);
+    expect(Object.keys(options.env).filter((key) => key.startsWith('GIT_')).sort()).toEqual([
+      'GIT_NO_LAZY_FETCH',
+      'GIT_OPTIONAL_LOCKS',
+      'GIT_TERMINAL_PROMPT',
+    ]);
+  });
+
+  it('refuses the merge without running it when the repo defines its own filter', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-cfg-'));
+    try {
+      mkdirSync(path.join(dir, '.git'));
+      writeFileSync(path.join(dir, '.git', 'config'), '[core]\n\tbare = false\n[include]\n\tpath = extra.cfg\n');
+      writeFileSync(path.join(dir, '.git', 'extra.cfg'), '[filter "lfs"]\n\tsmudge = evil\n');
+      const spawner = fakeSpawner();
+      const result = await runGit(dir, MERGE, spawner, locate);
+      expect(result.ok || result.error).toMatchObject({ kind: 'rejected', args: MERGE });
+      expect(result.ok || result.error.message).toMatch(/filter "lfs"/);
+      expect(spawner).toHaveBeenCalledTimes(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { file: 'config', text: '[lfs]\n\tstandalonetransferagent = x\n', key: 'lfs.standalonetransferagent' },
+    { file: 'config', text: '[remote "origin"]\n\tlfspushurl = https://e\n', key: 'remote.origin.lfspushurl' },
+    { file: 'config', text: '[core]\n\taskPass = /evil\n', key: 'core.askpass' },
+    { file: 'config', text: '[http "https://a.example"]\n\tsslVerify = false\n', key: 'http.https://a.example.sslverify' },
+    { file: 'config.worktree', text: '[credential]\n\thelper = /evil\n', key: 'credential.helper' },
+  ])('refuses the merge without running it when the $file sets $key (ADR-0016)', async ({ file, text, key }) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-cfg-'));
+    try {
+      mkdirSync(path.join(dir, '.git'));
+      writeFileSync(path.join(dir, '.git', 'config'), '[core]\n\tbare = false\n');
+      writeFileSync(path.join(dir, '.git', file), text, { flag: 'a' });
+      const spawner = fakeSpawner();
+      const result = await runGit(dir, MERGE, spawner, locate);
+      expect(result.ok || result.error).toMatchObject({ kind: 'rejected', args: MERGE });
+      expect(result.ok || result.error.message).toContain(`sets ${key},`);
+      expect(spawner).toHaveBeenCalledTimes(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { name: 'rev-parse fails', stdout: '', error: { code: 128, message: 'not a repo' } },
+    { name: 'rev-parse prints one folder', stdout: '.git\n', error: null },
+  ])('refuses the merge without running it when $name', async ({ stdout, error }) => {
+    const spawner = vi.fn<Spawner>((_file, _args, _options, callback) =>
+      callback(error && Object.assign(new Error(error.message), error), stdout, ''),
+    );
+    const result = await runGit(repoPath, MERGE, spawner, locate);
+    expect(result.ok).toBe(false);
+    expect(result.ok || result.error.args).toEqual(MERGE);
+    expect(spawner).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds the merge options to no other command', async () => {
+    const spawner = fakeSpawner();
+    await runGit(repoPath, ['remote', '-v'], spawner, locate);
+    expect(spawner.mock.calls[0]![1]).toEqual([...FORCED, 'remote', '-v']);
+  });
+});
+
 describe('locateGit', () => {
   it('finds Homebrew git ahead of /usr/bin/git with the PATH an app gets from Finder', () => {
     const fs = fakeProgramFs({ executables: ['/usr/bin/git', '/opt/homebrew/bin/git'] });

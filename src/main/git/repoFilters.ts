@@ -1,5 +1,7 @@
-// Finds the filter drivers a scanned repo defines in its own config, and the
-// keys that would change how a fetch connects (ADR-0006 clause 7, ADR-0014).
+// Finds the filter drivers a scanned repo defines in its own config, the keys
+// that would change how a fetch connects, and the keys that would steer a
+// filter from the user's own config during a fast-forward (ADR-0006 clause 7,
+// ADR-0014, ADR-0016).
 //
 // A filter driver is a `[filter "<name>"]` config section whose `clean`,
 // `smudge` or `process` key names a command. `.gitattributes` picks the driver
@@ -25,12 +27,29 @@ export interface ParsedConfig {
    * as `remote.<name>.proxy` (ADR-0014).
    */
   connectionKeys: string[];
+  /**
+   * Keys that a filter from the user's own config, such as git-lfs, reads
+   * from the repo during the fast-forward's checkout to start a program or
+   * pick a server: every connection key, every `lfs` key, `remote.*.lfsurl`
+   * and `remote.*.lfspushurl`, `core.sshCommand`, `core.askPass` and every
+   * `credential` key (ADR-0016).
+   */
+  updateKeys: string[];
   includePaths: string[];
 }
 
 // A key line: the key name, up to whitespace, `=` or a comment.
 const KEY = /^\s*([^\s=#;]+)/;
 const PROXY_KEYS = new Set(['proxy', 'proxyauthmethod']);
+// git-lfs passes these on to `ssh` and to `git credential`, which run them.
+const PROGRAM_KEYS: Readonly<Record<string, ReadonlySet<string>>> = {
+  core: new Set(['sshcommand', 'askpass']),
+  remote: new Set(['lfsurl', 'lfspushurl']),
+};
+
+function isUpdateKey(section: string, key: string): boolean {
+  return section === 'lfs' || section === 'credential' || PROGRAM_KEYS[section]?.has(key) === true;
+}
 
 function unescape(text: string): string {
   return text.replace(/\\(.)/g, '$1');
@@ -57,6 +76,7 @@ function parseValue(raw: string): string {
 export function parseConfig(text: string): ParsedConfig {
   const filterNames: string[] = [];
   const connectionKeys: string[] = [];
+  const updateKeys: string[] = [];
   const includePaths: string[] = [];
   let section = '';
   let subsection: string | undefined;
@@ -77,8 +97,11 @@ export function parseConfig(text: string): ParsedConfig {
     // Over-collecting only refuses a fetch, so any key counts, even a line git
     // would read as the rest of a value. A `proxy` key counts in any section.
     const key = KEY.exec(body)?.[1]?.toLowerCase();
-    if (key !== undefined && (section === 'http' || PROXY_KEYS.has(key))) {
-      connectionKeys.push([section, subsection, key].filter((part) => part !== undefined).join('.'));
+    if (key !== undefined) {
+      const fullKey = [section, subsection, key].filter((part) => part !== undefined).join('.');
+      const connects = section === 'http' || PROXY_KEYS.has(key);
+      if (connects) connectionKeys.push(fullKey);
+      if (connects || isUpdateKey(section, key)) updateKeys.push(fullKey);
     }
     // Over-collecting is harmless, so every includeIf path counts whatever
     // its condition.
@@ -87,7 +110,7 @@ export function parseConfig(text: string): ParsedConfig {
       if (match) includePaths.push(parseValue(match[1]!));
     }
   }
-  return { filterNames, connectionKeys, includePaths };
+  return { filterNames, connectionKeys, updateKeys, includePaths };
 }
 
 function resolveInclude(includePath: string, fromFile: string): string {
@@ -112,6 +135,15 @@ export async function collectFilterNames(configFiles: readonly string[]): Promis
  */
 export async function collectConnectionKeys(configFiles: readonly string[]): Promise<string[]> {
   return collect(configFiles, (parsed) => parsed.connectionKeys);
+}
+
+/**
+ * Collects the update keys (see `ParsedConfig`) from the given config files
+ * and every file they include, so runGit can refuse a fast-forward whose
+ * checkout a filter from the user's own config would run with them (ADR-0016).
+ */
+export async function collectUpdateKeys(configFiles: readonly string[]): Promise<string[]> {
+  return collect(configFiles, (parsed) => parsed.updateKeys);
 }
 
 async function collect(

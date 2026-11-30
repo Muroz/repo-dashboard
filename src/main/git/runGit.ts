@@ -1,6 +1,7 @@
 // The app's only way to run git (ADR-0001). It spawns the system `git` binary
 // with no shell, and only for the argument lists in `allowlist.ts`: read-only
-// commands, plus the opt-in fetch that ADR-0008 allows.
+// commands, plus the opt-in fetch that ADR-0008 allows and the fast-forward
+// that ADR-0009 allows.
 // `scripts/check-git-boundaries.mts` fails the build if any other module in
 // the repo, outside a short list of tests, imports `child_process`.
 
@@ -10,8 +11,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { E2E_GIT_LOG, e2eLogger } from '../e2eLog';
 import { buildSearchPath, realFs, resolveProgram, type ProgramFs } from '../programPath';
-import { CREDENTIAL_HELPER_READS, isAllowedFetch, isCredentialHelperRead, validateGitArgs } from './allowlist';
-import { collectConnectionKeys, collectFilterNames } from './repoFilters';
+import {
+  CREDENTIAL_HELPER_READS,
+  isAllowedFetch,
+  isCredentialHelperRead,
+  isFastForward,
+  validateGitArgs,
+} from './allowlist';
+import { collectConnectionKeys, collectFilterNames, collectUpdateKeys } from './repoFilters';
 
 export const GIT_NOT_FOUND_MESSAGE =
   'git was not found. Install it with `xcode-select --install` or `brew install git`, then refresh.';
@@ -232,7 +239,95 @@ export interface RunGitOptions {
   credentialHelpers?: CredentialHelperReader;
 }
 
-const GIT_DIRS = ['rev-parse', '--git-dir', '--git-common-dir'] as const;
+/**
+ * The `-c` options a fast-forward adds to the read-only ones above, each
+ * closing a path through which `git merge` could start a program the repo's
+ * config names, or change more than the branch and work tree:
+ * - `core.hooksPath=/dev/null`: no `post-merge`, `post-checkout` or
+ *   `reference-transaction` hook runs (ADR-0009 clause 6).
+ * - `gc.auto=0` and `maintenance.auto=false`: no background repack.
+ * - `merge.verifySignatures=false`: a repo that sets it to true makes the
+ *   merge run its own `gpg.program` on the upstream commits (ADR-0015).
+ * - `merge.autoStash=false`: git never stashes the user's changes, which the
+ *   app must not do (ADR-0015).
+ * - `submodule.recurse=false`: git never updates a submodule's work tree,
+ *   which `git merge` has no command-line flag for (ADR-0015).
+ */
+export const MERGE_CONFIG = [
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'gc.auto=0',
+  '-c',
+  'maintenance.auto=false',
+  '-c',
+  'merge.verifySignatures=false',
+  '-c',
+  'merge.autoStash=false',
+  '-c',
+  'submodule.recurse=false',
+] as const;
+
+/** Asks git where the repo's config files live. */
+export const GIT_DIRS = ['rev-parse', '--git-dir', '--git-common-dir'] as const;
+
+/**
+ * Turns the output of `GIT_DIRS` into the repo's own config files: `config`,
+ * and `config.worktree`, which git reads when extensions.worktreeConfig is on.
+ * Returns `null` when git did not print exactly two folders.
+ */
+export function repoConfigPaths(repoPath: string, gitDirsStdout: string): string[] | null {
+  const lines = gitDirsStdout.split('\n').filter(Boolean);
+  if (lines.length !== 2) return null;
+  const [gitDir, commonDir] = lines.map((dir) => path.resolve(repoPath, dir)) as [string, string];
+  return [path.join(commonDir, 'config'), path.join(gitDir, 'config.worktree')];
+}
+
+type RunInRepo = (args: readonly string[]) => Promise<GitResult>;
+
+async function configFilesVia(
+  repoPath: string,
+  run: RunInRepo,
+): Promise<{ ok: true; files: string[] } | { ok: false; error: GitError }> {
+  const dirs = await run(GIT_DIRS);
+  if (!dirs.ok) return dirs;
+  const files = repoConfigPaths(repoPath, dirs.stdout);
+  if (files === null) {
+    const message = 'rev-parse did not print the git dirs';
+    return { ok: false, error: { kind: 'spawn', message, args: GIT_DIRS, stderr: '', exitCode: null } };
+  }
+  return { ok: true, files };
+}
+
+export type FilterNamesResult = { ok: true; names: string[] } | { ok: false; error: GitError };
+
+/**
+ * Lists the filter drivers the repo's own config defines (ADR-0006 clause 6).
+ * `run` runs one allowlisted git command in the repo.
+ */
+export async function findFilterNames(repoPath: string, run: RunInRepo): Promise<FilterNamesResult> {
+  const files = await configFilesVia(repoPath, run);
+  if (!files.ok) return files;
+  return { ok: true, names: await collectFilterNames(files.files) };
+}
+
+export type UpdateBlockersResult =
+  | { ok: true; filterNames: string[]; updateKeys: string[] }
+  | { ok: false; error: GitError };
+
+/**
+ * Lists what in the repo's own config rules out a fast-forward: its filter
+ * drivers (ADR-0009 clause 5) and its update keys (ADR-0016 clause 1).
+ */
+export async function findUpdateBlockers(repoPath: string, run: RunInRepo): Promise<UpdateBlockersResult> {
+  const files = await configFilesVia(repoPath, run);
+  if (!files.ok) return files;
+  return {
+    ok: true,
+    filterNames: await collectFilterNames(files.files),
+    updateKeys: await collectUpdateKeys(files.files),
+  };
+}
 
 // Apple's /usr/bin/git is a shim that runs the git inside the Command Line
 // Tools or Xcode. With neither installed, or with the active developer folder
@@ -259,19 +354,11 @@ async function repoConfigFiles(
   const dirs = await runGit(repoPath, GIT_DIRS, spawner, () => git);
   // Report the failure against the caller's command, not the inner rev-parse.
   if (!dirs.ok) return { ok: false, result: { ok: false, error: { ...dirs.error, args } } };
-  const lines = dirs.stdout.split('\n').filter(Boolean);
-  if (lines.length !== 2) {
+  const files = repoConfigPaths(repoPath, dirs.stdout);
+  if (files === null) {
     return { ok: false, result: failure('spawn', 'rev-parse did not print the git dirs', args) };
   }
-  const [gitDir, commonDir] = lines.map((dir) => path.resolve(repoPath, dir)) as [string, string];
-  return {
-    ok: true,
-    files: [
-      path.join(commonDir, 'config'),
-      // Per-worktree config, read when extensions.worktreeConfig is on.
-      path.join(gitDir, 'config.worktree'),
-    ],
-  };
+  return { ok: true, files };
 }
 
 /**
@@ -389,6 +476,22 @@ export async function runGit(
       return fail('spawn', `could not read your credential helpers: ${helpers.error.message}`);
     }
     forcedConfig = fetchConfig(args[args.length - 1]!, helpers.helpers);
+  } else if (isFastForward(args)) {
+    // Switching a repo's filter off would check files out in a form the repo
+    // doesn't expect, so a repo with its own filter gets no merge at all
+    // (ADR-0009 clause 5). A filter from the user's own config, such as
+    // git-lfs, runs on the checkout too and reads the repo's config, so a
+    // repo that sets a key it would use gets none either (ADR-0016). The IPC
+    // handler checks first to say why; this check stops any other caller.
+    const blockers = await findUpdateBlockers(repoPath, (inner) => runGit(repoPath, inner, spawner, () => git));
+    if (!blockers.ok) return { ok: false, error: { ...blockers.error, args } };
+    if (blockers.filterNames.length > 0) {
+      return fail('rejected', `the repo's config defines the filter ${JSON.stringify(blockers.filterNames[0])}`);
+    }
+    if (blockers.updateKeys.length > 0) {
+      return fail('rejected', `the repo's config sets ${blockers.updateKeys[0]}, which a filter could use`);
+    }
+    forcedConfig = [...FORCED_CONFIG, ...MERGE_CONFIG];
   } else if (args[0] === 'status') {
     const overrides = await filterOverrides(repoPath, args, spawner, git);
     if (!overrides.ok) return overrides.result;

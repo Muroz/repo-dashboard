@@ -108,4 +108,11 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
   ipcMain.handle(IPC_CHANNELS.settingsSetFetchOnRefresh, async (_event, on) =>
     typeof on === 'boolean' ? (await store().setFetchOnRefresh(on)).fetchOnRefresh : store().get().fetchOnRefresh,
   );
+
+  // Likewise, a stray payload can't turn on updates (ADR-0009 clause 1).
+  ipcMain.handle(IPC_CHANNELS.settingsSetAllowFastForward, async (_event, on) =>
+    typeof on === 'boolean'
+      ? (await store().setAllowFastForward(on)).allowFastForward
+      : store().get().allowFastForward,
+  );
 }

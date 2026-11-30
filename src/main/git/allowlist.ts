@@ -1,6 +1,6 @@
 // The only git argument lists `runGit` will run. ADR-0001 limits the app to
 // these read-only commands, plus the one fetch shape and the credential helper
-// reads that ADR-0008 allows. Each shape matches the whole argument list, so a
+// reads that ADR-0008 allows, and the one fast-forward that ADR-0009 allows. Each shape matches the whole argument list, so a
 // leading global option such as `-c` or `--exec-path`, or any extra argument,
 // fails the check.
 
@@ -67,6 +67,18 @@ const REMOTE_NAME = /^[A-Za-z0-9._-]+$/;
 
 export function isFetchableRemoteName(name: string): boolean {
   return REMOTE_NAME.test(name) && !name.startsWith('-') && name !== '.' && name !== '..';
+}
+
+/**
+ * The only merge: a fast-forward of the current branch to its upstream as last
+ * fetched (ADR-0009 clause 2, amended by ADR-0015 clause 1). It never creates
+ * a commit. `git merge` has no `--no-recurse-submodules`, so runGit passes
+ * `-c submodule.recurse=false` instead.
+ */
+export const FAST_FORWARD_ARGS = ['merge', '--ff-only', '--quiet', '@{upstream}'] as const;
+
+export function isFastForward(args: readonly string[]): boolean {
+  return sameArgs(args, FAST_FORWARD_ARGS);
 }
 
 /** Reads the user's credential helpers, outside any repo (ADR-0008 clause 6). */
@@ -138,6 +150,12 @@ export function validateGitArgs(args: readonly string[]): ValidationResult {
     return isAllowedFetch(args)
       ? { ok: true }
       : { ok: false, reason: 'fetch must be exactly: fetch --quiet --no-recurse-submodules <remote>' };
+  }
+
+  if (command === 'merge') {
+    return isFastForward(args)
+      ? { ok: true }
+      : { ok: false, reason: 'merge must be exactly: merge --ff-only --quiet @{upstream}' };
   }
 
   if (command === 'config') {

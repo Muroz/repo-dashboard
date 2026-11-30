@@ -57,6 +57,12 @@ export interface RepoDetails {
    * when the scan did not fetch or the fetch worked.
    */
   fetchError?: string;
+  /**
+   * True when the repo's own config defines a filter driver, so the app
+   * refuses to fast-forward it (ADR-0009 clause 5). The scan reads the config
+   * only for a branch that would otherwise qualify, so it is absent otherwise.
+   */
+  definesFilters?: boolean;
 }
 
 export type RepoStatus = 'loading' | 'loaded' | 'error';
@@ -149,6 +155,12 @@ export interface Settings {
    * Off by default, since it contacts each repo's remote (ADR-0002, ADR-0008).
    */
   fetchOnRefresh: boolean;
+  /**
+   * When `true`, a card whose branch is only behind shows an Update button
+   * that fast-forwards it. Off by default, since it writes to the repo
+   * (ADR-0009 clause 1).
+   */
+  allowFastForward: boolean;
 }
 
 /** The settings the repo list toolbar reads and changes over IPC. */
@@ -279,6 +291,8 @@ export const IPC_CHANNELS = {
   settingsResetSkipList: 'settings:resetSkipList',
   /** Renderer to main, invoke. Takes a boolean; resolves to the saved `fetchOnRefresh`. */
   settingsSetFetchOnRefresh: 'settings:setFetchOnRefresh',
+  /** Renderer to main, invoke. Takes a boolean; resolves to the saved `allowFastForward`. */
+  settingsSetAllowFastForward: 'settings:setAllowFastForward',
   /** Renderer to main, invoke. Opens a scanned repo or worktree path in VS Code; resolves to an `OpenResult`. */
   openVSCode: 'open:vscode',
   /** Renderer to main, invoke. Shows a scanned path in Finder; resolves to an `OpenResult`. */
@@ -303,6 +317,11 @@ export const IPC_CHANNELS = {
    * `CommitsBetweenResult`. The only channel that runs the ranged log (ADR-0010).
    */
   gitCommitsBetween: 'git:commitsBetween',
+  /**
+   * Renderer to main, invoke. Takes a `FastForwardRequest`; resolves to a
+   * `FastForwardResult`. The only channel that runs `git merge` (ADR-0009).
+   */
+  repoFastForward: 'repo:fastForward',
 } as const;
 
 /**
@@ -349,6 +368,36 @@ export type CommitsBetweenResult =
   | { ok: true; commits: CommitSummary[] }
   | { ok: false; code: 'UNKNOWN_PATH' | 'FAILED'; message?: string };
 
+/** What the renderer sends to fast-forward one repo. */
+export interface FastForwardRequest {
+  /** The entry's `id`, which is the repo's realpath. */
+  realpath: string;
+}
+
+/**
+ * On success, `details` holds the repo as git left it. When `ok` is `false`,
+ * `message` says why, for the card:
+ * - `UNKNOWN_REPO`: not a repo from the current or last scan.
+ * - `DISABLED`: the `allowFastForward` setting is off.
+ * - `WORK_TREE`: the repo's config puts its work tree outside the scanned
+ *   folder (ADR-0016 clause 3).
+ * - `NOT_ELIGIBLE`: the branch no longer qualifies (ADR-0009 clause 3).
+ * - `FILTERS`: the repo defines its own filter driver (ADR-0009 clause 5).
+ * - `CONFIG_KEY`: the repo's config sets a key that a filter from the user's
+ *   own config, such as git-lfs, would read (ADR-0016 clause 1).
+ * - `FAILED`: a git call failed, or the merge worked but main could not read
+ *   the repo again. `message` is git's stderr when it printed one, otherwise
+ *   the app's own text.
+ * Every code but `FAILED` means main ran no `git merge`.
+ */
+export type FastForwardResult =
+  | { ok: true; details: RepoDetails }
+  | {
+      ok: false;
+      code: 'UNKNOWN_REPO' | 'DISABLED' | 'WORK_TREE' | 'NOT_ELIGIBLE' | 'FILTERS' | 'CONFIG_KEY' | 'FAILED';
+      message: string;
+    };
+
 export type IpcChannel =(typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
 
 /** The API the preload exposes to the renderer as `window.repoDashboard`. */
@@ -382,7 +431,15 @@ export interface RepoDashboardApi {
   deleteOrphanedNote(noteId: string): Promise<NoteDeleteResult>;
   /** Lists the commits behind a card's ahead or behind count. Runs git only when called. */
   getCommitsBetween(request: CommitsBetweenRequest): Promise<CommitsBetweenResult>;
+  getAllowFastForward(): Promise<boolean>;
+  /** Resolves to the saved value. */
+  setAllowFastForward(on: boolean): Promise<boolean>;
+  /** Fast-forwards one repo's branch to its upstream. Runs git only when called. */
+  fastForward(request: FastForwardRequest): Promise<FastForwardResult>;
 }
+
+/** The part of `RepoDashboardApi` the Update button uses. */
+export type FastForwardApi = Pick<RepoDashboardApi, 'fastForward'>;
 
 /** The part of `RepoDashboardApi` the commit list uses. */
 export type CommitsApi = Pick<RepoDashboardApi, 'getCommitsBetween'>;
@@ -412,4 +469,6 @@ export type SettingsApi = Pick<
   | 'resetSkipList'
   | 'getFetchOnRefresh'
   | 'setFetchOnRefresh'
+  | 'getAllowFastForward'
+  | 'setAllowFastForward'
 >;

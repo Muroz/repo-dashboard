@@ -2,6 +2,7 @@
 // can drive the real wiring with a fake `ipcMain`. It never imports Electron.
 
 import { registerCommitsIpc } from './commitsIpc';
+import { registerFastForwardIpc } from './ipc/fastForward';
 import type { ScanEventTarget } from './scan/ipc';
 import { registerOpenIpc, type OpenIpcDeps } from './openIpc';
 import type { NotesStore } from './persistence/notesStore';
@@ -42,5 +43,12 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
   });
   registerOpenIpc({ ipcMain, knownPaths: scan.knownPaths, ...(deps.openers === undefined ? {} : { openers: deps.openers }) });
   registerCommitsIpc({ ipcMain, knownPaths: scan.knownPaths });
+  // Only repos, not the worktree paths `knownPaths` also holds: updating a
+  // worktree is not allowed yet.
+  registerFastForwardIpc({
+    ipcMain,
+    scannedRepos: scan.scannedRepos,
+    getSettings: () => deps.getSettingsStore().get(),
+  });
   return scan;
 }

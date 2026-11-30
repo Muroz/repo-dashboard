@@ -9,6 +9,7 @@ import type { KnownPaths } from './knownPaths';
 import { registerScanIpc, type ScanEventTarget, type ScanIpcDeps, type ScanIpcMain } from './scan/ipc';
 import type { ScanResult } from './scan/orchestrator';
 import { createScanIndexes } from './scanIndexes';
+import type { ScannedRepos } from './scannedRepos';
 
 export interface ScanAndNotesIpcDeps {
   ipcMain: ScanIpcMain & NotesHandlersIpcMain;
@@ -19,6 +20,7 @@ export interface ScanAndNotesIpcDeps {
 
 export function registerScanAndNotesIpc(deps: ScanAndNotesIpcDeps): {
   knownPaths: KnownPaths;
+  scannedRepos: ScannedRepos;
   startScan(sender: ScanEventTarget): void;
   idle(): Promise<ScanResult | null>;
 } {
@@ -31,5 +33,5 @@ export function registerScanAndNotesIpc(deps: ScanAndNotesIpcDeps): {
     onScanResult: notes.reconcileAfterScan,
     ...(deps.runScan === undefined ? {} : { runScan: deps.runScan }),
   });
-  return { knownPaths, startScan: scan.start, idle: scan.idle };
+  return { knownPaths, scannedRepos, startScan: scan.start, idle: scan.idle };
 }

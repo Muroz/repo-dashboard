@@ -63,6 +63,23 @@ describe('settings store edits', () => {
     expect((await third.load()).settings.fetchOnRefresh).toBe(false);
   });
 
+  it('defaults Allow fast-forward to off and round-trips it through a new store instance (ADR-0009 clause 1)', async () => {
+    const first = await loadedStore();
+    expect(first.get().allowFastForward).toBe(false);
+    expect(onDisk().allowFastForward).toBe(false);
+
+    expect((await first.setAllowFastForward(true)).allowFastForward).toBe(true);
+    expect(onDisk().allowFastForward).toBe(true);
+    const second = createSettingsStore({ userDataDir, homeDir });
+    const reloaded = (await second.load()).settings;
+    expect(reloaded.allowFastForward).toBe(true);
+    expect(reloaded.fetchOnRefresh).toBe(false);
+
+    await second.setAllowFastForward(false);
+    const third = createSettingsStore({ userDataDir, homeDir });
+    expect((await third.load()).settings.allowFastForward).toBe(false);
+  });
+
   it('stores a root exactly as given, without resolving it', async () => {
     const store = await loadedStore();
     const { roots } = await store.addRoot('/code/../code/./app/');
@@ -217,6 +234,7 @@ describe('loading a file with missing fields', () => {
       filter: 'all',
       typeFilter: [],
       fetchOnRefresh: false,
+      allowFastForward: false,
     });
   });
 
@@ -234,7 +252,7 @@ describe('loading a file with missing fields', () => {
     const { settings, source } = await createSettingsStore({ userDataDir, homeDir }).load();
 
     expect(source).toBe('file');
-    expect(settings).toEqual({ ...legacy, typeFilter: [], fetchOnRefresh: false });
+    expect(settings).toEqual({ ...legacy, typeFilter: [], fetchOnRefresh: false, allowFastForward: false });
   });
 
   it.each(['true', 1, null])('moves the file aside when fetchOnRefresh is %j, and keeps the fetch off', async (value) => {
@@ -246,6 +264,19 @@ describe('loading a file with missing fields', () => {
     expect(result.source).toBe('recovered');
     expect(result.settings.fetchOnRefresh).toBe(false);
   });
+
+  it.each(['true', 1, null])(
+    'moves the file aside when allowFastForward is %j, and keeps updates off',
+    async (value) => {
+      mkdirSync(userDataDir, { recursive: true });
+      writeFileSync(settingsFile(), JSON.stringify({ roots: ['/a'], allowFastForward: value }));
+
+      const result = await createSettingsStore({ userDataDir, homeDir }).load();
+
+      expect(result.source).toBe('recovered');
+      expect(result.settings.allowFastForward).toBe(false);
+    },
+  );
 
   it('drops repeated items from each list field, keeping the first', async () => {
     mkdirSync(userDataDir, { recursive: true });

@@ -63,7 +63,24 @@ describe('settings handlers', () => {
       'settings:removeSkipEntry',
       'settings:resetSkipList',
       'settings:setFetchOnRefresh',
+      'settings:setAllowFastForward',
     ]);
+  });
+
+  it('settings:setAllowFastForward saves a boolean and ignores anything else', async () => {
+    const { invoke, startScan } = await setup();
+    await expect(invoke(IPC_CHANNELS.settingsSetAllowFastForward, true)).resolves.toBe(true);
+    expect(onDisk().allowFastForward).toBe(true);
+    for (const payload of ['false', 0, null, undefined, {}]) {
+      await expect(invoke(IPC_CHANNELS.settingsSetAllowFastForward, payload)).resolves.toBe(true);
+    }
+    await expect(invoke(IPC_CHANNELS.settingsSetAllowFastForward, false)).resolves.toBe(false);
+    for (const payload of ['true', 1]) {
+      await expect(invoke(IPC_CHANNELS.settingsSetAllowFastForward, payload)).resolves.toBe(false);
+    }
+    expect(onDisk().allowFastForward).toBe(false);
+    expect(onDisk().fetchOnRefresh).toBe(false);
+    expect(startScan).not.toHaveBeenCalled();
   });
 
   it('settings:setFetchOnRefresh saves a boolean and ignores anything else', async () => {

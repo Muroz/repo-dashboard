@@ -11,6 +11,8 @@ export interface FakeGitOptions {
   failStatus?: ReadonlySet<string>;
   /** Makes `git rev-parse` fail for these repo paths. */
   failRevParse?: ReadonlySet<string>;
+  /** Replaces what `rev-parse --git-dir --git-common-dir` prints. */
+  gitDirsStdout?: string;
   /** Makes `git worktree list` fail for these repo paths. */
   failWorktree?: ReadonlySet<string>;
   /** Makes `git status` report an `origin/main` upstream with these counts. */
@@ -72,6 +74,10 @@ export function fakeGit(options: FakeGitOptions = {}) {
           return main === undefined
             ? ok(`${repoPath}/.git\n${repoPath}/.git\n`)
             : ok(`${main}/.git\n${main}/.git/worktrees/wt\n`);
+        }
+        // The config lookup before a fast-forward check.
+        if (args.length === 3 && args[1] === '--git-dir' && args[2] === '--git-common-dir') {
+          return ok(options.gitDirsStdout ?? `${repoPath}/.git\n${repoPath}/.git\n`);
         }
         return ok('');
       }

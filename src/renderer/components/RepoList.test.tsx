@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   CommitsBetweenRequest,
   CommitsBetweenResult,
+  FastForwardRequest,
+  FastForwardResult,
   ListPrefs,
   NoteDeleteResult,
   NoteReattachRequest,
@@ -26,7 +28,7 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
   const unsubscribe = vi.fn(() => {
     listener = null;
   });
-  const store = { prefs: { ...saved } };
+  const store = { prefs: { ...saved }, allowFastForward: false };
   const api = {
     startScan: vi.fn(),
     onScanEvent: vi.fn((next: (event: ScanEvent) => void) => {
@@ -63,6 +65,15 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
       async (_request: CommitsBetweenRequest): Promise<CommitsBetweenResult> => ({
         ok: true,
         commits: [{ shortHash: 'abc1234', subject: 'Fix it', author: 'Ada', date: '2026-01-01T00:00:00Z' }],
+      }),
+    ),
+    getAllowFastForward: vi.fn(async () => store.allowFastForward),
+    setAllowFastForward: vi.fn(async (on: boolean) => (store.allowFastForward = on)),
+    fastForward: vi.fn(
+      async (_request: FastForwardRequest): Promise<FastForwardResult> => ({
+        ok: false,
+        code: 'FAILED',
+        message: 'not stubbed',
       }),
     ),
   } satisfies RepoDashboardApi;
@@ -125,6 +136,145 @@ const settle = () => act(async () => {});
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe('App with the Update button (ADR-0009)', () => {
+  const behindDetails = (): RepoDetails => ({
+    ...details('2025-01-01T00:00:00Z'),
+    upstream: { name: 'origin/main', ahead: 0, behind: 2 },
+  });
+
+  function scanBehindRepo(emit: ReturnType<typeof fakeApi>['emit']) {
+    emit(
+      { type: 'scanStarted', roots: ['/code'] },
+      found('/code/alpha'),
+      { type: 'repoDetails', id: '/code/alpha', details: behindDetails() },
+      { type: 'scanFinished' },
+    );
+  }
+
+  const pill = () => screen.getByTestId('upstream-pill').textContent;
+
+  it('shows no Update button with the setting off', async () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanBehindRepo(emit);
+    expect(screen.queryByTestId('update-button')).toBeNull();
+    expect(api.fastForward).not.toHaveBeenCalled();
+  });
+
+  it('confirms with the branch, upstream and count; Cancel sends nothing', async () => {
+    const { api, emit, store } = fakeApi();
+    store.allowFastForward = true;
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanBehindRepo(emit);
+
+    fireEvent.click(screen.getByTestId('update-button'));
+    const dialog = screen.getByRole('alertdialog', { name: 'Update alpha?' });
+    expect(within(dialog).getByTestId('update-confirm-text').textContent).toBe(
+      'Fast-forward main by 2 commits to match origin/main. This changes files in the repo.',
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await settle();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(api.fastForward).not.toHaveBeenCalled();
+  });
+
+  it('sends the update on confirm and shows Up to date from the details main reads again', async () => {
+    const { api, emit, store } = fakeApi();
+    store.allowFastForward = true;
+    api.fastForward.mockResolvedValueOnce({
+      ok: true,
+      details: { ...behindDetails(), upstream: { name: 'origin/main', ahead: 0, behind: 0 } },
+    });
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanBehindRepo(emit);
+    expect(pill()).toBe('2 behind');
+
+    fireEvent.click(screen.getByTestId('update-button'));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Update' }));
+    await settle();
+
+    expect(api.fastForward.mock.calls).toEqual([[{ realpath: '/code/alpha' }]]);
+    expect(pill()).toBe('Up to date');
+    expect(screen.queryByTestId('update-button')).toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it.each([
+    { kind: 'details', stale: { type: 'repoDetails', id: '/code/alpha', details: behindDetails() } },
+    { kind: 'an error', stale: { type: 'repoError', id: '/code/alpha', message: 'git status failed' } },
+  ] satisfies { kind: string; stale: ScanEvent }[])(
+    'drops $kind for the repo from a scan that ran during the update, but takes the next scan',
+    async ({ stale }) => {
+      const { api, emit, store } = fakeApi();
+      store.allowFastForward = true;
+      api.fastForward.mockResolvedValueOnce({
+        ok: true,
+        details: { ...behindDetails(), upstream: { name: 'origin/main', ahead: 0, behind: 0 } },
+      });
+      render(<App api={api} store={createScanStore()} />);
+      await settle();
+      scanBehindRepo(emit);
+
+      emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/alpha'));
+      fireEvent.click(screen.getByTestId('update-button'));
+      fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Update' }));
+      await settle();
+      emit(stale, { type: 'scanFinished' });
+      expect(pill()).toBe('Up to date');
+
+      scanBehindRepo(emit);
+      expect(pill()).toBe('2 behind');
+    },
+  );
+
+  it("shows git's message on the card when the update fails, and keeps the details", async () => {
+    const { api, emit, store } = fakeApi();
+    store.allowFastForward = true;
+    const message = 'error: The following untracked working tree files would be overwritten by merge:\n\tnew.txt';
+    api.fastForward.mockResolvedValueOnce({ ok: false, code: 'FAILED', message });
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanBehindRepo(emit);
+
+    fireEvent.click(screen.getByTestId('update-button'));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Update' }));
+    await settle();
+
+    expect(screen.getByTestId('update-error').textContent).toBe(message);
+    expect(pill()).toBe('2 behind');
+  });
+
+  it('keeps the button hidden and logs when the setting cannot be read', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { api, emit, store } = fakeApi();
+    store.allowFastForward = true;
+    api.getAllowFastForward.mockRejectedValue(new Error('ipc down'));
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanBehindRepo(emit);
+    expect(screen.queryByTestId('update-button')).toBeNull();
+    expect(error).toHaveBeenCalledWith('Could not read Allow fast-forward', expect.any(Error));
+  });
+
+  it('shows the button once the user turns the setting on in Settings', async () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanBehindRepo(emit);
+    expect(screen.queryByTestId('update-button')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Allow fast-forward' }));
+    await settle();
+    expect(api.setAllowFastForward).toHaveBeenCalledWith(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Repos' }));
+    expect(screen.getByTestId('update-button')).toBeTruthy();
+  });
 });
 
 describe('App', () => {
