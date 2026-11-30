@@ -31,7 +31,7 @@ One user: me, a developer on macOS. No accounts, no sharing, no network sync. Th
 - Desktop app for macOS first. Electron is the likely choice, but I am open to lighter options such as Tauri if they fit.
 - TypeScript for app code where the stack allows it.
 - Styling with StyleX and unstyled primitives such as Radix. No Tailwind or Tailwind-based kits.
-- Read-only towards repos: the app never runs a git command that changes a repo (no fetch, pull, checkout or commit in the first release).
+- Read-only towards repos: the app never runs a git command that changes a repo (no fetch, pull, checkout or commit in the first release). The second release adds two opt-in exceptions, both off by default: fetch on refresh (R-44) and a fast-forward update (R-43).
 - Scanning about 100 repos should feel fast: the list appears in a few seconds, with git details filling in as they load.
 - No cloud services, telemetry or accounts.
 
@@ -70,7 +70,7 @@ One user: me, a developer on macOS. No accounts, no sharing, no network sync. Th
 - R-16: Each entry shows the subject line, author name, and relative date (for example 3 days ago) of the HEAD commit, with the absolute date on hover. A repo with no commits shows No commits yet.
 - R-17: Each entry shows the URL of the origin remote, or of the first remote alphabetically if origin is absent, with any embedded credentials hidden. A repo with no remotes shows No remote.
 - R-18: Each entry lists its linked worktrees with each one's path and branch (or detached state), matching git worktree list. Entries with no linked worktrees show no worktree section, and prunable or missing worktrees are labelled as such.
-- R-19: The app runs only read-only git commands (such as status, rev-parse, log, worktree list, remote) and never runs fetch, pull, checkout, commit, or any command that changes repo state or files. Running the app and scanning leaves every repo's git status and file modification times unchanged, apart from git's own index-refresh behaviour, which the app suppresses via GIT_OPTIONAL_LOCKS=0.
+- R-19: The app runs only read-only git commands (such as status, rev-parse, log, worktree list, remote) and never runs fetch, pull, checkout, commit, or any command that changes repo state or files. Running the app and scanning leaves every repo's git status and file modification times unchanged, apart from git's own index-refresh behaviour, which the app suppresses via GIT_OPTIONAL_LOCKS=0. Exceptions, both opt-in: R-43 (ADR-0009) and R-44 (ADR-0008).
 - R-20: A search box filters the list as the user types to entries whose name or path contains the query, case-insensitive. Clearing the box restores the full list.
 - R-21: A filter control can restrict the list to repos with any staged, modified, or untracked files. It combines with search, and the count of shown versus total repos is visible.
 - R-22: The user can sort the list by name (A–Z, the default) or by last commit date (newest first). Repos with no commits or not-yet-loaded details sort to the end.
@@ -83,16 +83,27 @@ One user: me, a developer on macOS. No accounts, no sharing, no network sync. Th
 - R-29: Notes whose repo is no longer found are kept, not deleted, and are listed in an Orphaned notes view showing the last known path and remote. From there the user can reattach a note to an existing entry or delete it.
 - R-30: With networking disabled, every MVP feature works, and the app makes no network requests, including analytics, crash reporting, or update checks.
 
+## Second release, from QA on 2026-11-30
+- R-40: A filter control restricts the list to repos of one or more project types (Node, Rust, Python, Go). It combines with search and the Has changes filter, and the choice persists like the other filters. Each type's badge has its own colour, the same in the filter and on every card.
+- R-41: The app explains its status terms: branch name, Detached, Clean, staged, modified, untracked, ahead, behind, No upstream, No remote, remote compared with upstream, prunable and missing. Each term shows a short explanation on hover or keyboard focus, and a Legend view lists them all.
+- R-42: A card's upstream state shows in colour: up to date, ahead only, behind only, and both ahead and behind. The colour never stands alone: the counts and a text label stay.
+- R-43: With an opt-in setting on, a branch that is only behind its upstream and has no staged or modified files offers an Update action. It runs a fast-forward after the user confirms, and refuses any other case (ADR-0009).
+- R-44: With an opt-in setting on, every Refresh fetches each repo's remote before reading its status, so ahead and behind counts are current. A fetch that fails or times out shows on that card and doesn't stop the scan (ADR-0008).
+- R-45: Clicking a card's ahead or behind count lists those commits, each with its short hash, subject, author and date (ADR-0010).
+- R-46: Notes are edited in a rich text editor (bold, italic, headings, lists, checkboxes, links, code) and stored as Markdown, so notes written before keep working. The whole note can be read in a dialog, not only the first line.
+- R-47: A card's worktree section is titled "Current worktrees". Each worktree row expands to show the same details a card shows for a repo: branch or detached state, change counts, upstream counts, last commit and its actions.
+- R-48: The app calls itself Repo Dashboard in its window title, its menu and the Dock. When it runs from a terminal during development, the macOS menu name may still read Electron, and the README says so.
+
 ## Later
 - R-31: Each entry offers a refresh action that reloads only that repo's git details without rescanning the roots.
 - R-32: Entries update their git details automatically within a few seconds of changes in the repo, and new or removed repos under roots appear or disappear, all without a manual refresh.
-- R-33: The user can run git fetch for one or all repos to update ahead and behind counts. This is the only write-like git operation and is triggered explicitly by the user.
+- R-33 (now R-44, as fetch on refresh): The user can run git fetch for one or all repos to update ahead and behind counts. This is the only write-like git operation and is triggered explicitly by the user.
 - R-34: The user can assign tags to repos and filter or group the list by tag, with tags stored in app storage alongside notes.
 - R-35: The user can pin repos so they appear at the top of the list regardless of sort order, and pins persist across restarts and rescans.
 - R-36: The user can choose a default editor other than VS Code (for example Cursor, Zed, or a custom command), and the primary Open action uses it.
 - R-37: The user can choose which terminal app (Terminal, iTerm2, Ghostty, Warp) the Open terminal action uses. The default is Terminal.app.
 - R-38: The user can focus search with Cmd+F, move through entries with arrow keys, and open the selected repo in the editor with Enter.
-- R-39: Notes can be written in Markdown and are shown rendered when not being edited.
+- R-39 (now R-46): Notes can be written in Markdown and are shown rendered when not being edited.
 
 ## Architecture
 A single Electron app (TypeScript, React, StyleX, Radix) whose main process walks the roots with Node's fs.readdir (no symlink following, realpath dedupe, built-in skip list plus picomatch ignore globs) and streams repo names and paths to the UI over IPC. A small worker pool, limited to about 8 at once, then shells out to the system git with GIT_OPTIONAL_LOCKS=0 using only read-only commands (status --porcelain=v2 --branch, log -1, remote -v, worktree list --porcelain) and pushes details to the UI per entry as each one finishes. Settings and notes live in two atomically written JSON files in app.getPath('userData'), with notes keyed by real path plus a normalized origin URL for move detection and the Orphaned notes view, and actions call `code`, `open -R` and `open -a Terminal`. A documented scaling path, not built in the MVP, lists upgrades and what triggers each: fdir and a worker-thread scanner with batched streaming once repos reach the thousands or the 3-second listing target is missed; fewer git calls per repo once process spawning dominates refresh time; a git-result cache keyed by .git/index, HEAD and refs mtimes for repeat refreshes at that scale; SQLite with versioned migrations once notes reach the thousands or a feature needs queries or history; and a zod-validated typed IPC contract plus a GitSource interface once file watching or opt-in fetch is added.

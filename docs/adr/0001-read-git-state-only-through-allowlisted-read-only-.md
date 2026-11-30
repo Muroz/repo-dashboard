@@ -10,6 +10,9 @@ Proposed
 - Related to [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md)
 - Related to [ADR-0005](0005-scaling-upgrades-are-built-only-when-their-documen.md)
 - Amended by [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 6
+- Amended by [ADR-0008](0008-git-fetch-runs-only-when-the-user-turns-on-fetch-o.md) clauses 3 and 4
+- Amended by [ADR-0009](0009-a-branch-that-is-only-behind-its-upstream-may-be-f.md) clause 4
+- Amended by [ADR-0010](0010-the-read-only-allowlist-accepts-a-capped-log-of-th.md) clause 3
 
 ## Context
 Branch, dirty counts, ahead/behind, last commit, remotes and worktrees must match what `git status` and `git worktree list` report (R-13 to R-18). Scanning must never change repo state or file modification times (R-19). Parsing git's own porcelain output gives exact parity with no native modules. Git's index refresh during status would otherwise write to .git and change mtimes.

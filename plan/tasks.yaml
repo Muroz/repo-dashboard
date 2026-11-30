@@ -827,3 +827,378 @@ tasks:
       - "Reading PATH from the user's login shell, which needs a shell to run."
     risk: medium
     estimate: M
+  - id: T-021
+    title: Filter by project type, with one colour per type
+    description: >-
+      Cards show Node, Rust, Python and Go badges (T-010), but the list can't
+      be narrowed to one stack and every badge looks the same. This adds a
+      type filter beside Has changes and gives each type its own colour,
+      used by the filter and the badges alike.
+    requirementIds:
+      - R-40
+      - R-11
+      - R-12
+    adrRefs:
+      - ADR-0004
+    dependsOn:
+      - T-010
+      - T-011
+    acceptanceCriteria:
+      - "`Settings` gains `typeFilter: ProjectType[]`, and `ListPrefs`
+        includes it. `[]` means every type and is the default. A
+        settings.json saved without the field loads with `[]`. A store test
+        covers this."
+      - The toolbar shows one toggle per type (Node, Rust, Python, Go). With
+        one or more on, the list keeps repos whose projectTypes include at
+        least one selected type, and hides repos with no type or with details
+        still loading. Selector tests cover one type, two types and none.
+      - The type filter combines with search and Has changes using AND, and
+        the "N of M repos" counter counts what remains. A selector test
+        covers this.
+      - One renderer module defines one colour per type. The filter toggles
+        and the card badges both read it, and each badge's text has a
+        contrast of at least 4.5:1 against its background. A component test
+        asserts that a toggle and a badge for the same type use the same
+        colour.
+      - Changing the type filter saves it through settings:update, and a
+        reloaded renderer restores it. A test covers this.
+    outOfScope:
+      - "Detecting types beyond the four T-007 detects."
+      - "Grouping the list by type, or letting the user pick colours."
+      - "Explaining the type badges in the Legend (T-022 covers status
+        terms only)."
+      - "Colours for upstream states (T-023)."
+    risk: low
+    estimate: S
+  - id: T-022
+    title: Explain status terms on hover and in a Legend
+    description: >-
+      QA couldn't tell what Detached, Clean, prunable, No upstream and the
+      other card labels mean, or how a remote differs from an upstream. This
+      adds one glossary, shows each entry on hover and keyboard focus, and
+      lists them all in a Legend dialog.
+    requirementIds:
+      - R-41
+    adrRefs:
+      - ADR-0002
+    dependsOn:
+      - T-010
+    acceptanceCriteria:
+      - "One renderer module defines an explanation of at most two
+        sentences for each of: branch name, Detached, Clean, staged,
+        modified, untracked, ahead, behind, as of last fetch, No upstream,
+        No remote, remote, prunable and missing. The remote entry says it is
+        the address of the server copy; the upstream entry says it is the
+        remote branch the current branch tracks, and that ahead and behind
+        count against it."
+      - On a card and on a worktree row, each of these labels shows its
+        explanation on hover and on keyboard focus. A component test focuses
+        "No upstream" and finds its explanation.
+      - A Legend button in the header opens a dialog that lists every term
+        with its explanation and a sample of the label as a card shows it.
+        Escape and a Close button dismiss it. A component test covers this.
+      - The explanations load no remote content and link to no website. Any
+        new dependency passes lint:deps.
+    outOfScope:
+      - "Explaining git concepts beyond the listed terms."
+      - "Colouring states (T-023)."
+      - "Terms that later tasks add, such as the Update button (T-026),
+        fetch errors (T-025) and the commit list (T-024). Those tasks add
+        their own entries to the glossary."
+      - "Explanations inside expanded worktree rows (T-028 reuses this
+        glossary)."
+    risk: low
+    estimate: S
+  - id: T-023
+    title: Colour each card by its upstream state
+    description: >-
+      Whether a repo is behind its upstream is buried in the counts. This
+      gives each upstream state a colour, with a text label, and marks the
+      cards that are behind so they stand out in a long list.
+    requirementIds:
+      - R-42
+      - R-15
+    adrRefs: []
+    dependsOn:
+      - T-010
+    acceptanceCriteria:
+      - "A pure function `upstreamState(details)` returns `none`,
+        `upToDate`, `ahead`, `behind` or `diverged` (both ahead and behind).
+        `none` covers a detached HEAD and a branch with no upstream. Unit
+        tests cover each value."
+      - The card shows a pill with the state's text ("Up to date", "2
+        ahead", "3 behind", "2 ahead, 3 behind" or "No upstream") in that
+        state's colour. Behind and diverged use colours distinct from up to
+        date and ahead. Component tests cover each state.
+      - A behind or diverged card also carries its colour on the card's
+        edge. A component test covers this.
+      - The colours live in one renderer module, and every pill keeps its
+        text, so no state is told by colour alone. The "as of last fetch"
+        hint stays.
+    outOfScope:
+      - "Comparing a branch with the repo's default branch, such as main."
+      - "Fetching (T-025) and updating (T-026)."
+      - "Making the counts clickable (T-024)."
+      - "Explanations of each state on hover (T-022)."
+    risk: low
+    estimate: S
+  - id: T-024
+    title: List the commits behind the ahead and behind counts
+    description: >-
+      A card says "1 ahead, 2 behind" but not which commits. This adds the
+      capped ranged log ADR-0010 allows and opens it from the counts.
+    requirementIds:
+      - R-45
+    adrRefs:
+      - ADR-0010
+      - ADR-0001
+      - ADR-0006
+    dependsOn:
+      - T-002
+      - T-010
+      - T-012
+      - T-023
+    acceptanceCriteria:
+      - The allowlist accepts exactly the shape in ADR-0010 clause 1 and
+        clause 2. Allowlist tests reject any other range, a count above 100,
+        a missing --no-show-signature and a format with a %G placeholder,
+        and spawn nothing for them.
+      - "`getCommitsBetween(repoPath, side)`, with side `ahead` or
+        `behind`, returns at most 100 commits, newest first, each with its
+        short hash, subject, author and ISO date. An integration test on a
+        temp repo that is 2 ahead and 1 behind a local upstream covers both
+        sides."
+      - The IPC handler accepts only known repo and worktree paths, as T-012
+        does, and an unknown path runs no git. A test covers this.
+      - The ahead and behind counts in a card's upstream pill (T-023) are
+        buttons. Each opens a
+        dialog listing its commits with short hash, subject, author and
+        relative date, with the absolute date on hover. With more than 100,
+        the dialog says how many more there are. Component tests cover both
+        sides and the cap.
+      - No scan runs the ranged log; only opening the dialog does. An
+        orchestrator test asserts this.
+    outOfScope:
+      - "Diffs, file lists or any detail beyond the listed fields."
+      - "Fetching first (T-025)."
+      - "Commit lists for a worktree row (T-028)."
+      - "Changing the pill's colours or labels (T-023)."
+    risk: medium
+    estimate: M
+  - id: T-025
+    title: Fetch every repo on Refresh, behind an opt-in setting
+    description: >-
+      Ahead and behind counts reflect the user's last fetch in a terminal.
+      With the new Fetch on refresh setting on, each scan fetches each repo
+      first, closing every program path ADR-0008 lists.
+    requirementIds:
+      - R-44
+      - R-30
+    adrRefs:
+      - ADR-0008
+      - ADR-0002
+      - ADR-0001
+      - ADR-0006
+    dependsOn:
+      - T-008
+      - T-013
+    acceptanceCriteria:
+      - "`Settings` gains `fetchOnRefresh`, `false` by default. Settings
+        shows a Fetch on refresh switch with the line \"Contacts each repo's
+        remote on every Refresh.\" A store round-trip test covers it."
+      - With the setting off, a scan runs no fetch. An orchestrator test
+        with a spy runner asserts zero fetch calls, and the existing e2e
+        network test still passes.
+      - With the setting on, the orchestrator runs one fetch per repo that
+        has a remote, inside the pool of 8, before that repo's status, as
+        ADR-0008 clause 2 says. A repo with no remote skips it. A test
+        asserts the order and the cap.
+      - The allowlist accepts only the fetch shape in ADR-0008 clause 3 and
+        the two credential.helper reads in clause 6. Allowlist tests reject
+        other fetch arguments and remote names outside the clause's pattern.
+      - "Every fetch carries each option and environment variable in
+        ADR-0008 clauses 6 and 7. A unit test checks the built arguments.
+        An integration test gives a temp repo a core.sshCommand, a credential
+        helper, a hooksPath hook, an `ext::` insteadOf rewrite and an
+        uploadpack that each point to a marker script, and asserts that no
+        marker file appears after a fetch."
+      - A fetch over its 20-second limit is stopped. A failed or stopped
+        fetch shows its error on that card, and the repo's details still
+        load. A test with a slow fake runner covers this.
+      - The README's network section names the opt-in fetch as the one
+        network access, citing ADR-0008.
+    outOfScope:
+      - "A fetch button per repo, pulling, pruning, fetching tags or other
+        remotes."
+      - "Updating branches (T-026)."
+      - "A last-fetched time on the card, or fetching on a timer."
+      - "Fetching worktrees separately: they share their main repo's
+        remote-tracking refs."
+      - "Changing the upstream colours (T-023), which show the new counts as
+        they are."
+    risk: high
+    estimate: M
+  - id: T-026
+    title: Fast-forward a branch that is only behind, on the user's click
+    description: >-
+      QA asked to update repos that are behind. ADR-0009 allows exactly one
+      update: a fast-forward of a clean branch that is only behind, behind
+      an opt-in setting and a confirmation.
+    requirementIds:
+      - R-43
+      - R-19
+    adrRefs:
+      - ADR-0009
+      - ADR-0001
+      - ADR-0006
+    dependsOn:
+      - T-013
+      - T-023
+    acceptanceCriteria:
+      - "`Settings` gains `allowFastForward`, `false` by default. Settings
+        shows the switch with the line \"Lets you fast-forward a branch that
+        is only behind. This changes files in the repo.\" A store round-trip
+        test covers it."
+      - "A pure function `canFastForward(details, repoDefinesFilters)` is
+        true only under every condition in ADR-0009 clauses 3 and 5. Unit
+        tests cover each condition that makes it false."
+      - With the setting on and canFastForward true, the card shows an
+        Update button. It opens a confirmation naming the branch, the
+        upstream and the number of commits. Cancel sends nothing. With the
+        setting off, no card shows Update. Component tests cover this.
+      - The main handler accepts only known repo paths, refuses when the
+        setting is off, and re-reads status and the repo's filters just
+        before merging, refusing if the repo no longer qualifies. It runs
+        only the ADR-0009 clause 2 shape with the clause 6 options. Tests
+        cover each refusal, and allowlist tests reject other merge shapes.
+      - An integration test on a temp repo 2 behind a local upstream, with a
+        post-merge hook that writes a marker file, runs the update. HEAD
+        then equals the upstream, status is clean and no marker file exists.
+      - When an untracked file would be overwritten, git refuses. The card
+        shows git's message and the repo is unchanged. An integration test
+        covers this.
+      - After a successful update, that repo's details reload and the card
+        shows Up to date.
+    outOfScope:
+      - "Merges that create a commit, rebases, stashing, pushing, or
+        updating branches other than the current one."
+      - "Fetching first: the update moves to the upstream as last fetched
+        (T-025 adds fetching)."
+      - "Updating a worktree from its expanded row (T-028)."
+    risk: high
+    estimate: M
+  - id: T-027
+    title: Rich text notes stored as Markdown, with a full-note dialog
+    description: >-
+      Notes are plain text, and a collapsed card shows only their first
+      line. This swaps the text box for a rich text editor that saves
+      Markdown in the same field, and adds a dialog that shows a whole note.
+    requirementIds:
+      - R-46
+      - R-25
+      - R-26
+      - R-27
+    adrRefs:
+      - ADR-0004
+      - ADR-0002
+    dependsOn:
+      - T-014
+      - T-016
+    acceptanceCriteria:
+      - The note field is a rich text editor, added as a dependency, that
+        supports bold, italic, headings 1 to 3, bulleted and numbered lists,
+        checkboxes, links, inline code and code blocks, with toolbar buttons
+        and Cmd+B, Cmd+I and Cmd+K.
+      - Notes save as Markdown in the existing `text` field of notes.json,
+        with no schema change. An existing plain-text note loads and, if not
+        edited, saves back unchanged. A round-trip test covers each
+        supported element.
+      - The 500 to 1000 ms autosave debounce and MAX_NOTE_LENGTH, counted on
+        the Markdown, still apply, and the existing note tests pass.
+      - A collapsed card shows the note's first line as plain text, without
+        Markdown symbols. A component test covers this.
+      - A View note action opens a dialog showing the whole note rendered and
+        scrollable, with an Edit button. Escape closes it. The Orphaned notes
+        view renders notes the same way. Component tests cover this.
+      - A note never renders raw HTML, and the editor loads no remote
+        content, so an image link shows as a link. Clicking an http, https
+        or mailto link opens it with shell.openExternal; any other scheme
+        does nothing, and the app window never navigates. Tests cover this.
+      - lint:deps passes and the bundle builds.
+    outOfScope:
+      - "Images, tables, text colour and attachments."
+      - "Collaborative or synced editing."
+      - "Searching note text from the list's search box."
+      - "Changing how notes follow a repo or become orphans (T-015, T-016)."
+    risk: medium
+    estimate: M
+  - id: T-028
+    title: Title the worktree section and expand each worktree to its details
+    description: >-
+      Worktree rows show only a path and a branch. This titles the section
+      "Current worktrees" and lets each row expand to the details a card
+      shows for a repo, read on demand for that worktree's path.
+    requirementIds:
+      - R-47
+      - R-18
+      - R-24
+    adrRefs:
+      - ADR-0001
+      - ADR-0006
+    dependsOn:
+      - T-010
+      - T-012
+      - T-023
+    acceptanceCriteria:
+      - The section is headed "Current worktrees" with the number of
+        worktrees. A component test covers this.
+      - Each worktree row has a disclosure button with aria-expanded, closed
+        by default. Open, it shows that worktree's branch or Detached label,
+        change counts or Clean, upstream state pill (T-023) and last commit,
+        and keeps the row's Open, Finder and Terminal actions. Component
+        tests cover closed, loading, loaded and error states.
+      - The details load on first expand, through an IPC handler that
+        accepts only known worktree paths and runs the existing status and
+        log calls with that worktree as the working folder. A scan runs no
+        extra git call per worktree. Tests cover the handler and the scan.
+      - A prunable or missing worktree shows its label and no disclosure
+        button. A component test covers this.
+      - An open row stays open across a Refresh while that worktree still
+        exists.
+    outOfScope:
+      - "Creating, removing or pruning worktrees."
+      - "A commit list (T-024), fetching (T-025) or an Update button (T-026)
+        inside a worktree row."
+      - "Notes on a worktree."
+    risk: low
+    estimate: M
+  - id: T-029
+    title: Name the app Repo Dashboard in the window, menu and Dock
+    description: >-
+      The running app calls itself Electron. This names it Repo Dashboard
+      without moving the folder that holds the user's settings and notes.
+    requirementIds:
+      - R-48
+      - R-11
+      - R-27
+    adrRefs:
+      - ADR-0004
+    dependsOn:
+      - T-020
+    acceptanceCriteria:
+      - "package.json gains `productName: \"Repo Dashboard\"`, the main
+        process names the app Repo Dashboard before it is ready, and the
+        window title reads Repo Dashboard. A test covers this."
+      - The userData folder stays where settings.json and notes.json live
+        today, so renaming the app loses no settings or notes. A test asserts
+        the userData path is unchanged after the rename.
+      - The packaged app from T-020 is Repo Dashboard.app, and its bundle
+        name and display name are Repo Dashboard. A test reads the packaging
+        config.
+      - The README says that when the app runs from a terminal during
+        development, the macOS menu may still read Electron.
+    outOfScope:
+      - "An app icon."
+      - "Building the .app itself (T-020)."
+    risk: low
+    estimate: S

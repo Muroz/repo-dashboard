@@ -8,6 +8,7 @@ Proposed
 ## Relations
 - Related to [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md)
 - Related to [ADR-0005](0005-scaling-upgrades-are-built-only-when-their-documen.md)
+- Related to [ADR-0008](0008-git-fetch-runs-only-when-the-user-turns-on-fetch-o.md)
 
 ## Context
 Every MVP feature must work with networking disabled, and the app must make no requests at all, including analytics, crash reporting and update checks (R-30). Electron and common libraries enable some of these by default. A future GitSource could add git fetch, which is both a network call and a state change (R-19).
