@@ -33,6 +33,8 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'e2e/fixtures/buildFixtures.ts',
   // Runs this script with node, not git.
   'test/git-boundaries.test.ts',
+  // Runs `npm run lint:styles`, never git.
+  'test/unit/lintStyles.gate.test.ts',
 ]);
 const CHILD_PROCESS = /['"`](?:node:)?child_process['"`]/;
 

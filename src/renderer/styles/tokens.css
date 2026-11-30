@@ -1,0 +1,230 @@
+/*
+ * The only home of design tokens (ADR-0017). Components use the semantic
+ * tokens below (`--color-*`, `--font-*`, `--space-*` and so on), never a
+ * `--palette-*` step and never a literal value. `npm run lint:styles` and
+ * `test/unit/noInlineStyleLiterals.test.ts` reject literal values;
+ * `test/unit/tokens.palette.test.ts` rejects `--palette-*` outside this file.
+ *
+ * The light theme sets every `--color-*` token under `:root`, and the dark
+ * theme sets the same tokens under `prefers-color-scheme: dark`. A new
+ * colour token goes in both blocks.
+ *
+ * `test/unit/tokens.contrast.test.ts` checks 4.5:1 in both themes for each
+ * badge fg on its bg, each status fg on its bg and on `--color-surface`, and
+ * `--color-text` and `--color-text-muted` on `--color-surface` and
+ * `--color-surface-raised`. A new badge type or status tone joins on its own;
+ * any other new text and background pair you must add to that test's `pairs`
+ * list.
+ */
+
+:root {
+  /* Raw palette. Only this file may name these. */
+  --palette-white: #ffffff;
+  --palette-black: #000000;
+
+  --palette-slate-50: #f8fafc;
+  --palette-slate-100: #f1f5f9;
+  --palette-slate-200: #e2e8f0;
+  --palette-slate-300: #cbd5e1;
+  --palette-slate-400: #94a3b8;
+  --palette-slate-500: #64748b;
+  --palette-slate-600: #475569;
+  --palette-slate-700: #334155;
+  --palette-slate-800: #1e293b;
+  --palette-slate-900: #0f172a;
+  --palette-slate-950: #020617;
+
+  --palette-indigo-50: #eef2ff;
+  --palette-indigo-100: #e0e7ff;
+  --palette-indigo-200: #c7d2fe;
+  --palette-indigo-300: #a5b4fc;
+  --palette-indigo-400: #818cf8;
+  --palette-indigo-500: #6366f1;
+  --palette-indigo-600: #4f46e5;
+  --palette-indigo-700: #4338ca;
+  --palette-indigo-800: #3730a3;
+  --palette-indigo-900: #312e81;
+  --palette-indigo-950: #1e1b4b;
+
+  --palette-cyan-100: #cffafe;
+  --palette-cyan-300: #67e8f9;
+  --palette-cyan-800: #155e75;
+  --palette-cyan-950: #083344;
+
+  --palette-green-100: #dcfce7;
+  --palette-green-300: #86efac;
+  --palette-green-800: #166534;
+  --palette-green-950: #052e16;
+
+  --palette-amber-100: #fef3c7;
+  --palette-amber-300: #fcd34d;
+  --palette-amber-800: #92400e;
+  --palette-amber-950: #451a03;
+
+  --palette-orange-100: #ffedd5;
+  --palette-orange-300: #fdba74;
+  --palette-orange-800: #9a3412;
+  --palette-orange-950: #431407;
+
+  --palette-red-100: #fee2e2;
+  --palette-red-300: #fca5a5;
+  --palette-red-800: #991b1b;
+  --palette-red-950: #450a0a;
+
+  /* Light theme: semantic colours. Mirror every one in the dark block. */
+  --color-surface: var(--palette-slate-50);
+  --color-surface-hover: var(--palette-slate-100);
+  --color-surface-raised: var(--palette-white);
+  --color-surface-raised-hover: var(--palette-slate-50);
+  --color-text: var(--palette-slate-900);
+  --color-text-muted: var(--palette-slate-600);
+  --color-border: var(--palette-slate-200);
+  --color-border-strong: var(--palette-slate-300);
+  --color-shadow: rgb(15 23 42 / 0.08);
+
+  --color-accent: var(--palette-indigo-600);
+  --color-accent-hover: var(--palette-indigo-700);
+  --color-accent-subtle: var(--palette-indigo-100);
+  --color-on-accent: var(--palette-white);
+  --color-link: var(--palette-indigo-700);
+  --color-link-hover: var(--palette-indigo-900);
+
+  --color-control-bg: var(--palette-white);
+  --color-control-bg-hover: var(--palette-slate-100);
+  --color-control-border: var(--palette-slate-300);
+  --color-control-border-hover: var(--palette-slate-400);
+  --color-control-text: var(--palette-slate-900);
+
+  --color-focus-ring: var(--palette-indigo-500);
+
+  --color-status-success-fg: var(--palette-green-800);
+  --color-status-success-bg: var(--palette-green-100);
+  --color-status-warning-fg: var(--palette-amber-800);
+  --color-status-warning-bg: var(--palette-amber-100);
+  --color-status-error-fg: var(--palette-red-800);
+  --color-status-error-bg: var(--palette-red-100);
+  --color-status-neutral-fg: var(--palette-slate-700);
+  --color-status-neutral-bg: var(--palette-slate-100);
+  --color-status-accent-fg: var(--palette-indigo-800);
+  --color-status-accent-bg: var(--palette-indigo-100);
+
+  --color-badge-node-fg: var(--palette-green-800);
+  --color-badge-node-bg: var(--palette-green-100);
+  --color-badge-rust-fg: var(--palette-orange-800);
+  --color-badge-rust-bg: var(--palette-orange-100);
+  --color-badge-python-fg: var(--palette-indigo-800);
+  --color-badge-python-bg: var(--palette-indigo-100);
+  --color-badge-go-fg: var(--palette-cyan-800);
+  --color-badge-go-bg: var(--palette-cyan-100);
+
+  /* Focus ring (ADR-0017 clause 7). */
+  --focus-ring-color: var(--color-focus-ring);
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  /* Type (ADR-0018 clause 4). Inter's files arrive in T-032 (see plan/tasks.yaml). */
+  --font-family-sans: Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --font-family-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  --font-size-xs: 11px;
+  --font-size-sm: 12px;
+  --font-size-md: 13px;
+  --font-size-lg: 15px;
+  --font-size-xl: 18px;
+  --font-size-2xl: 22px;
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  --line-height-tight: 1.25;
+  --line-height-normal: 1.45;
+  --line-height-relaxed: 1.6;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+
+  --shadow-sm: 0 1px 2px var(--color-shadow);
+  --shadow-md: 0 2px 8px var(--color-shadow);
+  --shadow-lg: 0 8px 24px var(--color-shadow);
+
+  --motion-duration-fast: 120ms;
+  --motion-duration-normal: 200ms;
+  --motion-duration-slow: 300ms;
+  --motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --motion-easing-enter: cubic-bezier(0, 0, 0, 1);
+  --motion-easing-exit: cubic-bezier(0.3, 0, 1, 1);
+
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 24px;
+  --space-8: 32px;
+
+  --row-height-sm: 24px;
+  --row-height-md: 32px;
+  --row-height-lg: 40px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-surface: var(--palette-slate-900);
+    --color-surface-hover: var(--palette-slate-800);
+    --color-surface-raised: var(--palette-slate-800);
+    --color-surface-raised-hover: var(--palette-slate-700);
+    --color-text: var(--palette-slate-50);
+    --color-text-muted: var(--palette-slate-400);
+    --color-border: var(--palette-slate-700);
+    --color-border-strong: var(--palette-slate-600);
+    --color-shadow: rgb(2 6 23 / 0.5);
+
+    --color-accent: var(--palette-indigo-400);
+    --color-accent-hover: var(--palette-indigo-300);
+    --color-accent-subtle: var(--palette-indigo-950);
+    --color-on-accent: var(--palette-slate-950);
+    --color-link: var(--palette-indigo-300);
+    --color-link-hover: var(--palette-indigo-200);
+
+    --color-control-bg: var(--palette-slate-800);
+    --color-control-bg-hover: var(--palette-slate-700);
+    --color-control-border: var(--palette-slate-600);
+    --color-control-border-hover: var(--palette-slate-500);
+    --color-control-text: var(--palette-slate-50);
+
+    --color-focus-ring: var(--palette-indigo-300);
+
+    --color-status-success-fg: var(--palette-green-300);
+    --color-status-success-bg: var(--palette-green-950);
+    --color-status-warning-fg: var(--palette-amber-300);
+    --color-status-warning-bg: var(--palette-amber-950);
+    --color-status-error-fg: var(--palette-red-300);
+    --color-status-error-bg: var(--palette-red-950);
+    --color-status-neutral-fg: var(--palette-slate-300);
+    --color-status-neutral-bg: var(--palette-slate-800);
+    --color-status-accent-fg: var(--palette-indigo-300);
+    --color-status-accent-bg: var(--palette-indigo-950);
+
+    --color-badge-node-fg: var(--palette-green-300);
+    --color-badge-node-bg: var(--palette-green-950);
+    --color-badge-rust-fg: var(--palette-orange-300);
+    --color-badge-rust-bg: var(--palette-orange-950);
+    --color-badge-python-fg: var(--palette-indigo-300);
+    --color-badge-python-bg: var(--palette-indigo-950);
+    --color-badge-go-fg: var(--palette-cyan-300);
+    --color-badge-go-bg: var(--palette-cyan-950);
+  }
+}
+
+/* ADR-0019 clause 7: components need no reduced-motion code of their own. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-fast: 0ms;
+    --motion-duration-normal: 0ms;
+    --motion-duration-slow: 0ms;
+  }
+}

@@ -36,8 +36,9 @@ await Promise.all([
     format: 'iife',
     jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"production"' },
-    // Compiles stylex.create calls and writes their CSS to
-    // dist/renderer/stylex.css, which index.html links.
+    // CSS the entry imports (tokens.css) goes to dist/renderer/renderer.css.
+    // The StyleX plugin compiles stylex.create calls and appends their CSS to
+    // that same file, after the tokens. index.html links it.
     plugins: [stylex.esbuild({ dev: false })],
   }),
 ]);

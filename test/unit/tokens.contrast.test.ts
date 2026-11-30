@@ -1,0 +1,55 @@
+// ADR-0017 clause 6: every badge, status label and text-on-surface pair in
+// tokens.css reaches 4.5:1 (WCAG AA, normal text) in both themes. A failing
+// pair means a palette step needs to move, not this test.
+
+import { describe, expect, it } from 'vitest';
+import { PROJECT_TYPES } from '../../src/shared/types';
+import { UPSTREAM_TONE } from '../../src/renderer/styles/upstreamTone';
+import { contrastRatio, readTokenBlocks, resolveToken, themeTokens, type Theme } from './helpers/parseTokens';
+
+const AA = 4.5;
+const THEMES: readonly Theme[] = ['light', 'dark'];
+const REQUIRED_STATUSES = ['success', 'warning', 'error', 'neutral'] as const;
+
+const blocks = readTokenBlocks();
+const definedStatuses = [...blocks.root.keys()]
+  .map((name) => /^--color-status-([a-z]+)-fg$/.exec(name)?.[1])
+  .filter((tone): tone is string => tone !== undefined);
+const statuses = [...new Set([...REQUIRED_STATUSES, ...Object.values(UPSTREAM_TONE), ...definedStatuses])];
+
+type Pair = readonly [fg: string, bg: string];
+
+const pairs: Pair[] = [
+  ...PROJECT_TYPES.map((type): Pair => [`--color-badge-${type}-fg`, `--color-badge-${type}-bg`]),
+  ...statuses.flatMap((tone): Pair[] => [
+    [`--color-status-${tone}-fg`, `--color-status-${tone}-bg`],
+    [`--color-status-${tone}-fg`, '--color-surface'],
+  ]),
+  ['--color-text', '--color-surface'],
+  ['--color-text', '--color-surface-raised'],
+  ['--color-text-muted', '--color-surface'],
+  ['--color-text-muted', '--color-surface-raised'],
+];
+
+describe('tokens.css contrast', () => {
+  describe.each(THEMES)('%s theme', (theme) => {
+    const tokens = themeTokens(blocks, theme);
+
+    it.each(pairs)('%s on %s reaches 4.5:1', (fg, bg) => {
+      const ratio = contrastRatio(resolveToken(tokens, fg), resolveToken(tokens, bg));
+      expect(ratio).toBeGreaterThanOrEqual(AA);
+    });
+  });
+
+  it('covers every project type and every upstream tone', () => {
+    for (const type of PROJECT_TYPES) expect(pairs).toContainEqual([`--color-badge-${type}-fg`, `--color-badge-${type}-bg`]);
+    for (const tone of Object.values(UPSTREAM_TONE)) {
+      expect(pairs).toContainEqual([`--color-status-${tone}-fg`, `--color-status-${tone}-bg`]);
+    }
+  });
+
+  it('fails a pair whose token is missing', () => {
+    const tokens = themeTokens(blocks, 'light');
+    expect(() => resolveToken(tokens, '--color-badge-cobol-fg')).toThrow('--color-badge-cobol-fg is not defined');
+  });
+});

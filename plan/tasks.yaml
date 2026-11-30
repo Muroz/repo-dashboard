@@ -1232,7 +1232,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-030
-    status: todo
+    status: done
     title: Design tokens file with light and dark themes, a style lint gate and a
       contrast test
     description: Delivers `src/renderer/styles/tokens.css`, the single source of

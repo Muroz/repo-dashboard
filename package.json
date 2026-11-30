@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "lint:deps": "tsx scripts/check-forbidden-deps.mts",
     "lint:git": "tsx scripts/check-git-boundaries.mts",
-    "test": "vitest run && pnpm run lint:deps && pnpm run lint:git",
+    "lint:styles": "stylelint --allow-empty-input \"src/renderer/**/*.css\"",
+    "test": "vitest run && pnpm run lint:deps && pnpm run lint:git && pnpm run lint:styles",
     "test:e2e": "pnpm run build && playwright test -c e2e/playwright.config.ts"
   },
   "pnpm": {
@@ -35,6 +36,8 @@
     "electron": "^45.2.3",
     "esbuild": "^0.28.2",
     "jsdom": "^31.0.1",
+    "postcss": "^8.5.34",
+    "stylelint": "^18.1.0",
     "tsx": "^4.23.15",
     "typescript": "^5.6.0",
     "vitest": "^5.1.0"
