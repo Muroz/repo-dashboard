@@ -47,3 +47,16 @@ describe('preload list prefs bridge', () => {
     expect(electron.invoke).toHaveBeenCalledWith(...args);
   });
 });
+
+describe('preload open bridge', () => {
+  it.each([
+    { method: 'openInVSCode', call: () => api.openInVSCode('/code/app'), channel: 'open:vscode' },
+    { method: 'revealInFinder', call: () => api.revealInFinder('/code/app'), channel: 'open:finder' },
+    { method: 'openTerminal', call: () => api.openTerminal('/code/app'), channel: 'open:terminal' },
+  ])('$method invokes $channel with the path and returns what main resolves', async ({ call, channel }) => {
+    electron.invoke.mockResolvedValueOnce({ ok: false, code: 'ENOENT' });
+    await expect(call()).resolves.toEqual({ ok: false, code: 'ENOENT' });
+    expect(electron.invoke).toHaveBeenCalledTimes(1);
+    expect(electron.invoke).toHaveBeenCalledWith(channel, '/code/app');
+  });
+});

@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { RepoDashboardApi } from '../shared/types';
+import { OpenersProvider } from './components/OpenActions';
 import { RefreshButton } from './components/RefreshButton';
 import { RepoList } from './components/RepoList';
 import { useListPrefs } from './hooks/useListPrefs';
@@ -51,7 +52,9 @@ export function App({ api, store: givenStore }: AppProps) {
         <h1 {...stylex.props(styles.title)}>Repo Dashboard</h1>
         <RefreshButton scanning={state.scanning} onRefresh={() => api.startScan()} />
       </header>
-      <RepoList entries={entries} rootErrors={rootErrors} prefs={listPrefs} onPrefsChange={updateListPrefs} />
+      <OpenersProvider value={api}>
+        <RepoList entries={entries} rootErrors={rootErrors} prefs={listPrefs} onPrefsChange={updateListPrefs} />
+      </OpenersProvider>
     </main>
   );
 }

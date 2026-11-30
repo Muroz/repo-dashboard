@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ProjectType, RepoDetails, RepoEntry, WorktreeInfo } from '../../../shared/types';
+import { OpenActions } from '../OpenActions';
 import { abbreviateHome, formatRelative, homeDirFromDisplayPath } from './format';
 
 const pulse = stylex.keyframes({
@@ -13,6 +14,13 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     gap: 6,
+  },
+  header: {
+    alignItems: 'center',
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 8,
+    justifyContent: 'space-between',
   },
   name: {
     fontWeight: 600,
@@ -88,16 +96,20 @@ export interface RepoCardProps {
 }
 
 /**
- * Shows one repo from data the scan already sent. The card never calls IPC or
- * git, and shows the remote URL as received: the main process strips
+ * Shows one repo from data the scan already sent. The card never runs git and
+ * reads no IPC; its open buttons call the bridge from `OpenersProvider` only
+ * when clicked. It shows the remote URL as received: the main process strips
  * credentials (ADR-0004 clause 7).
  */
 export function RepoCard({ entry, now }: RepoCardProps) {
   return (
     <article data-testid="repo-card" {...stylex.props(styles.card)}>
-      <span data-testid="repo-name" {...stylex.props(styles.name)}>
-        {entry.name}
-      </span>
+      <div {...stylex.props(styles.header)}>
+        <span data-testid="repo-name" {...stylex.props(styles.name)}>
+          {entry.name}
+        </span>
+        <OpenActions path={entry.path} label={entry.name} />
+      </div>
       <span data-testid="repo-path" {...stylex.props(styles.mono)}>
         {entry.displayPath}
       </span>
@@ -208,18 +220,22 @@ function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetai
 }
 
 function WorktreeRow({ worktree, homeDir }: { worktree: WorktreeInfo; homeDir: string | null }) {
+  const shownPath = homeDir === null ? worktree.path : abbreviateHome(worktree.path, homeDir);
   return (
     <li data-testid="worktree" {...stylex.props(styles.row)}>
-      <span data-testid="worktree-path" {...stylex.props(styles.mono)}>
-        {homeDir === null ? worktree.path : abbreviateHome(worktree.path, homeDir)}
+      <span data-testid="worktree-info" {...stylex.props(styles.row)}>
+        <span data-testid="worktree-path" {...stylex.props(styles.mono)}>
+          {shownPath}
+        </span>
+        {worktree.branch === null ? (
+          <span {...stylex.props(styles.label)}>Detached</span>
+        ) : (
+          <span data-testid="worktree-branch">{worktree.branch}</span>
+        )}
+        {worktree.prunable && <span {...stylex.props(styles.label)}>prunable</span>}
+        {worktree.missing && <span {...stylex.props(styles.label)}>missing</span>}
       </span>
-      {worktree.branch === null ? (
-        <span {...stylex.props(styles.label)}>Detached</span>
-      ) : (
-        <span data-testid="worktree-branch">{worktree.branch}</span>
-      )}
-      {worktree.prunable && <span {...stylex.props(styles.label)}>prunable</span>}
-      {worktree.missing && <span {...stylex.props(styles.label)}>missing</span>}
+      <OpenActions path={worktree.path} label={`worktree ${shownPath}`} />
     </li>
   );
 }

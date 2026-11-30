@@ -24,6 +24,9 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all' }) {
       store.prefs = { ...store.prefs, ...patch };
       return { ...store.prefs };
     }),
+    openInVSCode: vi.fn(async () => ({ ok: true as const })),
+    revealInFinder: vi.fn(async () => ({ ok: true as const })),
+    openTerminal: vi.fn(async () => ({ ok: true as const })),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {

@@ -20,6 +20,15 @@ const api: RepoDashboardApi = {
   updateListPrefs(patch) {
     return ipcRenderer.invoke(IPC_CHANNELS.settingsUpdate, patch);
   },
+  openInVSCode(path) {
+    return ipcRenderer.invoke(IPC_CHANNELS.openVSCode, path);
+  },
+  revealInFinder(path) {
+    return ipcRenderer.invoke(IPC_CHANNELS.openFinder, path);
+  },
+  openTerminal(path) {
+    return ipcRenderer.invoke(IPC_CHANNELS.openTerminal, path);
+  },
 };
 
 contextBridge.exposeInMainWorld('repoDashboard', api);

@@ -1,14 +1,22 @@
 // @vitest-environment jsdom
 
 import { cleanup, render, screen, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RepoEntry } from '../../../shared/types';
+import type { OpenersApi, RepoEntry } from '../../../shared/types';
+import { OpenersProvider } from '../OpenActions';
 import * as fx from './fixtures';
 import { RepoCard } from './RepoCard';
 
 const bridgeGetter = vi.fn(() => {
   throw new Error('RepoCard must not touch the IPC bridge');
 });
+
+const openers: OpenersApi = {
+  openInVSCode: vi.fn(async () => ({ ok: true as const })),
+  revealInFinder: vi.fn(async () => ({ ok: true as const })),
+  openTerminal: vi.fn(async () => ({ ok: true as const })),
+};
 
 beforeEach(() => {
   bridgeGetter.mockClear();
@@ -20,8 +28,10 @@ afterEach(() => {
   Reflect.deleteProperty(window, 'repoDashboard');
 });
 
+const renderWithOpeners = (ui: ReactElement) => render(<OpenersProvider value={openers}>{ui}</OpenersProvider>);
+
 function renderCard(entry: RepoEntry) {
-  render(<RepoCard entry={entry} now={fx.NOW} />);
+  renderWithOpeners(<RepoCard entry={entry} now={fx.NOW} />);
   return screen.getByTestId('repo-card');
 }
 
@@ -30,10 +40,13 @@ const text = (card: HTMLElement, testId: string) => within(card).getByTestId(tes
 describe('RepoCard', () => {
   it('renders every fixture without touching the IPC bridge', () => {
     for (const entry of Object.values(fx).filter((value): value is RepoEntry => typeof value === 'object' && 'id' in value)) {
-      render(<RepoCard entry={entry} now={fx.NOW} />);
+      renderWithOpeners(<RepoCard entry={entry} now={fx.NOW} />);
     }
     expect(screen.getAllByTestId('repo-card').length).toBeGreaterThanOrEqual(12);
     expect(bridgeGetter).not.toHaveBeenCalled();
+    expect(openers.openInVSCode).not.toHaveBeenCalled();
+    expect(openers.revealInFinder).not.toHaveBeenCalled();
+    expect(openers.openTerminal).not.toHaveBeenCalled();
   });
 
   it('shows the folder name and the path with home as ~', () => {
@@ -132,7 +145,7 @@ describe('RepoCard', () => {
 
   it('lists each worktree with its branch or Detached, and prunable and missing labels', () => {
     const card = renderCard(fx.withWorktrees);
-    const rows = within(within(card).getByRole('region', { name: 'Worktrees' })).getAllByTestId('worktree');
+    const rows = within(within(card).getByRole('region', { name: 'Worktrees' })).getAllByTestId('worktree-info');
     expect(rows.map((row) => row.textContent)).toEqual([
       '~/Coding/with-worktrees-featurefeature',
       '~/Coding/with-worktrees-detachedDetached',

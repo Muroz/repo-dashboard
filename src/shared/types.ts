@@ -167,7 +167,22 @@ export const IPC_CHANNELS = {
   settingsGet: 'settings:get',
   /** Renderer to main, invoke. Saves a `Partial<ListPrefs>` and resolves to the result. */
   settingsUpdate: 'settings:update',
+  /** Renderer to main, invoke. Opens a scanned repo or worktree path in VS Code; resolves to an `OpenResult`. */
+  openVSCode: 'open:vscode',
+  /** Renderer to main, invoke. Shows a scanned path in Finder; resolves to an `OpenResult`. */
+  openFinder: 'open:finder',
+  /** Renderer to main, invoke. Opens Terminal.app at a scanned path; resolves to an `OpenResult`. */
+  openTerminal: 'open:terminal',
 } as const;
+
+/**
+ * The result of an open action. `ENOENT` means the VS Code `code` command is
+ * not installed. `UNKNOWN_PATH` means the path is not a repo or worktree from
+ * the current or last scan, so main started nothing. `FAILED` means VS Code,
+ * Finder or Terminal could not open the path for any other reason, for example
+ * because the path is not a folder.
+ */
+export type OpenResult = { ok: true } | { ok: false; code: 'ENOENT' | 'UNKNOWN_PATH' | 'FAILED' };
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
 
@@ -179,4 +194,10 @@ export interface RepoDashboardApi {
   getListPrefs(): Promise<ListPrefs>;
   /** Saves the given fields to `settings.json` and resolves to the saved values. */
   updateListPrefs(patch: Partial<ListPrefs>): Promise<ListPrefs>;
+  openInVSCode(path: string): Promise<OpenResult>;
+  revealInFinder(path: string): Promise<OpenResult>;
+  openTerminal(path: string): Promise<OpenResult>;
 }
+
+/** The part of `RepoDashboardApi` that opens a folder in another app. */
+export type OpenersApi = Pick<RepoDashboardApi, 'openInVSCode' | 'revealInFinder' | 'openTerminal'>;

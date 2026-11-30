@@ -13,6 +13,9 @@ const GIT_LIBRARY = /libgit2|nodegit|isomorphic-git|simple-git|dugite/i;
 // `execFile(binary, …)` with the name in a variable, so ban the import.
 const CHILD_PROCESS_ALLOWED = new Set([
   'src/main/git/runGit.ts',
+  // Starts VS Code and Terminal, never git. Its test asserts that.
+  'src/main/openers.ts',
+  'src/main/__tests__/openers.test.ts',
   // Builds a fixture repo with real git, which needs commands runGit refuses.
   'test/run-git.test.ts',
   'src/main/git/getStatus.integration.test.ts',

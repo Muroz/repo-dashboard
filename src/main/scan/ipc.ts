@@ -19,6 +19,8 @@ export interface ScanIpcDeps {
   ipcMain: ScanIpcMain;
   getSettings(): Pick<Settings, 'roots' | 'skipList' | 'ignorePatterns'>;
   runScan?: typeof defaultRunScan;
+  /** Sees every event the scan emits, even after the window closes. */
+  onScanEvent?(event: ScanEvent): void;
 }
 
 /**
@@ -33,6 +35,7 @@ export function registerScanIpc(deps: ScanIpcDeps): { idle(): Promise<ScanResult
   deps.ipcMain.on(IPC_CHANNELS.scanStart, ({ sender }) => {
     if (inFlight !== null) return;
     const emit = (event: ScanEvent): void => {
+      deps.onScanEvent?.(event);
       // The window may close mid-scan; the scan still runs to the end.
       if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.scanEvent, event);
     };
