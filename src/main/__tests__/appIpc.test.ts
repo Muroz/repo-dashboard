@@ -15,7 +15,8 @@ import type { ScanEventTarget } from '../scan/ipc';
 import type { ScanRequest, ScanResult } from '../scan/orchestrator';
 
 const shell = vi.hoisted(() => ({ showItemInFolder: vi.fn(), openExternal: vi.fn(async () => {}) }));
-vi.mock('electron', () => ({ shell }));
+const nativeTheme = vi.hoisted(() => ({ themeSource: 'system' }));
+vi.mock('electron', () => ({ shell, nativeTheme }));
 // The scans here are fakes, so the only git call is the commit list's.
 vi.mock('../git/runGit', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../git/runGit')>()),
@@ -81,8 +82,22 @@ async function launch(runScan?: (request: ScanRequest, emit: (event: ScanEvent) 
     setAllowFastForward: (on: unknown) => handlers.get(IPC_CHANNELS.settingsSetAllowFastForward)!({ sender }, on),
     worktreeDetails: (request: unknown) => handlers.get(IPC_CHANNELS.worktreeDetails)!({ sender }, request),
     openNoteLink: (url: unknown) => handlers.get(IPC_CHANNELS.notesOpenExternal)!({ sender }, url),
+    updateSettings: (patch: unknown) => handlers.get(IPC_CHANNELS.settingsUpdate)!({ sender }, patch),
   };
 }
+
+describe('the settings update channel and the theme', () => {
+  it.each(['dark', 'light', 'system'] as const)(
+    'saves theme %j and assigns it to nativeTheme.themeSource (ADR-0017 clause 9)',
+    async (theme) => {
+      const app = await launch();
+      nativeTheme.themeSource = 'unset';
+      await app.updateSettings({ theme });
+      expect(nativeTheme.themeSource).toBe(theme);
+      expect(app.settings.get().theme).toBe(theme);
+    },
+  );
+});
 
 describe('the note link channel', () => {
   it('opens only http, https and mailto links with shell.openExternal', async () => {

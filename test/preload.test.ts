@@ -51,6 +51,28 @@ describe('preload list prefs bridge', () => {
     expect(electron.invoke).toHaveBeenCalledTimes(1);
     expect(electron.invoke).toHaveBeenCalledWith(...args);
   });
+
+  it('updateListPrefs returns only the list fields of what main saved', async () => {
+    electron.invoke.mockResolvedValueOnce({ ...saved, theme: 'dark' });
+    await expect(api.updateListPrefs({ sort: 'lastCommit' })).resolves.toEqual(saved);
+  });
+});
+
+describe('preload theme bridge (ADR-0017 clause 8)', () => {
+  it('getTheme reads settings:get and returns only that field', async () => {
+    electron.invoke.mockResolvedValueOnce({ sort: 'name', theme: 'light' });
+    await expect(api.getTheme()).resolves.toBe('light');
+    expect(electron.invoke.mock.calls).toEqual([['settings:get']]);
+  });
+
+  it.each(['system', 'light', 'dark'] as const)(
+    'setTheme(%j) sends only { theme } over settings:update and returns the saved theme',
+    async (theme) => {
+      electron.invoke.mockResolvedValueOnce({ sort: 'name', filter: 'all', typeFilter: [], theme });
+      await expect(api.setTheme(theme)).resolves.toBe(theme);
+      expect(electron.invoke.mock.calls).toEqual([['settings:update', { theme }]]);
+    },
+  );
 });
 
 describe('preload settings bridge', () => {
@@ -63,6 +85,7 @@ describe('preload settings bridge', () => {
     typeFilter: ['node', 'go'],
     fetchOnRefresh: true,
     allowFastForward: true,
+    theme: 'dark',
   };
 
   it('getFetchOnRefresh reads settings:get and returns only that field', async () => {

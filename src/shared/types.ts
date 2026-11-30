@@ -141,6 +141,15 @@ export type ScanEvent =
 export type SortOrder = 'name' | 'lastCommit';
 export type ListFilter = 'all' | 'changes';
 
+/**
+ * The app's colour theme. `system` follows the macOS appearance. Main applies
+ * it only through `nativeTheme.themeSource` (ADR-0017 clause 9).
+ */
+export type Theme = 'system' | 'light' | 'dark';
+
+/** Every theme, in the order the Settings view lists them. */
+export const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
+
 /** Contents of `settings.json` in userData (ADR-0004). */
 export interface Settings {
   /** Absolute folders the scanner walks. May be empty. */
@@ -167,10 +176,15 @@ export interface Settings {
    * (ADR-0009 clause 1).
    */
   allowFastForward: boolean;
+  /** Defaults to `system`, also when the file holds an unknown value (ADR-0017 clause 8). */
+  theme: Theme;
 }
 
 /** The settings the repo list toolbar reads and changes over IPC. */
 export type ListPrefs = Pick<Settings, 'sort' | 'filter' | 'typeFilter'>;
+
+/** The settings `settings:update` changes. */
+export type UpdatableSettings = Pick<Settings, 'sort' | 'filter' | 'typeFilter' | 'theme'>;
 
 /**
  * The result of adding an ignore pattern or skip list entry. Main checks the
@@ -279,7 +293,7 @@ export const IPC_CHANNELS = {
   scanEvent: 'scan:event',
   /** Renderer to main, invoke. Resolves to the saved `Settings`. */
   settingsGet: 'settings:get',
-  /** Renderer to main, invoke. Saves a `Partial<ListPrefs>` and resolves to the result. */
+  /** Renderer to main, invoke. Saves a `Partial<UpdatableSettings>` and resolves to the saved `UpdatableSettings`. */
   settingsUpdate: 'settings:update',
   /** Renderer to main, invoke. Opens a folder picker; resolves to the new roots, or `null` if cancelled. */
   settingsAddRootViaPicker: 'settings:addRootViaPicker',
@@ -480,6 +494,9 @@ export interface RepoDashboardApi {
   getAllowFastForward(): Promise<boolean>;
   /** Resolves to the saved value. */
   setAllowFastForward(on: boolean): Promise<boolean>;
+  getTheme(): Promise<Theme>;
+  /** Sends `{ theme }` over `settings:update` and resolves to the saved theme. */
+  setTheme(theme: Theme): Promise<Theme>;
   /** Fast-forwards one repo's branch to its upstream. Runs git only when called. */
   fastForward(request: FastForwardRequest): Promise<FastForwardResult>;
   /** Reads one listed worktree's details. Runs git only when called. */
@@ -525,4 +542,6 @@ export type SettingsApi = Pick<
   | 'setFetchOnRefresh'
   | 'getAllowFastForward'
   | 'setAllowFastForward'
+  | 'getTheme'
+  | 'setTheme'
 >;

@@ -6,7 +6,15 @@
 // relaunch, not ~/Coding.
 
 import { mkdir } from 'node:fs/promises';
-import { PROJECT_TYPES, type ListFilter, type ProjectType, type Settings, type SortOrder } from '../../shared/types';
+import {
+  PROJECT_TYPES,
+  THEMES,
+  type ListFilter,
+  type ProjectType,
+  type Settings,
+  type SortOrder,
+  type Theme,
+} from '../../shared/types';
 import { defaultJsonFs, quarantine, readJson, writeJsonAtomic, type JsonFs } from './atomicJson';
 import { DEFAULT_SKIP_LIST, defaultSettings } from './defaultSettings';
 import { assertInsideUserData, resolveStorePaths, type StoreDirs } from './paths';
@@ -23,6 +31,8 @@ const isStringArray = (value: unknown): value is string[] =>
 export const isProjectTypeList = (value: unknown): value is ProjectType[] =>
   Array.isArray(value) && value.every((item) => PROJECT_TYPES.includes(item as ProjectType));
 
+export const isTheme = (value: unknown): value is Theme => THEMES.includes(value as Theme);
+
 const FIELD_CHECKS: { [K in keyof Settings]: (value: unknown) => boolean } = {
   roots: isStringArray,
   ignorePatterns: isStringArray,
@@ -32,7 +42,13 @@ const FIELD_CHECKS: { [K in keyof Settings]: (value: unknown) => boolean } = {
   typeFilter: isProjectTypeList,
   fetchOnRefresh: (value) => typeof value === 'boolean',
   allowFastForward: (value) => typeof value === 'boolean',
+  theme: isTheme,
 };
+
+// Fields where a bad value takes the default instead of making the whole file
+// unusable. A wrong theme only changes colours, so it should not cost the user
+// their roots (ADR-0017 clause 8).
+const LENIENT_FIELDS: ReadonlySet<keyof Settings> = new Set(['theme']);
 
 const FIELDS = Object.keys(FIELD_CHECKS) as (keyof Settings)[];
 
@@ -45,8 +61,9 @@ export function isSettings(value: unknown): value is Settings {
 
 /**
  * Reads settings from parsed file contents. A missing field takes its default,
- * so a file from an older version still loads. A field with a bad value makes
- * the whole file unusable and returns `null`. Unknown fields are dropped.
+ * so a file from an older version still loads. A bad `theme` also takes its
+ * default. A bad value in any other field makes the whole file unusable and
+ * returns `null`. Unknown fields are dropped.
  */
 export function settingsFromFile(value: unknown, defaults: Settings): Settings | null {
   if (!isPlainObject(value)) return null;
@@ -54,6 +71,7 @@ export function settingsFromFile(value: unknown, defaults: Settings): Settings |
   for (const field of FIELDS) {
     if (!(field in value)) merged[field] = defaults[field];
     else if (FIELD_CHECKS[field](value[field])) merged[field] = value[field];
+    else if (LENIENT_FIELDS.has(field)) merged[field] = defaults[field];
     else return null;
   }
   // A hand-edited file can repeat an item; the UI keys list rows by value.

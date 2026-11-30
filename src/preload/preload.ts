@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import { IPC_CHANNELS, type RepoDashboardApi, type ScanEvent, type Settings } from '../shared/types';
+import {
+  IPC_CHANNELS,
+  type RepoDashboardApi,
+  type ScanEvent,
+  type Settings,
+  type UpdatableSettings,
+} from '../shared/types';
 
 const api: RepoDashboardApi = {
   startScan() {
@@ -50,8 +56,17 @@ const api: RepoDashboardApi = {
   setFetchOnRefresh(on) {
     return ipcRenderer.invoke(IPC_CHANNELS.settingsSetFetchOnRefresh, on);
   },
-  updateListPrefs(patch) {
-    return ipcRenderer.invoke(IPC_CHANNELS.settingsUpdate, patch);
+  async updateListPrefs(patch) {
+    const { sort, filter, typeFilter }: UpdatableSettings = await ipcRenderer.invoke(IPC_CHANNELS.settingsUpdate, patch);
+    return { sort, filter, typeFilter };
+  },
+  async getTheme() {
+    const { theme }: Settings = await ipcRenderer.invoke(IPC_CHANNELS.settingsGet);
+    return theme;
+  },
+  async setTheme(theme) {
+    const saved: UpdatableSettings = await ipcRenderer.invoke(IPC_CHANNELS.settingsUpdate, { theme });
+    return saved.theme;
   },
   openInVSCode(path) {
     return ipcRenderer.invoke(IPC_CHANNELS.openVSCode, path);

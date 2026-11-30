@@ -30,5 +30,6 @@ export function defaultSettings(homeDir: string): Settings {
     fetchOnRefresh: false,
     // Off until the user turns it on: an update writes to the repo (ADR-0009 clause 1).
     allowFastForward: false,
+    theme: 'system',
   };
 }

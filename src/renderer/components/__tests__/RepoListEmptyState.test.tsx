@@ -2,7 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { RepoDashboardApi, ScanEvent } from '../../../shared/types';
+import type { RepoDashboardApi, ScanEvent, Theme } from '../../../shared/types';
 import { App } from '../../App';
 import { selectListView } from '../../selectors/listView';
 import { createScanStore } from '../../store/scanStore';
@@ -42,6 +42,8 @@ function fakeApi() {
     getCommitsBetween: vi.fn(async () => ({ ok: true as const, commits: [] })),
     getAllowFastForward: vi.fn(async () => false),
     setAllowFastForward: vi.fn(async (on: boolean) => on),
+    getTheme: vi.fn(async () => 'system' as const),
+    setTheme: vi.fn(async (theme: Theme) => theme),
     openNoteLink: vi.fn(async () => ({ ok: true as const })),
     fastForward: vi.fn(async () => ({ ok: false as const, code: 'DISABLED' as const, message: 'off' })),
     getWorktreeDetails: vi.fn(async () => ({ ok: false as const, code: 'FAILED' as const, message: 'off' })),

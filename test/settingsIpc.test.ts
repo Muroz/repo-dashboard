@@ -1,11 +1,29 @@
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultJsonFs, type JsonFs } from '../src/main/persistence/atomicJson';
-import { parseListPrefsPatch, registerSettingsIpc } from '../src/main/persistence/settingsIpc';
+import { parseSettingsPatch, registerSettingsIpc } from '../src/main/persistence/settingsIpc';
 import { createSettingsStore, type SettingsStore } from '../src/main/persistence/settingsStore';
+import { applyTheme } from '../src/main/theme';
 import { IPC_CHANNELS } from '../src/shared/types';
+
+// Records each assignment to `themeSource`, as Electron's setter would see it.
+const nativeTheme = vi.hoisted(() => {
+  const assigned: string[] = [];
+  return {
+    assigned,
+    fake: {
+      get themeSource(): string {
+        return assigned.at(-1) ?? 'system';
+      },
+      set themeSource(value: string) {
+        assigned.push(value);
+      },
+    },
+  };
+});
+vi.mock('electron', () => ({ nativeTheme: nativeTheme.fake }));
 
 let base: string;
 let userDataDir: string;
@@ -19,6 +37,7 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(base, { recursive: true, force: true });
+  nativeTheme.assigned.length = 0;
 });
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown;
@@ -30,6 +49,7 @@ async function setup(fs: JsonFs = defaultJsonFs) {
   registerSettingsIpc({
     ipcMain: { handle: (channel, listener) => handlers.set(channel, listener) },
     getStore: () => store,
+    applyTheme,
   });
   return {
     store,
@@ -40,30 +60,30 @@ async function setup(fs: JsonFs = defaultJsonFs) {
 
 const onDisk = () => JSON.parse(readFileSync(path.join(userDataDir, 'settings.json'), 'utf8'));
 
-describe('parseListPrefsPatch', () => {
+describe('parseSettingsPatch', () => {
   it('keeps known values and leaves out missing fields', () => {
-    expect(parseListPrefsPatch({ sort: 'lastCommit' })).toEqual({ sort: 'lastCommit' });
-    expect(parseListPrefsPatch({ filter: 'changes' })).toEqual({ filter: 'changes' });
-    expect(parseListPrefsPatch({ typeFilter: ['rust', 'go'] })).toEqual({ typeFilter: ['rust', 'go'] });
-    expect(parseListPrefsPatch({ typeFilter: [] })).toEqual({ typeFilter: [] });
-    expect(parseListPrefsPatch({})).toEqual({});
+    expect(parseSettingsPatch({ sort: 'lastCommit' })).toEqual({ sort: 'lastCommit' });
+    expect(parseSettingsPatch({ filter: 'changes' })).toEqual({ filter: 'changes' });
+    expect(parseSettingsPatch({ typeFilter: ['rust', 'go'] })).toEqual({ typeFilter: ['rust', 'go'] });
+    expect(parseSettingsPatch({ typeFilter: [] })).toEqual({ typeFilter: [] });
+    expect(parseSettingsPatch({})).toEqual({});
   });
 
   it('falls back to the default for an unknown value', () => {
-    expect(parseListPrefsPatch({ sort: 'size', filter: true })).toEqual({ sort: 'name', filter: 'all' });
+    expect(parseSettingsPatch({ sort: 'size', filter: true })).toEqual({ sort: 'name', filter: 'all' });
     for (const typeFilter of ['rust', ['rust', 'cobol'], [1], null]) {
-      expect(parseListPrefsPatch({ typeFilter })).toEqual({ typeFilter: [] });
+      expect(parseSettingsPatch({ typeFilter })).toEqual({ typeFilter: [] });
     }
   });
 
   it('drops a repeated type', () => {
-    expect(parseListPrefsPatch({ typeFilter: ['go', 'go', 'node'] })).toEqual({ typeFilter: ['go', 'node'] });
+    expect(parseSettingsPatch({ typeFilter: ['go', 'go', 'node'] })).toEqual({ typeFilter: ['go', 'node'] });
   });
 
   it('ignores fields other than sort and filter, and payloads that are not objects', () => {
-    expect(parseListPrefsPatch({ roots: ['/etc'], skipList: [] })).toEqual({});
+    expect(parseSettingsPatch({ roots: ['/etc'], skipList: [] })).toEqual({});
     for (const payload of [null, undefined, 'name', 3, ['sort']]) {
-      expect(parseListPrefsPatch(payload)).toEqual({});
+      expect(parseSettingsPatch(payload)).toEqual({});
     }
   });
 });
@@ -81,6 +101,7 @@ describe('settings IPC', () => {
       sort: 'lastCommit',
       filter: 'all',
       typeFilter: [],
+      theme: 'system',
     });
     expect(onDisk()).toMatchObject({ sort: 'lastCommit', filter: 'all', roots: [path.join(homeDir, 'Coding')] });
     expect(store.get().sort).toBe('lastCommit');
@@ -119,7 +140,12 @@ describe('settings IPC', () => {
     failNext = true;
     await expect(update({ sort: 'lastCommit' })).rejects.toThrow('simulated rename failure');
     expect(store.get().sort).toBe('name');
-    await expect(update({ filter: 'changes' })).resolves.toEqual({ sort: 'name', filter: 'changes', typeFilter: [] });
+    await expect(update({ filter: 'changes' })).resolves.toEqual({
+      sort: 'name',
+      filter: 'changes',
+      typeFilter: [],
+      theme: 'system',
+    });
     expect(onDisk()).toMatchObject({ sort: 'name', filter: 'changes' });
   });
 
@@ -129,11 +155,78 @@ describe('settings IPC', () => {
       sort: 'name',
       filter: 'all',
       typeFilter: ['python', 'node'],
+      theme: 'system',
     });
     expect(onDisk().typeFilter).toEqual(['python', 'node']);
 
     const reloaded = await createSettingsStore({ userDataDir, homeDir }).load();
     expect(reloaded.settings.typeFilter).toEqual(['python', 'node']);
+  });
+});
+
+describe('parseSettingsPatch and theme', () => {
+  it('keeps a known theme and falls back to system for any other value', () => {
+    for (const theme of ['system', 'light', 'dark'] as const) {
+      expect(parseSettingsPatch({ theme })).toEqual({ theme });
+    }
+    for (const theme of ['Dark', 'auto', '', null, 1, ['dark']]) {
+      expect(parseSettingsPatch({ theme })).toEqual({ theme: 'system' });
+    }
+  });
+});
+
+describe('settings IPC and the theme (ADR-0017 clauses 8 and 9)', () => {
+  it.each(['light', 'dark', 'system'] as const)(
+    'saves theme %j to settings.json and assigns it to nativeTheme.themeSource',
+    async (theme) => {
+      const { update, store } = await setup();
+      // Start from another theme, so `system` is a real change too.
+      if (theme === 'system') await store.update((s) => ({ ...s, theme: 'dark' }));
+
+      await expect(update({ theme })).resolves.toEqual({ sort: 'name', filter: 'all', typeFilter: [], theme });
+      expect(nativeTheme.assigned).toEqual([theme]);
+      expect(nativeTheme.fake.themeSource).toBe(theme);
+      expect(onDisk().theme).toBe(theme);
+      expect(readdirSync(userDataDir)).toEqual(['settings.json']);
+    },
+  );
+
+  it('assigns the theme again when the saved value does not change', async () => {
+    const { update } = await setup();
+    await update({ theme: 'system' });
+    expect(nativeTheme.assigned).toEqual(['system']);
+  });
+
+  it('applies system for an unknown theme, as it saves', async () => {
+    const { update, store } = await setup();
+    await update({ theme: 'dark' });
+    await update({ theme: 'sepia' });
+    expect(store.get().theme).toBe('system');
+    expect(nativeTheme.assigned).toEqual(['dark', 'system']);
+  });
+
+  it('leaves nativeTheme alone for an update without a theme', async () => {
+    const { update } = await setup();
+    await update({ sort: 'lastCommit' });
+    await update({ themeSource: 'dark' });
+    await update(null);
+    expect(nativeTheme.assigned).toEqual([]);
+  });
+
+  it('leaves nativeTheme alone when the save fails', async () => {
+    let fail = false;
+    const flakyFs: JsonFs = {
+      ...defaultJsonFs,
+      rename: async (...args) => {
+        if (fail) throw new Error('simulated rename failure');
+        return defaultJsonFs.rename(...args);
+      },
+    };
+    const { update, store } = await setup(flakyFs);
+    fail = true;
+    await expect(update({ theme: 'dark' })).rejects.toThrow('simulated rename failure');
+    expect(nativeTheme.assigned).toEqual([]);
+    expect(store.get().theme).toBe('system');
   });
 });
 

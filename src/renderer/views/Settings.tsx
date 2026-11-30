@@ -1,12 +1,12 @@
-// Edits the roots, ignore patterns, skip list, Fetch on refresh and Allow
-// fast-forward in `settings.json`. Main
+// Edits the roots, ignore patterns, skip list, Fetch on refresh, Allow
+// fast-forward and Theme in `settings.json`. Main
 // checks and saves every change and returns the saved list, which this view
 // then shows. Changes apply from the next scan, automatic or Refresh. Adding a
 // root through the folder picker starts that scan.
 
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import type { ListEditResult, ScanSettings, SettingsApi } from '../../shared/types';
+import { THEMES, type ListEditResult, type ScanSettings, type SettingsApi, type Theme } from '../../shared/types';
 
 const styles = stylex.create({
   view: {
@@ -251,10 +251,70 @@ function SettingSwitch({ id, title, help, on, save, onSaved }: SettingSwitchProp
   );
 }
 
+const THEME_LABELS: Record<Theme, string> = { system: 'System', light: 'Light', dark: 'Dark' };
+
+interface ThemeSettingProps {
+  theme: Theme;
+  /** Saves the theme and resolves to the one main saved. */
+  save(theme: Theme): Promise<Theme>;
+  onSaved(theme: Theme): void;
+}
+
+/**
+ * Picks Light, Dark or System. Main saves the choice and applies it, so this
+ * control never touches the page's theme itself (ADR-0017 clause 9).
+ */
+function ThemeSetting({ theme, save, onSaved }: ThemeSettingProps) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const choose = (next: Theme) => {
+    setError(null);
+    setBusy(true);
+    save(next).then(
+      (saved) => {
+        setBusy(false);
+        onSaved(saved);
+      },
+      (failure: unknown) => {
+        setBusy(false);
+        setError(logged('Could not save Theme', failure));
+      },
+    );
+  };
+
+  return (
+    <section aria-labelledby="settings-theme" {...stylex.props(styles.section)}>
+      <h2 id="settings-theme" {...stylex.props(styles.heading)}>
+        Theme
+      </h2>
+      <select
+        aria-labelledby="settings-theme"
+        value={theme}
+        disabled={busy}
+        onChange={(event) => choose(event.target.value as Theme)}
+        {...stylex.props(styles.button)}
+      >
+        {THEMES.map((value) => (
+          <option key={value} value={value}>
+            {THEME_LABELS[value]}
+          </option>
+        ))}
+      </select>
+      {error !== null && (
+        <p role="alert" {...stylex.props(styles.error)}>
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function SettingsView({ api, reloadKey = 0, onAllowFastForwardChange }: SettingsViewProps) {
   const [settings, setSettings] = useState<ScanSettings | null>(null);
   const [fetchOnRefresh, setFetchOnRefresh] = useState(false);
   const [allowFastForward, setAllowFastForward] = useState(false);
+  const [theme, setTheme] = useState<Theme>('system');
   const [loadError, setLoadError] = useState(false);
   const [rootsError, setRootsError] = useState<string | null>(null);
   const [patternsError, setPatternsError] = useState<string | null>(null);
@@ -262,12 +322,13 @@ export function SettingsView({ api, reloadKey = 0, onAllowFastForwardChange }: S
 
   useEffect(() => {
     let mounted = true;
-    Promise.all([api.getScanSettings(), api.getFetchOnRefresh(), api.getAllowFastForward()]).then(
-      ([saved, fetchOn, fastForwardOn]) => {
+    Promise.all([api.getScanSettings(), api.getFetchOnRefresh(), api.getAllowFastForward(), api.getTheme()]).then(
+      ([saved, fetchOn, fastForwardOn, savedTheme]) => {
         if (!mounted) return;
         setSettings(saved);
         setFetchOnRefresh(fetchOn);
         setAllowFastForward(fastForwardOn);
+        setTheme(savedTheme);
       },
       (error: unknown) => {
         console.error('Could not read settings', error);
@@ -424,6 +485,8 @@ export function SettingsView({ api, reloadKey = 0, onAllowFastForwardChange }: S
           onAllowFastForwardChange?.(on);
         }}
       />
+
+      <ThemeSetting theme={theme} save={(next) => api.setTheme(next)} onSaved={setTheme} />
     </div>
   );
 }

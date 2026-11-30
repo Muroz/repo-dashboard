@@ -235,6 +235,7 @@ describe('loading a file with missing fields', () => {
       typeFilter: [],
       fetchOnRefresh: false,
       allowFastForward: false,
+      theme: 'system',
     });
   });
 
@@ -252,7 +253,13 @@ describe('loading a file with missing fields', () => {
     const { settings, source } = await createSettingsStore({ userDataDir, homeDir }).load();
 
     expect(source).toBe('file');
-    expect(settings).toEqual({ ...legacy, typeFilter: [], fetchOnRefresh: false, allowFastForward: false });
+    expect(settings).toEqual({
+      ...legacy,
+      typeFilter: [],
+      fetchOnRefresh: false,
+      allowFastForward: false,
+      theme: 'system',
+    });
   });
 
   it.each(['true', 1, null])('moves the file aside when fetchOnRefresh is %j, and keeps the fetch off', async (value) => {
@@ -319,5 +326,86 @@ describe('loading a file with missing fields', () => {
     expect(result.source).toBe('recovered');
     expect(result.settings.skipList).toEqual([...DEFAULT_SKIP_LIST]);
     expect(result.backupPath).toMatch(/settings\.json\.corrupt-\d+$/);
+  });
+});
+
+describe('the theme setting (ADR-0017 clause 8)', () => {
+  const writeFile = (contents: Record<string, unknown>) => {
+    mkdirSync(userDataDir, { recursive: true });
+    writeFileSync(settingsFile(), JSON.stringify(contents));
+  };
+
+  it('defaults to system on first launch and saves that', async () => {
+    const store = await loadedStore();
+    expect(store.get().theme).toBe('system');
+    expect(onDisk().theme).toBe('system');
+  });
+
+  it('loads system when settings.json has no theme key, keeping the other fields', async () => {
+    writeFile({ roots: ['/a'], fetchOnRefresh: true });
+    const result = await createSettingsStore({ userDataDir, homeDir }).load();
+    expect(result.source).toBe('file');
+    expect(result.settings).toMatchObject({ theme: 'system', roots: ['/a'], fetchOnRefresh: true });
+  });
+
+  it.each(['Dark', 'auto', '', null, 1, true, ['dark'], { theme: 'dark' }])(
+    'loads system for the invalid theme %j, keeping the other fields and the file in place',
+    async (theme) => {
+      writeFile({ roots: ['/a'], theme });
+      const result = await createSettingsStore({ userDataDir, homeDir }).load();
+      expect(result.source).toBe('file');
+      expect(result.backupPath).toBeUndefined();
+      expect(result.settings).toMatchObject({ theme: 'system', roots: ['/a'] });
+      expect(readdirSync(userDataDir)).toEqual(['settings.json']);
+    },
+  );
+
+  it.each(['system', 'light', 'dark'] as const)('loads a saved %j as written', async (theme) => {
+    writeFile({ theme });
+    expect((await createSettingsStore({ userDataDir, homeDir }).load()).settings.theme).toBe(theme);
+  });
+
+  it('rejects a save with an invalid theme and writes nothing', async () => {
+    const store = await loadedStore();
+    const before = readFileSync(settingsFile(), 'utf8');
+    await expect(store.save({ ...store.get(), theme: 'sepia' as never })).rejects.toThrow('Invalid settings');
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+  });
+
+  it('saves theme dark only to settings.json, through a temp file and rename, and never touches localStorage', async () => {
+    const store = await loadedStore();
+    const opened: string[] = [];
+    const renamed: Array<[string, string]> = [];
+    const spyFs: JsonFs = {
+      ...defaultJsonFs,
+      open: (async (file: string, ...rest: unknown[]) => {
+        opened.push(file);
+        return (defaultJsonFs.open as (...args: unknown[]) => unknown)(file, ...rest);
+      }) as JsonFs['open'],
+      rename: async (from, to) => {
+        renamed.push([String(from), String(to)]);
+        return defaultJsonFs.rename(from, to);
+      },
+    };
+    const spied = createSettingsStore({ userDataDir, homeDir }, spyFs);
+    await spied.load();
+    // Any read, write or call on localStorage lands in `touched`.
+    const touched: PropertyKey[] = [];
+    const localStorage = new Proxy({}, { get: (_target, key) => void touched.push(key) });
+    vi.stubGlobal('localStorage', localStorage);
+    try {
+      await spied.save({ ...store.get(), theme: 'dark' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(touched).toEqual([]);
+    expect(opened).toHaveLength(1);
+    expect(path.dirname(opened[0]!)).toBe(userDataDir);
+    expect(path.basename(opened[0]!)).toMatch(/^settings\.json\.tmp-/);
+    expect(renamed).toEqual([[opened[0], settingsFile()]]);
+    expect(readdirSync(userDataDir)).toEqual(['settings.json']);
+    expect(readdirSync(base)).toEqual(['userData']);
+    expect(onDisk().theme).toBe('dark');
   });
 });

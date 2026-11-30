@@ -37,12 +37,25 @@ vi.mock('electron', () => {
     }
     loadURL = vi.fn(() => Promise.resolve());
     on(name: string, listener: (event: { preventDefault(): void }, title: string) => void) {
+      fake.log.push(`window.on:${name}`);
       fake.windowListeners.set(name, listener);
       return this;
+    }
+    once(name: string) {
+      fake.log.push(`window.once:${name}`);
+      return this;
+    }
+    show() {
+      fake.log.push('window.show');
     }
   }
   return {
     BrowserWindow,
+    nativeTheme: {
+      set themeSource(value: string) {
+        fake.log.push(`themeSource:${value}`);
+      },
+    },
     app: {
       getPath: (name: string) => {
         if (name === 'appData') return APP_DATA;
@@ -74,7 +87,7 @@ vi.mock('electron', () => {
 const initStores = vi.hoisted(() => vi.fn((_dirs: { userDataDir: string }) => Promise.resolve()));
 vi.mock('../src/main/persistence/stores', () => ({
   initStores,
-  getSettingsStore: vi.fn(),
+  getSettingsStore: () => ({ get: () => ({ theme: 'dark' }) }),
   getNotesStore: vi.fn(),
 }));
 vi.mock('../src/main/sessionLockdown', () => ({ lockDownSession: vi.fn() }));
@@ -94,6 +107,19 @@ describe('main entry', () => {
     // The stores load from the folder they used before the rename.
     expect(initStores).toHaveBeenCalledOnce();
     expect(initStores.mock.calls[0]![0].userDataDir).toBe(path.join(APP_DATA, 'repo-dashboard'));
+
+    // ADR-0017 clause 9: the saved theme is set once, before the window
+    // exists, so before any show or ready-to-show handling.
+    const afterReady = fake.log.slice(fake.log.indexOf('ready'));
+    expect(afterReady.filter((entry) => entry.startsWith('themeSource:'))).toEqual(['themeSource:dark']);
+    const themeAt = afterReady.indexOf('themeSource:dark');
+    const windowAt = afterReady.indexOf('BrowserWindow');
+    expect(themeAt).toBeGreaterThan(0);
+    expect(themeAt).toBeLessThan(windowAt);
+    for (const entry of ['window.show', 'window.on:ready-to-show', 'window.once:ready-to-show', 'window.on:show']) {
+      const at = afterReady.indexOf(entry);
+      if (at !== -1) expect(at).toBeGreaterThan(themeAt);
+    }
   });
 
   // Runs after the test above has opened the window.

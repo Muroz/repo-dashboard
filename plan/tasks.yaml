@@ -1325,7 +1325,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-031
-    status: todo
+    status: done
     title: Light, Dark or System theme setting applied through nativeTheme.themeSource
     description: Adds a `theme` setting (`system`, `light` or `dark`, default
       `system`) that is stored in the existing settings JSON file. The main

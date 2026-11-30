@@ -1,11 +1,15 @@
 // The part of startup that runs after Electron's `ready` event. It takes its
 // Electron calls as arguments so a test can drive it without Electron.
 
+import type { Theme } from '../shared/types';
 import type { StoreDirs } from './persistence/paths';
 
 export interface StartupDeps {
   dirs: StoreDirs;
   initStores(dirs: StoreDirs): Promise<void>;
+  /** The saved theme. Called only after `initStores` resolves. */
+  getTheme(): Theme;
+  applyTheme(theme: Theme): void;
   createWindow(): void;
   showErrorBox(title: string, content: string): void;
   quit(): void;
@@ -26,6 +30,9 @@ export async function openWhenStoresLoad(deps: StartupDeps): Promise<boolean> {
     deps.quit();
     return false;
   }
+  // Before the window exists, so its first paint already uses the saved
+  // theme (ADR-0017 clause 9).
+  deps.applyTheme(deps.getTheme());
   deps.createWindow();
   return true;
 }

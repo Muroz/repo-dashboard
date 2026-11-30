@@ -20,6 +20,7 @@ import type {
   RepoDashboardApi,
   RepoDetails,
   ScanEvent,
+  Theme,
 } from '../../shared/types';
 import { App } from '../App';
 import { createScanStore } from '../store/scanStore';
@@ -71,6 +72,8 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
     ),
     getAllowFastForward: vi.fn(async () => store.allowFastForward),
     setAllowFastForward: vi.fn(async (on: boolean) => (store.allowFastForward = on)),
+    getTheme: vi.fn(async (): Promise<Theme> => 'system'),
+    setTheme: vi.fn(async (theme: Theme) => theme),
     openNoteLink: vi.fn(async () => ({ ok: true as const })),
     fastForward: vi.fn(
       async (_request: FastForwardRequest): Promise<FastForwardResult> => ({

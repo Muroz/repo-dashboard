@@ -1,7 +1,8 @@
 // Registers every IPC handler the app uses, as `main.ts` wires them, so a test
 // can drive the real wiring with a fake `ipcMain`. This file never imports
 // Electron. The default openers in `openers.ts` and `ipc/openExternal.ts`
-// import `shell` from `electron`, so a test of this file mocks `electron`.
+// import `shell` from `electron`, and `theme.ts` imports `nativeTheme`, so a
+// test of this file mocks `electron`.
 
 import { registerCommitsIpc } from './commitsIpc';
 import { registerFastForwardIpc } from './ipc/fastForward';
@@ -14,6 +15,7 @@ import { registerSettingsIpc } from './persistence/settingsIpc';
 import type { SettingsStore } from './persistence/settingsStore';
 import { registerSettingsHandlers, type SettingsHandlersDeps } from './ipc/settingsHandlers';
 import { registerScanAndNotesIpc, type ScanAndNotesIpcDeps } from './scanAndNotesIpc';
+import { applyTheme } from './theme';
 
 /** The parts of `ipcMain` the handlers use. */
 export type AppIpcMain = ScanAndNotesIpcDeps['ipcMain'] & SettingsHandlersDeps['ipcMain'];
@@ -37,7 +39,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     getNotesStore: deps.getNotesStore,
     ...(deps.runScan === undefined ? {} : { runScan: deps.runScan }),
   });
-  registerSettingsIpc({ ipcMain, getStore: deps.getSettingsStore });
+  registerSettingsIpc({ ipcMain, getStore: deps.getSettingsStore, applyTheme });
   registerSettingsHandlers({
     ipcMain,
     getStore: deps.getSettingsStore,

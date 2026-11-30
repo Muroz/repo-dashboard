@@ -2,14 +2,21 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ListEditResult, ScanSettings, SettingsApi } from '../../shared/types';
+import type { ListEditResult, ScanSettings, SettingsApi, Theme } from '../../shared/types';
 import { SettingsView } from './Settings';
 
 const DEFAULTS = ['node_modules', 'dist'];
 
 function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [], skipList: [...DEFAULTS] }) {
-  const saved = { ...structuredClone(initial), fetchOnRefresh: false, allowFastForward: false };
+  const saved = {
+    ...structuredClone(initial),
+    fetchOnRefresh: false,
+    allowFastForward: false,
+    theme: 'system' as Theme,
+  };
   const api = {
+    getTheme: vi.fn(async () => saved.theme),
+    setTheme: vi.fn(async (theme: Theme) => (saved.theme = theme)),
     getFetchOnRefresh: vi.fn(async () => saved.fetchOnRefresh),
     setFetchOnRefresh: vi.fn(async (on: boolean) => (saved.fetchOnRefresh = on)),
     getAllowFastForward: vi.fn(async () => saved.allowFastForward),
@@ -301,6 +308,58 @@ describe('Settings view', () => {
       expect(fastForwardSwitch().checked).toBe(false);
       expect(onChange).not.toHaveBeenCalled();
       expect(within(section('Allow fast-forward')).getByRole('alert').textContent).toMatch(/Could not save/);
+      error.mockRestore();
+    });
+  });
+
+  describe('Theme (ADR-0017 clauses 8 and 9)', () => {
+    const themeSelect = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Theme' });
+
+    it('offers System, Light and Dark in that order and shows the saved theme', async () => {
+      const { api, saved } = fakeApi();
+      saved.theme = 'light';
+      await renderView(api);
+      const options = within(themeSelect()).getAllByRole<HTMLOptionElement>('option');
+      expect(options.map((option) => option.textContent)).toEqual(['System', 'Light', 'Dark']);
+      expect(options.map((option) => option.value)).toEqual(['system', 'light', 'dark']);
+      expect(themeSelect().value).toBe('light');
+      expect(api.setTheme).not.toHaveBeenCalled();
+    });
+
+    it.each(['dark', 'light', 'system'] as const)('sends { theme: %j } and shows what main saved', async (theme) => {
+      const { api, saved } = fakeApi();
+      saved.theme = theme === 'system' ? 'dark' : 'system';
+      await renderView(api);
+      fireEvent.change(themeSelect(), { target: { value: theme } });
+      await settle();
+      expect(api.setTheme.mock.calls).toEqual([[theme]]);
+      expect(saved.theme).toBe(theme);
+      expect(themeSelect().value).toBe(theme);
+      expect(api.setFetchOnRefresh).not.toHaveBeenCalled();
+      expect(api.setAllowFastForward).not.toHaveBeenCalled();
+    });
+
+    it('is disabled while saving, then stays as saved and says so when the save fails', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = fakeApi();
+      let reject!: (reason: unknown) => void;
+      api.setTheme.mockImplementationOnce(() => new Promise((_resolve, r) => (reject = r)));
+      await renderView(api);
+      fireEvent.change(themeSelect(), { target: { value: 'dark' } });
+      expect(themeSelect().disabled).toBe(true);
+      await act(async () => reject(new Error('disk full')));
+      expect(themeSelect().disabled).toBe(false);
+      expect(themeSelect().value).toBe('system');
+      expect(within(section('Theme')).getByRole('alert').textContent).toMatch(/Could not save/);
+      error.mockRestore();
+    });
+
+    it('reports a read failure when the saved theme cannot be read', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = fakeApi();
+      api.getTheme.mockRejectedValueOnce(new Error('ipc down'));
+      await renderView(api);
+      expect(screen.getByRole('alert').textContent).toBe('Could not read settings.');
       error.mockRestore();
     });
   });

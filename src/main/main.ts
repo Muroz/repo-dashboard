@@ -11,6 +11,7 @@ import { APP_SCHEME } from './network';
 import { getNotesStore, getSettingsStore, initStores } from './persistence/stores';
 import { lockDownSession } from './sessionLockdown';
 import { openWhenStoresLoad } from './startup';
+import { applyTheme } from './theme';
 
 const RENDERER_DIR = path.join(__dirname, '../renderer');
 const PRELOAD_PATH = path.join(__dirname, '../preload/preload.js');
@@ -69,6 +70,8 @@ app.whenReady().then(async () => {
   await openWhenStoresLoad({
     dirs: { userDataDir: app.getPath('userData'), homeDir: os.homedir() },
     initStores,
+    getTheme: () => getSettingsStore().get().theme,
+    applyTheme,
     createWindow,
     showErrorBox: (title, content) => dialog.showErrorBox(title, content),
     quit: () => app.quit(),
