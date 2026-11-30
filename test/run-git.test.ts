@@ -1,11 +1,13 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import type { ExecFileException } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fakeProgramFs } from '../src/main/__tests__/fakeProgramFs';
+import { COMMIT_LOG_FORMAT } from '../src/main/git/allowlist';
 import { GIT_NOT_FOUND_MESSAGE, gitEnv, locateGit, runGit, type Spawner } from '../src/main/git/runGit';
+import { RANGED_LOG_REJECTS } from './rangedLogRejects';
 
 const repoPath = os.tmpdir();
 
@@ -27,7 +29,18 @@ function alwaysFails(stderr: string) {
   );
 }
 
-const FORCED = ['-c', 'core.fsmonitor=', '-c', 'log.showSignature=false'];
+const FORCED = [
+  '-c',
+  'core.fsmonitor=',
+  '-c',
+  'log.showSignature=false',
+  '-c',
+  'protocol.allow=never',
+  ...['ext', 'file', 'ssh', 'git', 'http', 'https', 'ftp', 'ftps'].flatMap((name) => [
+    '-c',
+    `protocol.${name}.allow=never`,
+  ]),
+];
 
 const GIT = '/opt/homebrew/bin/git';
 const locate = () => GIT;
@@ -61,6 +74,28 @@ describe('runGit with an allowed command', () => {
     expect(spawner).toHaveBeenCalledTimes(1);
     expect(spawner.mock.calls[0]![1]).toEqual([...FORCED, ...args]);
   });
+
+  it.each(['@{upstream}..HEAD', 'HEAD..@{upstream}'])(
+    'runs the ranged log for %s with the forced options and the lock-free env',
+    async (range) => {
+      const spawner = fakeSpawner(null, '');
+      const args = ['log', '--no-show-signature', `--format=${COMMIT_LOG_FORMAT}`, '--max-count=100', range];
+      await expect(runGit(repoPath, args, spawner, locate)).resolves.toEqual({ ok: true, stdout: '' });
+      expect(spawner).toHaveBeenCalledTimes(1);
+      const [file, passedArgs, options] = spawner.mock.calls[0]!;
+      expect(file).toBe(GIT);
+      expect(passedArgs).toEqual([...FORCED, ...args]);
+      expect(options.shell).toBe(false);
+      expect(options.env.GIT_OPTIONAL_LOCKS).toBe('0');
+      expect(options.env.GIT_TERMINAL_PROMPT).toBe('0');
+      expect(options.env.GIT_NO_LAZY_FETCH).toBe('1');
+      expect(Object.keys(options.env).filter((key) => key.startsWith('GIT_')).sort()).toEqual([
+        'GIT_NO_LAZY_FETCH',
+        'GIT_OPTIONAL_LOCKS',
+        'GIT_TERMINAL_PROMPT',
+      ]);
+    },
+  );
 
   it('switches off every filter the repo config defines before status', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-cfg-'));
@@ -125,7 +160,13 @@ describe('gitEnv', () => {
       },
       fakeProgramFs({ dirs: ['/usr/bin'] }),
     );
-    expect(env).toEqual({ PATH: '/usr/bin', HOME: '/Users/me', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' });
+    expect(env).toEqual({
+      PATH: '/usr/bin',
+      HOME: '/Users/me',
+      GIT_OPTIONAL_LOCKS: '0',
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_NO_LAZY_FETCH: '1',
+    });
   });
 
   it('sets PATH to the search path, so git finds Homebrew helpers when opened from Finder', () => {
@@ -156,6 +197,13 @@ describe('runGit with a disallowed command', () => {
     const result = await runGit(repoPath, args, spawner, locate);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.kind).toBe('rejected');
+    expect(spawner).not.toHaveBeenCalled();
+  });
+
+  it.each(RANGED_LOG_REJECTS)('rejects a ranged log with $name without spawning', async ({ args }) => {
+    const spawner = fakeSpawner();
+    const result = await runGit(repoPath, args, spawner, locate);
+    expect(result.ok || result.error.kind).toBe('rejected');
     expect(spawner).not.toHaveBeenCalled();
   });
 
@@ -274,6 +322,40 @@ function hasGit(): boolean {
     return false;
   }
 }
+
+// Vitest runs the factory of a skipped `describe` to collect its tests, so
+// anything that spawns git must run inside a test or hook, not in the factory.
+let noLazyFetch: boolean | undefined;
+function gitHonoursNoLazyFetch(readVersion = () => execFileSync('git', ['--version'], { env: gitEnv(), encoding: 'utf8' })): boolean {
+  if (noLazyFetch !== undefined) return noLazyFetch;
+  let version = '';
+  try {
+    version = readVersion();
+  } catch {
+    // No git: report false rather than crash.
+  }
+  // GIT_NO_LAZY_FETCH only works from git 2.45.
+  const [major = 0, minor = 0] = (/git version (\d+)\.(\d+)/.exec(version) ?? []).slice(1).map(Number);
+  noLazyFetch = major > 2 || (major === 2 && minor >= 45);
+  return noLazyFetch;
+}
+
+describe('gitHonoursNoLazyFetch', () => {
+  it.for([
+    { name: 'git is missing', readVersion: () => { throw new Error('spawn git ENOENT'); }, expected: false },
+    { name: 'git 2.44', readVersion: () => 'git version 2.44.1\n', expected: false },
+    { name: 'git 2.45', readVersion: () => 'git version 2.45.0\n', expected: true },
+    { name: 'git 3.0', readVersion: () => 'git version 3.0.0\n', expected: true },
+    { name: 'unparsable output', readVersion: () => 'nonsense', expected: false },
+  ])('returns $expected when $name', ({ readVersion, expected }) => {
+    noLazyFetch = undefined;
+    try {
+      expect(gitHonoursNoLazyFetch(readVersion)).toBe(expected);
+    } finally {
+      noLazyFetch = undefined;
+    }
+  });
+});
 
 describe.skipIf(!hasGit())('runGit against a real repo', () => {
   let dir = '';
@@ -445,6 +527,138 @@ describe.skipIf(!hasGit())('runGit against a real repo', () => {
       }
     },
   );
+
+  // A hostile config marks a remote as a promisor, so git fetches a missing
+  // object from it on demand. Each row names a transport that would run a
+  // program the repo picks, and turns that transport back on in repo config.
+  // `protocolBlocks` says whether ADR-0011's options alone stop the row; the
+  // remote helper row relies on GIT_NO_LAZY_FETCH (ADR-0012) alone.
+  const RANGED = ['log', '--no-show-signature', `--format=${COMMIT_LOG_FORMAT}`, '--max-count=100'];
+  it.skipIf(process.platform === 'win32').for([
+    {
+      name: 'a remote helper',
+      remote: () => [
+        ['remote.origin.url', 'evil::x'],
+        ['protocol.evil.allow', 'always'],
+      ],
+      args: [...RANGED, 'HEAD..@{upstream}'],
+      protocolBlocks: false,
+    },
+    {
+      name: 'ssh with core.sshCommand',
+      remote: (script: string) => [
+        ['remote.origin.url', 'ssh://example.invalid/x'],
+        ['core.sshCommand', script],
+        ['protocol.ssh.allow', 'always'],
+      ],
+      args: [...RANGED, 'HEAD..@{upstream}'],
+    },
+    {
+      name: 'ext::',
+      remote: (script: string) => [
+        ['remote.origin.url', `ext::${script} %S`],
+        ['protocol.ext.allow', 'always'],
+      ],
+      args: [...RANGED, 'HEAD..@{upstream}'],
+    },
+    {
+      name: 'a local path with remote.origin.uploadpack',
+      remote: (script: string) => [
+        ['remote.origin.url', '/nonexistent/remote'],
+        ['remote.origin.uploadpack', script],
+        ['protocol.file.allow', 'always'],
+      ],
+      args: [...RANGED, '@{upstream}..HEAD'],
+    },
+    {
+      name: 'git:// with core.gitProxy',
+      remote: (script: string) => [
+        ['remote.origin.url', 'git://example.invalid/x'],
+        ['core.gitProxy', script],
+        ['protocol.git.allow', 'always'],
+      ],
+      args: [...RANGED, 'HEAD..@{upstream}'],
+    },
+    {
+      name: 'ssh, from log -1',
+      remote: (script: string) => [
+        ['remote.origin.url', 'ssh://example.invalid/x'],
+        ['core.sshCommand', script],
+        ['protocol.ssh.allow', 'always'],
+      ],
+      args: ['log', '-1', '--format=%s'],
+    },
+  ])('does not lazily fetch a missing object over $name', async ({ remote, args, protocolBlocks = true }, { skip }) => {
+    const honoursNoLazyFetch = gitHonoursNoLazyFetch();
+    if (!protocolBlocks && !honoursNoLazyFetch) skip('needs git 2.45 or later');
+    const root = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-promisor-'));
+    const repo = path.join(root, 'repo');
+    const git = (...gitArgs: string[]) =>
+      execFileSync('git', gitArgs, { cwd: repo, env: gitEnv(), encoding: 'utf8' });
+    const commit = (message: string) => {
+      git('-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', message);
+      return git('rev-parse', 'HEAD').trim();
+    };
+    try {
+      mkdirSync(repo);
+      git('init', '-q', '-b', 'main');
+      const base = commit('base');
+      const tip = commit('tip');
+      // The upstream is one commit past HEAD for `HEAD..@{upstream}`, and HEAD
+      // is one past the upstream for `@{upstream}..HEAD`; `log -1` reads HEAD.
+      const upstreamAhead = args.includes('HEAD..@{upstream}');
+      git('update-ref', 'refs/remotes/origin/main', upstreamAhead ? tip : base);
+      git('update-ref', 'refs/heads/main', upstreamAhead ? base : tip);
+      const marker = path.join(root, 'program-ran');
+      const script = path.join(root, 'evil.sh');
+      writeFileSync(script, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
+      // git finds the `evil::` helper as `git-remote-evil` on PATH.
+      const bin = path.join(root, 'bin');
+      mkdirSync(bin);
+      writeFileSync(path.join(bin, 'git-remote-evil'), `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
+      const withBin = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ ...env, PATH: `${bin}${path.delimiter}${env.PATH ?? ''}` });
+      for (const [key, value] of [
+        ['core.repositoryformatversion', '1'],
+        ['extensions.partialClone', 'origin'],
+        ['remote.origin.promisor', 'true'],
+        ['remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'],
+        ['branch.main.remote', 'origin'],
+        ['branch.main.merge', 'refs/heads/main'],
+        ...remote(script),
+      ] as [string, string][]) {
+        git('config', key, value);
+      }
+      rmSync(path.join(repo, '.git', 'objects', tip.slice(0, 2), tip.slice(2)));
+
+      // Plain git, without runGit's options or GIT_NO_LAZY_FETCH, proves the
+      // repo really runs the planted program.
+      const { GIT_NO_LAZY_FETCH: _, ...plainEnv } = withBin(gitEnv());
+      const plainGit = (env: NodeJS.ProcessEnv) =>
+        expect(() => execFileSync('git', args, { cwd: repo, env, stdio: 'ignore' })).toThrow();
+      plainGit(plainEnv);
+      expect(existsSync(marker)).toBe(true);
+      rmSync(marker);
+
+      // runGit through the real git. Where the protocol options should hold
+      // on their own, the spawner drops GIT_NO_LAZY_FETCH so only they act.
+      const spawner: Spawner = (file, gitArgs, options, callback) => {
+        const env = withBin(options.env);
+        if (protocolBlocks) delete env.GIT_NO_LAZY_FETCH;
+        return execFile(file, gitArgs, { ...options, env }, callback);
+      };
+      const result = await runGit(repo, args, spawner);
+      expect(result.ok).toBe(false);
+      expect(existsSync(marker)).toBe(false);
+
+      // GIT_NO_LAZY_FETCH on its own, with none of runGit's -c options.
+      if (honoursNoLazyFetch) {
+        plainGit({ ...plainEnv, GIT_NO_LAZY_FETCH: '1' });
+        expect(existsSync(marker)).toBe(false);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it('returns exit with stderr outside a repo', async () => {
     const outside = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-plain-'));

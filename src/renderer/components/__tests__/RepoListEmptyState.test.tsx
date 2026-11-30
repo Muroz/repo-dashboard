@@ -37,6 +37,7 @@ function fakeApi() {
     listOrphanedNotes: vi.fn(async () => []),
     reattachNote: vi.fn(async () => ({ ok: false as const, code: 'FAILED' as const })),
     deleteOrphanedNote: vi.fn(async () => ({ ok: true as const })),
+    getCommitsBetween: vi.fn(async () => ({ ok: true as const, commits: [] })),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {

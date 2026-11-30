@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getHeadCommit } from '../src/main/git/commitInfo';
+import { getCommitsBetween } from '../src/main/git/commitsBetween';
 import { getRemote } from '../src/main/git/remote';
 import { gitEnv } from '../src/main/git/runGit';
 import { getWorktrees, isLinkedWorktree } from '../src/main/git/worktrees';
@@ -115,6 +116,76 @@ describe('getRemote', () => {
     const result = await getRemote(dir);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.stderr).toBe('');
+  });
+});
+
+describe('getCommitsBetween', () => {
+  let work: string;
+
+  function commit(dir: string, subject: string, author: string, date: string): void {
+    execFileSync(
+      'git',
+      [
+        '-c', `user.name=${author}`,
+        '-c', 'user.email=dev@example.com',
+        '-c', 'commit.gpgsign=false',
+        'commit', '-q', '--allow-empty', '-m', subject, '--date', date,
+      ],
+      // Same committer date as author date, so git's newest-first order is fixed.
+      { cwd: dir, env: { ...gitEnv(), GIT_COMMITTER_DATE: date } },
+    );
+  }
+
+  beforeAll(() => {
+    const upstream = path.join(base, 'cb-upstream.git');
+    git(base, 'init', '-q', '--bare', '-b', 'main', upstream);
+    const seed = path.join(base, 'cb-seed');
+    git(base, 'clone', '-q', upstream, seed);
+    // The clone of an empty repo takes its unborn branch name from the user's config.
+    git(seed, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+    commit(seed, 'Base', 'Ada Lovelace', '2026-11-01T10:00:00+00:00');
+    git(seed, 'push', '-q', 'origin', 'main');
+
+    work = path.join(base, 'cb-work');
+    git(base, 'clone', '-q', upstream, work);
+
+    commit(seed, 'Upstream change', 'Grace Hopper', '2026-11-02T10:00:00-05:00');
+    git(seed, 'push', '-q', 'origin', 'main');
+
+    commit(work, 'Local one', 'Ada Lovelace', '2026-11-03T09:00:00+01:00');
+    commit(work, 'Local two', 'Alan Turing', '2026-11-04T09:30:00+00:00');
+    git(work, 'fetch', '-q', 'origin');
+  });
+
+  const hash = (rev: string) => git(work, 'rev-parse', '--short', rev).trim();
+
+  it('lists the commits ahead of the upstream, newest first', async () => {
+    expect(await getCommitsBetween(work, 'ahead')).toEqual({
+      ok: true,
+      commits: [
+        { shortHash: hash('HEAD'), subject: 'Local two', author: 'Alan Turing', date: '2026-11-04T09:30:00+00:00' },
+        { shortHash: hash('HEAD~1'), subject: 'Local one', author: 'Ada Lovelace', date: '2026-11-03T09:00:00+01:00' },
+      ],
+    });
+  });
+
+  it('lists the commits behind the upstream', async () => {
+    expect(await getCommitsBetween(work, 'behind')).toEqual({
+      ok: true,
+      commits: [
+        {
+          shortHash: hash('origin/main'),
+          subject: 'Upstream change',
+          author: 'Grace Hopper',
+          date: '2026-11-02T10:00:00-05:00',
+        },
+      ],
+    });
+  });
+
+  it('returns an error when the branch has no upstream', async () => {
+    const result = await getCommitsBetween(scratchRepo('cb-no-upstream', [], true), 'ahead');
+    expect(result.ok || result.error.kind).toBe('exit');
   });
 });
 

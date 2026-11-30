@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { validateGitArgs } from '../src/main/git/allowlist';
+import { COMMIT_LOG_FORMAT, validateGitArgs } from '../src/main/git/allowlist';
+import { RANGED_LOG_REJECTS } from './rangedLogRejects';
 
 describe('validateGitArgs', () => {
   it.each([
@@ -60,5 +61,27 @@ describe('validateGitArgs', () => {
   ])('rejects %j', (args) => {
     const result = validateGitArgs(args);
     expect(result.ok).toBe(false);
+  });
+});
+
+const FORMAT = `--format=${COMMIT_LOG_FORMAT}`;
+
+describe('the ranged commit log (ADR-0010)', () => {
+  it('uses a NUL-separated format with no %G placeholder', () => {
+    expect(COMMIT_LOG_FORMAT).toBe('%h%x00%s%x00%an%x00%aI%x00');
+    expect(COMMIT_LOG_FORMAT).not.toMatch(/%[+\- ]?G/);
+  });
+
+  it.each([
+    [['log', '--no-show-signature', FORMAT, '--max-count=100', '@{upstream}..HEAD']],
+    [['log', '--no-show-signature', FORMAT, '--max-count=100', 'HEAD..@{upstream}']],
+    [['log', '--no-show-signature', FORMAT, '--max-count=1', '@{upstream}..HEAD']],
+    [['log', '--no-show-signature', FORMAT, '--max-count=42', 'HEAD..@{upstream}']],
+  ])('accepts %j', (args) => {
+    expect(validateGitArgs(args)).toEqual({ ok: true });
+  });
+
+  it.each(RANGED_LOG_REJECTS)('rejects $name', ({ args }) => {
+    expect(validateGitArgs(args).ok).toBe(false);
   });
 });

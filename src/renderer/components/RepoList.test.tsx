@@ -3,6 +3,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
+  CommitsBetweenRequest,
+  CommitsBetweenResult,
   ListPrefs,
   NoteDeleteResult,
   NoteReattachRequest,
@@ -55,6 +57,12 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
       code: 'FAILED',
     })),
     deleteOrphanedNote: vi.fn(async (_noteId: string): Promise<NoteDeleteResult> => ({ ok: true })),
+    getCommitsBetween: vi.fn(
+      async (_request: CommitsBetweenRequest): Promise<CommitsBetweenResult> => ({
+        ok: true,
+        commits: [{ shortHash: 'abc1234', subject: 'Fix it', author: 'Ada', date: '2026-01-01T00:00:00Z' }],
+      }),
+    ),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {
@@ -118,6 +126,28 @@ afterEach(() => {
 });
 
 describe('App', () => {
+  it('passes the bridge to the commit list, which asks for commits only when a count is clicked', async () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    emit(
+      { type: 'scanStarted', roots: ['/code'] },
+      found('/code/alpha'),
+      {
+        type: 'repoDetails',
+        id: '/code/alpha',
+        details: { ...details('2025-01-01T00:00:00Z'), upstream: { name: 'origin/main', ahead: 1, behind: 0 } },
+      },
+      { type: 'scanFinished' },
+    );
+    expect(api.getCommitsBetween).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('ahead-commits-button'));
+    const dialog = screen.getByRole('dialog', { name: 'Commits ahead of origin/main' });
+    expect(api.getCommitsBetween.mock.calls).toEqual([[{ path: '/code/alpha', side: 'ahead' }]]);
+    await settle();
+    expect(within(dialog).getByTestId('listed-commit-subject').textContent).toBe('Fix it');
+  });
+
   it('starts a scan on mount and unsubscribes on unmount', () => {
     const { api, unsubscribe } = fakeApi();
     const { unmount } = render(<App api={api} store={createScanStore()} />);

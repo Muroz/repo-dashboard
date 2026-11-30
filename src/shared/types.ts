@@ -283,6 +283,11 @@ export const IPC_CHANNELS = {
    * The only channel that deletes a note, and only an orphan (ADR-0004 clause 6).
    */
   notesDeleteOrphan: 'notes:deleteOrphan',
+  /**
+   * Renderer to main, invoke. Takes a `CommitsBetweenRequest`; resolves to a
+   * `CommitsBetweenResult`. The only channel that runs the ranged log (ADR-0010).
+   */
+  gitCommitsBetween: 'git:commitsBetween',
 } as const;
 
 /**
@@ -294,7 +299,42 @@ export const IPC_CHANNELS = {
  */
 export type OpenResult = { ok: true } | { ok: false; code: 'ENOENT' | 'UNKNOWN_PATH' | 'FAILED' };
 
-export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
+/** Which count's commits to list: `ahead` is in HEAD but not its upstream, `behind` the reverse. */
+export type CommitSide = 'ahead' | 'behind';
+
+export const COMMIT_SIDES: readonly CommitSide[] = ['ahead', 'behind'];
+
+/** The most commits one commit list holds (ADR-0010 clause 1). */
+export const MAX_LISTED_COMMITS = 100;
+
+/** One commit in a commit list. */
+export interface CommitSummary {
+  shortHash: string;
+  subject: string;
+  /** Author name. */
+  author: string;
+  /** Author date, strict ISO 8601. */
+  date: string;
+}
+
+/** What the renderer sends to list the commits behind a count. */
+export interface CommitsBetweenRequest {
+  /** A repo or worktree path exactly as the scan sent it. */
+  path: string;
+  side: CommitSide;
+}
+
+/**
+ * At most `MAX_LISTED_COMMITS` commits, newest first. `UNKNOWN_PATH` means the
+ * path is missing or is not a repo or worktree from the current or last scan,
+ * so main ran no git. `FAILED` means the side is not `ahead` or `behind`, or
+ * git failed; `message` says why, for display.
+ */
+export type CommitsBetweenResult =
+  | { ok: true; commits: CommitSummary[] }
+  | { ok: false; code: 'UNKNOWN_PATH' | 'FAILED'; message?: string };
+
+export type IpcChannel =(typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
 
 /** The API the preload exposes to the renderer as `window.repoDashboard`. */
 export interface RepoDashboardApi {
@@ -322,7 +362,12 @@ export interface RepoDashboardApi {
   listOrphanedNotes(): Promise<NoteRecord[]>;
   reattachNote(request: NoteReattachRequest): Promise<NoteReattachResult>;
   deleteOrphanedNote(noteId: string): Promise<NoteDeleteResult>;
+  /** Lists the commits behind a card's ahead or behind count. Runs git only when called. */
+  getCommitsBetween(request: CommitsBetweenRequest): Promise<CommitsBetweenResult>;
 }
+
+/** The part of `RepoDashboardApi` the commit list uses. */
+export type CommitsApi = Pick<RepoDashboardApi, 'getCommitsBetween'>;
 
 /** The part of `RepoDashboardApi` that reads and saves notes. */
 export type NotesApi = Pick<RepoDashboardApi, 'getNotes' | 'saveNote'>;

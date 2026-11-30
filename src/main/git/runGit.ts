@@ -96,6 +96,9 @@ export function gitEnv(base: NodeJS.ProcessEnv = process.env, fs: ProgramFs = re
   // Makes git fail instead of waiting for a username or password that the
   // app has no terminal to supply.
   env.GIT_TERMINAL_PROMPT = '0';
+  // Turns off promisor lazy fetch from git 2.45, including through a remote
+  // helper that the protocol blocks below do not name (ADR-0012).
+  env.GIT_NO_LAZY_FETCH = '1';
   return env;
 }
 
@@ -106,7 +109,24 @@ export function gitEnv(base: NodeJS.ProcessEnv = process.env, fs: ProgramFs = re
 //   in every git version: older ones read it as "no hook", 2.36 and later read
 //   it as false.
 // - log.showSignature: makes `git log` run gpg.program on signed commits.
-const FORCED_CONFIG = ['-c', 'core.fsmonitor=', '-c', 'log.showSignature=false'] as const;
+// - protocol.*: a repo that names a promisor remote makes any command that
+//   reads a missing object fetch it, through a transport that can run a
+//   program the repo names, such as core.sshCommand for ssh, core.gitProxy
+//   for git://, the `ext::` command, remote.<name>.uploadpack for a local
+//   path or credential.helper for http(s). These options make git refuse to
+//   connect, in every git version the app supports; `GIT_NO_LAZY_FETCH` only
+//   works from git 2.45. A repo's `protocol.<name>.allow` beats
+//   `protocol.allow`, so each built-in transport is named too (ADR-0011).
+const BLOCKED_PROTOCOLS = ['ext', 'file', 'ssh', 'git', 'http', 'https', 'ftp', 'ftps'] as const;
+const FORCED_CONFIG = [
+  '-c',
+  'core.fsmonitor=',
+  '-c',
+  'log.showSignature=false',
+  '-c',
+  'protocol.allow=never',
+  ...BLOCKED_PROTOCOLS.flatMap((name) => ['-c', `protocol.${name}.allow=never`]),
+] as const;
 
 const GIT_DIRS = ['rev-parse', '--git-dir', '--git-common-dir'] as const;
 

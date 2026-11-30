@@ -1,6 +1,7 @@
 // Registers every IPC handler the app uses, as `main.ts` wires them, so a test
 // can drive the real wiring with a fake `ipcMain`. It never imports Electron.
 
+import { registerCommitsIpc } from './commitsIpc';
 import type { ScanEventTarget } from './scan/ipc';
 import { registerOpenIpc, type OpenIpcDeps } from './openIpc';
 import type { NotesStore } from './persistence/notesStore';
@@ -40,5 +41,6 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     startScan: (event) => scan.startScan((event as { sender: ScanEventTarget }).sender),
   });
   registerOpenIpc({ ipcMain, knownPaths: scan.knownPaths, ...(deps.openers === undefined ? {} : { openers: deps.openers }) });
+  registerCommitsIpc({ ipcMain, knownPaths: scan.knownPaths });
   return scan;
 }

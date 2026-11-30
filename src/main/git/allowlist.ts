@@ -3,6 +3,8 @@
 // leading global option such as `-c` or `--exec-path`, or any extra argument,
 // fails the check.
 
+import { MAX_LISTED_COMMITS } from '../../shared/types';
+
 export type ValidationResult = { ok: true } | { ok: false; reason: string };
 
 const REV_PARSE_FLAGS = new Set([
@@ -25,6 +27,35 @@ const FIXED_COMMANDS: readonly (readonly string[])[] = [
   ['remote', '-v'],
   ['worktree', 'list', '--porcelain'],
 ];
+
+/**
+ * The format of the ranged log (ADR-0010 clause 2): short hash, subject, author
+ * name and strict ISO author date, each followed by NUL. NUL cannot appear in
+ * any of them, so it splits the fields safely. It has no `%G` placeholder
+ * (ADR-0006 clause 5).
+ */
+export const COMMIT_LOG_FORMAT = '%h%x00%s%x00%an%x00%aI%x00';
+
+/** `@{upstream}..HEAD` lists the ahead commits, `HEAD..@{upstream}` the behind ones. */
+export const COMMIT_LOG_RANGES = ['@{upstream}..HEAD', 'HEAD..@{upstream}'] as const;
+
+// The format and range are compared as whole strings, so only the fixed format
+// and the two ranges pass. The count must be a plain decimal from 1 to 100.
+function checkRangedLog(rest: readonly string[]): string | null {
+  const [noSignature, format, maxCount, range] = rest;
+  if (rest.length !== 4 || noSignature !== '--no-show-signature') {
+    return 'log must be exactly: log --no-show-signature --format=… --max-count=<n> <range>';
+  }
+  if (format !== `--format=${COMMIT_LOG_FORMAT}`) return 'log format is not the commit list format';
+  const count = /^--max-count=([1-9][0-9]{0,2})$/.exec(maxCount ?? '');
+  if (count === null || Number(count[1]) > MAX_LISTED_COMMITS) {
+    return `log --max-count must be an integer from 1 to ${MAX_LISTED_COMMITS}`;
+  }
+  if (!(COMMIT_LOG_RANGES as readonly (string | undefined)[]).includes(range)) {
+    return 'log range must be @{upstream}..HEAD or HEAD..@{upstream}';
+  }
+  return null;
+}
 
 function sameArgs(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((arg, i) => arg === b[i]);
@@ -73,6 +104,10 @@ export function validateGitArgs(args: readonly string[]): ValidationResult {
   if (FIXED_COMMANDS.some((allowed) => sameArgs(args, allowed))) return { ok: true };
 
   if (command === 'log') {
+    if (rest[0] === '--no-show-signature') {
+      const problem = checkRangedLog(rest);
+      return problem ? { ok: false, reason: problem } : { ok: true };
+    }
     if (rest.length !== 2 || rest[0] !== '-1') {
       return { ok: false, reason: 'log must be exactly: log -1 --format=…' };
     }

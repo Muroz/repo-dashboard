@@ -91,6 +91,30 @@ describe('runScan', () => {
     ]);
   });
 
+  it('never runs the ranged commit log, even for a repo that is ahead and behind (ADR-0010 clause 3)', async () => {
+    await fx.repo('diverged');
+    await fx.repo('other');
+    runGitMock.mockImplementation(fakeGit({ upstream: { ahead: 2, behind: 150 } }));
+
+    const { events } = await scan([fx.base]);
+
+    expect(eventsOfType(events, 'repoDetails').map((event) => event.details.upstream)).toEqual([
+      { name: 'origin/main', ahead: 2, behind: 150 },
+      { name: 'origin/main', ahead: 2, behind: 150 },
+    ]);
+    const calls = runGitMock.mock.calls.map(([, args]) => args);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const args of calls) {
+      expect(args).not.toContain('--no-show-signature');
+      expect(args.some((arg) => arg.includes('@{upstream}'))).toBe(false);
+      expect(args.some((arg) => arg.startsWith('--max-count'))).toBe(false);
+    }
+    expect(calls.filter((args) => args[0] === 'log')).toEqual([
+      ['log', '-1', '--format=%s%x00%an%x00%aI'],
+      ['log', '-1', '--format=%s%x00%an%x00%aI'],
+    ]);
+  });
+
   it('never has more than 8 git detail jobs in flight', async () => {
     for (let i = 0; i < 30; i++) await fx.repo(`r${i}`);
     let inFlight = 0;

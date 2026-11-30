@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC_CHANNELS, type ScanEvent } from '../../shared/types';
 import { registerAppIpc } from '../appIpc';
+import { runGit } from '../git/runGit';
 import type { FolderPickResult } from '../ipc/settingsHandlers';
 import { createNotesStore } from '../persistence/notesStore';
 import { createSettingsStore } from '../persistence/settingsStore';
@@ -14,6 +15,12 @@ import type { ScanEventTarget } from '../scan/ipc';
 import type { ScanRequest, ScanResult } from '../scan/orchestrator';
 
 vi.mock('electron', () => ({ shell: { showItemInFolder: vi.fn() } }));
+// The scans here are fakes, so the only git call is the commit list's.
+vi.mock('../git/runGit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../git/runGit')>()),
+  runGit: vi.fn(async () => ({ ok: true, stdout: '' })),
+}));
+const runGitMock = vi.mocked(runGit);
 
 let base: string;
 let userDataDir: string;
@@ -68,8 +75,39 @@ async function launch(runScan?: (request: ScanRequest, emit: (event: ScanEvent) 
     settings,
     startScan: () => listeners.get(IPC_CHANNELS.scanStart)!({ sender }),
     pickFolder: () => handlers.get(IPC_CHANNELS.settingsAddRootViaPicker)!({ sender }),
+    listCommits: (request: unknown) => handlers.get(IPC_CHANNELS.gitCommitsBetween)!({ sender }, request),
   };
 }
+
+describe('the commit list channel', () => {
+  it('runs git only for a repo path the scan reported', async () => {
+    const repo = path.join(base, 'app');
+    const runScan = vi.fn(async (request: ScanRequest, emit: (event: ScanEvent) => void) => {
+      emit({ type: 'scanStarted', roots: [...request.roots] });
+      emit({ type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false });
+      emit({ type: 'scanFinished' });
+      return emptyResult(request.roots);
+    });
+    const app = await launch(runScan);
+    runGitMock.mockClear();
+
+    await expect(app.listCommits({ path: path.join(base, 'other'), side: 'ahead' })).resolves.toEqual({
+      ok: false,
+      code: 'UNKNOWN_PATH',
+    });
+    await expect(app.listCommits({ path: repo, side: 'ahead' })).resolves.toEqual({
+      ok: false,
+      code: 'UNKNOWN_PATH',
+    });
+    expect(runGitMock).not.toHaveBeenCalled();
+
+    app.startScan();
+    await app.scan.idle();
+    await expect(app.listCommits({ path: repo, side: 'ahead' })).resolves.toEqual({ ok: true, commits: [] });
+    expect(runGitMock).toHaveBeenCalledTimes(1);
+    expect(runGitMock.mock.calls[0]![0]).toBe(repo);
+  });
+});
 
 describe('first launch', () => {
   it('gives the first scan exactly one root, HOME/Coding', async () => {

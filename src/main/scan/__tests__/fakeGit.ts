@@ -13,6 +13,8 @@ export interface FakeGitOptions {
   failRevParse?: ReadonlySet<string>;
   /** Makes `git worktree list` fail for these repo paths. */
   failWorktree?: ReadonlySet<string>;
+  /** Makes `git status` report an `origin/main` upstream with these counts. */
+  upstream?: { ahead: number; behind: number };
   /** Linked worktree path to its main repo path. */
   linked?: ReadonlyMap<string, string>;
   onCall?: (repoPath: string, args: readonly string[]) => void;
@@ -40,8 +42,14 @@ export function fakeGit(options: FakeGitOptions = {}) {
       };
     }
     switch (args[0]) {
-      case 'status':
-        return ok('# branch.oid 1234567890abcdef\n# branch.head main\n? new.txt\n');
+      case 'status': {
+        const { upstream } = options;
+        const tracking =
+          upstream === undefined
+            ? ''
+            : `# branch.upstream origin/main\n# branch.ab +${upstream.ahead} -${upstream.behind}\n`;
+        return ok(`# branch.oid 1234567890abcdef\n# branch.head main\n${tracking}? new.txt\n`);
+      }
       case 'log':
         return ok('Initial\0Tester\x002026-01-01T00:00:00+00:00\n');
       case 'remote':

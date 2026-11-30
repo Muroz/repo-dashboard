@@ -145,6 +145,16 @@ describe('preload notes bridge', () => {
   });
 });
 
+describe('preload commit list bridge', () => {
+  it('getCommitsBetween invokes git:commitsBetween with only the path and side', async () => {
+    const reply = { ok: true, commits: [] };
+    electron.invoke.mockResolvedValueOnce(reply);
+    const request = { path: '/code/app', side: 'behind' as const, extra: 'x' };
+    await expect(api.getCommitsBetween(request)).resolves.toBe(reply);
+    expect(electron.invoke.mock.calls).toEqual([['git:commitsBetween', { path: '/code/app', side: 'behind' }]]);
+  });
+});
+
 describe('preload open bridge', () => {
   it.each([
     { method: 'openInVSCode', call: () => api.openInVSCode('/code/app'), channel: 'open:vscode' },

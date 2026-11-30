@@ -96,7 +96,22 @@ describe('runGit with E2E_GIT_LOG set', () => {
     expect(lines).toEqual([
       expect.objectContaining({ argv: expect.arrayContaining(['rev-parse']), GIT_OPTIONAL_LOCKS: '0' }),
       expect.objectContaining({
-        argv: ['-c', 'core.fsmonitor=', '-c', 'log.showSignature=false', 'status', '--ignore-submodules=dirty', '--porcelain=v2', '--branch'],
+        argv: [
+          '-c',
+          'core.fsmonitor=',
+          '-c',
+          'log.showSignature=false',
+          '-c',
+          'protocol.allow=never',
+          ...['ext', 'file', 'ssh', 'git', 'http', 'https', 'ftp', 'ftps'].flatMap((name) => [
+            '-c',
+            `protocol.${name}.allow=never`,
+          ]),
+          'status',
+          '--ignore-submodules=dirty',
+          '--porcelain=v2',
+          '--branch',
+        ],
         GIT_OPTIONAL_LOCKS: '0',
       }),
     ]);

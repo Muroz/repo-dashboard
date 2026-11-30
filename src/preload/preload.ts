@@ -73,6 +73,9 @@ const api: RepoDashboardApi = {
   deleteOrphanedNote(noteId) {
     return ipcRenderer.invoke(IPC_CHANNELS.notesDeleteOrphan, noteId);
   },
+  getCommitsBetween({ path, side }) {
+    return ipcRenderer.invoke(IPC_CHANNELS.gitCommitsBetween, { path, side });
+  },
 };
 
 contextBridge.exposeInMainWorld('repoDashboard', api);

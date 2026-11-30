@@ -1,8 +1,9 @@
 import * as stylex from '@stylexjs/stylex';
-import type { RepoDetails, RepoEntry, WorktreeInfo } from '../../../shared/types';
+import type { CommitSide, RepoDetails, RepoEntry, WorktreeInfo } from '../../../shared/types';
 import { upstreamEdgeStyle, upstreamPillStyle } from '../../repo/upstreamColors';
-import { upstreamLabel, upstreamState } from '../../repo/upstreamState';
+import { upstreamLabel, upstreamState, type UpstreamState } from '../../repo/upstreamState';
 import { PROJECT_TYPE_LABELS, typeColorStyle } from '../../theme/projectTypeColors';
+import { CommitCountButton } from '../CommitListDialog';
 import { EntryNote } from '../EntryNote';
 import { OpenActions } from '../OpenActions';
 import { TermLabel } from '../TermLabel';
@@ -89,8 +90,9 @@ export interface RepoCardProps {
 
 /**
  * Shows one repo from data the scan already sent. The card never runs git and
- * reads no IPC; its open buttons call the bridge from `OpenersProvider` only
- * when clicked, and its note saves through `NotesProvider`. It shows the
+ * reads no IPC; its open buttons call the bridge from `OpenersProvider` and
+ * its ahead and behind counts the one from `CommitsProvider`, only when
+ * clicked, and its note saves through `NotesProvider`. It shows the
  * remote URL as received: the main process strips credentials (ADR-0004
  * clause 7).
  */
@@ -116,7 +118,7 @@ export function RepoCard({ entry, now }: RepoCardProps) {
               data-upstream-state={state}
               {...stylex.props(styles.badge, upstreamPillStyle(state))}
             >
-              {upstreamLabel(state, details)}
+              <UpstreamPillLabel state={state} details={details} path={entry.path} now={now} />
             </span>
           )}
         </span>
@@ -135,6 +137,43 @@ export function RepoCard({ entry, now }: RepoCardProps) {
       <EntryNote realpath={entry.id} label={entry.name} />
     </article>
   );
+}
+
+interface UpstreamPillLabelProps {
+  state: UpstreamState;
+  details: RepoDetails;
+  path: string;
+  now: Date | undefined;
+}
+
+/**
+ * The pill's text, with each ahead or behind count as a button that lists its
+ * commits. The text matches `upstreamLabel`.
+ */
+function UpstreamPillLabel({ state, details, path, now }: UpstreamPillLabelProps) {
+  const { upstream } = details;
+  if (upstream === null || (state !== 'ahead' && state !== 'behind' && state !== 'diverged')) {
+    return <>{upstreamLabel(state, details)}</>;
+  }
+  const button = (side: CommitSide) => (
+    <CommitCountButton
+      path={path}
+      side={side}
+      count={upstream[side]}
+      upstreamName={upstream.name}
+      {...(now === undefined ? {} : { now })}
+    >
+      {upstream[side]} {side}
+    </CommitCountButton>
+  );
+  if (state === 'diverged') {
+    return (
+      <>
+        {button('ahead')}, {button('behind')}
+      </>
+    );
+  }
+  return button(state);
 }
 
 function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetails; now: Date }) {

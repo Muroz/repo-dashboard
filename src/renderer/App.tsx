@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { RepoDashboardApi } from '../shared/types';
+import { CommitsProvider } from './components/CommitListDialog';
 import { NotesProvider } from './components/EntryNote';
 import { LegendDialog } from './components/LegendDialog';
 import { OpenersProvider } from './components/OpenActions';
@@ -126,19 +127,21 @@ export function App({ api, store: givenStore }: AppProps) {
       {/* Both views stay mounted, so the search text survives a visit to Settings. */}
       <div hidden={view !== 'repos'}>
         <OpenersProvider value={api}>
-          <NotesProvider value={notes}>
-            <RepoList
-              entries={entries}
-              rootErrors={rootErrors}
-              folderErrors={state.folderErrors}
-              finishedRoots={state.finishedRoots}
-              scanError={state.scanError}
-              prefs={listPrefs}
-              onPrefsChange={updateListPrefs}
-              onAddRoot={addRoot}
-              onOpenSettings={openSettings}
-            />
-          </NotesProvider>
+          <CommitsProvider value={api}>
+            <NotesProvider value={notes}>
+              <RepoList
+                entries={entries}
+                rootErrors={rootErrors}
+                folderErrors={state.folderErrors}
+                finishedRoots={state.finishedRoots}
+                scanError={state.scanError}
+                prefs={listPrefs}
+                onPrefsChange={updateListPrefs}
+                onAddRoot={addRoot}
+                onOpenSettings={openSettings}
+              />
+            </NotesProvider>
+          </CommitsProvider>
         </OpenersProvider>
       </div>
       <div hidden={view !== 'orphans'}>

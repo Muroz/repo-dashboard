@@ -105,6 +105,7 @@ const ALLOWED_SHAPES: readonly { args: readonly string[]; exact: boolean }[] = [
 const FORCED_OPTION = [
   /^core\.fsmonitor=$/,
   /^log\.showSignature=false$/,
+  /^protocol\.(?:[a-z]+\.)?allow=never$/,
   /^filter\.[^=]+\.(?:clean|smudge|process)=$/,
   /^filter\.[^=]+\.required=false$/,
 ];
@@ -122,7 +123,7 @@ function checkGitCall(line: GitLogLine): { problems: string[]; callerArgs: strin
   for (const option of options) {
     if (!FORCED_OPTION.some((pattern) => pattern.test(option))) problems.push(`unexpected -c ${option}`);
   }
-  for (const required of ['core.fsmonitor=', 'log.showSignature=false']) {
+  for (const required of ['core.fsmonitor=', 'log.showSignature=false', 'protocol.allow=never']) {
     if (!options.includes(required)) problems.push(`missing -c ${required}`);
   }
   let callerArgs = argv.slice(i);
