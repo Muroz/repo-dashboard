@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ProjectType, RepoDetails, RepoEntry, WorktreeInfo } from '../../../shared/types';
+import { EntryNote } from '../EntryNote';
 import { OpenActions } from '../OpenActions';
 import { abbreviateHome, formatRelative, homeDirFromDisplayPath } from './format';
 
@@ -98,8 +99,9 @@ export interface RepoCardProps {
 /**
  * Shows one repo from data the scan already sent. The card never runs git and
  * reads no IPC; its open buttons call the bridge from `OpenersProvider` only
- * when clicked. It shows the remote URL as received: the main process strips
- * credentials (ADR-0004 clause 7).
+ * when clicked, and its note saves through `NotesProvider`. It shows the
+ * remote URL as received: the main process strips credentials (ADR-0004
+ * clause 7).
  */
 export function RepoCard({ entry, now }: RepoCardProps) {
   return (
@@ -120,6 +122,7 @@ export function RepoCard({ entry, now }: RepoCardProps) {
       {entry.status === 'loaded' && entry.details !== undefined && (
         <Details entry={entry} details={entry.details} now={now ?? new Date()} />
       )}
+      <EntryNote realpath={entry.id} label={entry.name} />
     </article>
   );
 }

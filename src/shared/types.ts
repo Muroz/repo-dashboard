@@ -164,6 +164,28 @@ export interface NoteRecord {
   updatedAt: string;
 }
 
+/** The longest note text main saves, so every save can rewrite `notes.json` quickly (ADR-0004). */
+export const MAX_NOTE_LENGTH = 20_000;
+
+/**
+ * What the renderer sends to save a note. Main takes the repo's path and
+ * remote from its own scan results, not from the renderer.
+ */
+export interface NoteSaveRequest {
+  /** The entry's `id`, which is the repo's realpath. */
+  realpath: string;
+  text: string;
+}
+
+/**
+ * `UNKNOWN_REPO` means the realpath is not a repo from the current or last
+ * scan. `TOO_LONG` means the text is over the size limit. `FAILED` means main
+ * could not write `notes.json`. Main saves nothing in all three cases.
+ */
+export type NoteSaveResult =
+  | { ok: true; note: NoteRecord | null }
+  | { ok: false; code: 'UNKNOWN_REPO' | 'TOO_LONG' | 'FAILED' };
+
 export const IPC_CHANNELS = {
   /** Renderer to main. Main ignores it while a scan is running (ADR-0003). */
   scanStart: 'scan:start',
@@ -193,6 +215,10 @@ export const IPC_CHANNELS = {
   openFinder: 'open:finder',
   /** Renderer to main, invoke. Opens Terminal.app at a scanned path; resolves to an `OpenResult`. */
   openTerminal: 'open:terminal',
+  /** Renderer to main, invoke. Resolves to every `NoteRecord` in `notes.json`. */
+  notesGetAll: 'notes:get-all',
+  /** Renderer to main, invoke. Saves a `NoteSaveRequest`; resolves to a `NoteSaveResult`. */
+  notesSave: 'notes:save',
 } as const;
 
 /**
@@ -227,7 +253,12 @@ export interface RepoDashboardApi {
   addSkipEntry(entry: string): Promise<ListEditResult>;
   removeSkipEntry(entry: string): Promise<string[]>;
   resetSkipList(): Promise<string[]>;
+  getNotes(): Promise<NoteRecord[]>;
+  saveNote(request: NoteSaveRequest): Promise<NoteSaveResult>;
 }
+
+/** The part of `RepoDashboardApi` that reads and saves notes. */
+export type NotesApi = Pick<RepoDashboardApi, 'getNotes' | 'saveNote'>;
 
 /** The settings that decide what a scan walks (ADR-0003 clause 3). */
 export type ScanSettings = Pick<Settings, 'roots' | 'ignorePatterns' | 'skipList'>;

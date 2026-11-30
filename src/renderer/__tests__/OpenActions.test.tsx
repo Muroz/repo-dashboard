@@ -3,7 +3,9 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OpenResult, OpenersApi, RepoEntry } from '../../shared/types';
+import { NotesProvider } from '../components/EntryNote';
 import { INSTALL_CODE_MESSAGE, OpenActions, OpenersProvider } from '../components/OpenActions';
+import type { NotesState } from '../hooks/useNotes';
 import * as fx from '../components/repoCard/fixtures';
 import { RepoCard } from '../components/repoCard/RepoCard';
 
@@ -15,10 +17,14 @@ function fakeOpeners(result: () => Promise<OpenResult> = async () => ({ ok: true
   } satisfies OpenersApi;
 }
 
+const notes: NotesState = { status: 'ready', texts: new Map(), save: vi.fn() };
+
 function renderCard(entry: RepoEntry, openers = fakeOpeners()) {
   render(
     <OpenersProvider value={openers}>
-      <RepoCard entry={entry} now={fx.NOW} />
+      <NotesProvider value={notes}>
+        <RepoCard entry={entry} now={fx.NOW} />
+      </NotesProvider>
     </OpenersProvider>,
   );
   return { openers, card: screen.getByTestId('repo-card') };

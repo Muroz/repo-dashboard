@@ -2,12 +2,20 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ListPrefs, RepoDashboardApi, RepoDetails, ScanEvent } from '../../shared/types';
+import type {
+  ListPrefs,
+  NoteRecord,
+  NoteSaveRequest,
+  NoteSaveResult,
+  RepoDashboardApi,
+  RepoDetails,
+  ScanEvent,
+} from '../../shared/types';
 import { App } from '../App';
 import { createScanStore } from '../store/scanStore';
 
 /** A fake preload bridge. `saved` stands in for `settings.json`, so it outlives a remount. */
-function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all' }) {
+function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all' }, savedNotes: NoteRecord[] = []) {
   let listener: ((event: ScanEvent) => void) | null = null;
   const unsubscribe = vi.fn(() => {
     listener = null;
@@ -35,6 +43,8 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all' }) {
     addSkipEntry: vi.fn(async () => ({ ok: true as const, list: [] })),
     removeSkipEntry: vi.fn(async () => []),
     resetSkipList: vi.fn(async () => []),
+    getNotes: vi.fn(async (): Promise<NoteRecord[]> => [...savedNotes]),
+    saveNote: vi.fn(async (_request: NoteSaveRequest): Promise<NoteSaveResult> => ({ ok: true, note: null })),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {
@@ -316,5 +326,72 @@ describe('list toolbar', () => {
     expect(sortSelect().value).toBe('lastCommit');
     expect(listedNames()).toEqual(['beta', 'gamma', 'alpha']);
     expect(error).toHaveBeenCalledWith('Could not save the list sort and filter', expect.any(Error));
+  });
+});
+
+describe('App notes', () => {
+  const betaNote: NoteRecord = {
+    id: 'note-1',
+    realpath: '/code/beta',
+    normalizedOriginUrl: null,
+    lastKnownPath: '/code/beta',
+    lastKnownRemote: null,
+    text: 'Waiting on review',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  };
+
+  const cardFor = (name: string) =>
+    screen.getAllByTestId('repo-card').find((card) => within(card).getByTestId('repo-name').textContent === name)!;
+  const previewOf = (name: string) => within(cardFor(name)).queryByTestId('note-preview')?.textContent ?? null;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('loads notes once and joins them to entries by realpath again after a rescan', async () => {
+    const { api, emit } = fakeApi(undefined, [betaNote]);
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+    expect(previewOf('beta')).toBe('Waiting on review');
+    expect(previewOf('alpha')).toBeNull();
+
+    scanThreeRepos(emit);
+    expect(previewOf('beta')).toBe('Waiting on review');
+    expect(api.getNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves an edit once typing stops and previews it when collapsed', async () => {
+    vi.useFakeTimers();
+    const { api, emit } = fakeApi(undefined, [betaNote]);
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+
+    fireEvent.click(within(cardFor('beta')).getByRole('button', { name: 'Edit note for beta' }));
+    const editor = within(cardFor('beta')).getByRole<HTMLTextAreaElement>('textbox', { name: 'Note for beta' });
+    expect(editor.value).toBe('Waiting on review');
+    fireEvent.change(editor, { target: { value: 'Merged\nship it' } });
+    expect(api.saveNote).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(750);
+    });
+    expect(api.saveNote).toHaveBeenCalledTimes(1);
+    expect(api.saveNote).toHaveBeenCalledWith({ realpath: '/code/beta', text: 'Merged\nship it' });
+
+    fireEvent.click(within(cardFor('beta')).getByRole('button', { name: 'Close note for beta' }));
+    expect(previewOf('beta')).toBe('Merged');
+    expect(api.saveNote).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the note toggle disabled when notes cannot load', async () => {
+    const { api, emit } = fakeApi();
+    api.getNotes.mockRejectedValueOnce(new Error('ipc down'));
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+    expect(within(cardFor('alpha')).getByRole<HTMLButtonElement>('button', { name: 'Add note for alpha' }).disabled).toBe(
+      true,
+    );
   });
 });

@@ -89,6 +89,22 @@ describe('preload settings bridge', () => {
   });
 });
 
+describe('preload notes bridge', () => {
+  it('getNotes invokes notes:get-all and returns what main resolves', async () => {
+    electron.invoke.mockResolvedValueOnce([]);
+    await expect(api.getNotes()).resolves.toEqual([]);
+    expect(electron.invoke.mock.calls).toEqual([['notes:get-all']]);
+  });
+
+  it('saveNote invokes notes:save with only the realpath and text', async () => {
+    const reply = { ok: true, note: null };
+    electron.invoke.mockResolvedValueOnce(reply);
+    const request = { realpath: '/code/app', text: 'hi', path: '/elsewhere' };
+    await expect(api.saveNote(request)).resolves.toBe(reply);
+    expect(electron.invoke.mock.calls).toEqual([['notes:save', { realpath: '/code/app', text: 'hi' }]]);
+  });
+});
+
 describe('preload open bridge', () => {
   it.each([
     { method: 'openInVSCode', call: () => api.openInVSCode('/code/app'), channel: 'open:vscode' },

@@ -4,6 +4,8 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OpenersApi, RepoEntry } from '../../../shared/types';
+import type { NotesState } from '../../hooks/useNotes';
+import { NotesProvider } from '../EntryNote';
 import { OpenersProvider } from '../OpenActions';
 import * as fx from './fixtures';
 import { RepoCard } from './RepoCard';
@@ -28,7 +30,18 @@ afterEach(() => {
   Reflect.deleteProperty(window, 'repoDashboard');
 });
 
-const renderWithOpeners = (ui: ReactElement) => render(<OpenersProvider value={openers}>{ui}</OpenersProvider>);
+const notes: NotesState = {
+  status: 'ready',
+  texts: new Map([[fx.cleanWithUpstream.id, 'Release on Friday\nthen tag it']]),
+  save: vi.fn(async () => ({ ok: true as const, note: null })),
+};
+
+const renderWithOpeners = (ui: ReactElement) =>
+  render(
+    <OpenersProvider value={openers}>
+      <NotesProvider value={notes}>{ui}</NotesProvider>
+    </OpenersProvider>,
+  );
 
 function renderCard(entry: RepoEntry) {
   renderWithOpeners(<RepoCard entry={entry} now={fx.NOW} />);
@@ -47,6 +60,14 @@ describe('RepoCard', () => {
     expect(openers.openInVSCode).not.toHaveBeenCalled();
     expect(openers.revealInFinder).not.toHaveBeenCalled();
     expect(openers.openTerminal).not.toHaveBeenCalled();
+    expect(notes.save).not.toHaveBeenCalled();
+  });
+
+  it('shows the note preview for the entry with a note, found by its realpath id', () => {
+    const card = renderCard(fx.cleanWithUpstream);
+    expect(text(card, 'note-preview')).toBe('Release on Friday');
+    cleanup();
+    expect(within(renderCard(fx.noTypes)).queryByTestId('note-preview')).toBeNull();
   });
 
   it('shows the folder name and the path with home as ~', () => {

@@ -1,10 +1,12 @@
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { RepoDashboardApi } from '../shared/types';
+import { NotesProvider } from './components/EntryNote';
 import { OpenersProvider } from './components/OpenActions';
 import { RefreshButton } from './components/RefreshButton';
 import { RepoList } from './components/RepoList';
 import { useListPrefs } from './hooks/useListPrefs';
+import { useNotes } from './hooks/useNotes';
 import { createScanStore, type ScanStore } from './store/scanStore';
 import { SettingsView } from './views/Settings';
 
@@ -72,6 +74,7 @@ export function App({ api, store: givenStore }: AppProps) {
   }, [api, store]);
 
   const [listPrefs, updateListPrefs] = useListPrefs(api);
+  const notes = useNotes(api);
   const entries = useMemo(() => [...state.entries.values()], [state.entries]);
   const rootErrors = useMemo(() => Object.values(state.rootErrors), [state.rootErrors]);
 
@@ -99,7 +102,9 @@ export function App({ api, store: givenStore }: AppProps) {
       {/* Both views stay mounted, so the search text survives a visit to Settings. */}
       <div hidden={view !== 'repos'}>
         <OpenersProvider value={api}>
-          <RepoList entries={entries} rootErrors={rootErrors} prefs={listPrefs} onPrefsChange={updateListPrefs} />
+          <NotesProvider value={notes}>
+            <RepoList entries={entries} rootErrors={rootErrors} prefs={listPrefs} onPrefsChange={updateListPrefs} />
+          </NotesProvider>
         </OpenersProvider>
       </div>
       <div hidden={view !== 'settings'}>

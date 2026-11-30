@@ -55,6 +55,12 @@ const api: RepoDashboardApi = {
   openTerminal(path) {
     return ipcRenderer.invoke(IPC_CHANNELS.openTerminal, path);
   },
+  getNotes() {
+    return ipcRenderer.invoke(IPC_CHANNELS.notesGetAll);
+  },
+  saveNote({ realpath, text }) {
+    return ipcRenderer.invoke(IPC_CHANNELS.notesSave, { realpath, text });
+  },
 };
 
 contextBridge.exposeInMainWorld('repoDashboard', api);
