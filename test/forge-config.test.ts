@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import config, { ignoreFile } from '../forge.config';
 
+describe('forge.config app name', () => {
+  it('packages Repo Dashboard.app named Repo Dashboard in the menu bar, Dock and Finder', () => {
+    expect(config.packagerConfig.name).toBe('Repo Dashboard');
+    expect(config.packagerConfig.extendInfo).toEqual({
+      CFBundleName: 'Repo Dashboard',
+      CFBundleDisplayName: 'Repo Dashboard',
+    });
+  });
+});
+
 describe('forge.config ignore filter', () => {
   it('uses ignoreFile for the packaged app', () => {
     expect(config.packagerConfig.ignore).toBe(ignoreFile);

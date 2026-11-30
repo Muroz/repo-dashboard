@@ -1201,6 +1201,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-029
+    status: done
     title: Name the app Repo Dashboard in the window, menu and Dock
     description: >-
       The running app calls itself Electron. This names it Repo Dashboard

@@ -1,5 +1,6 @@
 {
   "name": "repo-dashboard",
+  "productName": "Repo Dashboard",
   "version": "0.1.0",
   "private": true,
   "description": "Local dashboard of the git repos under your code folders.",

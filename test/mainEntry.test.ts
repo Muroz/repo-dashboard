@@ -1,0 +1,117 @@
+// Loads the real main entry against a fake Electron to check how it names the
+// app, where it points userData and how it opens the window.
+
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+
+const fake = vi.hoisted(() => {
+  const log: string[] = [];
+  let resolveReady!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    resolveReady = resolve;
+  });
+  const windows: Array<Record<string, unknown>> = [];
+  const windowListeners = new Map<string, (event: { preventDefault(): void }, title: string) => void>();
+  let userData: string | undefined;
+  return {
+    log,
+    ready,
+    resolveReady: () => resolveReady(),
+    windows,
+    windowListeners,
+    setUserData: (v: string) => (userData = v),
+    userData: () => userData,
+  };
+});
+
+const APP_DATA = '/fake/Library/Application Support';
+
+vi.mock('electron', () => {
+  class BrowserWindow {
+    static fromWebContents = vi.fn();
+    webContents = { setWindowOpenHandler: vi.fn(), on: vi.fn() };
+    constructor(options: Record<string, unknown>) {
+      fake.log.push('BrowserWindow');
+      fake.windows.push(options);
+    }
+    loadURL = vi.fn(() => Promise.resolve());
+    on(name: string, listener: (event: { preventDefault(): void }, title: string) => void) {
+      fake.windowListeners.set(name, listener);
+      return this;
+    }
+  }
+  return {
+    BrowserWindow,
+    app: {
+      getPath: (name: string) => {
+        if (name === 'appData') return APP_DATA;
+        if (name === 'userData') return fake.userData() ?? path.join(APP_DATA, 'Repo Dashboard');
+        throw new Error(`unexpected getPath(${name})`);
+      },
+      setPath: (name: string, value: string) => {
+        fake.log.push(`setPath:${name}`);
+        fake.setUserData(value);
+      },
+      setName: (name: string) => fake.log.push(`setName:${name}`),
+      commandLine: { hasSwitch: () => false },
+      whenReady: () => {
+        fake.log.push('whenReady');
+        return fake.ready.then(() => fake.log.push('ready'));
+      },
+      on: vi.fn(),
+      quit: vi.fn(),
+    },
+    dialog: { showErrorBox: vi.fn(), showOpenDialog: vi.fn() },
+    ipcMain: { handle: vi.fn(), on: vi.fn() },
+    net: { fetch: vi.fn() },
+    protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
+    session: { defaultSession: {} },
+    shell: { openExternal: vi.fn(), openPath: vi.fn() },
+  };
+});
+
+const initStores = vi.hoisted(() => vi.fn((_dirs: { userDataDir: string }) => Promise.resolve()));
+vi.mock('../src/main/persistence/stores', () => ({
+  initStores,
+  getSettingsStore: vi.fn(),
+  getNotesStore: vi.fn(),
+}));
+vi.mock('../src/main/sessionLockdown', () => ({ lockDownSession: vi.fn() }));
+vi.mock('../src/main/appIpc', () => ({ registerAppIpc: vi.fn() }));
+
+describe('main entry', () => {
+  it('names the app and pins userData before ready, then opens a titled window', async () => {
+    await import('../src/main/main');
+
+    // Nothing after `ready` has run yet.
+    expect(fake.log).toEqual(['setPath:userData', 'setName:Repo Dashboard', 'whenReady']);
+
+    fake.resolveReady();
+    await vi.waitFor(() => expect(fake.windows).toHaveLength(1));
+
+    expect(fake.windows[0]).toMatchObject({ title: 'Repo Dashboard' });
+    // The stores load from the folder they used before the rename.
+    expect(initStores).toHaveBeenCalledOnce();
+    expect(initStores.mock.calls[0]![0].userDataDir).toBe(path.join(APP_DATA, 'repo-dashboard'));
+  });
+
+  // Runs after the test above has opened the window.
+  it.each(['Repo Dashboard', 'Electron', '', 'app://bundle/index.html', 'A title set by document.title'])(
+    'keeps the window title when the page reports %j',
+    (title) => {
+      const listener = fake.windowListeners.get('page-title-updated');
+      expect(listener).toBeDefined();
+      const event = { preventDefault: vi.fn() };
+      listener!(event, title);
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+    },
+  );
+});
+
+describe('renderer page', () => {
+  it('titles itself Repo Dashboard, so the first load matches the window', () => {
+    const html = readFileSync(path.resolve('src/renderer/index.html'), 'utf8');
+    expect(html).toMatch(/<title>Repo Dashboard<\/title>/);
+  });
+});

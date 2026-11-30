@@ -20,6 +20,8 @@ You need Node 22 and pnpm 9.
 
 `pnpm start` bundles the main process, preload and renderer into `dist/` with esbuild, then runs `electron .`.
 
+When you run the app from a terminal this way, the macOS menu bar and Dock may still read Electron. The name comes from the `Info.plist` of the unpackaged Electron binary. The window title reads Repo Dashboard, and so does the packaged `Repo Dashboard.app` described in the next section.
+
 ## Build the macOS app
 
 1. Install dependencies:
@@ -117,6 +119,8 @@ Apart from the opt-in fetch, the scanner and git runner never touch the network.
 ## Saved settings and notes
 
 The app keeps all its state in two JSON files in Electron's `userData` folder: `settings.json` and `notes.json`. [ADR-0004](docs/adr/0004-settings-and-notes-live-in-two-atomically-written-.md) records this decision. The code lives in `src/main/persistence`, and `test/persistence.test.ts` covers it.
+
+The `userData` folder is `~/Library/Application Support/repo-dashboard`, named after the package. `src/main/appIdentity.ts` pins it there before it renames the app to Repo Dashboard, so the rename moves no saved data.
 
 - **Atomic writes:** `writeJsonAtomic` writes a temp file next to the target, fsyncs it and renames it over the target. A crash mid-save leaves the old file whole.
 - **Defaults:** when `settings.json` is absent, the app uses one root, `~/Coding`, and the default skip list. The skip list names folders the scanner skips, such as `node_modules`, `__pycache__` and `.venv`. Once the file exists, the app uses it as saved, so an empty root list stays empty.

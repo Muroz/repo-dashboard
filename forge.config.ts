@@ -16,6 +16,12 @@ export default {
     name: 'Repo Dashboard',
     asar: true,
     ignore: ignoreFile,
+    // `name` names Repo Dashboard.app; these name the app in the menu bar,
+    // Dock and Finder.
+    extendInfo: {
+      CFBundleName: 'Repo Dashboard',
+      CFBundleDisplayName: 'Repo Dashboard',
+    },
   },
   makers: [],
 };
