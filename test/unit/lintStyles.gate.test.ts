@@ -1,4 +1,6 @@
-// `pnpm run lint:styles` checks every renderer stylesheet except tokens.css.
+// `pnpm run lint:styles` checks every renderer stylesheet. Only the literal
+// value rule skips tokens.css; the focus ring rule (ADR-0027 clause 1) runs on
+// every file.
 
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -6,6 +8,7 @@ import path from 'node:path';
 import stylelint from 'stylelint';
 import { describe, expect, it } from 'vitest';
 import config from '../../stylelint.config.mjs';
+import { ruleName as focusRuleName } from '../../tools/stylelint/focus-visible-ring.mjs';
 import { ruleName } from '../../tools/stylelint/no-literal-style-values.mjs';
 import { LINT_FIXTURE_DIR, TOKENS_FILE, rendererFiles } from './helpers/rendererFiles';
 
@@ -18,13 +21,22 @@ const warningsIn = async (file: string, code?: string): Promise<string[]> => {
 };
 
 describe('stylelint config', () => {
-  it('skips tokens.css and nothing else', () => {
-    expect(config.ignoreFiles).toEqual([TOKENS_FILE]);
+  it('ignores no file', () => {
+    expect(config).not.toHaveProperty('ignoreFiles');
+  });
+
+  it('turns off only the literal value rule, and only for tokens.css', () => {
+    expect(config.rules).toEqual({ [ruleName]: true, [focusRuleName]: true });
+    expect(config.overrides).toEqual([{ files: [TOKENS_FILE], rules: { [ruleName]: null } }]);
   });
 });
 
 describe('renderer stylesheets', () => {
-  const files = rendererFiles(['.css']).filter((file) => file !== TOKENS_FILE);
+  const files = rendererFiles(['.css']);
+
+  it('includes tokens.css', () => {
+    expect(files).toContain(TOKENS_FILE);
+  });
 
   it('scans the renderer stylesheets', () => {
     expect(files.length).toBeGreaterThan(0);
@@ -38,6 +50,12 @@ describe('renderer stylesheets', () => {
     const warnings = await warningsIn('src/renderer/example.css', '.a {\n  color: #fff;\n}\n');
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain(ruleName);
+  });
+
+  it('reports an outline removal in tokens.css but not its literal values', async () => {
+    const warnings = await warningsIn(TOKENS_FILE, ':root {\n  --x: 4px;\n}\n.a {\n  outline: none;\n}\n');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(focusRuleName);
   });
 });
 

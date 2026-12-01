@@ -2025,7 +2025,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-044
-    status: todo
+    status: done
     title: Stylelint rule that refuses outline removal without a matching
       :focus-visible ring
     description: Moves the focus-ring checker from

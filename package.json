@@ -42,6 +42,7 @@
     "jsdom": "^31.0.1",
     "playwright": "1.65.1",
     "postcss": "^8.5.34",
+    "postcss-value-parser": "^4.2.0",
     "stylelint": "^18.1.0",
     "tsx": "^4.23.15",
     "typescript": "^5.6.0",

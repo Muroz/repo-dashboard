@@ -204,9 +204,9 @@ describe('the stylelint config', () => {
     expect(results[0]?.warnings.map((w) => w.rule)).toEqual([ruleName]);
   });
 
-  it('ignores tokens.css', async () => {
+  it('does not apply the value rule to tokens.css', async () => {
     const { results } = await lint(':root { --x: 4px; } .a { color: #fff; }', 'src/renderer/styles/tokens.css');
-    expect(results[0]?.ignored).toBe(true);
+    expect(results[0]?.warnings).toEqual([]);
   });
 
   it('rejects an option other than true', async () => {

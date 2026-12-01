@@ -105,6 +105,9 @@ importers:
       postcss:
         specifier: ^8.5.34
         version: 8.5.34
+      postcss-value-parser:
+        specifier: ^4.2.0
+        version: 4.2.0
       stylelint:
         specifier: ^18.1.0
         version: 18.1.0
