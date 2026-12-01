@@ -28,8 +28,14 @@ describe('the font glob', () => {
 
   it('selects nothing outside the fonts folder', () => {
     const isBundled = picomatch(FONT_FILES_GLOB);
-    expect(isBundled('src/renderer/styles/fonts.css')).toBe(false);
+    expect(isBundled('src/renderer/styles/tokens.css')).toBe(false);
     expect(isBundled('src/renderer/assets/other.woff2')).toBe(false);
+  });
+
+  // esbuild folds src/renderer/assets/fonts/fonts.css into renderer.css, so a
+  // copy beside the fonts would only ship dead weight.
+  it('leaves out fonts.css', () => {
+    expect(picomatch(FONT_FILES_GLOB)(`${FONTS_DIR}/fonts.css`)).toBe(false);
   });
 });
 

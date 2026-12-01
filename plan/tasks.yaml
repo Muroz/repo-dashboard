@@ -1930,7 +1930,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-042
-    status: todo
+    status: done
     title: Move @font-face rules into src/renderer/assets/fonts/ and lint that they
       stay there
     description: Moves the `@font-face` rules from `src/renderer/styles/fonts.css`

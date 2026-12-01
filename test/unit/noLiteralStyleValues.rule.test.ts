@@ -191,8 +191,8 @@ describe('the stylelint config', () => {
   });
 
   it('skips the descriptors inside @font-face', async () => {
-    const css = '@font-face { font-family: "Inter"; font-weight: 400; src: url("../assets/fonts/a.woff2"); }';
-    const { results } = await lint(css, 'src/renderer/styles/fonts.css');
+    const css = '@font-face { font-family: "Inter"; font-weight: 400; src: url("./a.woff2"); }';
+    const { results } = await lint(css, 'src/renderer/assets/fonts/fonts.css');
     expect(results[0]?.warnings).toEqual([]);
   });
 
@@ -200,7 +200,7 @@ describe('the stylelint config', () => {
     ['a rule', '.a { font-family: "Inter"; }'],
     ['a rule inside another at-rule', '@media (min-width: 0) { .a { font-family: "Inter"; } }'],
   ])('still checks font-family in %s', async (_where, css) => {
-    const { results } = await lint(css, 'src/renderer/styles/fonts.css');
+    const { results } = await lint(css, 'src/renderer/assets/fonts/fonts.css');
     expect(results[0]?.warnings.map((w) => w.rule)).toEqual([ruleName]);
   });
 

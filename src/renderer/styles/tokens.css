@@ -126,7 +126,7 @@
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
 
-  /* Type (ADR-0018 clause 4). styles/fonts.css loads Inter's bundled files. */
+  /* Type (ADR-0018 clause 4). assets/fonts/fonts.css loads Inter's bundled files. */
   --font-family-sans: Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   --font-family-mono: ui-monospace, "SF Mono", Menlo, monospace;
 

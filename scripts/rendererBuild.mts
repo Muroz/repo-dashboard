@@ -11,8 +11,11 @@ import picomatch from 'picomatch';
 
 export const FONTS_DIR = 'src/renderer/assets/fonts';
 
-/** Every file the app bundle takes from FONTS_DIR (ADR-0018 clause 1). */
-export const FONT_FILES_GLOB = `${FONTS_DIR}/**`;
+/**
+ * Every file the app bundle takes from FONTS_DIR (ADR-0018 clause 1). It leaves
+ * out fonts.css, which esbuild already folds into renderer.css.
+ */
+export const FONT_FILES_GLOB = `${FONTS_DIR}/{*.woff2,OFL.txt}`;
 
 /** Where the fonts sit inside the renderer output folder. */
 export const FONTS_OUT_DIR = 'assets/fonts';
@@ -32,7 +35,7 @@ export function rendererBuildOptions(outdir: string): BuildOptions {
     // The StyleX plugin compiles stylex.create calls and appends their CSS to
     // that same file. index.html links it.
     plugins: [stylex.esbuild({ dev: false })],
-    // fonts.css names each .woff2 by url(). Keeping the file name, with no
+    // assets/fonts/fonts.css names each .woff2 by url(). Keeping the file name, with no
     // hash, makes the emitted file the same one copyRendererStatic copies.
     loader: { '.woff2': 'file' },
     assetNames: `${FONTS_OUT_DIR}/[name]`,

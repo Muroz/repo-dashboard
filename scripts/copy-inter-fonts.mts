@@ -5,7 +5,8 @@
 //   pnpm exec tsx scripts/copy-inter-fonts.mts
 //
 // It takes only the latin, upright weights the type scale in tokens.css uses.
-// A new weight goes in WEIGHTS here, in fonts.css and in the tests.
+// A new weight goes in WEIGHTS here, in src/renderer/assets/fonts/fonts.css
+// and in the tests.
 
 import { copyFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';

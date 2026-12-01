@@ -1,4 +1,4 @@
-import './styles/fonts.css';
+import './assets/fonts/fonts.css';
 import './styles/tokens.css';
 import './styles/base.css';
 import './notes/noteContent.css';

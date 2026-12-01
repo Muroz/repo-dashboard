@@ -1,8 +1,9 @@
-// ADR-0018 clauses 1, 2 and 4: Inter ships as three bundled upright weights
-// with its licence, fonts.css alone declares them, and no renderer file names
-// a font on a remote host.
+// ADR-0018 clauses 1 to 4 and ADR-0024: Inter ships as three bundled upright
+// weights with its licence, assets/fonts/fonts.css alone declares them by
+// sibling paths, the CSP allows fonts only from the app, and no renderer file
+// names a font on a remote host.
 
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import postcss from 'postcss';
@@ -11,7 +12,7 @@ import { remoteFontOffences } from './helpers/fontSources';
 import { rendererFiles } from './helpers/rendererFiles';
 
 const FONTS_DIR = 'src/renderer/assets/fonts';
-const FONTS_CSS = 'src/renderer/styles/fonts.css';
+const FONTS_CSS = 'src/renderer/assets/fonts/fonts.css';
 
 const WEIGHT_FILES: Record<string, string> = {
   '400': 'Inter-Regular.woff2',
@@ -75,8 +76,8 @@ describe('remoteFontOffences', () => {
     '<link rel="icon" data-x={ href="./a.png"><a href="https://example.com/">font</a>',
     '<link rel="icon" data-x=} href="./a.png"><a href="https://example.com/">font</a>',
     '<link rel="icon" data-x={ href="./a.png"><a href={"https://example.com/"}>font</a>',
-    'src: url("../assets/fonts/Inter-Regular.woff2") format("woff2");',
-    "import './styles/fonts.css';",
+    'src: url("./Inter-Regular.woff2") format("woff2");',
+    "import './assets/fonts/fonts.css';",
     'const docs = "https://example.com/";',
   ])('passes %s', (text) => {
     expect(remoteFontOffences(text)).toEqual([]);
@@ -142,15 +143,27 @@ describe('renderer font sources', () => {
     expect(offences).toEqual([]);
   });
 
-  it('declares @font-face only in styles/fonts.css', () => {
-    const declaring = rendererFiles(['.css', '.ts', '.tsx', '.html']).filter((file) =>
-      /@font-face/i.test(readFileSync(file, 'utf8')),
-    );
+  it('declares @font-face only in assets/fonts/fonts.css', () => {
+    const declaring = rendererFiles(['']).filter((file) => /@font-face/i.test(readFileSync(file, 'utf8')));
     expect(declaring).toEqual([FONTS_CSS]);
   });
 
-  it('loads fonts.css from the renderer entry', () => {
-    expect(readFileSync('src/renderer/renderer.ts', 'utf8')).toMatch(/^import '\.\/styles\/fonts\.css';$/m);
+  it('loads assets/fonts/fonts.css from the renderer entry', () => {
+    expect(readFileSync('src/renderer/renderer.ts', 'utf8')).toMatch(/^import '\.\/assets\/fonts\/fonts\.css';$/m);
+  });
+
+  it('keeps no stylesheet at the old styles/fonts.css path', () => {
+    expect(existsSync('src/renderer/styles/fonts.css')).toBe(false);
+  });
+
+  it("allows fonts only from the app, by font-src 'self' in the page's CSP", () => {
+    const html = readFileSync('src/renderer/index.html', 'utf8');
+    const csp = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)?.[1] ?? '';
+    const fontSrc = csp
+      .split(';')
+      .map((part) => part.trim().split(/\s+/))
+      .find(([name]) => name === 'font-src');
+    expect(fontSrc).toEqual(['font-src', "'self'"]);
   });
 });
 
@@ -176,15 +189,19 @@ describe('fonts.css', () => {
     for (const face of faces) expect(face.get(descriptor)).toBe(value);
   });
 
-  it('points each src at the bundled file for its weight, by a relative url()', () => {
+  it('points each src at the sibling .woff2 file for its weight, as ./<name>', () => {
     for (const face of faces) {
       const src = face.get('src') ?? '';
-      const match = /^url\("(\.\.?\/[^"]+)"\) format\("woff2"\)$/.exec(src);
+      const match = /^url\("\.\/([^"/]+\.woff2)"\) format\("woff2"\)$/.exec(src);
       expect(match, src).not.toBeNull();
-      const target = path.resolve(path.dirname(FONTS_CSS), match?.[1] ?? '');
-      expect(path.relative(path.resolve(FONTS_DIR), target)).toBe(WEIGHT_FILES[face.get('font-weight') ?? '']);
-      expect(existsSync(target)).toBe(true);
+      const name = match?.[1] ?? '';
+      expect(name).toBe(WEIGHT_FILES[face.get('font-weight') ?? '']);
+      expect(statSync(path.join(FONTS_DIR, name), { throwIfNoEntry: false })?.isFile(), name).toBe(true);
     }
+  });
+
+  it('names no http: or https: source', () => {
+    for (const face of faces) expect(face.get('src') ?? '').not.toMatch(/url\(\s*['"]?\s*https?:/i);
   });
 });
 
@@ -210,8 +227,8 @@ describe('visibleEntries', () => {
 });
 
 describe('the fonts folder', () => {
-  it('holds exactly the three weights and OFL.txt', () => {
-    expect(visibleEntries(FONTS_DIR)).toEqual([...Object.values(WEIGHT_FILES), 'OFL.txt'].sort());
+  it('holds exactly the three weights, OFL.txt and fonts.css', () => {
+    expect(visibleEntries(FONTS_DIR)).toEqual([...Object.values(WEIGHT_FILES), 'OFL.txt', 'fonts.css'].sort());
   });
 
   it('holds the SIL Open Font License', () => {

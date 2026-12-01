@@ -26,7 +26,7 @@ const rule = (primary) => (root, result) => {
   if (!valid) return;
   root.walkDecls((decl) => {
     // Descriptors in `@font-face`, such as `font-family` naming the face
-    // fonts.css declares (ADR-0018 clause 2), describe a face, not a style value.
+    // assets/fonts/fonts.css declares (ADR-0024), describe a face, not a style value.
     if (decl.parent?.type === 'atrule' && decl.parent.name.toLowerCase() === 'font-face') return;
     if (!isCheckedProperty(decl.prop)) return;
     const literal = findLiteral(decl.prop, decl.value);

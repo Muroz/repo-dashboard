@@ -1,0 +1,31 @@
+/*
+ * The app's only @font-face rules (ADR-0024 clauses 1 and 2). Each one points
+ * at a sibling file in this folder, never at a hosted font, and the page's
+ * `font-src 'self'` policy blocks any other source (ADR-0018 clause 3).
+ * `block` hides text briefly instead of flashing the fallback font, since the
+ * file is local.
+ */
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("./Inter-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 500;
+  font-display: block;
+  src: url("./Inter-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 600;
+  font-display: block;
+  src: url("./Inter-SemiBold.woff2") format("woff2");
+}

@@ -58,6 +58,37 @@ describe('check-renderer-boundaries script', () => {
     expect(output).toMatch(/a\/b\/notes\.md:1: nativeTheme/);
   });
 
+  it('fails on @font-face in a styles/ stylesheet, naming file and line', () => {
+    const dir = fixture({ 'styles/x.css': '.a {}\n@font-face { font-family: "X"; src: url("./x.woff2"); }\n' });
+    const { status, output } = check(dir);
+    expect(status).not.toBe(0);
+    expect(output).toMatch(/styles\/x\.css:2: @font-face/);
+  });
+
+  it('fails on @font-face inside a string in a .tsx file', () => {
+    const dir = fixture({ 'App.tsx': 'const css = `\n  @font-face { font-family: "X"; }\n`;\n' });
+    const { status, output } = check(dir);
+    expect(status).not.toBe(0);
+    expect(output).toMatch(/App\.tsx:2: @font-face/);
+  });
+
+  it('passes @font-face in assets/fonts/fonts.css', () => {
+    const dir = fixture({ 'assets/fonts/fonts.css': '@font-face { font-family: "X"; src: url("./x.woff2"); }\n' });
+    const { status, output } = check(dir);
+    expect(output).toContain('lint:renderer');
+    expect(status).toBe(0);
+  });
+
+  it.each(['lib/assets/fonts/fonts.css', 'assets/fonts-old/fonts.css', 'assets/fonts.css'])(
+    'fails on @font-face in %s, which is not the scanned folder’s assets/fonts/',
+    (file) => {
+      const dir = fixture({ [file]: '@font-face {}\n' });
+      const { status, output } = check(dir);
+      expect(status).not.toBe(0);
+      expect(output).toContain(`${file}:1: @font-face`);
+    },
+  );
+
   it('checks src/renderer when given no folder, and passes on this repo', () => {
     const run = spawnSync(process.execPath, ['--import', 'tsx', SCRIPT], { cwd: root, encoding: 'utf8' });
     expect(run.stdout + run.stderr).toContain('under src/renderer');
@@ -137,12 +168,25 @@ describe('findViolations', () => {
     expect(lines(css, 'tokens.css')).toEqual([]);
   });
 
-  it('lists violations from both rules in line order', () => {
-    const text = "// nativeTheme\nmatchMedia('(prefers-color-scheme: dark)');\n// nativeTheme\n";
+  it('reports @font-face in any case outside assets/fonts/', () => {
+    expect(lines('@font-face {}\n@FONT-FACE {}\n', 'src/renderer/a.css')).toEqual([1, 2]);
+  });
+
+  it('judges the assets/fonts/ folder relative to the scanned folder', () => {
+    const faces = (file: string, folder: string): number =>
+      findViolations([{ file, text: '@font-face {}' }], folder).length;
+    expect(faces('src/renderer/assets/fonts/fonts.css', 'src/renderer')).toBe(0);
+    expect(faces('src/renderer/assets/fonts/fonts.css', 'src')).toBe(1);
+    expect(faces('assets/fonts/fonts.css', '.')).toBe(0);
+  });
+
+  it('lists violations from every rule in line order', () => {
+    const text = "// nativeTheme\n// @font-face\nmatchMedia('(prefers-color-scheme: dark)');\n// nativeTheme\n";
     expect(findViolations([{ file: 'a.ts', text }]).map((v) => [v.line, v.message.split(' ')[0]])).toEqual([
       [1, 'nativeTheme'],
-      [2, 'matchMedia'],
-      [3, 'nativeTheme'],
+      [2, '@font-face'],
+      [3, 'matchMedia'],
+      [4, 'nativeTheme'],
     ]);
   });
 });

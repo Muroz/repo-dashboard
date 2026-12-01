@@ -1,6 +1,8 @@
-// Fails when renderer code does work that belongs to the main process. The
-// rules are in ADR-0025,
-// docs/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md.
+// Fails when renderer code does work that belongs to the main process, or
+// declares a font face outside the fonts folder. The rules are in ADR-0025,
+// docs/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md, and
+// ADR-0024 clause 2,
+// docs/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md.
 //
 // Usage: tsx scripts/check-renderer-boundaries.mts [folder]   (default: src/renderer)
 //
@@ -29,9 +31,15 @@ export interface Violation {
 }
 
 interface Rule {
-  /** Offsets in `text` where the rule is broken, each with its message. */
-  find(text: string): { offset: number; message: string }[];
+  /**
+   * Offsets in `text` where the rule is broken, each with its message. `file`
+   * is the path relative to the scanned folder, with forward slashes.
+   */
+  find(text: string, file: string): { offset: number; message: string }[];
 }
+
+/** The one subfolder of the scanned folder that may declare `@font-face`. */
+const FONTS_FOLDER = 'assets/fonts/';
 
 // Matches the start of a `matchMedia` call up to its opening `(`, in the forms
 // `matchMedia(`, `matchMedia?.(` and `window['matchMedia'](`.
@@ -77,6 +85,16 @@ export const RULES: readonly Rule[] = [
         message: 'nativeTheme belongs to the main process',
       })),
   },
+  {
+    // ADR-0024 clause 2. CSS at-rule names ignore case, so the match does too.
+    find: (text, file) =>
+      file.startsWith(FONTS_FOLDER)
+        ? []
+        : [...text.matchAll(/@font-face/gi)].map((match) => ({
+            offset: match.index,
+            message: `@font-face belongs in ${FONTS_FOLDER} (ADR-0024)`,
+          })),
+  },
 ];
 
 function lineAt(text: string, offset: number): number {
@@ -85,11 +103,19 @@ function lineAt(text: string, offset: number): number {
   return line;
 }
 
-/** Every violation in `sources`, in the order of `sources`, then by line within each file. */
-export function findViolations(sources: readonly Source[], rules: readonly Rule[] = RULES): Violation[] {
+/**
+ * Every violation in `sources`, in the order of `sources`, then by line within
+ * each file. `folder` is the scanned folder the source paths sit under.
+ */
+export function findViolations(
+  sources: readonly Source[],
+  folder = '.',
+  rules: readonly Rule[] = RULES,
+): Violation[] {
   const violations: Violation[] = [];
   for (const { file, text } of sources) {
-    const hits = rules.flatMap((rule) => rule.find(text)).sort((a, b) => a.offset - b.offset);
+    const inFolder = path.relative(folder, file).split(path.sep).join('/');
+    const hits = rules.flatMap((rule) => rule.find(text, inFolder)).sort((a, b) => a.offset - b.offset);
     for (const { offset, message } of hits) violations.push({ file, line: lineAt(text, offset), message });
   }
   return violations;
@@ -113,14 +139,14 @@ export function readSources(folder: string): Source[] {
 
 function main(): void {
   const folder = process.argv[2] ?? 'src/renderer';
-  const violations = findViolations(readSources(folder));
+  const violations = findViolations(readSources(folder), folder);
   if (violations.length > 0) {
-    console.error(`Renderer boundary violations under ${folder} (see ADR-0025):`);
+    console.error(`Renderer boundary violations under ${folder} (see ADR-0024 and ADR-0025):`);
     for (const { file, line, message } of violations) console.error(`${file}:${line}: ${message}`);
     process.exitCode = 1;
     return;
   }
-  console.log(`lint:renderer: no theme detection under ${folder}.`);
+  console.log(`lint:renderer: no theme detection, and @font-face only in ${FONTS_FOLDER}, under ${folder}.`);
 }
 
 // Node resolves symlinks in the entry module's URL but not in `process.argv[1]`,
