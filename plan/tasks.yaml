@@ -1794,10 +1794,11 @@ tasks:
     status: todo
     title: Remove the style migration pending list so the token rules cover every
       renderer file
-    description: Deletes `stylelint.pending.json` once every view is on the tokens,
-      so the lint gate and the inline-style test apply to every file under
-      `src/renderer` except `tokens.css`. It assumes T-033 through T-038 have
-      emptied the list.
+    description: Deletes `stylelint.pending.json` and every reader of it, so the
+      lint gate and the inline-style test apply to every file under `src/renderer`
+      except `tokens.css`. It assumes T-033 through T-038 have emptied the list.
+      It also assumes that T-042 and T-044, which also edit the stylelint setup,
+      are merged first.
     requirementIds:
       - R-49
       - R-53
@@ -1808,17 +1809,555 @@ tasks:
       - T-035
       - T-036
       - T-038
+      - T-042
+      - T-044
     acceptanceCriteria:
       - "`stylelint.pending.json` is deleted, and the stylelint config and
         `noInlineStyleLiterals.test.ts` no longer read it."
+      - "`test/unit/stylelint.pending.test.ts` and
+        `test/unit/helpers/pendingList.ts` are deleted. A search of the repo for
+        `stylelint.pending` finds no match outside git history."
       - The stylelint config excludes only `src/renderer/styles/tokens.css` under
-        `src/renderer`, and `npm run lint:styles` exits 0 (ADR-0017 clause 3).
+        `src/renderer`, and `pnpm run lint:styles` exits 0 (ADR-0017 clause 3).
       - "`noInlineStyleLiterals.test.ts` and `tokens.palette.test.ts` scan every
         `.tsx` and `.css` file under `src/renderer` except `tokens.css` and pass."
       - Any file still holding a literal value when this task starts is converted
-        to tokens in this diff with no change to user-visible text.
+        to tokens in this diff with no change to user-visible text. After the
+        change, the existing `no-literal-style-values` stylelint rule
+        (`tools/stylelint/no-literal-style-values.mjs`, run by `pnpm run
+        lint:styles`) and `noInlineStyleLiterals.test.ts` report nothing.
     outOfScope:
       - "Restyling views: T-035, T-036 and T-038."
       - "Lint rules for code outside `src/renderer`: not planned."
+      - "Undefined `var(--name)` check: T-040."
+      - "Focus-ring rule: T-044."
+    risk: low
+    estimate: S
+  - id: T-040
+    status: todo
+    title: Lint check that every var(--name) in the renderer names a declared custom
+      property
+    description: Adds `scripts/check-css-vars.mts`, run as `pnpm run lint:vars` from
+      the `test` script. It fails when a `var(--name)` in a `.css` file, or in a
+      string or template literal in a `.tsx` file under `src/renderer`, names a
+      custom property that no `.css` file under `src/renderer` declares. This
+      would have caught the references T-034 missed when it renamed
+      `--motion-duration-normal`. The check trusts that every stylesheet the
+      renderer loads lives under `src/renderer`.
+    requirementIds:
+      - R-58
+    adrRefs:
+      - ADR-0023
+      - ADR-0017
+    dependsOn: []
+    acceptanceCriteria:
+      - "`package.json` has a script `lint:vars` that runs `tsx
+        scripts/check-css-vars.mts`. The `test` script runs `pnpm run lint:vars`
+        after `pnpm run lint:git`."
+      - "`scripts/check-css-vars.mts` takes an optional folder argument,
+        defaulting to `src/renderer`. It exits non-zero and prints file, line and
+        name for each `var(--name)` in a `.css` file whose `--name` no `.css` file
+        under that folder declares as `--name:` (ADR-0023 clause 1)."
+      - The script reports an undeclared `var(--name)` that sits inside a string
+        or template literal in a `.tsx` file (ADR-0023 clause 2).
+      - The script reports `var(--missing, 4px)` the same as `var(--missing)`
+        (ADR-0023 clause 3).
+      - The script reports a `style.setProperty('--name', ...)` call in a `.ts` or
+        `.tsx` file under the folder when no `.css` file declares `--name`. A name
+        set only through `setProperty` does not count as declared for any
+        `var(--name)` (ADR-0023 clause 4).
+      - "The script has no allowlist: no file or name list in it suppresses a
+        report (ADR-0023 clause 5)."
+      - "`test/css-vars.test.ts` runs the script against fixture folders written
+        to a temporary directory. It covers: an undeclared name in a `.css` file
+        (exits non-zero, output names the file and the name), an undeclared name
+        in a `.tsx` template literal, an undeclared name with a fallback, a name
+        set only by `setProperty`, and a fixture where every name is declared
+        (exits 0)."
+      - Every undeclared reference that exists in `src/renderer` when this task
+        starts is fixed in this diff, by declaring the name in
+        `src/renderer/styles/tokens.css` or by changing the reference to a
+        declared name. `pnpm run lint:vars` exits 0 on the repo.
+    outOfScope:
+      - "Checking `var()` use outside `src/renderer`: not planned."
+      - "Checking that a declared token is ever used: not planned."
+      - "Literal style values: the existing `no-literal-style-values` rule and
+        T-039."
+      - "@font-face and theme-detection checks: T-041 and T-042."
+    risk: low
+    estimate: M
+  - id: T-041
+    status: todo
+    title: "Renderer boundary check: no theme detection in src/renderer"
+    description: "Adds `scripts/check-renderer-boundaries.mts`, run as `pnpm run
+      lint:renderer` from the `test` script. Its first rule fails when any file
+      under `src/renderer` calls `matchMedia` with `prefers-color-scheme` or
+      contains `nativeTheme`, so theme detection stays in the main process as
+      T-031 set up. It trusts the `@media (prefers-color-scheme: dark)` block in
+      `tokens.css` that ADR-0017 clause 4 requires, and never matches CSS media
+      queries."
+    requirementIds:
+      - R-60
+    adrRefs:
+      - ADR-0025
+      - ADR-0017
+    dependsOn: []
+    acceptanceCriteria:
+      - "`package.json` has a script `lint:renderer` that runs `tsx
+        scripts/check-renderer-boundaries.mts`. The `test` script runs `pnpm run
+        lint:renderer` after `pnpm run lint:git`."
+      - The script takes an optional folder argument, defaulting to
+        `src/renderer`, and scans every file under it whatever the extension.
+      - The script exits non-zero and prints file and line for a `matchMedia(`
+        call whose argument text, up to the closing parenthesis, contains
+        `prefers-color-scheme` (ADR-0025 clause 1).
+      - The script exits non-zero and prints file and line for any occurrence of
+        the word `nativeTheme`, including in comments (ADR-0025 clause 2).
+      - "The script never reports `@media (prefers-color-scheme: dark)` in a
+        `.css` file (ADR-0025 clause 3)."
+      - "`test/renderer-boundaries.test.ts` runs the script against fixture
+        folders in a temporary directory. It covers:
+        `matchMedia('(prefers-color-scheme: dark)')` in a `.ts` file (non-zero
+        exit), `nativeTheme` in a `.tsx` file (non-zero exit), and a `.css` file
+        holding only an `@media (prefers-color-scheme: dark)` block (exit 0)."
+      - "`pnpm run lint:renderer` exits 0 on the repo. Any existing comment under
+        `src/renderer` that contains `nativeTheme` is reworded in this diff."
+    outOfScope:
+      - "The @font-face rule in this script: T-042."
+      - "Changing `test/unit/rendererNoThemeLogic.test.ts`: not planned; it stays
+        as it is."
+      - "Changing how the theme is applied: not planned (T-031 is done)."
+    risk: low
+    estimate: S
+  - id: T-042
+    status: todo
+    title: Move @font-face rules into src/renderer/assets/fonts/ and lint that they
+      stay there
+    description: Moves the `@font-face` rules from `src/renderer/styles/fonts.css`
+      to `src/renderer/assets/fonts/fonts.css`, beside the bundled Inter files. It
+      adds a rule to `scripts/check-renderer-boundaries.mts` that fails on
+      `@font-face` anywhere else under `src/renderer`. It builds on the script
+      T-041 adds and keeps ADR-0018's local-font and CSP rules.
+    requirementIds:
+      - R-59
+    adrRefs:
+      - ADR-0024
+      - ADR-0018
+    dependsOn:
+      - T-041
+    acceptanceCriteria:
+      - "`src/renderer/assets/fonts/fonts.css` holds every `@font-face` rule that
+        `src/renderer/styles/fonts.css` held, and `src/renderer/styles/fonts.css`
+        is deleted (ADR-0024 clause 1)."
+      - Every `src` `url()` in `src/renderer/assets/fonts/fonts.css` is a relative
+        path to a `.woff2` file in that folder, such as `./Inter-Regular.woff2`
+        (ADR-0024 clause 3).
+      - The file that imported `src/renderer/styles/fonts.css` now imports
+        `src/renderer/assets/fonts/fonts.css`. `pnpm run build` and `pnpm run
+        test:e2e` pass.
+      - "`scripts/check-renderer-boundaries.mts` exits non-zero and prints file
+        and line for `@font-face` in any file under the scanned folder outside its
+        `assets/fonts/` subfolder, whatever the extension (ADR-0024 clause 2)."
+      - "`test/renderer-boundaries.test.ts` adds fixture cases: `@font-face` in a
+        `styles/x.css` file (non-zero exit), `@font-face` in a `.tsx` string
+        (non-zero exit), and `@font-face` in `assets/fonts/fonts.css` (exit 0)."
+      - "`test/unit/fonts.local.test.ts` reads
+        `src/renderer/assets/fonts/fonts.css`. It asserts that every `src` is a
+        relative file in that folder, that no `src` starts with `http:` or
+        `https:`, and that the CSP still sets `font-src 'self'`."
+      - "`test/unit/helpers/fontSources.ts`, `test/unit/packaging.fonts.test.ts`
+        and `scripts/copy-inter-fonts.mts` refer to the new path wherever they
+        referred to `src/renderer/styles/fonts.css`, and their tests pass."
+      - "`pnpm run lint:renderer` and `pnpm run lint:styles` exit 0 on the repo."
+    outOfScope:
+      - "Changing font files, weights or families: not planned."
+      - "Theme-detection rule: T-041."
+      - "Removing `stylelint.pending.json`: T-039."
+    risk: low
+    estimate: S
+  - id: T-043
+    status: todo
+    title: Git boundary check finds remote URL parsing outside remoteUrl.ts
+    description: "Extends `scripts/check-git-boundaries.mts`, already run as `pnpm
+      run lint:git`, so it fails when a file under `src/` other than
+      `src/main/git/remoteUrl.ts` uses `new URL(` or `url.parse(`, or holds an
+      scp-style `user@host:path` regex. Only the `new URL(` and `url.parse(`
+      matches can be exempted, through a per-file allowlist with a reason. This
+      keeps ADR-0004 clause 7: one module parses remotes. The check trusts the
+      allowlist reasons, which review judges."
+    requirementIds:
+      - R-61
+    adrRefs:
+      - ADR-0026
+      - ADR-0004
+    dependsOn: []
+    acceptanceCriteria:
+      - "`scripts/check-git-boundaries.mts` exits non-zero and prints file and
+        line for `new URL(` or `url.parse(` in any file under `src/` other than
+        `src/main/git/remoteUrl.ts` that is not on its allowlist (ADR-0026 clause
+        1)."
+      - The allowlist is a list in `scripts/check-git-boundaries.mts`. Each entry
+        is one file path plus a non-empty one-line reason, and the script exits
+        non-zero when an entry has an empty reason (ADR-0026 clause 2).
+      - An scp-style regex is a regex literal, or a string passed to `new
+        RegExp(`, whose source has an `@` followed later by a `:`.
+        `scripts/check-git-boundaries.mts` reports every such regex in every file
+        under `src/` except `src/main/git/remoteUrl.ts`, allowlisted files
+        included (ADR-0026 clause 3).
+      - When an allowlist entry names a file that does not exist,
+        `scripts/check-git-boundaries.mts` exits non-zero and prints that entry.
+      - "`test/git-boundaries.test.ts` adds fixture cases run against a temporary
+        `src/` tree: `new URL(` in a file not on the allowlist (non-zero exit),
+        `new URL(` in an allowlisted file (exit 0), `/^([^@]+)@([^:]+):(.*)$/` in
+        an allowlisted file (non-zero exit), the same regex in
+        `main/git/remoteUrl.ts` (exit 0), and an allowlist entry for a missing
+        file (non-zero exit)."
+      - Each file under `src/` that matches `new URL(` or `url.parse(` when this
+        task starts either calls a function exported from
+        `src/main/git/remoteUrl.ts` instead, or is added to the allowlist with a
+        reason. `pnpm run lint:git` exits 0 on the repo.
+    outOfScope:
+      - "Changing how `src/main/git/remoteUrl.ts` parses or normalizes remotes:
+        not planned."
+      - "Detecting URL parsing through other libraries or hand-written string
+        splitting: not planned."
+      - "Checks outside `src/`: not planned."
+    risk: low
+    estimate: M
+  - id: T-044
+    status: todo
+    title: Stylelint rule that refuses outline removal without a matching
+      :focus-visible ring
+    description: Moves the focus-ring checker from
+      `test/unit/focusRing.static.test.ts` into a stylelint rule,
+      `tools/stylelint/focus-visible-ring.mjs`, run by `pnpm run lint:styles`. The
+      rule also treats math functions that resolve to zero as removal, which was
+      the T-035 follow-up. It trusts that focus rings use `--focus-ring-*` tokens
+      from `tokens.css`, and leaves inline TSX styles to review.
+    requirementIds:
+      - R-62
+    adrRefs:
+      - ADR-0027
+      - ADR-0017
+    dependsOn: []
+    acceptanceCriteria:
+      - "`tools/stylelint/focus-visible-ring.mjs` and a type file
+        `tools/stylelint/focus-visible-ring.d.mts` exist. The rule is registered
+        in `stylelint.config.mjs` and applies to every `.css` file under
+        `src/renderer`, including files listed in `stylelint.pending.json`
+        (ADR-0027 clause 1)."
+      - "The rule reports `outline: none`, `outline: 0`, `outline-style: none` and
+        `outline-width: 0` for a selector that has no matching `:focus-visible`
+        rule (ADR-0027 clause 2)."
+      - "The rule reports `outline-width: calc(1px - 1px)`, `min(0px, 2px)`,
+        `max(0, 0px)` and `clamp(0px, 0px, 0px)`, and treats `calc(var(--x) * 0)`
+        or any other math function containing `var()` as removal (ADR-0027 clause
+        2)."
+      - A `:focus-visible` rule matches only when its selector is the removing
+        selector with `:focus-visible` added and it sets `outline` or `box-shadow`
+        from a custom property whose name starts with `--focus-ring-`. A
+        `:focus-visible` rule on a different selector, or one that sets a literal
+        colour, does not silence the report (ADR-0027 clause 3).
+      - "`test/unit/focusVisibleRing.rule.test.ts` runs stylelint with the rule on
+        CSS strings and covers each removal form above (each reported), a matching
+        `outline` ring and a matching `box-shadow` ring (not reported), a ring on
+        another selector (reported) and a ring with a literal value (reported)."
+      - "`test/unit/focusRing.static.test.ts` is deleted, and no file under
+        `test/` re-implements its outline checker (ADR-0027 clause 4)."
+      - Any stylesheet under `src/renderer` that the new `focus-visible-ring` rule
+        reports when this task starts gains a matching `:focus-visible` rule in
+        this diff, and `pnpm run lint:styles` exits 0.
+      - "`e2e/focusRing.spec.ts` still passes."
+    outOfScope:
+      - "Outline removal in inline `.tsx` styles: judged in review (ADR-0027
+        clause 5)."
+      - "Changing focus-ring token values: not planned."
+      - "Removing `stylelint.pending.json`: T-039."
+    risk: low
+    estimate: M
+  - id: T-045
+    status: todo
+    title: Forget a repo's worktree section and row state when its last worktree
+      goes away
+    description: When a scan or refresh reports zero linked worktrees for a repo,
+      `src/renderer/store/worktreeRowsStore.ts` deletes that repo's section-open
+      flag and expanded-row entry and cancels its in-flight detail request. When
+      worktrees return, the section shows closed until the user expands it. This
+      keeps R-54 and ADR-0019, under which only a user's expand changes a card's
+      height. The task trusts the scan store's per-repo worktree list as the
+      current truth, and it also adds the T-037 follow-up test that a rejected
+      cancel call is swallowed.
+    requirementIds:
+      - R-63
+      - R-54
+      - R-57
+    adrRefs:
+      - ADR-0028
+      - ADR-0019
+    dependsOn: []
+    acceptanceCriteria:
+      - In `src/renderer/store/worktreeRowsStore.test.ts`, a repo whose section is
+        open with one row expanded receives a scan result with zero linked
+        worktrees. Its section-open flag and expanded-row entry are then absent
+        from the store, and `cancelWorktreeDetails` was called for its in-flight
+        request (ADR-0028 clause 1).
+      - In `src/renderer/components/__tests__/WorktreeSection.test.tsx`, the
+        section was open, worktrees went to zero and then came back. The section
+        renders closed, and it opens only after a simulated user click on its
+        expand control (ADR-0028 clause 2).
+      - In `src/renderer/store/worktreeRowsStore.test.ts`, an expanded-row key
+        whose worktree path is missing from the latest `worktree list` for its
+        repo is dropped and its detail request cancelled. A detail result that
+        arrives later for that path is not stored or shown, and the key is not
+        re-applied when a worktree with the same path appears again (ADR-0028
+        clause 4).
+      - In `src/renderer/store/worktreeRowsStore.test.ts`, a repo that is absent
+        from a completed scan has its section-open flag and expanded-row entries
+        deleted.
+      - In `src/renderer/store/worktreeRowsStore.test.ts`, `cancelWorktreeDetails`
+        returns a rejected promise. The store raises no unhandled rejection (the
+        test fails on one) and its state matches the state after a successful
+        cancel.
+      - In `src/renderer/store/worktreeRowsStore.test.ts`, a repo has linked
+        worktrees A and B, its section open and row A expanded. A scan that still
+        lists A and B leaves the section-open flag and row A's expanded entry
+        unchanged. A later scan that lists only B keeps the section-open flag
+        unchanged (ADR-0028 clause 3), drops row A's expanded entry and calls
+        `cancelWorktreeDetails` for A's detail request (ADR-0028 clause 4).
+    outOfScope:
+      - "Persisting section state across app restarts: not planned."
+      - "Changes to the main-process worktree detail handler: not planned (T-037
+        is done)."
+      - "Worktree row layout and styling: not planned (T-038 is done)."
+    risk: low
+    estimate: M
+  - id: T-046
+    status: todo
+    title: Apply a note save's result only when no newer edit has been confirmed
+    description: Gives each save of a note a sequence number in
+      `src/renderer/hooks/useNotes.ts`. `settle` ignores a success or error whose
+      sequence is not newer than the note's newest confirmed one, so a late result
+      for an older save never replaces newer text. It relies on
+      `src/main/ipc/notesHandlers.ts` writing notes through the write queue in
+      arrival order, and it adds tests for both sides.
+    requirementIds:
+      - R-64
+    adrRefs:
+      - ADR-0029
+    dependsOn: []
+    acceptanceCriteria:
+      - "`src/renderer/hooks/useNotes.ts` gives each save of a note a sequence one
+        higher than that note's previous save (ADR-0029 clause 1)."
+      - In `src/renderer/hooks/useNotes.test.ts`, save A then save B are made for
+        one note, and B's success resolves before A's success. The editor text and
+        the confirmed text both equal B's text after both resolve (ADR-0029 clause
+        2).
+      - In `src/renderer/hooks/useNotes.test.ts`, B succeeds and then A fails. The
+        editor text and the confirmed text equal B's text, and no error is shown
+        for that note.
+      - In `src/renderer/hooks/useNotes.test.ts`, saves for two different notes
+        resolve out of order, and each note's confirmed text is its own latest
+        save.
+      - A comment at the sequence check in `settle` states that it guards against
+        an older save's late result replacing newer confirmed text (ADR-0029
+        clause 4).
+      - In `src/main/ipc/notesHandlers.test.ts`, two saves for one note arrive
+        back to back. Both writes run through `src/main/persistence/writeQueue.ts`
+        one after the other in arrival order, and the stored note equals the
+        second save's text (ADR-0029 clause 3).
+    outOfScope:
+      - "Debounce timing: not planned (`useDebouncedNoteSave.ts` unchanged)."
+      - "Note reconciliation after scan: not planned (T-015 is done)."
+      - "Comment and test-title wording elsewhere in notes code: T-050."
+    risk: high
+    estimate: M
+  - id: T-047
+    status: todo
+    title: Enforce the settings list cap inside the settings store's write queue
+    description: Moves the length check for roots and ignore patterns into the
+      update function that `src/main/persistence/settingsStore.ts` runs in the
+      write queue, against the list as it stands when that write runs. Rapid or
+      concurrent adds can then never store more than the cap. The handler keeps at
+      most a quick pre-check and imports the cap from the store. The task trusts
+      the existing queue to run updates one at a time.
+    requirementIds:
+      - R-65
+    adrRefs:
+      - ADR-0030
+    dependsOn: []
+    acceptanceCriteria:
+      - "`src/main/persistence/settingsStore.ts` exports the cap as one named
+        constant. `src/main/ipc/settingsHandlers.ts` imports it and contains no
+        other numeric literal for the cap (ADR-0030 clause 4)."
+      - The length check for roots and ignore patterns runs inside the update
+        function that `settingsStore.ts` queues in
+        `src/main/persistence/writeQueue.ts` (ADR-0030 clause 1).
+      - In `src/main/persistence/settingsStore.test.ts`, roots hold cap minus one
+        entries and two adds of different roots are started without awaiting
+        between them. Exactly one succeeds, the other is rejected with the cap
+        error, and the stored roots list has exactly cap entries. The same case
+        passes for ignore patterns.
+      - In `src/main/persistence/settingsStore.test.ts`, an add to a list already
+        at the cap is rejected and the stored settings file content is unchanged
+        (ADR-0030 clause 2).
+      - In `src/main/ipc/settingsHandlers.test.ts`, an add rejected by the
+        in-queue check makes the handler return the cap error to the renderer,
+        even when the handler's pre-check passed on an older read (ADR-0030 clause
+        3).
+    outOfScope:
+      - "Changing the cap value: not planned."
+      - "Settings view messages and layout: not planned (T-013 and T-036 are
+        done)."
+      - "The picker test comment about R-7: T-050."
+    risk: medium
+    estimate: S
+  - id: T-048
+    status: todo
+    title: Report git as missing when the Xcode shim fails on an unaccepted licence
+    description: Makes `src/main/git/runGit.ts` return the missing-git result when
+      git fails with the Xcode licence-agreement message, the same as when
+      spawning git fails with `ENOENT`. The system git and its shim are trusted
+      programs. Their stderr is matched only against the fixed licence text, and
+      any other failure keeps the per-repo error path. The app never runs an
+      accepting command and never retries.
+    requirementIds:
+      - R-66
+    adrRefs:
+      - ADR-0031
+    dependsOn: []
+    acceptanceCriteria:
+      - In `test/run-git.test.ts`, a fake git exits non-zero with stderr
+        containing `You have not agreed to the Xcode license agreements`. `runGit`
+        returns a result equal to the one it returns for an `ENOENT` spawn failure
+        (ADR-0031 clause 1).
+      - In `test/run-git.test.ts`, the same message from a fake git at a path
+        other than `/usr/bin/git` gives the same missing-git result, and the test
+        title names that path (ADR-0031 clause 2).
+      - In `test/run-git.test.ts`, a fake git that exits non-zero with other
+        stderr returns the existing per-repo error result, not missing git
+        (ADR-0031 clause 4).
+      - In `test/run-git.test.ts`, after the licence failure the fake git was
+        spawned exactly once, and no `xcodebuild` or `sudo` process was spawned
+        (ADR-0031 clause 3).
+      - "`src/main/git/runGit.ts` contains no reference to `xcodebuild` or `sudo`."
+    outOfScope:
+      - "Changing the missing-git message or UI: not planned."
+      - "Other `test/run-git.test.ts` title fixes: T-050."
+      - "Changing how git is located on the PATH: not planned (T-020 is done)."
+    risk: high
+    estimate: S
+  - id: T-049
+    status: todo
+    title: Fast-forward refuses a work tree in any folder other than the repo's own,
+      including a subfolder
+    description: "Confirms and tests that `src/main/ipc/fastForward.ts` refuses with
+      `WORK_TREE` when `rev-parse --show-toplevel` names any folder other than the
+      scanned repo's realpath, a subfolder of the scanned folder included. It
+      rewords the comments that say \"outside the scanned folder\". ADR-0032
+      amends ADR-0016 to this stricter rule. The task treats `rev-parse` output as
+      hostile (ADR-0006 clause 1): it compares that output only after
+      `fs.realpath` and shows it only as text."
+    requirementIds:
+      - R-43
+    adrRefs:
+      - ADR-0032
+      - ADR-0016
+      - ADR-0009
+      - ADR-0006
+    dependsOn: []
+    acceptanceCriteria:
+      - "`src/main/ipc/fastForward.ts` runs `rev-parse --show-toplevel` through
+        `runGit` before reading status, and refuses with `WORK_TREE` unless the
+        `fs.realpath` of its output equals the `fs.realpath` of the scanned repo
+        path (ADR-0032 clause 1)."
+      - "`test/integration/fastForward.integration.test.ts` has a row where the
+        repo's config sets `core.worktree` to a subfolder of the scanned folder.
+        The result is `WORK_TREE`, the refusal names that folder, and the branch
+        ref is unchanged (ADR-0032 clause 2)."
+      - "`test/integration/fastForward.integration.test.ts` has rows for a parent
+        folder and an unrelated folder, each refused with `WORK_TREE` and the
+        branch ref unchanged."
+      - In `src/main/ipc/fastForward.test.ts`, the scanned repo folder no longer
+        exists when Update is clicked. The handler returns an error result, and no
+        fast-forward git command is run.
+      - No comment in `src/main/ipc/fastForward.ts` contains the phrase "outside
+        the scanned folder". The comments describe the rule as any folder other
+        than the repo's own (ADR-0032 clause 3).
+      - The refused folder name reaches the renderer only as a plain string field
+        of the result.
+    outOfScope:
+      - "ADR-0016 wording edits for items 26 and 27: T-050."
+      - "Other fast-forward refusal cases (config keys, dirty tree): not planned
+        (T-026 is done)."
+      - "Changing the Update button UI: not planned."
+    risk: high
+    estimate: S
+  - id: T-050
+    status: todo
+    title: Docs, comment and test-title cleanup from review follow-ups
+    description: "Applies the wording follow-ups the reviews of T-011 to T-034 left
+      open: code comments, doc comments, test titles and two ADR files. It changes
+      no behaviour and adds or removes no test. It keeps the second-header case in
+      ADR-0014's refusing-side list, and words the `upstreamState.ts` comment to
+      match ADR-0008 clause 2."
+    requirementIds:
+      - R-43
+      - R-49
+    adrRefs:
+      - ADR-0008
+      - ADR-0014
+      - ADR-0016
+      - ADR-0031
+    dependsOn:
+      - T-048
+    acceptanceCriteria:
+      - The diff changes only comments, doc comments, test titles and Markdown
+        text. `pnpm test` passes with the same number of tests as before the task.
+      - "`test/preload.test.ts` near line 31: the comment about hardcoded channel
+        names is reworded."
+      - "`src/main/openers.ts` near line 11: the `CODE_FALLBACK_DIRS` comment
+        names who acts (the app, when it looks for the VS Code binary)."
+      - "`src/main/ipc/settingsHandlers.test.ts` near line 85: the comment says
+        R-7 is in `docs/prd.md`."
+      - '`src/renderer/components/EntryNote.test.tsx` near line 105: the comment
+        no longer says "accepts exactly" and states the limit tested.'
+      - '`src/main/notes/reconcile.ts` near line 60: the `reconcileNotes` doc
+        comment no longer contains the word "waits".'
+      - "`test/run-git.test.ts` near line 233: the test title names the git the
+        case uses instead of `/usr/bin/git`."
+      - '`src/renderer/repo/upstreamState.ts` near line 3: the comment no longer
+        says the app never fetches and contains "every scan fetches when Fetch on
+        refresh is on".'
+      - "`src/renderer/repo/upstreamColors.ts` near line 12: the doc comment names
+        which card edge the field colours and says the field is a colour. Near
+        line 34: the doc comment says what a null edge style means."
+      - "`src/renderer/components/repoCard/RepoCard.test.tsx` near line 54: the
+        `paintedColors` doc comment describes the value it returns."
+      - "`docs/adr/0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md`
+        near line 24 says `rev-parse` still runs before a refused fetch. The
+        second-header case near line 25 stays in the refusing-side list."
+      - "`test/integration/fetch.integration.test.ts` line 1: the header comment
+        covers the ADR-0014 rows."
+      - "`src/main/git/repoFilters.ts` near line 43: the `PROGRAM_KEYS` comment
+        covers the `lfsurl` entries."
+      - '`docs/adr/0016-the-fast-forward-is-refused-when-the-repo-s-config-could-steer-a-global-filter-or-move-the-work-tree.md`
+        near line 34 lists every kind of key that blocks an update, and near line
+        30 names the rows meant by "a row for each".'
+      - "`src/renderer/notes/extensions.ts` near line 38: the `LineBreak` doc
+        comment describes the current serializer output."
+      - "`tools/stylelint/no-literal-style-values.mjs` near line 6: the header's
+        list of allowed values includes the `text-decoration-line` keywords the
+        rule accepts."
+      - "`src/renderer/views/Settings.tsx` line 1: the header comment says the
+        Theme setting applies at once and does not contain `nativeTheme`."
+      - "`src/renderer/components/truncation.layout.test.tsx` near line 155: the
+        comment no longer says every row holds its Disclosure triggers and names
+        the rows that do."
+    outOfScope:
+      - "Any behaviour change, including the second-header parsing in
+        `collectConnectionKeys`: not planned here."
+      - "The `settle` comment in `useNotes.ts`: T-046."
+      - "`fastForward.ts` comments: T-049."
+      - "New Xcode-licence test cases: T-048."
     risk: low
     estimate: S

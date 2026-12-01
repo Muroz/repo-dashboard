@@ -3,7 +3,7 @@
 Date: 2026-11-30
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md) clause 8: names `e2e/layoutShift.spec.ts` as the layout-shift test, in place of `test/e2e/layoutShift.e2e.test.ts`.

@@ -3,7 +3,7 @@
 Date: 2026-11-30
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0018](0018-inter-ships-as-local-font-files-inside-the-app-bun.md) clause 5: names `e2e/readonly-offline.spec.ts` as the offline test, in place of `test/integration/offline.integration.test.ts`.
