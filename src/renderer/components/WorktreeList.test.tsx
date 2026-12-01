@@ -9,6 +9,7 @@ import type {
   WorktreeDetailsApi,
   WorktreeDetailsResult,
   WorktreeInfo,
+  WorktreeRef,
 } from '../../shared/types';
 import type { NotesState } from '../hooks/useNotes';
 import { createWorktreeRowsStore, WORKTREE_DETAILS_FAILED, type WorktreeRowsStore } from '../store/worktreeRowsStore';
@@ -43,15 +44,14 @@ const LOADED: WorktreeDetails = {
 
 /** A fake bridge whose replies the test settles by hand, in any order. */
 function deferredApi() {
-  const pending: { args: [string, string]; resolve: (r: WorktreeDetailsResult) => void; reject: (e: unknown) => void }[] =
-    [];
+  const pending: { ref: WorktreeRef; resolve: (r: WorktreeDetailsResult) => void; reject: (e: unknown) => void }[] = [];
   const getWorktreeDetails = vi.fn(
-    (repoPath: string, worktreePath: string) =>
+    (ref: WorktreeRef) =>
       new Promise<WorktreeDetailsResult>((resolve, reject) => {
-        pending.push({ args: [repoPath, worktreePath], resolve, reject });
+        pending.push({ ref, resolve, reject });
       }),
   );
-  const api: WorktreeDetailsApi = { getWorktreeDetails };
+  const api: WorktreeDetailsApi = { getWorktreeDetails, cancelWorktreeDetails: vi.fn(async () => {}) };
   return { api, getWorktreeDetails, pending };
 }
 
@@ -130,7 +130,7 @@ describe('WorktreeList', () => {
     expect(within(details).getByRole('status', { name: 'Loading worktree details' })).toBe(
       within(details).getByTestId('worktree-row-skeleton'),
     );
-    expect(getWorktreeDetails.mock.calls).toEqual([[fx.withWorktrees.id, FEATURE]]);
+    expect(getWorktreeDetails.mock.calls).toEqual([[{ repoId: fx.withWorktrees.id, index: 0 }]]);
 
     await act(async () => pending[0]!.resolve({ ok: true, details: LOADED }));
     const loaded = within(rowFor(path)).getByTestId('worktree-details');
@@ -176,7 +176,7 @@ describe('WorktreeList', () => {
   });
 
   it.each([
-    { name: 'a refused request', settle: (p: ReturnType<typeof deferredApi>['pending'][number]) => p.resolve({ ok: false, code: 'UNAVAILABLE', message: 'gone' }), text: 'gone' },
+    { name: 'a refused request', settle: (p: ReturnType<typeof deferredApi>['pending'][number]) => p.resolve({ ok: false, code: 'UNAVAILABLE', state: 'missing', message: 'gone' }), text: 'gone' },
     { name: 'a rejected call', settle: (p: ReturnType<typeof deferredApi>['pending'][number]) => p.reject(new Error('x')), text: WORKTREE_DETAILS_FAILED },
   ])('shows an error for $name', async ({ settle, text }) => {
     const { api, pending } = deferredApi();
@@ -185,6 +185,28 @@ describe('WorktreeList', () => {
     await act(async () => settle(pending[0]!));
     const details = within(rowFor('~/Coding/with-worktrees-feature')).getByTestId('worktree-details');
     expect(within(details).getByRole('alert').textContent).toBe(text);
+  });
+
+  it('keeps a row loading when main answers that its read was cancelled', async () => {
+    const { api, pending } = deferredApi();
+    renderCard(fx.withWorktrees, createWorktreeRowsStore(api));
+    fireEvent.click(toggleFor('~/Coding/with-worktrees-feature'));
+    await act(async () => pending[0]!.resolve({ cancelled: true }));
+    const details = within(rowFor('~/Coding/with-worktrees-feature')).getByTestId('worktree-details');
+    expect(within(details).getByRole('status')).toBeTruthy();
+    expect(within(details).queryByRole('alert')).toBeNull();
+  });
+
+  it('shows an error, and asks main nothing, for a row the repo no longer lists', () => {
+    const { api, getWorktreeDetails } = deferredApi();
+    const store = createWorktreeRowsStore(api);
+    store.sync(fx.withWorktrees.id, fx.withWorktrees.details!.worktrees);
+    store.toggle(fx.withWorktrees.id, '/not/listed');
+    expect(store.get(fx.withWorktrees.id, '/not/listed').details).toEqual({
+      status: 'error',
+      message: WORKTREE_DETAILS_FAILED,
+    });
+    expect(getWorktreeDetails).not.toHaveBeenCalled();
   });
 
   it('shows an error on expand when no store is given', () => {
@@ -220,10 +242,10 @@ describe('WorktreeList', () => {
     const view = renderCard(fx.withWorktrees, store);
     const feature = '~/Coding/with-worktrees-feature';
     const detached = '~/Coding/with-worktrees-detached';
+    fireEvent.click(toggleFor(detached));
+    await act(async () => pending[0]!.resolve({ ok: true, details: LOADED }));
+    fireEvent.click(toggleFor(detached));
     fireEvent.click(toggleFor(feature));
-    fireEvent.click(toggleFor(detached));
-    await act(async () => pending[1]!.resolve({ ok: true, details: LOADED }));
-    fireEvent.click(toggleFor(detached));
 
     // A rerender with the same list, as after a filter change, reads nothing.
     view.rerender({ ...fx.withWorktrees });
@@ -235,9 +257,9 @@ describe('WorktreeList', () => {
     view.rerender(withList([{ ...first! }, ...rest]));
     expect(toggleFor(feature).getAttribute('aria-expanded')).toBe('true');
     expect(within(rowFor(feature)).getByRole('status')).toBeTruthy();
-    expect(getWorktreeDetails.mock.calls.slice(2)).toEqual([[fx.withWorktrees.id, FEATURE]]);
+    expect(getWorktreeDetails.mock.calls.slice(2)).toEqual([[{ repoId: fx.withWorktrees.id, index: 0 }]]);
     // The reply to the read from before the Refresh is stale and must not show.
-    await act(async () => pending[0]!.resolve({ ok: true, details: { ...LOADED, lastCommit: null } }));
+    await act(async () => pending[1]!.resolve({ ok: true, details: { ...LOADED, lastCommit: null } }));
     expect(within(rowFor(feature)).getByRole('status')).toBeTruthy();
     await act(async () =>
       pending[2]!.resolve({ ok: true, details: { ...LOADED, head: { kind: 'branch', name: 'fresh' } } }),

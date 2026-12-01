@@ -235,6 +235,10 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
     case 'repoError':
       return settle(state, event.id, { status: 'error', error: event.message });
 
+    // The worktree rows don't show summaries yet, so the list keeps none.
+    case 'worktreeSummary':
+      return state;
+
     case 'repoGrouped': {
       const seen = new Set(state.seen);
       seen.delete(event.id);

@@ -2,8 +2,7 @@
 // in `openIpc.ts` pass only paths the scan reported. Nothing here runs git or
 // touches the network (ADR-0001, ADR-0002 clause 2).
 
-import { execFile, spawn } from 'node:child_process';
-import { shell } from 'electron';
+import { spawn } from 'node:child_process';
 import type { OpenResult } from '../shared/types';
 import { isExecutableFile, realFs, resolveProgram, type ProgramFs } from './programPath';
 
@@ -47,16 +46,30 @@ export function openInVSCode(folder: string, options: ResolveCodeOptions = {}): 
   });
 }
 
+// ADR-0020 clause 8: every opener passes the folder as one argument to `spawn`
+// with no shell.
+
+/** Runs `/usr/bin/open` and resolves once it exits. */
+function runOpen(args: string[]): Promise<OpenResult> {
+  return new Promise((resolve) => {
+    try {
+      // The absolute path keeps a PATH entry from swapping in another `open`.
+      const child = spawn('/usr/bin/open', args, { shell: false, stdio: 'ignore' });
+      child.once('error', (error) => resolve(failure(error)));
+      child.once('exit', (code) => resolve(code === 0 ? { ok: true } : { ok: false, code: 'FAILED' }));
+    } catch (error) {
+      resolve(failure(error));
+    }
+  });
+}
+
+// `-R` selects the folder in Finder without opening it. `shell.openPath` would
+// launch a worktree folder named `*.app` as an app, and the repo picks that
+// name (ADR-0006 clause 1).
 export function revealInFinder(folder: string): Promise<OpenResult> {
-  shell.showItemInFolder(folder);
-  return Promise.resolve({ ok: true });
+  return runOpen(['-R', folder]);
 }
 
 export function openTerminal(folder: string): Promise<OpenResult> {
-  return new Promise((resolve) => {
-    // The absolute path keeps a PATH entry from swapping in another `open`.
-    execFile('/usr/bin/open', ['-a', 'Terminal', folder], (error) => {
-      resolve(error === null ? { ok: true } : failure(error));
-    });
-  });
+  return runOpen(['-a', 'Terminal', folder]);
 }

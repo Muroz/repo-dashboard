@@ -7,13 +7,11 @@
 
 import os from 'node:os';
 import path from 'node:path';
-import { canFastForward, type FastForwardFacts } from '../../shared/canFastForward';
-import type { ProjectType, RepoDetails, ScanEvent, WorktreeDetails } from '../../shared/types';
-import { getHeadCommit } from '../git/commitInfo';
+import { canFastForward } from '../../shared/canFastForward';
+import { worktreeState, type ProjectType, type RepoDetails, type ScanEvent, type WorktreeInfo } from '../../shared/types';
 import { fetchRemote } from '../git/fetch';
-import { getStatus } from '../git/getStatus';
-import type { RepoStatus } from '../git/parseStatus';
 import { getRemote } from '../git/remote';
+import { getRepoDetails, getStatusFacts, unwrapGit as unwrap } from '../git/repoDetails';
 import {
   GitNotFoundError,
   createCredentialHelperReader,
@@ -21,9 +19,8 @@ import {
   locateGit,
   runGit,
   type CredentialHelperReader,
-  type GitError,
 } from '../git/runGit';
-import { getWorktrees, isLinkedWorktree } from '../git/worktrees';
+import { checkWorktreePath, getWorktrees, isLinkedWorktree } from '../git/worktrees';
 import { detectProjectTypes, type ProjectType as DetectedType } from '../project/detectProjectTypes';
 import { createPool, DEFAULT_CONCURRENCY } from './pool';
 import { walkRoots, type FoundRepo, type WalkOptions } from './walker';
@@ -83,18 +80,6 @@ export function toDisplayPath(p: string, homeDir: string): string {
   return p.startsWith(prefix) ? `~${path.sep}${p.slice(prefix.length)}` : p;
 }
 
-class ReaderError extends Error {
-  constructor(error: GitError) {
-    // Leave out stderr: it can quote config values from the scanned repo.
-    super(`git ${error.args[0] ?? ''} failed: ${error.message}`);
-  }
-}
-
-function unwrap<T extends { ok: true }>(result: T | { ok: false; error: GitError }): T {
-  if (result.ok) return result;
-  throw result.error.kind === 'not_found' ? new GitNotFoundError() : new ReaderError(result.error);
-}
-
 /**
  * Fetches the remote the card shows, when the repo has one. Resolves to the
  * error to show on the card, or `undefined`. A failed fetch never stops the
@@ -112,40 +97,9 @@ async function fetchFirst(
   return result.message;
 }
 
-/** The card's branch, file counts and upstream, from `git status`. */
-export function statusFacts(status: RepoStatus): FastForwardFacts {
-  return {
-    head: status.detached
-      ? { kind: 'detached', shortHash: status.shortHash ?? '' }
-      : { kind: 'branch', name: status.branch ?? '' },
-    changes: { staged: status.staged, modified: status.modified, untracked: status.untracked },
-    upstream:
-      status.upstream !== null && status.ahead !== null && status.behind !== null
-        ? { name: status.upstream, ahead: status.ahead, behind: status.behind }
-        : null,
-  };
-}
-
 /** Reads one repo's details again, with no fetch, for example after an update (ADR-0009 clause 7). */
 export function readRepoDetails(repoPath: string): Promise<RepoDetails> {
   return readDetails(repoPath, null);
-}
-
-/**
- * Reads the status and last commit part of a card. An expanded worktree row
- * calls it with the worktree as git's working folder, so the scan itself runs
- * no git call per worktree.
- */
-export async function readWorktreeDetails(repoPath: string): Promise<WorktreeDetails> {
-  const { status } = unwrap(await getStatus(repoPath));
-  const { commit } = unwrap(await getHeadCommit(repoPath));
-  return {
-    ...statusFacts(status),
-    lastCommit:
-      'noCommits' in commit
-        ? null
-        : { subject: commit.subject, author: commit.authorName, date: commit.isoDate },
-  };
 }
 
 /**
@@ -162,7 +116,7 @@ async function readDetails(repoPath: string, fetchHelpers: CredentialHelperReade
     fetched = remote;
     fetchError = await fetchFirst(repoPath, remote.name, fetchHelpers);
   }
-  const { lastCommit, ...facts } = await readWorktreeDetails(repoPath);
+  const { lastCommit, ...facts } = await getRepoDetails(repoPath);
   const { url } = fetched ?? unwrap(await getRemote(repoPath));
   const { worktrees } = unwrap(await getWorktrees(repoPath));
   const types = await detectProjectTypes(repoPath);
@@ -184,6 +138,9 @@ async function readDetails(repoPath: string, fetchHelpers: CredentialHelperReade
     projectTypes: types.map((type) => PROJECT_TYPES[type]),
   };
 }
+
+/** The `worktreeSummary` error for a worktree whose folder went away after `worktree list`. */
+export const WORKTREE_GONE_MESSAGE = 'The worktree folder is gone or is not a plain local folder.';
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -240,6 +197,25 @@ export async function runScan(
     else emit({ type: 'repoError', id, message: errorMessage(error) });
   };
 
+  // Each worktree summary job, so `scanFinished` waits for them too.
+  const summaries: Promise<void>[] = [];
+
+  // One `git status` in the worktree's checked path, in the same pool as the
+  // repo jobs (ADR-0020 clause 3).
+  const summarize = async (repoId: string, index: number, worktree: WorktreeInfo): Promise<void> => {
+    try {
+      const summary = await runJob(async () => {
+        const cwd = await checkWorktreePath(worktree.path);
+        if (cwd === null) throw new Error(WORKTREE_GONE_MESSAGE);
+        return getStatusFacts(cwd);
+      });
+      emit({ type: 'worktreeSummary', repoId, index, summary });
+    } catch (error) {
+      if (error instanceof GitNotFoundError) reportGitMissing();
+      else emit({ type: 'worktreeSummary', repoId, index, error: errorMessage(error) });
+    }
+  };
+
   // A linked worktree shares its main repo's remote-tracking refs, so it is
   // never fetched on its own.
   const fillDetails = async (id: string, repoPath: string, fetch = true): Promise<boolean> => {
@@ -248,6 +224,11 @@ export async function runScan(
       const entry = entries.get(id);
       if (entry) entry.remoteUrl = details.remoteUrl;
       emit({ type: 'repoDetails', id, details });
+      // Queued only now, after the repo's own job, because its worktree list
+      // comes from that job. A prunable or missing worktree runs no git.
+      details.worktrees.forEach((worktree, index) => {
+        if (worktreeState(worktree) === 'ok') summaries.push(summarize(id, index, worktree));
+      });
       return true;
     } catch (error) {
       reportFailure(id, error);
@@ -339,6 +320,8 @@ export async function runScan(
     await Promise.all(groupings);
     emit({ type: 'discoveryFinished' });
     await Promise.all(jobs.values());
+    // Every repo job has ended, so every summary job is in this list.
+    await Promise.all(summaries);
     // Even if the walk throws, so the renderer never waits on a scan forever.
     emit({ type: 'scanFinished' });
   }

@@ -47,11 +47,16 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     // Electron passes an invoke event whose `sender` is the asking window.
     startScan: (event) => scan.startScan((event as { sender: ScanEventTarget }).sender),
   });
-  registerOpenIpc({ ipcMain, knownPaths: scan.knownPaths, ...(deps.openers === undefined ? {} : { openers: deps.openers }) });
+  registerOpenIpc({
+    ipcMain,
+    knownPaths: scan.knownPaths,
+    scannedRepos: scan.scannedRepos,
+    ...(deps.openers === undefined ? {} : { openers: deps.openers }),
+  });
   registerCommitsIpc({ ipcMain, knownPaths: scan.knownPaths });
   registerOpenExternalIpc({ ipcMain });
-  // Only repos, not the worktree paths `knownPaths` also holds: updating a
-  // worktree is not allowed yet.
+  // Only repos, not the worktree paths `knownPaths` also holds: the app never
+  // updates a worktree (ADR-0020 clause 7).
   registerFastForwardIpc({
     ipcMain,
     scannedRepos: scan.scannedRepos,

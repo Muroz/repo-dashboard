@@ -1,13 +1,14 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { IPC_CHANNELS, type OpenResult, type RepoDetails, type ScanEvent } from '../../shared/types';
+import { IPC_CHANNELS, type OpenResult, type RepoDetails, type ScanEvent, type WorktreeInfo } from '../../shared/types';
 import { createKnownPaths } from '../knownPaths';
 import { registerOpenIpc } from '../openIpc';
 import { registerScanIpc, type ScanEventTarget } from '../scan/ipc';
+import { createScannedRepos } from '../scannedRepos';
 
-vi.mock('electron', () => ({ shell: { showItemInFolder: vi.fn() } }));
+vi.mock('electron', () => ({ shell: { openPath: vi.fn() } }));
 
 const REPO = '/code/app';
 const REPO_REAL = '/Volumes/disk/code/app';
@@ -54,13 +55,24 @@ function setup(
 ) {
   const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
   const knownPaths = createKnownPaths();
-  for (const event of events) knownPaths.observe(event);
+  const scannedRepos = createScannedRepos();
+  for (const event of events) {
+    knownPaths.observe(event);
+    scannedRepos.observe(event);
+  }
   const openers = {
     openInVSCode: vi.fn(async (_p: string): Promise<OpenResult> => ({ ok: true })),
     revealInFinder: vi.fn(async (_p: string): Promise<OpenResult> => ({ ok: true })),
     openTerminal: vi.fn(async (_p: string): Promise<OpenResult> => ({ ok: true })),
   };
-  registerOpenIpc({ ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) }, knownPaths, openers, ...(isDirectory && { isDirectory }) });
+  registerOpenIpc({
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+    knownPaths,
+    scannedRepos,
+    openers,
+    // With fake paths, the worktree path check passes each path through.
+    ...(isDirectory === null ? {} : { isDirectory, checkWorktreePath: async (p: string) => p }),
+  });
   const invoke = (channel: string, arg: unknown) => handlers.get(channel)!({}, arg);
   const nothingOpened = () => {
     for (const fn of Object.values(openers)) expect(fn).not.toHaveBeenCalled();
@@ -113,7 +125,8 @@ describe('open IPC handlers', () => {
     describe('with a known worktree path on the real disk', () => {
       let root: string;
       beforeAll(async () => {
-        root = await mkdtemp(path.join(os.tmpdir(), 'open-ipc-'));
+        // realpath: the temp folder sits under a symlink on macOS.
+        root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'open-ipc-')));
         await mkdir(path.join(root, 'folder'));
         await writeFile(path.join(root, 'x.command'), '#!/bin/sh\n', { mode: 0o755 });
         await symlink(path.join(root, 'x.command'), path.join(root, 'link-to-file'));
@@ -128,16 +141,83 @@ describe('open IPC handlers', () => {
         return { t, worktree };
       };
 
-      it.each(['x.command', 'link-to-file', 'dangling', 'missing'])('refuses %s, which is not a folder, and starts nothing', async (name) => {
-        const { t, worktree } = known(name);
-        await expect(t.invoke(channel, worktree)).resolves.toEqual({ ok: false, code: 'FAILED' });
+      // A symlink fails the worktree path check (ADR-0020 clause 8), even to a folder.
+      it.each(['x.command', 'link-to-file', 'link-to-folder', 'dangling', 'missing'])(
+        'refuses %s, which is not a plain folder, and starts nothing',
+        async (name) => {
+          const { t, worktree } = known(name);
+          await expect(t.invoke(channel, worktree)).resolves.toEqual({ ok: false, code: 'FAILED' });
+          t.nothingOpened();
+        },
+      );
+
+      it('opens a plain folder', async () => {
+        const { t, worktree } = known('folder');
+        await expect(t.invoke(channel, worktree)).resolves.toEqual({ ok: true });
+        expect(t.openers[opener]).toHaveBeenCalledWith(worktree);
+      });
+
+      it('opens a repo through a symlinked root, which is no worktree', async () => {
+        const repo = path.join(root, 'link-to-folder');
+        const t = setup(scanOf(found(repo, path.join(root, 'folder'))), null);
+        await expect(t.invoke(channel, repo)).resolves.toEqual({ ok: true });
+        expect(t.openers[opener]).toHaveBeenCalledWith(repo);
+      });
+    });
+
+    describe('with a worktree named by repo id and index (ADR-0020 clause 8)', () => {
+      let root: string;
+      beforeAll(async () => {
+        // realpath: the temp folder sits under a symlink on macOS.
+        root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'open-ref-')));
+        await mkdir(path.join(root, 'tree'));
+        await mkdir(path.join(root, 'stale'));
+        await writeFile(path.join(root, 'x.command'), '#!/bin/sh\n', { mode: 0o755 });
+        await symlink(path.join(root, 'tree'), path.join(root, 'link'));
+      });
+      afterAll(() => rm(root, { recursive: true, force: true }));
+
+      const scanWith = (...worktrees: WorktreeInfo[]) => {
+        const info = details([]);
+        return setup(scanOf(found(REPO), { type: 'repoDetails', id: REPO, details: { ...info, worktrees } }), null);
+      };
+      const listed = (name: string, flags: Partial<WorktreeInfo> = {}): WorktreeInfo => ({
+        path: path.join(root, name),
+        branch: 'feature',
+        prunable: false,
+        missing: false,
+        ...flags,
+      });
+
+      it('opens the realpath the scan listed at that index', async () => {
+        const t = scanWith(listed('x.command'), listed('tree'));
+        await expect(t.invoke(channel, { repoId: REPO, index: 1 })).resolves.toEqual({ ok: true });
+        expect(t.openers[opener].mock.calls).toEqual([[path.join(root, 'tree')]]);
+      });
+
+      it('opens a prunable worktree whose folder is still there', async () => {
+        const t = scanWith(listed('stale', { prunable: true }));
+        await expect(t.invoke(channel, { repoId: REPO, index: 0 })).resolves.toEqual({ ok: true });
+        expect(t.openers[opener]).toHaveBeenCalledWith(path.join(root, 'stale'));
+      });
+
+      it.each([
+        ['an unknown repo id', { repoId: '/code/other', index: 0 }],
+        ['an index past the end', { repoId: REPO, index: 1 }],
+        ['a negative index', { repoId: REPO, index: -1 }],
+        ['a fractional index', { repoId: REPO, index: 0.5 }],
+        ['an index given as a string', { repoId: REPO, index: '0' }],
+        ['a worktree path in place of the repo id', { repoId: WORKTREE, index: 0 }],
+      ])('refuses %s with UNKNOWN_PATH and starts nothing', async (_name, ref) => {
+        const t = scanWith(listed('tree'));
+        await expect(t.invoke(channel, ref)).resolves.toEqual({ ok: false, code: 'UNKNOWN_PATH' });
         t.nothingOpened();
       });
 
-      it.each(['folder', 'link-to-folder'])('opens %s, which is a folder', async (name) => {
-        const { t, worktree } = known(name);
-        await expect(t.invoke(channel, worktree)).resolves.toEqual({ ok: true });
-        expect(t.openers[opener]).toHaveBeenCalledWith(worktree);
+      it.each(['link', 'gone', 'x.command'])('refuses a listed %s that fails the path check, and starts nothing', async (name) => {
+        const t = scanWith(listed(name));
+        await expect(t.invoke(channel, { repoId: REPO, index: 0 })).resolves.toEqual({ ok: false, code: 'FAILED' });
+        t.nothingOpened();
       });
     });
   });

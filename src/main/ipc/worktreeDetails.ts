@@ -1,66 +1,77 @@
-// Wires `worktree:details`, which reads one worktree's status and last commit
-// when the user expands its row. It runs git only in a worktree that the last
-// scan's `git worktree list` gave for that repo, and never in one marked
-// prunable or missing, so the renderer cannot point git at any other folder.
+// Wires `worktree:details` and `worktree:cancelDetails`. The renderer names a
+// worktree by repo id and index, never by path. Main reads the details with
+// the same `getRepoDetails` a repo card uses (ADR-0020 clause 1), in the
+// checked path that `resolveWorktree` gives, and never in a prunable or
+// missing worktree (ADR-0020 clause 5).
 
-import path from 'node:path';
-import { IPC_CHANNELS, type WorktreeDetails, type WorktreeDetailsResult } from '../../shared/types';
-import { isMissing as defaultIsMissing } from '../git/worktrees';
-import { readWorktreeDetails } from '../scan/orchestrator';
-import type { ScannedRepos } from '../scannedRepos';
+import { IPC_CHANNELS, type WorktreeDetailsResult, type WorktreeRef } from '../../shared/types';
+import { getRepoDetails } from '../git/repoDetails';
+import { parseWorktreeRef, resolveWorktree, type ResolveWorktreeDeps } from '../resolveWorktree';
 
 export interface WorktreeDetailsIpcMain {
   handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): unknown;
 }
 
-export interface WorktreeDetailsDeps {
-  scannedRepos: Pick<ScannedRepos, 'get'>;
-  /** Reads the details with the worktree as git's working folder. Tests pass a fake. */
-  readDetails?: (worktreePath: string) => Promise<WorktreeDetails>;
-  /** Checks the folder again before git runs. Tests pass a fake. */
-  isMissing?: (worktreePath: string) => Promise<boolean>;
-}
+export type WorktreeDetailsDeps = ResolveWorktreeDeps;
 
 export const WORKTREE_DETAILS_MESSAGES = {
   UNKNOWN_WORKTREE: 'This worktree is not in the current scan. Refresh and try again.',
-  UNAVAILABLE: 'This worktree is prunable or missing, so the app does not read it.',
+  prunable: 'git marks this worktree prunable, so the app does not read it.',
+  missing: 'This worktree folder is gone or is not a plain local folder, so the app does not read it.',
 } as const;
 
-/** Checks the request against the scan's worktree list, then reads the details. */
-export async function handleWorktreeDetails(
-  deps: WorktreeDetailsDeps,
-  request: unknown,
-): Promise<WorktreeDetailsResult> {
-  const { repoPath, worktreePath } = (typeof request === 'object' && request !== null ? request : {}) as Record<
-    string,
-    unknown
-  >;
-  const unknown = {
-    ok: false,
-    code: 'UNKNOWN_WORKTREE',
-    message: WORKTREE_DETAILS_MESSAGES.UNKNOWN_WORKTREE,
-  } as const;
-  // A relative path would resolve against main's own working folder.
-  if (typeof repoPath !== 'string' || typeof worktreePath !== 'string' || !path.isAbsolute(worktreePath)) {
-    return unknown;
-  }
-  const target = path.resolve(worktreePath);
-  const worktree = deps.scannedRepos.get(repoPath)?.worktrees?.find((listed) => path.resolve(listed.path) === target);
-  if (worktree === undefined) return unknown;
+export interface WorktreeDetailsHandlers {
+  getDetails(request: unknown): Promise<WorktreeDetailsResult>;
+  /** Aborts the running read for that worktree, if any. */
+  cancel(request: unknown): void;
+}
 
-  const unavailable = { ok: false, code: 'UNAVAILABLE', message: WORKTREE_DETAILS_MESSAGES.UNAVAILABLE } as const;
-  if (worktree.prunable || worktree.missing) return unavailable;
-  // The scan's check can be minutes old, and the repo writes the paths git
-  // prints (ADR-0006 clause 1), so look again for a symlink or a gone folder.
-  if (await (deps.isMissing ?? defaultIsMissing)(target)) return unavailable;
+const keyOf = (ref: WorktreeRef): string => JSON.stringify([ref.repoId, ref.index]);
 
-  try {
-    return { ok: true, details: await (deps.readDetails ?? readWorktreeDetails)(target) };
-  } catch (error) {
-    return { ok: false, code: 'FAILED', message: error instanceof Error ? error.message : String(error) };
-  }
+export function createWorktreeDetailsHandlers(deps: WorktreeDetailsDeps): WorktreeDetailsHandlers {
+  // One read per worktree at a time. A newer request for the same worktree
+  // aborts the older one, which then resolves as cancelled.
+  const running = new Map<string, AbortController>();
+
+  return {
+    async getDetails(request) {
+      const ref = parseWorktreeRef(request);
+      if (ref === null) {
+        return { ok: false, code: 'UNKNOWN_WORKTREE', message: WORKTREE_DETAILS_MESSAGES.UNKNOWN_WORKTREE };
+      }
+      const key = keyOf(ref);
+      running.get(key)?.abort();
+      // Registered before the path check, so a cancel that arrives during it
+      // still counts.
+      const controller = new AbortController();
+      running.set(key, controller);
+      try {
+        const lookup = await resolveWorktree(deps, ref);
+        if (controller.signal.aborted) return { cancelled: true };
+        if ('error' in lookup) {
+          return { ok: false, code: 'UNKNOWN_WORKTREE', message: WORKTREE_DETAILS_MESSAGES.UNKNOWN_WORKTREE };
+        }
+        if ('state' in lookup) {
+          return { ok: false, code: 'UNAVAILABLE', state: lookup.state, message: WORKTREE_DETAILS_MESSAGES[lookup.state] };
+        }
+        const details = await getRepoDetails(lookup.path, controller.signal);
+        return controller.signal.aborted ? { cancelled: true } : { ok: true, details };
+      } catch (error) {
+        if (controller.signal.aborted) return { cancelled: true };
+        return { ok: false, code: 'FAILED', message: error instanceof Error ? error.message : String(error) };
+      } finally {
+        if (running.get(key) === controller) running.delete(key);
+      }
+    },
+    cancel(request) {
+      const ref = parseWorktreeRef(request);
+      if (ref !== null) running.get(keyOf(ref))?.abort();
+    },
+  };
 }
 
 export function registerWorktreeDetailsIpc(deps: WorktreeDetailsDeps & { ipcMain: WorktreeDetailsIpcMain }): void {
-  deps.ipcMain.handle(IPC_CHANNELS.worktreeDetails, (_event, request) => handleWorktreeDetails(deps, request));
+  const handlers = createWorktreeDetailsHandlers(deps);
+  deps.ipcMain.handle(IPC_CHANNELS.worktreeDetails, (_event, request) => handlers.getDetails(request));
+  deps.ipcMain.handle(IPC_CHANNELS.worktreeCancelDetails, (_event, request) => handlers.cancel(request));
 }

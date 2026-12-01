@@ -83,6 +83,7 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
       }),
     ),
     getWorktreeDetails: vi.fn(async () => ({ ok: false as const, code: 'FAILED' as const, message: 'not stubbed' })),
+    cancelWorktreeDetails: vi.fn(async () => {}),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {

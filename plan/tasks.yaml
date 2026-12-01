@@ -1641,7 +1641,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-037
-    status: todo
+    status: done
     title: "Main process: per-worktree status, on-demand worktree details with
       cancellation, and path checks"
     description: "Gives each worktree a summary from one `status --porcelain=v2

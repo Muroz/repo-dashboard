@@ -4,6 +4,7 @@
 // only attach to a repo the scan found, and git only runs in a worktree the
 // scan listed.
 
+import path from 'node:path';
 import type { ScanEvent, WorktreeInfo } from '../shared/types';
 
 export interface ScannedRepo {
@@ -19,6 +20,11 @@ export interface ScannedRepos {
   /** Feed every event the scan emits. */
   observe(event: ScanEvent): void;
   get(realpath: unknown): ScannedRepo | undefined;
+  /**
+   * True when `p`, after `path.resolve`, is a linked worktree that a repo in
+   * the current or last scan lists.
+   */
+  isListedWorktree(p: string): boolean;
 }
 
 export function createScannedRepos(): ScannedRepos {
@@ -67,6 +73,12 @@ export function createScannedRepos(): ScannedRepos {
         remoteUrl: now.remoteUrl === undefined ? before?.remoteUrl : now.remoteUrl,
         worktrees: now.worktrees ?? before?.worktrees,
       };
+    },
+    isListedWorktree(p) {
+      const target = path.resolve(p);
+      return [finished, current].some((repos) =>
+        [...repos.values()].some((repo) => repo.worktrees?.some((worktree) => path.resolve(worktree.path) === target)),
+      );
     },
   };
 }

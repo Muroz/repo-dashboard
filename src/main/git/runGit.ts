@@ -47,7 +47,9 @@ export type GitErrorKind =
   /** git ran and exited non-zero, or was killed by the timeout. */
   | 'exit'
   /** The process could not start or its output overflowed the buffer. */
-  | 'spawn';
+  | 'spawn'
+  /** The caller's `signal` aborted the call. A running git was stopped. */
+  | 'aborted';
 
 export interface GitError {
   kind: GitErrorKind;
@@ -237,7 +239,12 @@ export function createCredentialHelperReader(
 export interface RunGitOptions {
   /** Supplies the helpers a fetch passes on. Defaults to a fresh read. */
   credentialHelpers?: CredentialHelperReader;
+  /** Aborting it stops the git process and resolves the call as `aborted`. */
+  signal?: AbortSignal;
 }
+
+/** The message of an `aborted` result. */
+export const GIT_ABORTED_MESSAGE = 'git was cancelled';
 
 /**
  * The `-c` options a fast-forward adds to the read-only ones above, each
@@ -350,8 +357,9 @@ async function repoConfigFiles(
   args: readonly string[],
   spawner: Spawner,
   git: string,
+  signal?: AbortSignal,
 ): Promise<{ ok: true; files: string[] } | { ok: false; result: GitResult }> {
-  const dirs = await runGit(repoPath, GIT_DIRS, spawner, () => git);
+  const dirs = await runGit(repoPath, GIT_DIRS, spawner, () => git, signal === undefined ? {} : { signal });
   // Report the failure against the caller's command, not the inner rev-parse.
   if (!dirs.ok) return { ok: false, result: { ok: false, error: { ...dirs.error, args } } };
   const files = repoConfigPaths(repoPath, dirs.stdout);
@@ -372,8 +380,9 @@ async function filterOverrides(
   args: readonly string[],
   spawner: Spawner,
   git: string,
+  signal: AbortSignal | undefined,
 ): Promise<{ ok: true; options: string[] } | { ok: false; result: GitResult }> {
-  const files = await repoConfigFiles(repoPath, args, spawner, git);
+  const files = await repoConfigFiles(repoPath, args, spawner, git, signal);
   if (!files.ok) return files;
   const names = await collectFilterNames(files.files);
   const options: string[] = [];
@@ -493,7 +502,7 @@ export async function runGit(
     }
     forcedConfig = [...FORCED_CONFIG, ...MERGE_CONFIG];
   } else if (args[0] === 'status') {
-    const overrides = await filterOverrides(repoPath, args, spawner, git);
+    const overrides = await filterOverrides(repoPath, args, spawner, git, runOptions.signal);
     if (!overrides.ok) return overrides.result;
     filterOptions = overrides.options;
     // filterOverrides reads only the superproject's config, so a submodule
@@ -523,9 +532,17 @@ export async function runGit(
     GIT_OPTIONAL_LOCKS: options.env.GIT_OPTIONAL_LOCKS ?? null,
   });
 
+  const { signal } = runOptions;
+  if (signal?.aborted) return fail('aborted', GIT_ABORTED_MESSAGE);
+
   return new Promise((resolve) => {
     let settled = false;
     let child: unknown;
+    const onAbort = (): void => {
+      stopChild(child);
+      settle(fail('aborted', GIT_ABORTED_MESSAGE));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     // execFile's own `timeout` also stops git. This timer resolves the call
     // even if git outlives the signal, so a hung fetch never holds a pool slot.
     const timer = isFetch
@@ -538,6 +555,7 @@ export async function runGit(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       resolve(result);
     }
     try {

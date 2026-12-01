@@ -47,6 +47,7 @@ function fakeApi() {
     openNoteLink: vi.fn(async () => ({ ok: true as const })),
     fastForward: vi.fn(async () => ({ ok: false as const, code: 'DISABLED' as const, message: 'off' })),
     getWorktreeDetails: vi.fn(async () => ({ ok: false as const, code: 'FAILED' as const, message: 'off' })),
+    cancelWorktreeDetails: vi.fn(async () => {}),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {

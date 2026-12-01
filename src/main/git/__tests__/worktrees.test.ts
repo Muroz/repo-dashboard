@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { lstat } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,12 +15,13 @@ vi.mock('../runGit', async (importOriginal) => {
 // Spies on lstat so tests can check which paths getWorktrees touches.
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  const mocked = { ...actual, lstat: vi.fn(actual.lstat) };
+  const mocked = { ...actual, lstat: vi.fn(actual.lstat), realpath: vi.fn(actual.realpath) };
   return { ...mocked, default: mocked };
 });
 
 const runGitMock = vi.mocked(runGit);
 const lstatMock = vi.mocked(lstat);
+const realpathMock = vi.mocked(realpath);
 const ok = (stdout: string): GitResult => ({ ok: true, stdout });
 const failed = (args: readonly string[]): GitResult => ({
   ok: false,
@@ -57,6 +58,7 @@ afterAll(() => {
 beforeEach(() => {
   runGitMock.mockReset();
   lstatMock.mockClear();
+  realpathMock.mockClear();
 });
 
 async function worktreesFrom(stdout: string) {
@@ -136,6 +138,19 @@ describe('getWorktrees', () => {
     const [worktree] = await worktreesFrom(listWith(worktreePath));
     expect(worktree?.missing).toBe(true);
     expect(lstatMock).not.toHaveBeenCalled();
+  });
+
+  it('marks a worktree missing when fs.realpath fails on it', async () => {
+    realpathMock.mockRejectedValueOnce(Object.assign(new Error('EACCES'), { code: 'EACCES' }));
+    const [worktree] = await worktreesFrom(listWith(at('login')));
+    expect(worktree?.missing).toBe(true);
+    expect(realpathMock).toHaveBeenCalledWith(at('login'));
+  });
+
+  it('marks a worktree missing when fs.realpath gives a relative path', async () => {
+    realpathMock.mockResolvedValueOnce('login' as never);
+    const [worktree] = await worktreesFrom(listWith(at('login')));
+    expect(worktree?.missing).toBe(true);
   });
 
   it.each(['link', 'link/sub'])('reports a path through a symlink (%s) as missing without following it', async (name) => {

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IPC_CHANNELS, type ScanEvent } from '../../shared/types';
+import { IPC_CHANNELS, type ScanEvent, type WorktreeInfo } from '../../shared/types';
 import { registerAppIpc } from '../appIpc';
 import { runGit } from '../git/runGit';
 import type { FolderPickResult } from '../ipc/settingsHandlers';
@@ -14,7 +14,14 @@ import { createSettingsStore } from '../persistence/settingsStore';
 import type { ScanEventTarget } from '../scan/ipc';
 import type { ScanRequest, ScanResult } from '../scan/orchestrator';
 
-const shell = vi.hoisted(() => ({ showItemInFolder: vi.fn(), openExternal: vi.fn(async () => {}) }));
+const shell = vi.hoisted(() => ({ openPath: vi.fn(async (_p: string) => ''), openExternal: vi.fn(async () => {}) }));
+// `openers.test.ts` covers what the Finder opener starts; here it only records
+// the path the channel hands it.
+const revealInFinder = vi.hoisted(() => vi.fn(async (_folder: string) => ({ ok: true as const })));
+vi.mock('../openers', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../openers')>()),
+  revealInFinder,
+}));
 const nativeTheme = vi.hoisted(() => ({ themeSource: 'system' }));
 vi.mock('electron', () => ({ shell, nativeTheme }));
 // The scans here are fakes, so the only git call is the commit list's.
@@ -81,6 +88,8 @@ async function launch(runScan?: (request: ScanRequest, emit: (event: ScanEvent) 
     fastForward: (request: unknown) => handlers.get(IPC_CHANNELS.repoFastForward)!({ sender }, request),
     setAllowFastForward: (on: unknown) => handlers.get(IPC_CHANNELS.settingsSetAllowFastForward)!({ sender }, on),
     worktreeDetails: (request: unknown) => handlers.get(IPC_CHANNELS.worktreeDetails)!({ sender }, request),
+    cancelWorktreeDetails: (request: unknown) => handlers.get(IPC_CHANNELS.worktreeCancelDetails)!({ sender }, request),
+    revealInFinder: (target: unknown) => handlers.get(IPC_CHANNELS.openFinder)!({ sender }, target),
     openNoteLink: (url: unknown) => handlers.get(IPC_CHANNELS.notesOpenExternal)!({ sender }, url),
     updateSettings: (patch: unknown) => handlers.get(IPC_CHANNELS.settingsUpdate)!({ sender }, patch),
   };
@@ -204,25 +213,112 @@ describe('the worktree details channel', () => {
     const app = await launch(runScan);
     runGitMock.mockClear();
 
-    await expect(app.worktreeDetails({ repoPath: repo, worktreePath: tree })).resolves.toMatchObject({
+    await expect(app.worktreeDetails({ repoId: repo, index: 0 })).resolves.toMatchObject({
       ok: false,
       code: 'UNKNOWN_WORKTREE',
     });
     app.startScan();
     await app.scan.idle();
-    await expect(app.worktreeDetails({ repoPath: repo, worktreePath: gone })).resolves.toMatchObject({
+    await expect(app.worktreeDetails({ repoId: repo, index: 1 })).resolves.toMatchObject({
       ok: false,
       code: 'UNAVAILABLE',
+      state: 'prunable',
     });
+    await expect(app.worktreeDetails({ repoId: repo, index: 2 })).resolves.toMatchObject({ code: 'UNKNOWN_WORKTREE' });
     expect(runGitMock).not.toHaveBeenCalled();
 
-    await expect(app.worktreeDetails({ repoPath: repo, worktreePath: tree })).resolves.toMatchObject({ ok: true });
+    await expect(app.worktreeDetails({ repoId: repo, index: 0 })).resolves.toMatchObject({ ok: true });
     expect(runGitMock.mock.calls.map(([cwd, args]) => [cwd, args[0]])).toEqual([
       [tree, 'status'],
       [tree, 'log'],
     ]);
   });
+
+  it('cancels a running read through worktree:cancelDetails', async () => {
+    const repo = path.join(base, 'app');
+    const tree = path.join(base, 'app-feature');
+    mkdirSync(repo);
+    mkdirSync(tree);
+    const app = await launch(scanListing(repo, [{ path: tree, branch: 'feature', prunable: false, missing: false }]));
+    app.startScan();
+    await app.scan.idle();
+    // A git that only ends when its signal aborts, as `runGit` does.
+    runGitMock.mockImplementation(
+      (_cwd, args, _spawner, _locate, options) =>
+        new Promise((resolve) =>
+          options?.signal?.addEventListener('abort', () =>
+            resolve({ ok: false, error: { kind: 'aborted', message: 'git was cancelled', args, stderr: '', exitCode: null } }),
+          ),
+        ),
+    );
+
+    const call = app.worktreeDetails({ repoId: repo, index: 0 });
+    await vi.waitFor(() => expect(runGitMock).toHaveBeenCalled());
+    await app.cancelWorktreeDetails({ repoId: repo, index: 0 });
+    await expect(call).resolves.toEqual({ cancelled: true });
+  });
 });
+
+describe('the open channels with a worktree ref', () => {
+  it('open the worktree path from the scan, never one the renderer sends', async () => {
+    const repo = path.join(base, 'app');
+    const tree = path.join(base, 'app-feature');
+    mkdirSync(repo);
+    mkdirSync(tree);
+    const app = await launch(scanListing(repo, [{ path: tree, branch: 'feature', prunable: false, missing: false }]));
+    app.startScan();
+    await app.scan.idle();
+    revealInFinder.mockClear();
+
+    await expect(app.revealInFinder({ repoId: repo, index: 0, path: '/etc' })).resolves.toEqual({ ok: true });
+    await expect(app.revealInFinder({ repoId: repo, index: 1 })).resolves.toEqual({ ok: false, code: 'UNKNOWN_PATH' });
+    expect(revealInFinder.mock.calls).toEqual([[tree]]);
+    expect(shell.openPath).not.toHaveBeenCalled();
+  });
+});
+
+describe('the fast-forward channel with a worktree', () => {
+  it('refuses a listed worktree path or a worktree ref and runs no git', async () => {
+    const repo = path.join(base, 'app');
+    const tree = path.join(base, 'app-feature');
+    mkdirSync(repo);
+    mkdirSync(tree);
+    const app = await launch(scanListing(repo, [{ path: tree, branch: 'feature', prunable: false, missing: false }]));
+    app.startScan();
+    await app.scan.idle();
+    await app.setAllowFastForward(true);
+    runGitMock.mockClear();
+
+    const requests = [{ realpath: tree }, { repoId: repo, index: 0 }, { realpath: repo, index: 0 }, { realpath: repo, repoId: repo }];
+    for (const request of requests) {
+      await expect(app.fastForward(request)).resolves.toMatchObject({ ok: false, code: 'WORKTREE' });
+    }
+    expect(runGitMock).not.toHaveBeenCalled();
+  });
+});
+
+/** A fake scan that finds `repo` with these linked worktrees. */
+function scanListing(repo: string, worktrees: WorktreeInfo[]) {
+  return vi.fn(async (request: ScanRequest, emit: (event: ScanEvent) => void) => {
+    emit({ type: 'scanStarted', roots: [...request.roots] });
+    emit({ type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false });
+    emit({
+      type: 'repoDetails',
+      id: repo,
+      details: {
+        head: { kind: 'branch', name: 'main' },
+        changes: { staged: 0, modified: 0, untracked: 0 },
+        upstream: null,
+        lastCommit: null,
+        remoteUrl: null,
+        worktrees,
+        projectTypes: [],
+      },
+    });
+    emit({ type: 'scanFinished' });
+    return emptyResult(request.roots);
+  });
+}
 
 describe('first launch', () => {
   it('gives the first scan exactly one root, HOME/Coding', async () => {

@@ -15,14 +15,17 @@ export type HeadCommitResult =
 // plain placeholders: a `%G` one would make git run gpg (ADR-0006 clause 5).
 const FORMAT = '--format=%s%x00%an%x00%aI';
 
-/** Reads the subject, author and author date of the commit at HEAD. */
-export async function getHeadCommit(repoPath: string): Promise<HeadCommitResult> {
-  const result = await runGit(repoPath, ['log', '-1', FORMAT]);
+/** Reads the subject, author and author date of the commit at HEAD. Aborting `signal` stops git. */
+export async function getHeadCommit(repoPath: string, signal?: AbortSignal): Promise<HeadCommitResult> {
+  const run = (args: readonly string[]) =>
+    signal === undefined ? runGit(repoPath, args) : runGit(repoPath, args, undefined, undefined, { signal });
+  const result = await run(['log', '-1', FORMAT]);
   if (!result.ok) {
+    if (result.error.kind === 'aborted') return result;
     // git translates its stderr, so ask a yes-or-no question instead of
     // reading it. With `-q`, rev-parse exits 1 and prints nothing when HEAD
     // names no commit; outside a repo it exits 128.
-    const head = await runGit(repoPath, ['rev-parse', '--verify', '-q', 'HEAD']);
+    const head = await run(['rev-parse', '--verify', '-q', 'HEAD']);
     if (!head.ok && head.error.exitCode === 1 && head.error.kind === 'exit') {
       return { ok: true, commit: { noCommits: true } };
     }

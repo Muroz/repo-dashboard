@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ListPrefs, RepoDashboardApi, Settings } from '../src/shared/types';
+import type { ListPrefs, OpenTarget, RepoDashboardApi, Settings, WorktreeRef } from '../src/shared/types';
 
 const electron = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -222,25 +222,38 @@ describe('preload fast-forward bridge', () => {
 });
 
 describe('preload worktree details bridge', () => {
-  it('getWorktreeDetails invokes worktree:details with the repo and worktree paths', async () => {
+  // Extra fields stand in for anything the renderer might add, such as a path.
+  const ref = { repoId: '/code/app', index: 2, path: '/etc' } as unknown as WorktreeRef;
+
+  it('getWorktreeDetails invokes worktree:details with only the repo id and index', async () => {
     const reply = { ok: false, code: 'UNKNOWN_WORKTREE', message: 'no' };
     electron.invoke.mockResolvedValueOnce(reply);
-    await expect(api.getWorktreeDetails('/code/app', '/code/app-wt')).resolves.toBe(reply);
-    expect(electron.invoke.mock.calls).toEqual([
-      ['worktree:details', { repoPath: '/code/app', worktreePath: '/code/app-wt' }],
-    ]);
+    await expect(api.getWorktreeDetails(ref)).resolves.toBe(reply);
+    expect(electron.invoke.mock.calls).toEqual([['worktree:details', { repoId: '/code/app', index: 2 }]]);
+  });
+
+  it('cancelWorktreeDetails invokes worktree:cancelDetails with only the repo id and index', async () => {
+    electron.invoke.mockResolvedValueOnce(undefined);
+    await expect(api.cancelWorktreeDetails(ref)).resolves.toBeUndefined();
+    expect(electron.invoke.mock.calls).toEqual([['worktree:cancelDetails', { repoId: '/code/app', index: 2 }]]);
   });
 });
 
 describe('preload open bridge', () => {
   it.each([
-    { method: 'openInVSCode', call: () => api.openInVSCode('/code/app'), channel: 'open:vscode' },
-    { method: 'revealInFinder', call: () => api.revealInFinder('/code/app'), channel: 'open:finder' },
-    { method: 'openTerminal', call: () => api.openTerminal('/code/app'), channel: 'open:terminal' },
-  ])('$method invokes $channel with the path and returns what main resolves', async ({ call, channel }) => {
-    electron.invoke.mockResolvedValueOnce({ ok: false, code: 'ENOENT' });
-    await expect(call()).resolves.toEqual({ ok: false, code: 'ENOENT' });
-    expect(electron.invoke).toHaveBeenCalledTimes(1);
-    expect(electron.invoke).toHaveBeenCalledWith(channel, '/code/app');
+    { method: 'openInVSCode', open: (t: OpenTarget) => api.openInVSCode(t), channel: 'open:vscode' },
+    { method: 'revealInFinder', open: (t: OpenTarget) => api.revealInFinder(t), channel: 'open:finder' },
+    { method: 'openTerminal', open: (t: OpenTarget) => api.openTerminal(t), channel: 'open:terminal' },
+  ])('$method invokes $channel with the path or worktree ref and returns what main resolves', async ({ open, channel }) => {
+    electron.invoke.mockResolvedValue({ ok: false, code: 'ENOENT' });
+    await expect(open('/code/app')).resolves.toEqual({ ok: false, code: 'ENOENT' });
+    await expect(open({ repoId: '/code/app', index: 1, path: '/etc' } as unknown as WorktreeRef)).resolves.toEqual({
+      ok: false,
+      code: 'ENOENT',
+    });
+    expect(electron.invoke.mock.calls).toEqual([
+      [channel, '/code/app'],
+      [channel, { repoId: '/code/app', index: 1 }],
+    ]);
   });
 });

@@ -1,11 +1,17 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import {
   IPC_CHANNELS,
+  type OpenTarget,
   type RepoDashboardApi,
   type ScanEvent,
   type Settings,
   type UpdatableSettings,
 } from '../shared/types';
+
+// Copies only the two fields of a worktree ref, as the other calls here do.
+function openTarget(target: OpenTarget): OpenTarget {
+  return typeof target === 'string' ? target : { repoId: target.repoId, index: target.index };
+}
 
 const api: RepoDashboardApi = {
   startScan() {
@@ -68,14 +74,14 @@ const api: RepoDashboardApi = {
     const saved: UpdatableSettings = await ipcRenderer.invoke(IPC_CHANNELS.settingsUpdate, { theme });
     return saved.theme;
   },
-  openInVSCode(path) {
-    return ipcRenderer.invoke(IPC_CHANNELS.openVSCode, path);
+  openInVSCode(target) {
+    return ipcRenderer.invoke(IPC_CHANNELS.openVSCode, openTarget(target));
   },
-  revealInFinder(path) {
-    return ipcRenderer.invoke(IPC_CHANNELS.openFinder, path);
+  revealInFinder(target) {
+    return ipcRenderer.invoke(IPC_CHANNELS.openFinder, openTarget(target));
   },
-  openTerminal(path) {
-    return ipcRenderer.invoke(IPC_CHANNELS.openTerminal, path);
+  openTerminal(target) {
+    return ipcRenderer.invoke(IPC_CHANNELS.openTerminal, openTarget(target));
   },
   getNotes() {
     return ipcRenderer.invoke(IPC_CHANNELS.notesGetAll);
@@ -111,8 +117,11 @@ const api: RepoDashboardApi = {
   fastForward({ realpath }) {
     return ipcRenderer.invoke(IPC_CHANNELS.repoFastForward, { realpath });
   },
-  getWorktreeDetails(repoPath, worktreePath) {
-    return ipcRenderer.invoke(IPC_CHANNELS.worktreeDetails, { repoPath, worktreePath });
+  getWorktreeDetails({ repoId, index }) {
+    return ipcRenderer.invoke(IPC_CHANNELS.worktreeDetails, { repoId, index });
+  },
+  async cancelWorktreeDetails({ repoId, index }) {
+    await ipcRenderer.invoke(IPC_CHANNELS.worktreeCancelDetails, { repoId, index });
   },
 };
 

@@ -3,7 +3,7 @@
 import './notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { NoteRecord, RepoDashboardApi, ScanEvent, WorktreeDetailsResult } from '../shared/types';
+import type { NoteRecord, RepoDashboardApi, ScanEvent, WorktreeDetailsResult, WorktreeRef } from '../shared/types';
 import { App } from './App';
 
 afterEach(cleanup);
@@ -50,7 +50,11 @@ describe('App worktree rows', () => {
   it('reads a row through the preload bridge and keeps it open across a Refresh', async () => {
     let send: (event: ScanEvent) => void = () => {};
     const getWorktreeDetails = vi.fn(
-      async (): Promise<WorktreeDetailsResult> => ({ ok: false, code: 'FAILED', message: 'git status failed' }),
+      async (_ref: WorktreeRef): Promise<WorktreeDetailsResult> => ({
+        ok: false,
+        code: 'FAILED',
+        message: 'git status failed',
+      }),
     );
     const withScan = new Proxy(api, {
       get: (target, name, receiver) => {
@@ -91,15 +95,12 @@ describe('App worktree rows', () => {
     const toggle =() => screen.getByRole('button', { name: `Details for worktree ${tree}` });
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
     await act(async () => fireEvent.click(toggle()));
-    expect(getWorktreeDetails.mock.calls).toEqual([[repo, tree]]);
+    expect(getWorktreeDetails.mock.calls).toEqual([[{ repoId: repo, index: 0 }]]);
     expect(screen.getByRole('alert').textContent).toBe('git status failed');
 
     await act(async () => scan());
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
-    expect(getWorktreeDetails.mock.calls).toEqual([
-      [repo, tree],
-      [repo, tree],
-    ]);
+    expect(getWorktreeDetails.mock.calls).toEqual([[{ repoId: repo, index: 0 }], [{ repoId: repo, index: 0 }]]);
   });
 });
 

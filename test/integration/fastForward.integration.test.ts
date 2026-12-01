@@ -116,10 +116,10 @@ describe.skipIf(MISSING.length > 0)('the fast-forward on real repos', () => {
   };
 
   const deps = (repo: string) => ({
-    scannedRepos: { get: (p: unknown) => (p === repo ? { path: repo, remoteUrl: null } : undefined) } satisfies Pick<
-      ScannedRepos,
-      'get'
-    >,
+    scannedRepos: {
+      get: (p: unknown) => (p === repo ? { path: repo, remoteUrl: null } : undefined),
+      isListedWorktree: () => false,
+    } satisfies Pick<ScannedRepos, 'get' | 'isListedWorktree'>,
     getSettings: () => ({ allowFastForward: true }),
   });
 

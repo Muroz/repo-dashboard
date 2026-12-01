@@ -1,4 +1,4 @@
-import { lstat } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { parseWorktreeList, parseWorktreePorcelain, type WorktreeEntry } from './parseWorktreePorcelain';
 import { runGit, type GitError } from './runGit';
@@ -64,15 +64,36 @@ export async function isMissing(worktreePath: string): Promise<boolean> {
 }
 
 /**
+ * Checks a worktree path from git just before main uses it as git's working
+ * folder or hands it to Open, Finder or Terminal (ADR-0020 clause 8). Returns
+ * the `fs.realpath` result when the path passes `isMissing` and the result is
+ * absolute, otherwise `null`.
+ */
+export async function checkWorktreePath(
+  worktreePath: string,
+  deps: { isMissing?: (p: string) => Promise<boolean>; realpath?: (p: string) => Promise<string> } = {},
+): Promise<string | null> {
+  if (await (deps.isMissing ?? isMissing)(worktreePath)) return null;
+  let resolved: string;
+  try {
+    resolved = await (deps.realpath ?? realpath)(worktreePath);
+  } catch {
+    return null;
+  }
+  return path.isAbsolute(resolved) ? resolved : null;
+}
+
+/**
  * Lists a repo's linked worktrees, without the main one. It only reads: it
- * never runs `git worktree prune` or `repair` (ADR-0001 clause 4).
+ * never runs `git worktree prune` or `repair` (ADR-0001 clause 4). A worktree
+ * that fails `checkWorktreePath` is `missing`.
  */
 export async function getWorktrees(repoPath: string): Promise<WorktreesResult> {
   const result = await runGit(repoPath, WORKTREE_LIST);
   if (!result.ok) return result;
   const entries = parseWorktreePorcelain(result.stdout);
   const worktrees = await Promise.all(
-    entries.map(async (entry) => ({ ...entry, missing: await isMissing(entry.path) })),
+    entries.map(async (entry) => ({ ...entry, missing: (await checkWorktreePath(entry.path)) === null })),
   );
   return { ok: true, worktrees };
 }

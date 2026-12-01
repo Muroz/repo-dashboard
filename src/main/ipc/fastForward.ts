@@ -10,8 +10,9 @@ import { canFastForward } from '../../shared/canFastForward';
 import { IPC_CHANNELS, type FastForwardResult, type RepoDetails, type Settings } from '../../shared/types';
 import { FAST_FORWARD_ARGS } from '../git/allowlist';
 import { parsePorcelainV2 } from '../git/parseStatus';
+import { statusFacts } from '../git/repoDetails';
 import { findUpdateBlockers, runGit as defaultRunGit, type GitError, type GitResult } from '../git/runGit';
-import { readRepoDetails, statusFacts } from '../scan/orchestrator';
+import { readRepoDetails } from '../scan/orchestrator';
 import type { ScannedRepos } from '../scannedRepos';
 
 export interface FastForwardIpcMain {
@@ -19,7 +20,7 @@ export interface FastForwardIpcMain {
 }
 
 export interface FastForwardDeps {
-  scannedRepos: Pick<ScannedRepos, 'get'>;
+  scannedRepos: Pick<ScannedRepos, 'get' | 'isListedWorktree'>;
   getSettings(): Pick<Settings, 'allowFastForward'>;
   /** Runs one allowlisted git command. Tests pass a fake. */
   runGit?: (repoPath: string, args: readonly string[]) => Promise<GitResult>;
@@ -29,6 +30,7 @@ export interface FastForwardDeps {
 
 export const FAST_FORWARD_MESSAGES = {
   UNKNOWN_REPO: 'This repo is not in the current scan. Refresh and try again.',
+  WORKTREE: 'Worktrees are never updated. Update the branch from its repo card instead.',
   DISABLED: 'Updating is off. Turn it on in Settings.',
   NOT_ELIGIBLE: 'The branch can no longer be fast-forwarded. Refresh to see why.',
   FILTERS:
@@ -60,7 +62,13 @@ const failed = (error: GitError): FastForwardResult => ({ ok: false, code: 'FAIL
 
 /** Checks the request and the repo, then fast-forwards it. Runs no merge for a refused request. */
 export async function handleFastForward(deps: FastForwardDeps, request: unknown): Promise<FastForwardResult> {
-  const { realpath } = (typeof request === 'object' && request !== null ? request : {}) as Record<string, unknown>;
+  const fields = (typeof request === 'object' && request !== null ? request : {}) as Record<string, unknown>;
+  const { realpath } = fields;
+  // ADR-0020 clause 7: a worktree row has no Update button, so a request that
+  // names one, by ref or by a listed path, is refused before any git runs.
+  if ('repoId' in fields || 'index' in fields || (typeof realpath === 'string' && deps.scannedRepos.isListedWorktree(realpath))) {
+    return { ok: false, code: 'WORKTREE', message: FAST_FORWARD_MESSAGES.WORKTREE };
+  }
   if (typeof realpath !== 'string' || deps.scannedRepos.get(realpath) === undefined) {
     return { ok: false, code: 'UNKNOWN_REPO', message: FAST_FORWARD_MESSAGES.UNKNOWN_REPO };
   }

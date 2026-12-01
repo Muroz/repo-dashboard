@@ -18,7 +18,10 @@ export interface WorktreeRow {
 export interface WorktreeRowsStore {
   /** The same object until the row changes, as `useSyncExternalStore` needs. */
   get(repoId: string, worktreePath: string): WorktreeRow;
-  /** Opens or closes a row. The first open reads the details. */
+  /**
+   * Opens or closes a row. The first open reads the details. Opening a row
+   * closes the repo's other open row and cancels its read if still in flight.
+   */
   toggle(repoId: string, worktreePath: string): void;
   /**
    * Takes the repo's worktree list from a new scan. It forgets rows no longer
@@ -45,7 +48,8 @@ export const WORKTREE_DETAILS_FAILED = 'Could not read this worktree.';
 export function createWorktreeRowsStore(api: WorktreeDetailsApi | null): WorktreeRowsStore {
   const rows = new Map<string, Map<string, WorktreeRow>>();
   const lists = new Map<string, readonly WorktreeInfo[]>();
-  // A reply that arrives after a newer read of the same row must not show.
+  // The read in flight for each row. A reply whose token is not here, because
+  // a newer read replaced it or the row dropped it, must not show.
   const latest = new Map<string, symbol>();
   const openSections = new Set<string>();
   const listeners = new Set<() => void>();
@@ -60,6 +64,18 @@ export function createWorktreeRowsStore(api: WorktreeDetailsApi | null): Worktre
   };
   const key = (repoId: string, worktreePath: string): string => `${repoId}\0${worktreePath}`;
 
+  /**
+   * Forgets a row's read in flight, if any, so its reply can't show, and asks
+   * main to stop it. It names the worktree by its index in `list`, the list
+   * that read was sent with.
+   */
+  const dropRead = (repoId: string, worktreePath: string, list: readonly WorktreeInfo[] | undefined): void => {
+    if (latest.delete(key(repoId, worktreePath)) && api !== null) {
+      const index = list?.findIndex((worktree) => worktree.path === worktreePath) ?? -1;
+      if (index !== -1) void api.cancelWorktreeDetails({ repoId, index }).catch(() => {});
+    }
+  };
+
   const load = (repoId: string, worktreePath: string): void => {
     const token = Symbol(worktreePath);
     latest.set(key(repoId, worktreePath), token);
@@ -71,18 +87,25 @@ export function createWorktreeRowsStore(api: WorktreeDetailsApi | null): Worktre
     });
     const settle = (details: WorktreeRowDetails): void => {
       if (latest.get(key(repoId, worktreePath)) !== token) return;
+      latest.delete(key(repoId, worktreePath));
       const row = rows.get(repoId)?.get(worktreePath);
       if (row === undefined) return;
       set(repoId, worktreePath, { ...row, details });
       notify();
     };
-    if (api === null) {
+    // Main names a worktree by its index in the repo's list, not by path.
+    const index = lists.get(repoId)?.findIndex((worktree) => worktree.path === worktreePath) ?? -1;
+    if (api === null || index === -1) {
       settle({ status: 'error', message: WORKTREE_DETAILS_FAILED });
       return;
     }
-    api.getWorktreeDetails(repoId, worktreePath).then(
-      (result) =>
-        settle(result.ok ? { status: 'loaded', details: result.details } : { status: 'error', message: result.message }),
+    api.getWorktreeDetails({ repoId, index }).then(
+      (result) => {
+        // Main cancels a read when a newer read of the same row replaces it,
+        // or when `dropRead` stops it. Either way the row no longer waits on it.
+        if ('cancelled' in result) return;
+        settle(result.ok ? { status: 'loaded', details: result.details } : { status: 'error', message: result.message });
+      },
       () => settle({ status: 'error', message: WORKTREE_DETAILS_FAILED }),
     );
   };
@@ -93,6 +116,20 @@ export function createWorktreeRowsStore(api: WorktreeDetailsApi | null): Worktre
     },
     toggle(repoId, worktreePath) {
       const row = rows.get(repoId)?.get(worktreePath) ?? CLOSED;
+      if (!row.open) {
+        // At most one open row per card: opening one closes the others and
+        // stops a read still in flight there (ADR-0020 clause 4).
+        for (const [otherPath, other] of rows.get(repoId) ?? []) {
+          if (otherPath === worktreePath || !other.open) continue;
+          if (latest.has(key(repoId, otherPath))) {
+            dropRead(repoId, otherPath, lists.get(repoId));
+            // What it shows is stale or empty, so it reads again on open.
+            set(repoId, otherPath, CLOSED);
+          } else {
+            set(repoId, otherPath, { ...other, open: false });
+          }
+        }
+      }
       if (row.open) set(repoId, worktreePath, { ...row, open: false });
       else if (row.details === undefined) load(repoId, worktreePath);
       else set(repoId, worktreePath, { ...row, open: true });
@@ -107,15 +144,17 @@ export function createWorktreeRowsStore(api: WorktreeDetailsApi | null): Worktre
       const readable = new Set(worktrees.filter((w) => !w.prunable && !w.missing).map((w) => w.path));
       for (const [worktreePath, row] of repo) {
         if (!readable.has(worktreePath)) {
+          dropRead(repoId, worktreePath, previous);
           repo.delete(worktreePath);
-          latest.delete(key(repoId, worktreePath));
         } else if (row.open) {
+          // The row's index may have moved, so stop the old read by its old index.
+          dropRead(repoId, worktreePath, previous);
           load(repoId, worktreePath);
         } else {
           // A closed row's details are from the last scan; read them again on
           // open, and drop a read still in flight so it can't fill them back in.
+          dropRead(repoId, worktreePath, previous);
           repo.set(worktreePath, CLOSED);
-          latest.delete(key(repoId, worktreePath));
         }
       }
       notify();

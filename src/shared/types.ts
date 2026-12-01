@@ -32,12 +32,41 @@ export interface LastCommit {
   date: string;
 }
 
+/**
+ * One linked worktree from `git worktree list --porcelain`. Every field comes
+ * from files the scanned repo controls, so treat it as hostile text (ADR-0020
+ * clause 8).
+ */
 export interface WorktreeInfo {
   path: string;
   /** `null` when the worktree has a detached HEAD. */
   branch: string | null;
+  /** git marks it `prunable`. */
   prunable: boolean;
+  /** Its folder is gone, is not local, or `fs.realpath` fails on it. */
   missing: boolean;
+}
+
+/**
+ * `ok` means main may run git in the worktree. For the other two it runs none
+ * (ADR-0020 clause 5).
+ */
+export type WorktreeState = 'ok' | 'prunable' | 'missing';
+
+/** A worktree's state. `prunable` wins when both flags are set. */
+export function worktreeState(worktree: Pick<WorktreeInfo, 'prunable' | 'missing'>): WorktreeState {
+  if (worktree.prunable) return 'prunable';
+  return worktree.missing ? 'missing' : 'ok';
+}
+
+/**
+ * Names a worktree by the main repo entry's `id` and the worktree's index in
+ * that repo's `worktrees`. Main looks the path up in its own scan state, so
+ * the renderer never sends a worktree path (ADR-0020 clause 8).
+ */
+export interface WorktreeRef {
+  repoId: string;
+  index: number;
 }
 
 export interface RepoDetails {
@@ -70,6 +99,12 @@ export interface RepoDetails {
  * counts, upstream and last commit, read for that worktree's folder.
  */
 export type WorktreeDetails = Pick<RepoDetails, 'head' | 'changes' | 'upstream' | 'lastCommit'>;
+
+/**
+ * What a collapsed worktree row shows: branch or detached HEAD, file counts
+ * and upstream, from one `git status` (ADR-0020 clause 3).
+ */
+export type WorktreeSummary = Pick<RepoDetails, 'head' | 'changes' | 'upstream'>;
 
 export type RepoStatus = 'loading' | 'loaded' | 'error';
 
@@ -126,6 +161,15 @@ export type ScanEvent =
    * tell after `repoFound`, because asking git is the only allowed way to know.
    */
   | { type: 'repoGrouped'; id: string; mainId: string }
+  /**
+   * One linked worktree's summary, sent after its repo's `repoDetails`.
+   * `index` is its place in that repo's `worktrees`. The scan sends none for
+   * a prunable or missing worktree. `error` says why git failed.
+   */
+  | ({ type: 'worktreeSummary'; repoId: string; index: number } & (
+      | { summary: WorktreeSummary }
+      | { error: string }
+    ))
   | { type: 'rootError'; path: string; code: string; message: string }
   /** A folder below a root that the scan could not read or skipped (ADR-0007 clause 2). */
   | { type: 'dirError'; path: string; code: string; message: string }
@@ -356,11 +400,23 @@ export const IPC_CHANNELS = {
    */
   repoFastForward: 'repo:fastForward',
   /**
-   * Renderer to main, invoke. Takes a `WorktreeDetailsRequest`; resolves to a
+   * Renderer to main, invoke. Takes a `WorktreeRef`; resolves to a
    * `WorktreeDetailsResult`. Runs git only for a worktree the last scan listed.
    */
   worktreeDetails: 'worktree:details',
+  /**
+   * Renderer to main, invoke. Takes a `WorktreeRef`. Stops that worktree's
+   * running details read, which then resolves to `{ cancelled: true }`.
+   */
+  worktreeCancelDetails: 'worktree:cancelDetails',
 } as const;
+
+/**
+ * What an open action takes: a repo or worktree path exactly as the scan sent
+ * it, or a `WorktreeRef`. For a ref, main resolves the path from its own scan
+ * state and checks it with `fs.realpath` before it opens anything.
+ */
+export type OpenTarget = string | WorktreeRef;
 
 /**
  * The result of an open action. `ENOENT` means the VS Code `code` command is
@@ -430,6 +486,8 @@ export interface FastForwardRequest {
  * - `FILTERS`: the repo defines its own filter driver (ADR-0009 clause 5).
  * - `CONFIG_KEY`: the repo's config sets a key that a filter from the user's
  *   own config, such as git-lfs, would read (ADR-0016 clause 1).
+ * - `WORKTREE`: the request names a worktree, which the app never updates
+ *   (ADR-0020 clause 7).
  * - `FAILED`: a git call failed, or the merge worked but main could not read
  *   the repo again. `message` is git's stderr when it printed one, otherwise
  *   the app's own text.
@@ -439,29 +497,33 @@ export type FastForwardResult =
   | { ok: true; details: RepoDetails }
   | {
       ok: false;
-      code: 'UNKNOWN_REPO' | 'DISABLED' | 'WORK_TREE' | 'NOT_ELIGIBLE' | 'FILTERS' | 'CONFIG_KEY' | 'FAILED';
+      code:
+        | 'UNKNOWN_REPO'
+        | 'DISABLED'
+        | 'WORK_TREE'
+        | 'NOT_ELIGIBLE'
+        | 'FILTERS'
+        | 'CONFIG_KEY'
+        | 'WORKTREE'
+        | 'FAILED';
       message: string;
     };
 
-/** What the renderer sends to read one worktree's details. */
-export interface WorktreeDetailsRequest {
-  /** The main repo entry's `id`, which is its realpath. */
-  repoPath: string;
-  /** The worktree's path exactly as the scan listed it in that repo's `worktrees`. */
-  worktreePath: string;
-}
-
 /**
- * When `ok` is `false`, `message` says why, for the row:
- * - `UNKNOWN_WORKTREE`: the path is not in the worktree list the last scan
- *   read for that repo.
- * - `UNAVAILABLE`: the worktree is prunable or missing.
+ * `{ cancelled: true }` means `cancelWorktreeDetails`, or a newer request for
+ * the same worktree, stopped the read. Otherwise, when `ok` is `false`,
+ * `message` says why, for the row:
+ * - `UNKNOWN_WORKTREE`: the repo id or index names no worktree in main's
+ *   scan state.
+ * - `UNAVAILABLE`: the worktree is `prunable` or `missing`, as `state` says.
  * - `FAILED`: a git call failed.
  * Main runs no git for the first two codes.
  */
 export type WorktreeDetailsResult =
   | { ok: true; details: WorktreeDetails }
-  | { ok: false; code: 'UNKNOWN_WORKTREE' | 'UNAVAILABLE' | 'FAILED'; message: string };
+  | { ok: false; code: 'UNKNOWN_WORKTREE' | 'FAILED'; message: string }
+  | { ok: false; code: 'UNAVAILABLE'; state: Exclude<WorktreeState, 'ok'>; message: string }
+  | { cancelled: true };
 
 export type IpcChannel =(typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
 
@@ -473,9 +535,9 @@ export interface RepoDashboardApi {
   getListPrefs(): Promise<ListPrefs>;
   /** Saves the given fields to `settings.json` and resolves to the saved values. */
   updateListPrefs(patch: Partial<ListPrefs>): Promise<ListPrefs>;
-  openInVSCode(path: string): Promise<OpenResult>;
-  revealInFinder(path: string): Promise<OpenResult>;
-  openTerminal(path: string): Promise<OpenResult>;
+  openInVSCode(target: OpenTarget): Promise<OpenResult>;
+  revealInFinder(target: OpenTarget): Promise<OpenResult>;
+  openTerminal(target: OpenTarget): Promise<OpenResult>;
   /** The roots, ignore patterns and skip list the Settings view edits. */
   getScanSettings(): Promise<ScanSettings>;
   /** Resolves to the new roots, or `null` when the user cancels the picker. */
@@ -507,11 +569,13 @@ export interface RepoDashboardApi {
   /** Fast-forwards one repo's branch to its upstream. Runs git only when called. */
   fastForward(request: FastForwardRequest): Promise<FastForwardResult>;
   /** Reads one listed worktree's details. Runs git only when called. */
-  getWorktreeDetails(repoPath: string, worktreePath: string): Promise<WorktreeDetailsResult>;
+  getWorktreeDetails(ref: WorktreeRef): Promise<WorktreeDetailsResult>;
+  /** Stops a running `getWorktreeDetails` for the same worktree. */
+  cancelWorktreeDetails(ref: WorktreeRef): Promise<void>;
 }
 
 /** The part of `RepoDashboardApi` the worktree rows use. */
-export type WorktreeDetailsApi = Pick<RepoDashboardApi, 'getWorktreeDetails'>;
+export type WorktreeDetailsApi = Pick<RepoDashboardApi, 'getWorktreeDetails' | 'cancelWorktreeDetails'>;
 
 /** The part of `RepoDashboardApi` the Update button uses. */
 export type FastForwardApi = Pick<RepoDashboardApi, 'fastForward'>;
