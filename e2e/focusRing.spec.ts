@@ -14,12 +14,6 @@ const APP_DIR = path.resolve(__dirname, '..');
 /** More Tab presses than the page has stops before the first card's note button. */
 const MAX_TABS = 80;
 
-/**
- * Stops on the walk that a later task restyles with the Legend and dialogs,
- * so this test does not check their ring yet.
- */
-const OUT_OF_SCOPE = ['button Legend'];
-
 interface Stop {
   name: string;
   outlineStyle: string;
@@ -129,11 +123,10 @@ test('every control from the toolbar to the first card note button shows a focus
   expect(ring.outlineStyle).toBe('solid');
   const wrong = stops.filter(
     (stop) =>
-      !OUT_OF_SCOPE.includes(stop.name) &&
-      (stop.outlineStyle !== ring.outlineStyle ||
+      stop.outlineStyle !== ring.outlineStyle ||
       stop.outlineColor !== ring.outlineColor ||
-      stop.outlineWidth !== ring.outlineWidth),
+      stop.outlineWidth !== ring.outlineWidth,
   );
-  for (const name of OUT_OF_SCOPE) expect(names).toContain(name);
+  expect(names).toContain('button Legend');
   expect(wrong.map((stop) => `${stop.name}: ${stop.outlineStyle} ${stop.outlineWidth} ${stop.outlineColor}`)).toEqual([]);
 });

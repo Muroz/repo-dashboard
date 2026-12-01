@@ -3,6 +3,7 @@ import { Extension, type Editor } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { getMarkdown, noteExtensions } from './extensions';
+import { controlStyles } from '../components/controlStyles';
 import { isAllowedExternalUrl } from './markdown';
 import { useNoteLinkClick } from './NoteLinks';
 import { noteContentClass } from './noteStyles';
@@ -11,47 +12,43 @@ const styles = stylex.create({
   editor: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 4,
+    gap: 'var(--space-2)',
   },
   toolbar: {
     display: 'flex',
     flexWrap: 'wrap',
-    gap: 2,
+    gap: 'var(--space-1)',
   },
+  // Sizes `controlStyles.button` down to a toolbar button.
   tool: {
-    backgroundColor: {
-      default: 'transparent',
-      ':hover': '#eee',
-    },
-    borderColor: '#ccc',
-    borderRadius: 3,
-    borderStyle: 'solid',
-    borderWidth: 1,
-    cursor: 'pointer',
-    font: 'inherit',
-    fontSize: 12,
-    minWidth: 26,
-    paddingBlock: 1,
-    paddingInline: 6,
+    borderRadius: 'var(--radius-sm)',
+    fontWeight: 'var(--font-weight-regular)',
+    minWidth: 'var(--row-height-sm)',
+    paddingInline: 'var(--space-3)',
   },
+  // Keeps a hover colour, since it replaces the button's border colours.
   toolActive: {
-    backgroundColor: '#dde6ff',
-    borderColor: '#4a7dff',
+    backgroundColor: 'var(--color-accent-subtle)',
+    borderColor: {
+      default: 'var(--color-accent)',
+      ':hover': 'var(--color-accent-hover)',
+    },
   },
   linkBar: {
     alignItems: 'center',
     display: 'flex',
-    gap: 4,
+    fontSize: 'var(--font-size-sm)',
+    gap: 'var(--space-2)',
   },
   linkInput: {
     flexGrow: 1,
-    font: 'inherit',
-    fontSize: 12,
-    padding: 2,
+    fontSize: 'var(--font-size-sm)',
+    paddingBlock: 'var(--space-1)',
+    paddingInline: 'var(--space-3)',
   },
   linkError: {
-    color: '#b00020',
-    fontSize: 12,
+    color: 'var(--color-status-error-fg)',
+    fontSize: 'var(--font-size-sm)',
   },
 });
 
@@ -243,7 +240,7 @@ export function NoteEditor({ initialText, label, onChange, onBlur }: NoteEditorP
                 // Keep the selection in the editor while the button is pressed.
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => tool.run(editor)}
-                {...stylex.props(styles.tool, active && styles.toolActive)}
+                {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.tool, active && styles.toolActive)}
               >
                 {tool.text}
               </button>
@@ -257,7 +254,12 @@ export function NoteEditor({ initialText, label, onChange, onBlur }: NoteEditorP
             title="Link"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => openLinkBar.current()}
-            {...stylex.props(styles.tool, editor.isActive('link') && styles.toolActive)}
+            {...stylex.props(
+              controlStyles.button,
+              controlStyles.focusRing,
+              styles.tool,
+              editor.isActive('link') && styles.toolActive,
+            )}
           >
             Link
           </button>
@@ -278,12 +280,20 @@ export function NoteEditor({ initialText, label, onChange, onBlur }: NoteEditorP
               setLinkError(false);
             }}
             onKeyDown={onLinkKeyDown}
-            {...stylex.props(styles.linkInput)}
+            {...stylex.props(controlStyles.field, controlStyles.focusRing, styles.linkInput)}
           />
-          <button type="button" onClick={applyLink} {...stylex.props(styles.tool)}>
+          <button
+            type="button"
+            onClick={applyLink}
+            {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.tool)}
+          >
             Apply
           </button>
-          <button type="button" onClick={closeLinkBar} {...stylex.props(styles.tool)}>
+          <button
+            type="button"
+            onClick={closeLinkBar}
+            {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.tool)}
+          >
             Cancel
           </button>
         </div>

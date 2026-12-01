@@ -1,102 +1,137 @@
 // The Legend button and the dialog it opens, which lists every glossary term
-// with a sample of its label and its explanation. Radix Dialog closes it on
-// Escape and returns focus to the button.
+// with a sample of its label and its explanation, then a swatch for each
+// project type and upstream state in the card's own badge colours (ADR-0017
+// clause 5). Radix Dialog closes it on Escape and returns focus to the button.
 
 import * as Dialog from '@radix-ui/react-dialog';
 import * as stylex from '@stylexjs/stylex';
+import { PROJECT_TYPES } from '../../shared/types';
 import { glossary, TERMS } from '../glossary';
+import { upstreamPillStyle, upstreamTone } from '../repo/upstreamColors';
+import { upstreamLabel, type UpstreamInput, type UpstreamState } from '../repo/upstreamState';
+import { PROJECT_TYPE_LABELS, typeColorStyle } from '../theme/projectTypeColors';
+import { badgeStyles } from './badgeStyles';
+import { controlStyles } from './controlStyles';
+import { dialogStyles } from './dialogStyles';
 import { termLookStyle } from './termLook';
 
 const styles = stylex.create({
-  button: {
-    font: 'inherit',
-    marginInlineEnd: 8,
-    paddingBlock: 6,
-    paddingInline: 12,
+  trigger: {
+    fontSize: 'var(--font-size-md)',
+    paddingBlock: 'var(--space-2)',
+    paddingInline: 'var(--space-5)',
   },
-  overlay: {
-    backgroundColor: 'rgba(0, 0, 0, 0.3)',
-    inset: 0,
-    position: 'fixed',
-  },
-  dialog: {
-    backgroundColor: 'white',
-    borderRadius: 8,
-    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.2)',
+  body: {
     display: 'flex',
     flexDirection: 'column',
-    fontFamily: 'system-ui, sans-serif',
-    gap: 12,
-    left: '50%',
-    maxHeight: '80vh',
-    maxWidth: 600,
-    padding: 20,
-    position: 'fixed',
-    top: '50%',
-    transform: 'translate(-50%, -50%)',
-    width: '90vw',
-  },
-  title: {
-    fontSize: 16,
-    margin: 0,
+    gap: 'var(--space-6)',
+    minHeight: 0,
+    overflowY: 'auto',
   },
   list: {
-    columnGap: 12,
+    columnGap: 'var(--space-5)',
     display: 'grid',
-    fontSize: 13,
+    fontSize: 'var(--font-size-md)',
     gridTemplateColumns: 'max-content max-content 1fr',
     margin: 0,
-    overflowY: 'auto',
-    rowGap: 8,
+    rowGap: 'var(--space-4)',
   },
   entry: {
     display: 'contents',
   },
   term: {
-    fontWeight: 600,
+    fontWeight: 'var(--font-weight-semibold)',
   },
   sample: {
     alignSelf: 'start',
     margin: 0,
   },
   explanation: {
+    color: 'var(--color-text-muted)',
     margin: 0,
   },
-  actions: {
+  swatches: {
     display: 'flex',
-    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
+    gap: 'var(--space-3)',
+    listStyle: 'none',
+    margin: 0,
+    padding: 0,
   },
 });
+
+/** Every state a card's upstream label can show, in the order of a card's life. */
+const UPSTREAM_STATES: readonly UpstreamState[] = ['upToDate', 'ahead', 'behind', 'diverged', 'none'];
+
+/** Counts that match the glossary's Ahead and Behind samples. */
+const SAMPLE_UPSTREAM: UpstreamInput = {
+  head: { kind: 'branch', name: 'main' },
+  upstream: { name: 'origin/main', ahead: 2, behind: 1 },
+};
 
 export function LegendDialog() {
   return (
     <Dialog.Root>
       <Dialog.Trigger asChild>
-        <button type="button" {...stylex.props(styles.button)}>
+        <button type="button" {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.trigger)}>
           Legend
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay {...stylex.props(styles.overlay)} />
-        <Dialog.Content aria-modal="true" aria-describedby={undefined} {...stylex.props(styles.dialog)}>
-          <Dialog.Title {...stylex.props(styles.title)}>Legend</Dialog.Title>
-          <dl aria-label="Terms" {...stylex.props(styles.list)}>
-            {TERMS.map((term) => {
-              const { label, explanation, sample, look } = glossary[term];
-              return (
-                <div key={term} data-testid="legend-entry" {...stylex.props(styles.entry)}>
-                  <dt {...stylex.props(styles.term)}>{label}</dt>
-                  <dd data-testid="legend-sample" {...stylex.props(styles.sample)}>
-                    <span {...stylex.props(termLookStyle(look))}>{sample}</span>
-                  </dd>
-                  <dd {...stylex.props(styles.explanation)}>{explanation}</dd>
-                </div>
-              );
-            })}
-          </dl>
-          <div {...stylex.props(styles.actions)}>
+        <Dialog.Overlay {...stylex.props(dialogStyles.overlay)} />
+        <Dialog.Content
+          aria-modal="true"
+          aria-describedby={undefined}
+          {...stylex.props(dialogStyles.panel, dialogStyles.wide)}
+        >
+          <Dialog.Title {...stylex.props(dialogStyles.title)}>Legend</Dialog.Title>
+          <div {...stylex.props(styles.body)}>
+            <dl aria-label="Terms" {...stylex.props(styles.list)}>
+              {TERMS.map((term) => {
+                const { label, explanation, sample, look } = glossary[term];
+                return (
+                  <div key={term} data-testid="legend-entry" {...stylex.props(styles.entry)}>
+                    <dt {...stylex.props(styles.term)}>{label}</dt>
+                    <dd data-testid="legend-sample" {...stylex.props(styles.sample)}>
+                      <span {...stylex.props(termLookStyle(look))}>{sample}</span>
+                    </dd>
+                    <dd {...stylex.props(styles.explanation)}>{explanation}</dd>
+                  </div>
+                );
+              })}
+            </dl>
+            <ul aria-label="Project type" {...stylex.props(styles.swatches)}>
+              {PROJECT_TYPES.map((type) => (
+                <li
+                  key={type}
+                  data-testid="legend-type-swatch"
+                  data-type={type}
+                  {...stylex.props(badgeStyles.badge, typeColorStyle(type))}
+                >
+                  {PROJECT_TYPE_LABELS[type]}
+                </li>
+              ))}
+            </ul>
+            <ul aria-label={glossary.upstream.label} {...stylex.props(styles.swatches)}>
+              {UPSTREAM_STATES.map((state) => (
+                <li
+                  key={state}
+                  data-testid="legend-upstream-swatch"
+                  data-upstream-state={state}
+                  data-tone={upstreamTone(state)}
+                  {...stylex.props(badgeStyles.badge, upstreamPillStyle(state))}
+                >
+                  {upstreamLabel(state, SAMPLE_UPSTREAM)}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div {...stylex.props(dialogStyles.actions)}>
             <Dialog.Close asChild>
-              <button type="button" {...stylex.props(styles.button)}>
+              <button
+                type="button"
+                {...stylex.props(controlStyles.button, controlStyles.focusRing, dialogStyles.button)}
+              >
                 Close
               </button>
             </Dialog.Close>

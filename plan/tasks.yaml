@@ -1595,7 +1595,7 @@ tasks:
     risk: low
     estimate: L
   - id: T-036
-    status: todo
+    status: done
     title: Restyle Settings, Orphaned notes, Legend and dialogs on the tokens
     description: Restyles the Settings view (including the Theme control from
       T-031), the Orphaned notes view, the Legend and every dialog, using only

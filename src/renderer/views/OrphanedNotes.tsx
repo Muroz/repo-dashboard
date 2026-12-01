@@ -16,134 +16,119 @@ import type {
   ReattachMode,
   RepoEntry,
 } from '../../shared/types';
+import { controlStyles } from '../components/controlStyles';
+import { dialogStyles } from '../components/dialogStyles';
 import { NoteView } from '../notes/NoteView';
 
 const styles = stylex.create({
   view: {
+    color: 'var(--color-text)',
     display: 'flex',
     flexDirection: 'column',
-    gap: 12,
+    gap: 'var(--space-5)',
   },
   help: {
-    color: '#555',
-    fontSize: 13,
+    color: 'var(--color-text-muted)',
+    fontSize: 'var(--font-size-md)',
     margin: 0,
   },
   list: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 8,
+    gap: 'var(--space-4)',
     listStyle: 'none',
     margin: 0,
     padding: 0,
   },
   row: {
-    borderColor: '#ddd',
-    borderRadius: 6,
+    backgroundColor: 'var(--color-surface-raised)',
+    borderColor: 'var(--color-border)',
+    borderRadius: 'var(--radius-lg)',
     borderStyle: 'solid',
     borderWidth: 1,
+    boxShadow: 'var(--shadow-sm)',
     display: 'flex',
     flexDirection: 'column',
-    gap: 6,
-    padding: 12,
+    gap: 'var(--space-3)',
+    padding: 'var(--space-5)',
   },
   text: {
     margin: 0,
     whiteSpace: 'pre-wrap',
   },
   meta: {
-    color: '#555',
+    color: 'var(--color-text-muted)',
+    columnGap: 'var(--space-4)',
     display: 'grid',
-    fontSize: 13,
-    gap: 2,
+    fontSize: 'var(--font-size-sm)',
     gridTemplateColumns: 'max-content 1fr',
-    columnGap: 8,
     margin: 0,
+    rowGap: 'var(--space-1)',
   },
   metaValue: {
-    fontFamily: 'ui-monospace, monospace',
+    fontFamily: 'var(--font-family-mono)',
     margin: 0,
     overflowWrap: 'anywhere',
   },
   actions: {
     display: 'flex',
-    gap: 8,
+    gap: 'var(--space-4)',
     justifyContent: 'flex-end',
   },
   button: {
-    font: 'inherit',
-    paddingBlock: 4,
-    paddingInline: 10,
+    fontSize: 'var(--font-size-md)',
+    paddingBlock: 'var(--space-2)',
+    paddingInline: 'var(--space-5)',
   },
   empty: {
-    color: '#555',
-    fontSize: 13,
+    color: 'var(--color-text-muted)',
+    fontSize: 'var(--font-size-md)',
     fontStyle: 'italic',
-  },
-  error: {
-    color: '#b00020',
-    fontSize: 13,
     margin: 0,
   },
-  overlay: {
-    backgroundColor: 'rgba(0, 0, 0, 0.3)',
-    inset: 0,
-    position: 'fixed',
-  },
-  dialog: {
-    backgroundColor: 'white',
-    borderRadius: 8,
-    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.2)',
-    display: 'flex',
-    flexDirection: 'column',
-    fontFamily: 'system-ui, sans-serif',
-    gap: 12,
-    left: '50%',
-    maxHeight: '80vh',
-    maxWidth: 520,
-    padding: 20,
-    position: 'fixed',
-    top: '50%',
-    transform: 'translate(-50%, -50%)',
-    width: '90vw',
-  },
-  dialogTitle: {
-    fontSize: 16,
+  error: {
+    color: 'var(--color-status-error-fg)',
+    fontSize: 'var(--font-size-md)',
     margin: 0,
   },
   targets: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 4,
+    gap: 'var(--space-2)',
     listStyle: 'none',
     margin: 0,
+    minHeight: 0,
     overflowY: 'auto',
     padding: 0,
   },
   target: {
     display: 'flex',
     flexDirection: 'column',
-    font: 'inherit',
-    paddingBlock: 6,
-    paddingInline: 10,
+    fontSize: 'var(--font-size-md)',
+    paddingBlock: 'var(--space-3)',
+    paddingInline: 'var(--space-5)',
     textAlign: 'start',
     width: '100%',
   },
   targetPath: {
-    color: '#555',
-    fontFamily: 'ui-monospace, monospace',
-    fontSize: 12,
+    color: 'var(--color-text-muted)',
+    fontFamily: 'var(--font-family-mono)',
+    fontSize: 'var(--font-size-sm)',
+    fontWeight: 'var(--font-weight-regular)',
   },
   quote: {
-    borderInlineStartColor: '#ccc',
+    borderInlineStartColor: 'var(--color-border-strong)',
     borderInlineStartStyle: 'solid',
     borderInlineStartWidth: 3,
     margin: 0,
     maxHeight: 240,
     overflowY: 'auto',
-    paddingInlineStart: 8,
+    paddingInlineStart: 'var(--space-4)',
   },
 });
+
+const button = [controlStyles.button, controlStyles.focusRing, styles.button] as const;
+const dialogButton = [controlStyles.button, controlStyles.focusRing, dialogStyles.button] as const;
 
 type Pending =
   | { kind: 'pick'; note: NoteRecord }
@@ -286,7 +271,7 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
                 type="button"
                 aria-label={`Reattach note from ${note.lastKnownPath}`}
                 onClick={() => setPending({ kind: 'pick', note })}
-                {...stylex.props(styles.button)}
+                {...stylex.props(...button)}
               >
                 Reattach…
               </button>
@@ -294,7 +279,7 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
                 type="button"
                 aria-label={`Delete note from ${note.lastKnownPath}`}
                 onClick={() => setPending({ kind: 'delete', note })}
-                {...stylex.props(styles.button)}
+                {...stylex.props(...button)}
               >
                 Delete…
               </button>
@@ -320,10 +305,10 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
 
       <Dialog.Root open={pending?.kind === 'pick'} onOpenChange={(open) => !open && close()}>
         <Dialog.Portal>
-          <Dialog.Overlay {...stylex.props(styles.overlay)} />
-          <Dialog.Content {...stylex.props(styles.dialog)}>
-            <Dialog.Title {...stylex.props(styles.dialogTitle)}>Reattach note</Dialog.Title>
-            <Dialog.Description {...stylex.props(styles.help)}>
+          <Dialog.Overlay {...stylex.props(dialogStyles.overlay)} />
+          <Dialog.Content {...stylex.props(dialogStyles.panel)}>
+            <Dialog.Title {...stylex.props(dialogStyles.title)}>Reattach note</Dialog.Title>
+            <Dialog.Description {...stylex.props(dialogStyles.description)}>
               Choose the repo this note belongs to. It then shows on that repo.
             </Dialog.Description>
             {entries.length === 0 ? (
@@ -336,7 +321,7 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
                       type="button"
                       disabled={busy}
                       onClick={() => pending?.kind === 'pick' && void reattach(pending.note, entry)}
-                      {...stylex.props(styles.target)}
+                      {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.target)}
                     >
                       <span>{entry.name}</span>
                       <span {...stylex.props(styles.targetPath)}>{entry.displayPath}</span>
@@ -345,9 +330,9 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
                 ))}
               </ul>
             )}
-            <div {...stylex.props(styles.actions)}>
+            <div {...stylex.props(dialogStyles.actions)}>
               <Dialog.Close asChild>
-                <button type="button" disabled={busy} {...stylex.props(styles.button)}>
+                <button type="button" disabled={busy} {...stylex.props(...dialogButton)}>
                   Cancel
                 </button>
               </Dialog.Close>
@@ -358,12 +343,12 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
 
       <AlertDialog.Root open={pending?.kind === 'conflict'} onOpenChange={(open) => !open && close()}>
         <AlertDialog.Portal>
-          <AlertDialog.Overlay {...stylex.props(styles.overlay)} />
-          <AlertDialog.Content {...stylex.props(styles.dialog)}>
-            <AlertDialog.Title {...stylex.props(styles.dialogTitle)}>
+          <AlertDialog.Overlay {...stylex.props(dialogStyles.overlay)} />
+          <AlertDialog.Content {...stylex.props(dialogStyles.panel)}>
+            <AlertDialog.Title {...stylex.props(dialogStyles.title)}>
               {pending?.kind === 'conflict' ? `${pending.target.name} already has a note` : 'Repo already has a note'}
             </AlertDialog.Title>
-            <AlertDialog.Description {...stylex.props(styles.help)}>
+            <AlertDialog.Description {...stylex.props(dialogStyles.description)}>
               Replace deletes the current note and keeps this one. Merge keeps both texts in one note, the current
               note first.
             </AlertDialog.Description>
@@ -372,9 +357,9 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
                 <NoteView text={noteTexts.get(pending.target.id) ?? ''} />
               </blockquote>
             )}
-            <div {...stylex.props(styles.actions)}>
+            <div {...stylex.props(dialogStyles.actions)}>
               <AlertDialog.Cancel asChild>
-                <button type="button" disabled={busy} {...stylex.props(styles.button)}>
+                <button type="button" disabled={busy} {...stylex.props(...dialogButton)}>
                   Cancel
                 </button>
               </AlertDialog.Cancel>
@@ -382,7 +367,7 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
                 type="button"
                 disabled={busy}
                 onClick={() => pending?.kind === 'conflict' && void reattach(pending.note, pending.target, 'merge')}
-                {...stylex.props(styles.button)}
+                {...stylex.props(...dialogButton)}
               >
                 Merge
               </button>
@@ -390,7 +375,7 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
                 type="button"
                 disabled={busy}
                 onClick={() => pending?.kind === 'conflict' && void reattach(pending.note, pending.target, 'replace')}
-                {...stylex.props(styles.button)}
+                {...stylex.props(...dialogButton)}
               >
                 Replace
               </button>
@@ -401,10 +386,10 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
 
       <AlertDialog.Root open={pending?.kind === 'delete'} onOpenChange={(open) => !open && close()}>
         <AlertDialog.Portal>
-          <AlertDialog.Overlay {...stylex.props(styles.overlay)} />
-          <AlertDialog.Content {...stylex.props(styles.dialog)}>
-            <AlertDialog.Title {...stylex.props(styles.dialogTitle)}>Delete this note?</AlertDialog.Title>
-            <AlertDialog.Description {...stylex.props(styles.help)}>
+          <AlertDialog.Overlay {...stylex.props(dialogStyles.overlay)} />
+          <AlertDialog.Content {...stylex.props(dialogStyles.panel)}>
+            <AlertDialog.Title {...stylex.props(dialogStyles.title)}>Delete this note?</AlertDialog.Title>
+            <AlertDialog.Description {...stylex.props(dialogStyles.description)}>
               The note is removed for good. You cannot undo this.
             </AlertDialog.Description>
             {pending?.kind === 'delete' && pending.note.text !== '' && (
@@ -412,9 +397,9 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
                 <NoteView text={pending.note.text} />
               </blockquote>
             )}
-            <div {...stylex.props(styles.actions)}>
+            <div {...stylex.props(dialogStyles.actions)}>
               <AlertDialog.Cancel asChild>
-                <button type="button" disabled={busy} {...stylex.props(styles.button)}>
+                <button type="button" disabled={busy} {...stylex.props(...dialogButton)}>
                   Cancel
                 </button>
               </AlertDialog.Cancel>
@@ -422,7 +407,7 @@ export function OrphanedNotesView({ api, entries, noteTexts, reloadKey, onNotesC
                 type="button"
                 disabled={busy}
                 onClick={() => pending?.kind === 'delete' && void remove(pending.note)}
-                {...stylex.props(styles.button)}
+                {...stylex.props(...dialogButton)}
               >
                 Delete
               </button>

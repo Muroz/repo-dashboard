@@ -1,0 +1,20 @@
+/*
+ * Tiptap draws a task list's checkboxes itself, outside React, so StyleX
+ * can't reach them. `NOTE_CONTENT_CLASS` in `noteStyles.ts` marks every note
+ * body. The checkboxes get the same hover and focus ring as
+ * `controlStyles.checkbox` and `controlStyles.focusRing` (ADR-0017 clause 7).
+ */
+
+.note-content input[type="checkbox"] {
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+.note-content input[type="checkbox"]:hover {
+  accent-color: var(--color-accent-hover);
+}
+
+.note-content input[type="checkbox"]:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}

@@ -3,6 +3,7 @@ import type { RepoDetails, RepoEntry } from '../../../shared/types';
 import { upstreamEdgeStyle, upstreamPillStyle, upstreamTone } from '../../repo/upstreamColors';
 import { upstreamLabel, upstreamState } from '../../repo/upstreamState';
 import { PROJECT_TYPE_LABELS, typeColorStyle } from '../../theme/projectTypeColors';
+import { badgeStyles } from '../badgeStyles';
 import { CommitListDisclosure } from '../CommitListDisclosure';
 import { EntryNote } from '../EntryNote';
 import { OpenActions } from '../OpenActions';
@@ -44,15 +45,6 @@ const styles = stylex.create({
   },
   text: {
     fontSize: 'var(--font-size-md)',
-  },
-  badge: {
-    borderRadius: 'var(--radius-pill)',
-    flexShrink: 0,
-    fontSize: 'var(--font-size-xs)',
-    fontWeight: 'var(--font-weight-medium)',
-    lineHeight: 'var(--line-height-tight)',
-    paddingBlock: 'var(--space-1)',
-    paddingInline: 'var(--space-3)',
   },
   error: {
     color: 'var(--color-status-error-fg)',
@@ -105,7 +97,7 @@ export function RepoCard({ entry, now }: RepoCardProps) {
               data-testid="upstream-pill"
               data-upstream-state={state}
               data-tone={tone}
-              {...stylex.props(styles.badge, upstreamPillStyle(state))}
+              {...stylex.props(badgeStyles.badge, upstreamPillStyle(state))}
             >
               {upstreamLabel(state, details)}
             </span>
@@ -113,7 +105,7 @@ export function RepoCard({ entry, now }: RepoCardProps) {
           {details !== undefined && details.projectTypes.length > 0 && (
             <span data-testid="type-badges" {...stylex.props(rowStyles.shrink, styles.text)}>
               {details.projectTypes.map((type) => (
-                <span key={type} data-testid="type-badge" {...stylex.props(styles.badge, typeColorStyle(type))}>
+                <span key={type} data-testid="type-badge" {...stylex.props(badgeStyles.badge, typeColorStyle(type))}>
                   {PROJECT_TYPE_LABELS[type]}
                 </span>
               ))}

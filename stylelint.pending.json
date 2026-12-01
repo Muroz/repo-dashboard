@@ -1,7 +1,1 @@
-[
-  "src/renderer/components/LegendDialog.tsx",
-  "src/renderer/notes/NoteDialog.tsx",
-  "src/renderer/notes/NoteEditor.tsx",
-  "src/renderer/views/OrphanedNotes.tsx",
-  "src/renderer/views/Settings.tsx"
-]
+[]

@@ -23,9 +23,16 @@ export const noteStyles = stylex.create({
   },
 });
 
+/**
+ * A plain class on every note body. Tiptap draws a task list's checkboxes
+ * itself, outside React, so `noteContent.css` styles them through this class.
+ */
+export const NOTE_CONTENT_CLASS = 'note-content';
+
 /** The class string for a Tiptap `editorProps.attributes.class`. */
 export function noteContentClass(editable: boolean): string {
   // Chromium matches :focus-visible on any focus of an editable element, so a
   // click shows the ring too.
-  return stylex.props(noteStyles.content, editable && noteStyles.editable, editable && controlStyles.focusRing).className ?? '';
+  const atomic = stylex.props(noteStyles.content, editable && noteStyles.editable, editable && controlStyles.focusRing);
+  return [NOTE_CONTENT_CLASS, atomic.className ?? ''].join(' ').trim();
 }

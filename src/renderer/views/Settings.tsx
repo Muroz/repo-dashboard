@@ -7,77 +7,93 @@
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { THEMES, type ListEditResult, type ScanSettings, type SettingsApi, type Theme } from '../../shared/types';
+import { controlStyles } from '../components/controlStyles';
 
 const styles = stylex.create({
   view: {
+    color: 'var(--color-text)',
     display: 'flex',
     flexDirection: 'column',
-    gap: 24,
+    gap: 'var(--space-7)',
   },
   section: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 8,
+    gap: 'var(--space-4)',
   },
   heading: {
-    fontSize: 16,
+    fontSize: 'var(--font-size-lg)',
+    fontWeight: 'var(--font-weight-semibold)',
+    lineHeight: 'var(--line-height-tight)',
     margin: 0,
   },
   help: {
-    color: '#555',
-    fontSize: 13,
+    color: 'var(--color-text-muted)',
+    fontSize: 'var(--font-size-md)',
     margin: 0,
   },
   list: {
+    backgroundColor: 'var(--color-surface-raised)',
+    borderColor: 'var(--color-border)',
+    borderRadius: 'var(--radius-md)',
+    borderStyle: 'solid',
+    borderWidth: 1,
     display: 'flex',
     flexDirection: 'column',
-    gap: 4,
+    gap: 'var(--space-2)',
     listStyle: 'none',
     margin: 0,
-    padding: 0,
+    paddingBlock: 'var(--space-3)',
+    paddingInline: 'var(--space-5)',
   },
   row: {
     alignItems: 'center',
     display: 'flex',
-    gap: 8,
+    gap: 'var(--space-4)',
     justifyContent: 'space-between',
+    minHeight: 'var(--row-height-md)',
   },
   value: {
-    fontFamily: 'ui-monospace, monospace',
-    fontSize: 13,
+    fontFamily: 'var(--font-family-mono)',
+    fontSize: 'var(--font-size-md)',
     overflowWrap: 'anywhere',
   },
   empty: {
-    color: '#555',
-    fontSize: 13,
+    color: 'var(--color-text-muted)',
+    fontSize: 'var(--font-size-md)',
     fontStyle: 'italic',
+    margin: 0,
   },
   form: {
     alignItems: 'center',
     display: 'flex',
-    gap: 8,
+    gap: 'var(--space-4)',
   },
   input: {
     flexGrow: 1,
-    font: 'inherit',
-    paddingBlock: 4,
-    paddingInline: 8,
   },
   button: {
-    font: 'inherit',
-    paddingBlock: 4,
-    paddingInline: 10,
+    fontSize: 'var(--font-size-md)',
+    paddingBlock: 'var(--space-2)',
+    paddingInline: 'var(--space-5)',
+  },
+  // A select in a column would stretch to the full width.
+  select: {
+    alignSelf: 'flex-start',
   },
   actions: {
     display: 'flex',
-    gap: 8,
+    gap: 'var(--space-4)',
   },
   error: {
-    color: '#b00020',
-    fontSize: 13,
+    color: 'var(--color-status-error-fg)',
+    fontSize: 'var(--font-size-md)',
     margin: 0,
   },
 });
+
+const button = [controlStyles.button, controlStyles.focusRing, styles.button] as const;
+const field = [controlStyles.field, controlStyles.focusRing] as const;
 
 const SAVE_FAILED = 'Could not save the change. Try again.';
 
@@ -104,7 +120,7 @@ function ValueList({ label, values, emptyText, onRemove }: ValueListProps) {
             type="button"
             aria-label={`Remove ${value}`}
             onClick={() => onRemove(value)}
-            {...stylex.props(styles.button)}
+            {...stylex.props(...button)}
           >
             Remove
           </button>
@@ -152,9 +168,9 @@ function AddForm({ inputLabel, placeholder, onAdd }: AddFormProps) {
             setValue(event.target.value);
             setError(null);
           }}
-          {...stylex.props(styles.input)}
+          {...stylex.props(...field, styles.input)}
         />
-        <button type="submit" disabled={busy} {...stylex.props(styles.button)}>
+        <button type="submit" disabled={busy} {...stylex.props(...button)}>
           Add
         </button>
       </form>
@@ -236,6 +252,7 @@ function SettingSwitch({ id, title, help, on, save, onSaved }: SettingSwitchProp
           disabled={busy}
           aria-describedby={helpId}
           onChange={(event) => toggle(event.target.checked)}
+          {...stylex.props(controlStyles.checkbox, controlStyles.focusRing)}
         />
         {title}
       </label>
@@ -293,7 +310,7 @@ function ThemeSetting({ theme, save, onSaved }: ThemeSettingProps) {
         value={theme}
         disabled={busy}
         onChange={(event) => choose(event.target.value as Theme)}
-        {...stylex.props(styles.button)}
+        {...stylex.props(...field, styles.select)}
       >
         {THEMES.map((value) => (
           <option key={value} value={value}>
@@ -387,7 +404,7 @@ export function SettingsView({ api, reloadKey = 0, onAllowFastForwardChange }: S
           <button
             type="button"
             onClick={() => run(() => api.addRootViaPicker(), setRoots, setRootsError, 'Could not add root')}
-            {...stylex.props(styles.button)}
+            {...stylex.props(...button)}
           >
             Add folder…
           </button>
@@ -451,7 +468,7 @@ export function SettingsView({ api, reloadKey = 0, onAllowFastForwardChange }: S
           <button
             type="button"
             onClick={() => run(() => api.resetSkipList(), setSkipList, setSkipError, 'Could not reset skip list')}
-            {...stylex.props(styles.button)}
+            {...stylex.props(...button)}
           >
             Reset to defaults
           </button>

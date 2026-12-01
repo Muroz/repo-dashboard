@@ -9,6 +9,7 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import { canFastForward } from '../../shared/canFastForward';
 import type { FastForwardApi, RepoDetails } from '../../shared/types';
 import { controlStyles } from './controlStyles';
+import { dialogStyles } from './dialogStyles';
 import { rowStyles } from './rowLayout';
 
 const styles = stylex.create({
@@ -19,48 +20,6 @@ const styles = stylex.create({
     flexShrink: 0,
     fontSize: 'var(--font-size-md)',
     gap: 'var(--space-4)',
-  },
-  // A later task restyles the dialog. For now these only swap its literals for tokens.
-  overlay: {
-    backgroundColor: 'var(--color-overlay)',
-    inset: 0,
-    position: 'fixed',
-  },
-  dialog: {
-    backgroundColor: 'var(--color-surface-raised)',
-    borderRadius: 'var(--radius-lg)',
-    boxShadow: 'var(--shadow-lg)',
-    color: 'var(--color-text)',
-    display: 'flex',
-    flexDirection: 'column',
-    fontFamily: 'var(--font-family-sans)',
-    gap: 'var(--space-5)',
-    left: '50%',
-    maxWidth: 480,
-    padding: 'var(--space-7)',
-    position: 'fixed',
-    top: '50%',
-    transform: 'translate(-50%, -50%)',
-    width: '90vw',
-  },
-  title: {
-    fontSize: 'var(--font-size-lg)',
-    fontWeight: 'var(--font-weight-semibold)',
-    margin: 0,
-  },
-  text: {
-    fontSize: 'var(--font-size-md)',
-    margin: 0,
-  },
-  actions: {
-    display: 'flex',
-    gap: 'var(--space-4)',
-    justifyContent: 'flex-end',
-  },
-  dialogButton: {
-    fontSize: 'var(--font-size-md)',
-    paddingBlock: 'var(--space-3)',
-    paddingInline: 'var(--space-5)',
   },
   // One line in the upstream row; `title` holds the whole text (ADR-0019 clause 2).
   error: {
@@ -163,18 +122,18 @@ export function UpdateButton({ id, name, details }: UpdateButtonProps) {
             </button>
           </AlertDialog.Trigger>
           <AlertDialog.Portal>
-            <AlertDialog.Overlay {...stylex.props(styles.overlay)} />
-            <AlertDialog.Content {...stylex.props(styles.dialog)}>
-              <AlertDialog.Title {...stylex.props(styles.title)}>Update {name}?</AlertDialog.Title>
-              <AlertDialog.Description data-testid="update-confirm-text" {...stylex.props(styles.text)}>
+            <AlertDialog.Overlay {...stylex.props(dialogStyles.overlay)} />
+            <AlertDialog.Content {...stylex.props(dialogStyles.panel, dialogStyles.narrow)}>
+              <AlertDialog.Title {...stylex.props(dialogStyles.title)}>Update {name}?</AlertDialog.Title>
+              <AlertDialog.Description data-testid="update-confirm-text" {...stylex.props(dialogStyles.text)}>
                 Fast-forward {branch} by {commits} to match {upstream}. This changes files in the repo.
               </AlertDialog.Description>
-              <div {...stylex.props(styles.actions)}>
+              <div {...stylex.props(dialogStyles.actions)}>
                 <AlertDialog.Cancel asChild>
                   <button
                     type="button"
                     disabled={busy}
-                    {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.dialogButton)}
+                    {...stylex.props(controlStyles.button, controlStyles.focusRing, dialogStyles.button)}
                   >
                     Cancel
                   </button>
@@ -183,7 +142,7 @@ export function UpdateButton({ id, name, details }: UpdateButtonProps) {
                   type="button"
                   disabled={busy}
                   onClick={confirm}
-                  {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing, styles.dialogButton)}
+                  {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing, dialogStyles.button)}
                 >
                   Update
                 </button>
