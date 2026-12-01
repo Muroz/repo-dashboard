@@ -14,7 +14,8 @@
     "lint:deps": "tsx scripts/check-forbidden-deps.mts",
     "lint:git": "tsx scripts/check-git-boundaries.mts",
     "lint:styles": "stylelint --allow-empty-input \"src/renderer/**/*.css\"",
-    "test": "vitest run && pnpm run lint:deps && pnpm run lint:git && pnpm run lint:styles",
+    "lint:vars": "tsx scripts/check-css-vars.mts",
+    "test": "vitest run && pnpm run lint:deps && pnpm run lint:git && pnpm run lint:vars && pnpm run lint:styles",
     "test:e2e": "pnpm run build && playwright test -c e2e/playwright.config.ts"
   },
   "pnpm": {

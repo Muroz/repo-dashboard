@@ -1834,7 +1834,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-040
-    status: todo
+    status: done
     title: Lint check that every var(--name) in the renderer names a declared custom
       property
     description: Adds `scripts/check-css-vars.mts`, run as `pnpm run lint:vars` from

@@ -35,6 +35,8 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'test/git-boundaries.test.ts',
   // Runs `npm run lint:styles`, never git.
   'test/unit/lintStyles.gate.test.ts',
+  // Runs scripts/check-css-vars.mts with node, never git.
+  'test/css-vars.test.ts',
 ]);
 const CHILD_PROCESS = /['"`](?:node:)?child_process['"`]/;
 
