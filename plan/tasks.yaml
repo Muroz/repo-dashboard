@@ -1383,7 +1383,7 @@ tasks:
     description: Ships Inter as `.woff2` files inside the app and loads it through
       `@font-face` rules in `src/renderer/styles/fonts.css` that point only at
       those bundled files. The renderer CSP gains `font-src 'self'`, and the
-      offline integration test checks that Inter loads with no network request. It
+      offline e2e test checks that Inter loads with no network request. It
       trusts T-001's CSP setup, T-017's offline test harness and T-020's packaging
       config.
     requirementIds:
@@ -1413,10 +1413,10 @@ tasks:
       - The packaging config from T-020 includes `src/renderer/assets/fonts/**` in
         the bundle. A test reads the packaging config and asserts the font files
         and `OFL.txt` are included.
-      - "`test/integration/offline.integration.test.ts` is extended to assert that
+      - "`e2e/readonly-offline.spec.ts` is extended to assert that
         `document.fonts.check('16px Inter')` returns true after load, while its
         existing assertion that no network request is made still passes (ADR-0018
-        clause 5)."
+        clause 5, which ADR-0021 amends to name this file)."
     outOfScope:
       - "The type scale and the `--font-family-sans` stack: T-030."
       - "Applying font sizes and weights to views: T-035, T-036 and T-038."
@@ -1469,7 +1469,7 @@ tasks:
         same slots without first showing a skeleton again. A component test
         asserts that no skeleton renders for an entry that already has details
         (ADR-0019 clause 5).
-      - "`test/e2e/layoutShift.e2e.test.ts` runs against a fixture root of at
+      - "`e2e/layoutShift.spec.ts` runs against a fixture root of at
         least 5 repos, 2 with worktrees. It records the bounding boxes of every
         list entry and the Refresh control from the first entry render through
         scan completion, then through a Refresh. It fails if any box changes by
@@ -1582,7 +1582,7 @@ tasks:
         detached, counts, upstream, last commit, remote, notes, worktree section,
         actions) are unchanged. The existing T-010 card structure tests pass
         unedited.
-      - "`test/e2e/layoutShift.e2e.test.ts` from T-033 still passes."
+      - "`e2e/layoutShift.spec.ts` from T-033 still passes."
       - The e2e suite captures a screenshot of the list in light and in dark (via
         `emulateMedia({ colorScheme })`) into the test artifacts folder for
         reviewers.
@@ -1764,7 +1764,7 @@ tasks:
         states (ADR-0020 clause 5).
       - Before its `worktreeSummary` arrives, a row shows `WorktreeRowSkeleton`,
         updated to match this row's height and columns. A component test asserts
-        equal `offsetHeight`, and `test/e2e/layoutShift.e2e.test.ts` still passes
+        equal `offsetHeight`, and `e2e/layoutShift.spec.ts` still passes
         (ADR-0019 clause 1).
       - Clicking a row's expand trigger opens a `Disclosure` below that row and
         calls `getWorktreeDetails({ repoId, index })`. Expanding a second row
