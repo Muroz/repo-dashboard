@@ -114,6 +114,8 @@ describe('the renderer page', () => {
     expect(directives.get('img-src')).toEqual(["'self'"]);
     expect(directives.get('connect-src')).toEqual(["'self'"]);
     expect(directives.get('script-src')).toEqual(["'self'"]);
+    // ADR-0018 clause 3: a remote font URL fails instead of loading.
+    expect(directives.get('font-src')).toEqual(["'self'"]);
   });
 });
 

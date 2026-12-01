@@ -5,6 +5,7 @@
 // - bare names in `transition` and `animation`, such as `opacity` or `linear`;
 // - lengths and width or line-style keywords in `border`, `outline`,
 //   `text-decoration` and `column-rule`, whose colour must still be a token.
+// The rule skips every descriptor inside `@font-face`.
 // literalValues.mjs holds the property list and the value check.
 
 import stylelint from 'stylelint';
@@ -24,6 +25,9 @@ const rule = (primary) => (root, result) => {
   });
   if (!valid) return;
   root.walkDecls((decl) => {
+    // Descriptors in `@font-face`, such as `font-family` naming the face
+    // fonts.css declares (ADR-0018 clause 2), describe a face, not a style value.
+    if (decl.parent?.type === 'atrule' && decl.parent.name.toLowerCase() === 'font-face') return;
     if (!isCheckedProperty(decl.prop)) return;
     const literal = findLiteral(decl.prop, decl.value);
     if (literal === null) return;

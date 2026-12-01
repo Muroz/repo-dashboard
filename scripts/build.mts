@@ -1,6 +1,6 @@
-import { copyFile, mkdir, rm } from 'node:fs/promises';
-import stylex from '@stylexjs/unplugin';
+import { rm } from 'node:fs/promises';
 import { build, type BuildOptions } from 'esbuild';
+import { copyRendererStatic, rendererBuildOptions } from './rendererBuild.mts';
 
 await rm('dist', { recursive: true, force: true });
 
@@ -28,20 +28,7 @@ await Promise.all([
     format: 'cjs',
     external: ['electron'],
   }),
-  build({
-    ...common,
-    entryPoints: ['src/renderer/renderer.ts'],
-    outfile: 'dist/renderer/renderer.js',
-    platform: 'browser',
-    format: 'iife',
-    jsx: 'automatic',
-    define: { 'process.env.NODE_ENV': '"production"' },
-    // CSS the entry imports (tokens.css) goes to dist/renderer/renderer.css.
-    // The StyleX plugin compiles stylex.create calls and appends their CSS to
-    // that same file, after the tokens. index.html links it.
-    plugins: [stylex.esbuild({ dev: false })],
-  }),
+  build(rendererBuildOptions('dist/renderer')),
 ]);
 
-await mkdir('dist/renderer', { recursive: true });
-await copyFile('src/renderer/index.html', 'dist/renderer/index.html');
+await copyRendererStatic('dist/renderer');

@@ -1378,7 +1378,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-032
-    status: todo
+    status: done
     title: Bundle Inter as local font files with a font-src 'self' policy
     description: Ships Inter as `.woff2` files inside the app and loads it through
       `@font-face` rules in `src/renderer/styles/fonts.css` that point only at

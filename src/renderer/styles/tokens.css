@@ -122,7 +122,7 @@
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
 
-  /* Type (ADR-0018 clause 4). Inter's files arrive in T-032 (see plan/tasks.yaml). */
+  /* Type (ADR-0018 clause 4). styles/fonts.css loads Inter's bundled files. */
   --font-family-sans: Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   --font-family-mono: ui-monospace, "SF Mono", Menlo, monospace;
 
