@@ -244,6 +244,7 @@ describe('first launch', () => {
     expect(app.sent).toEqual([
       { type: 'scanStarted', roots: [coding] },
       { type: 'rootError', path: coding, code: 'ENOENT', message: expect.any(String) },
+      { type: 'discoveryFinished' },
       { type: 'scanFinished' },
     ]);
     expect(readdirSync(homeDir)).toEqual([]);

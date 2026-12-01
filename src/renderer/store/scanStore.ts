@@ -2,6 +2,7 @@
 // main process; `createScanStore` wraps it so React can subscribe.
 
 import type { RepoEntry, ScanEvent } from '../../shared/types';
+import { lastCommitTime } from '../selectors/repoList';
 
 export interface RootError {
   path: string;
@@ -135,6 +136,20 @@ export interface ScanState {
   scanError: string | null;
   /** True once the current or last scan sent `scanError`. */
   seenScanError: boolean;
+  /** True from `scanStarted` until `discoveryFinished` or `scanFinished`. */
+  discovering: boolean;
+  /**
+   * Ids the list shows. A scan never adds to it while entries are shown, so a
+   * new find can't push a shown entry down: a first list appears whole at
+   * `discoveryFinished`, and later finds join at `scanFinished` (R-22).
+   */
+  listed: ReadonlySet<string>;
+  /**
+   * Each listed entry's last commit time, in epoch milliseconds, as of the
+   * last `scanFinished`. Last-commit order reads only this, so the list
+   * re-sorts only when a scan ends (R-22).
+   */
+  commitTimes: ReadonlyMap<string, number>;
 }
 
 export const initialScanState: ScanState = {
@@ -149,7 +164,15 @@ export const initialScanState: ScanState = {
   finishedRoots: null,
   scanError: null,
   seenScanError: false,
+  discovering: false,
+  listed: new Set(),
+  commitTimes: new Map(),
 };
+
+/** The entries the list shows, in no set order. */
+export function selectListedEntries(state: ScanState): RepoEntry[] {
+  return [...state.entries.values()].filter((entry) => state.listed.has(entry.id));
+}
 
 function withEntry(map: ReadonlyMap<string, RepoEntry>, entry: RepoEntry): Map<string, RepoEntry> {
   return new Map(map).set(entry.id, entry);
@@ -182,6 +205,7 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
         seenFolderErrors: new Set(),
         seenScanError: false,
         scanRoots: [...event.roots],
+        discovering: true,
       };
 
     case 'repoFound': {
@@ -214,8 +238,18 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
     case 'repoGrouped': {
       const seen = new Set(state.seen);
       seen.delete(event.id);
+      // A shown entry stays in place until `scanFinished` drops it, so the
+      // entries below it don't move up mid-scan.
+      if (state.listed.has(event.id)) return { ...state, seen };
       return { ...state, seen, entries: without(state.entries, event.id) };
     }
+
+    case 'discoveryFinished':
+      return {
+        ...state,
+        discovering: false,
+        listed: state.listed.size === 0 ? new Set(state.entries.keys()) : state.listed,
+      };
 
     case 'rootError':
       return {
@@ -252,9 +286,17 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
         allFolderErrors(state).filter((error) => state.seenFolderErrors.has(error.path)),
         state.scanRoots,
       );
+      const commitTimes = new Map<string, number>();
+      for (const [id, entry] of entries) {
+        const time = lastCommitTime(entry);
+        if (time !== null) commitTimes.set(id, time);
+      }
       return {
         ...state,
         scanning: false,
+        discovering: false,
+        listed: new Set(entries.keys()),
+        commitTimes,
         entries,
         rootErrors,
         folderErrors,

@@ -22,11 +22,18 @@ export interface WorktreeRowsStore {
   toggle(repoId: string, worktreePath: string): void;
   /**
    * Takes the repo's worktree list from a new scan. It forgets rows no longer
-   * listed, or now prunable or missing. It reads every open row again and drops
-   * the details of closed rows, so they read again on open. It does nothing
-   * when given the same array it last saw, so a remount reads nothing.
+   * listed, or now prunable or missing. It reads every open row again, keeping
+   * the details it shows until the new ones arrive (ADR-0019 clause 5), and
+   * drops the details of closed rows, so they read again on open. It does
+   * nothing when given the same array it last saw, so a remount reads nothing.
    */
   sync(repoId: string, worktrees: readonly WorktreeInfo[]): void;
+  /**
+   * Whether the repo's worktree section lists its rows. It starts closed, so
+   * a scan never adds rows to a card on its own (ADR-0019 clause 5).
+   */
+  isSectionOpen(repoId: string): boolean;
+  toggleSection(repoId: string): void;
   /** Returns a function that removes the listener. */
   subscribe(listener: () => void): () => void;
 }
@@ -40,6 +47,7 @@ export function createWorktreeRowsStore(api: WorktreeDetailsApi | null): Worktre
   const lists = new Map<string, readonly WorktreeInfo[]>();
   // A reply that arrives after a newer read of the same row must not show.
   const latest = new Map<string, symbol>();
+  const openSections = new Set<string>();
   const listeners = new Set<() => void>();
 
   const notify = (): void => {
@@ -55,7 +63,12 @@ export function createWorktreeRowsStore(api: WorktreeDetailsApi | null): Worktre
   const load = (repoId: string, worktreePath: string): void => {
     const token = Symbol(worktreePath);
     latest.set(key(repoId, worktreePath), token);
-    set(repoId, worktreePath, { open: true, details: { status: 'loading' } });
+    // A row already showing a result keeps it in place until the new one arrives.
+    const shown = rows.get(repoId)?.get(worktreePath)?.details;
+    set(repoId, worktreePath, {
+      open: true,
+      details: shown === undefined || shown.status === 'loading' ? { status: 'loading' } : shown,
+    });
     const settle = (details: WorktreeRowDetails): void => {
       if (latest.get(key(repoId, worktreePath)) !== token) return;
       const row = rows.get(repoId)?.get(worktreePath);
@@ -105,6 +118,13 @@ export function createWorktreeRowsStore(api: WorktreeDetailsApi | null): Worktre
           latest.delete(key(repoId, worktreePath));
         }
       }
+      notify();
+    },
+    isSectionOpen(repoId) {
+      return openSections.has(repoId);
+    },
+    toggleSection(repoId) {
+      if (!openSections.delete(repoId)) openSections.add(repoId);
       notify();
     },
     subscribe(listener) {

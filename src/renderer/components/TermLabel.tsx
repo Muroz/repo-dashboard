@@ -4,11 +4,18 @@
 import * as stylex from '@stylexjs/stylex';
 import { useId, useState, type ReactNode } from 'react';
 import { glossary, type Term } from '../glossary';
+import { rowStyles } from './rowLayout';
 import { termLookStyle } from './termLook';
 
 const styles = stylex.create({
   wrapper: {
     position: 'relative',
+  },
+  // A flex item that can shrink, so the label inside it can cut its text.
+  // It must not clip, or it would hide the tooltip below it.
+  wrapperShrink: {
+    display: 'inline-flex',
+    minWidth: 0,
   },
   label: {
     cursor: 'help',
@@ -37,9 +44,15 @@ export interface TermLabelProps {
   term: Term;
   children: ReactNode;
   testId?: string;
+  /**
+   * Cuts the label to one line with an ellipsis and puts this full text in
+   * its `title` (ADR-0019 clause 2). Use it for text from the repo, such as a
+   * branch name or remote URL.
+   */
+  truncateTitle?: string;
 }
 
-export function TermLabel({ term, children, testId }: TermLabelProps) {
+export function TermLabel({ term, children, testId, truncateTitle }: TermLabelProps) {
   // Hover and focus open the tooltip independently, so ending one does not
   // close a tooltip the other still holds open.
   const [hovered, setHovered] = useState(false);
@@ -52,11 +65,13 @@ export function TermLabel({ term, children, testId }: TermLabelProps) {
 
   // The tooltip sits beside the label, not inside it, so the label's text
   // stays its own while the tooltip is open.
+  const truncate = truncateTitle !== undefined;
   return (
-    <span {...stylex.props(styles.wrapper)}>
+    <span {...stylex.props(styles.wrapper, truncate && styles.wrapperShrink)}>
       <span
         data-testid={testId}
         data-term={term}
+        title={truncateTitle}
         tabIndex={0}
         // Points at the tooltip only while it exists, so the label never refers
         // to a missing element.
@@ -74,7 +89,7 @@ export function TermLabel({ term, children, testId }: TermLabelProps) {
         onKeyDown={(event) => {
           if (event.key === 'Escape') setDismissed(true);
         }}
-        {...stylex.props(styles.label, termLookStyle(look))}
+        {...stylex.props(styles.label, termLookStyle(look), truncate && rowStyles.truncate)}
       >
         {children}
       </span>

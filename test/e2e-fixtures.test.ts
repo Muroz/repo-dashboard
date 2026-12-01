@@ -1,8 +1,50 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FIXTURE_REPOS, buildFixtureTree, porcelainStatus } from '../e2e/fixtures/buildFixtures';
+import {
+  FIXTURE_REPOS,
+  LAYOUT_LONG_BRANCH,
+  LAYOUT_REPOS,
+  LAYOUT_WORKTREE_REPOS,
+  buildFixtureTree,
+  buildLayoutFixture,
+  fixtureGit,
+  porcelainStatus,
+} from '../e2e/fixtures/buildFixtures';
+
+// ADR-0019 clause 8 asks for at least 5 repos, 2 of them with worktrees.
+describe('layout-shift fixture', () => {
+  let base = '';
+
+  afterAll(() => {
+    if (base) rmSync(base, { recursive: true, force: true });
+  });
+
+  it('builds the repos under the root and their worktrees outside it', () => {
+    base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-layout-fixture-')));
+    const root = path.join(base, 'repos');
+    const worktrees = path.join(base, 'worktrees');
+    const configDir = path.join(base, 'config');
+    mkdirSync(configDir);
+    buildLayoutFixture(root, worktrees, configDir);
+
+    expect(readdirSync(root).sort()).toEqual([...LAYOUT_REPOS]);
+    expect(LAYOUT_REPOS.length).toBeGreaterThanOrEqual(5);
+    expect(LAYOUT_WORKTREE_REPOS.length).toBeGreaterThanOrEqual(2);
+    const git = (cwd: string, ...args: string[]) => fixtureGit(cwd, configDir, ...args);
+    for (const name of LAYOUT_REPOS) {
+      const listed = git(path.join(root, name), 'worktree', 'list', '--porcelain')
+        .split('\n')
+        .filter((line) => line.startsWith('worktree '));
+      const expected = (LAYOUT_WORKTREE_REPOS as readonly string[]).includes(name)
+        ? [path.join(root, name), path.join(worktrees, `${name}-feature`)]
+        : [path.join(root, name)];
+      expect(listed.map((line) => line.slice('worktree '.length)), name).toEqual(expected);
+    }
+    expect(git(path.join(root, 'charlie'), 'branch', '--show-current').trim()).toBe(LAYOUT_LONG_BRANCH);
+  });
+});
 
 // The end-to-end test's unchanged-mtime check only catches a dropped
 // GIT_OPTIONAL_LOCKS=0 if a plain `git status` would write the index.

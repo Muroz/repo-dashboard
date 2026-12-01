@@ -124,6 +124,34 @@ export function buildFixtureTree(root: string, configDir: string): void {
   staleIndexEntry(noRemote, 'README.md');
 }
 
+/** The repos `buildLayoutFixture` makes under its root, in name order. */
+export const LAYOUT_REPOS = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot'] as const;
+
+/** The `LAYOUT_REPOS` that get a linked worktree. */
+export const LAYOUT_WORKTREE_REPOS = ['alpha', 'delta'] as const;
+
+/** A branch name long enough to need cutting on any card width. */
+export const LAYOUT_LONG_BRANCH = `feature/${'very-long-branch-name-'.repeat(8)}end`;
+
+/**
+ * Builds the repos the layout-shift test scans: `LAYOUT_REPOS` under `root`,
+ * with a linked worktree for each of `LAYOUT_WORKTREE_REPOS` under
+ * `worktreesDir`. Keep `worktreesDir` outside `root`, so the scan lists each
+ * worktree only inside its repo's card and never as an entry of its own.
+ * `charlie` sits on `LAYOUT_LONG_BRANCH` and `bravo` has a long commit subject.
+ */
+export function buildLayoutFixture(root: string, worktreesDir: string, configDir: string): void {
+  const git = gitRunner(configDir);
+  mkdirSync(root, { recursive: true });
+  mkdirSync(worktreesDir, { recursive: true });
+  for (const name of LAYOUT_REPOS) committedRepo(git, path.join(root, name));
+  for (const name of LAYOUT_WORKTREE_REPOS) {
+    git(path.join(root, name), 'worktree', 'add', '-q', '-b', `${name}-feature`, path.join(worktreesDir, `${name}-feature`));
+  }
+  git(path.join(root, 'charlie'), 'checkout', '-q', '-b', LAYOUT_LONG_BRANCH);
+  git(path.join(root, 'bravo'), 'commit', '-q', '--allow-empty', '-m', `A long subject ${'that goes on '.repeat(20)}`);
+}
+
 /** Builds `count` small committed repos named `repo-000`, `repo-001` and so on under `root`. */
 export function buildManyRepos(root: string, configDir: string, count: number): string[] {
   const git = gitRunner(configDir);
@@ -135,6 +163,14 @@ export function buildManyRepos(root: string, configDir: string, count: number): 
     names.push(name);
   }
   return names;
+}
+
+/**
+ * Runs git in `dir` with the fixture environment, for tests that check what a
+ * builder made. `configDir` is the one the builder got.
+ */
+export function fixtureGit(dir: string, configDir: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd: dir, env: fixtureGitEnv(path.join(configDir, 'gitconfig')), encoding: 'utf8' });
 }
 
 /**

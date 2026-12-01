@@ -255,15 +255,31 @@ export async function runScan(
     }
   };
 
+  // Settle once each possible worktree is grouped or known to stay an entry.
+  // `discoveryFinished` waits on them.
+  const groupings: Promise<unknown>[] = [];
+
+  const groupOrFill = (id: string, repoPath: string): Promise<boolean> => {
+    const grouping = decideGrouping(id, repoPath);
+    groupings.push(grouping);
+    return grouping.then((outcome) =>
+      outcome === 'grouped' || outcome === 'failed' ? false : fillDetails(id, repoPath, outcome === 'repo'),
+    );
+  };
+
   // A `.git` file marks a submodule or a linked worktree. Only git can tell
   // which, since ADR-0001 clause 6 keeps the app out of the `.git` file.
-  const groupOrFill = async (id: string, repoPath: string): Promise<boolean> => {
+  // `repo` is not a linked worktree; `worktree` is one that stays an entry.
+  const decideGrouping = async (
+    id: string,
+    repoPath: string,
+  ): Promise<'grouped' | 'failed' | 'repo' | 'worktree'> => {
     let mainRepoPath: string | null;
     try {
       mainRepoPath = unwrap(await runJob(() => isLinkedWorktree(repoPath))).mainRepoPath;
     } catch (error) {
       reportFailure(id, error);
-      return false;
+      return 'failed';
     }
     if (mainRepoPath !== null) {
       // The main repo may sit later in the walk, so wait for the walk to end
@@ -281,12 +297,12 @@ export async function runScan(
           entries.delete(id);
           grouped.push(id);
           emit({ type: 'repoGrouped', id, mainId });
-          return false;
+          return 'grouped';
         }
       }
       // Otherwise the main repo is outside every root, or has no details.
     }
-    return fillDetails(id, repoPath, mainRepoPath === null);
+    return mainRepoPath === null ? 'repo' : 'worktree';
   };
 
   const onRepo = (repo: FoundRepo): void => {
@@ -320,6 +336,8 @@ export async function runScan(
     });
   } finally {
     walkDone();
+    await Promise.all(groupings);
+    emit({ type: 'discoveryFinished' });
     await Promise.all(jobs.values());
     // Even if the walk throws, so the renderer never waits on a scan forever.
     emit({ type: 'scanFinished' });

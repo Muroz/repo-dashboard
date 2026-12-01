@@ -8,6 +8,10 @@ import { FolderErrorList } from './FolderErrors';
 import { ListToolbar } from './ListToolbar';
 import { RepoListEmptyState, type RepoListEmptyStateProps } from './RepoListEmptyState';
 import { RepoCard } from './repoCard/RepoCard';
+import { SkeletonRows } from './skeletons/SkeletonRows';
+
+const NO_COMMIT_TIMES: ReadonlyMap<string, number> = new Map();
+const FINDING_ROWS = 3;
 
 const styles = stylex.create({
   list: {
@@ -48,6 +52,16 @@ export interface RepoListProps {
   finishedRoots: readonly string[] | null;
   /** The message of a failure that stopped every git job, such as a missing git. */
   scanError?: string | null;
+  /** Last commit times as of the last finished scan; see `ScanState.commitTimes`. */
+  commitTimes?: ReadonlyMap<string, number>;
+  /**
+   * Every entry the store holds, listed or not; defaults to `entries`. The
+   * empty states read this, so repos found before a first list shows keep
+   * the add-root and no-repos prompts away.
+   */
+  foundEntries?: readonly RepoEntry[];
+  /** True while a scan is still finding repos and no entry is shown yet. */
+  finding?: boolean;
   prefs: ListPrefs;
   onPrefsChange(patch: Partial<ListPrefs>): void;
   onAddRoot: RepoListEmptyStateProps['onAddRoot'];
@@ -60,6 +74,9 @@ export function RepoList({
   folderErrors,
   finishedRoots,
   scanError = null,
+  commitTimes = NO_COMMIT_TIMES,
+  foundEntries = entries,
+  finding = false,
   prefs,
   onPrefsChange,
   onAddRoot,
@@ -74,16 +91,15 @@ export function RepoList({
   const [query, setQuery] = useState('');
   const { visible, total } = useMemo(
     () =>
-      selectVisibleEntries(entries, {
-        query,
-        dirtyOnly: prefs.filter === 'changes',
-        typeFilter: prefs.typeFilter,
-        sort: prefs.sort,
-      }),
-    [entries, query, prefs.filter, prefs.typeFilter, prefs.sort],
+      selectVisibleEntries(
+        entries,
+        { query, dirtyOnly: prefs.filter === 'changes', typeFilter: prefs.typeFilter, sort: prefs.sort },
+        commitTimes,
+      ),
+    [entries, query, prefs.filter, prefs.typeFilter, prefs.sort, commitTimes],
   );
 
-  const view = selectListView({ entries, rootErrors, finishedRoots });
+  const view = selectListView({ entries: foundEntries, rootErrors, finishedRoots });
   if (view !== 'list') {
     // The add-root prompt replaces the missing-root errors, so no root error
     // shows. Folder errors still show: they explain why a root looks empty.
@@ -122,13 +138,17 @@ export function RepoList({
         shown={visible.length}
         total={total}
       />
-      <ul aria-label="Repositories" {...stylex.props(styles.list)}>
-        {visible.map((entry) => (
-          <li key={entry.id} {...stylex.props(styles.entry)}>
-            <RepoCard entry={entry} />
-          </li>
-        ))}
-      </ul>
+      {finding ? (
+        <SkeletonRows rows={FINDING_ROWS} label="Finding repositories" />
+      ) : (
+        <ul aria-label="Repositories" {...stylex.props(styles.list)}>
+          {visible.map((entry) => (
+            <li key={entry.id} {...stylex.props(styles.entry)}>
+              <RepoCard entry={entry} />
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

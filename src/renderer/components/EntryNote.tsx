@@ -6,6 +6,8 @@ import type { NotesState } from '../hooks/useNotes';
 import { toPlainFirstLine } from '../notes/markdown';
 import { NoteDialog } from '../notes/NoteDialog';
 import { NoteEditor } from '../notes/NoteEditor';
+import { rowStyles } from './rowLayout';
+import { NotePreviewSkeleton } from './skeletons/NotePreviewSkeleton';
 
 const styles = stylex.create({
   note: {
@@ -13,10 +15,8 @@ const styles = stylex.create({
     flexDirection: 'column',
     gap: 4,
   },
-  bar: {
-    alignItems: 'center',
-    display: 'flex',
-    gap: 6,
+  skeleton: {
+    flexGrow: 1,
     minWidth: 0,
   },
   toggle: {
@@ -33,11 +33,6 @@ const styles = stylex.create({
     fontSize: 12,
     gap: 4,
     minWidth: 0,
-  },
-  previewText: {
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
   },
   icon: {
     flexShrink: 0,
@@ -137,7 +132,8 @@ export function EntryNote({ realpath, label }: EntryNoteProps) {
 
   return (
     <div data-testid="entry-note" {...stylex.props(styles.note)}>
-      <div {...stylex.props(styles.bar)}>
+      {/* One fixed row, so the preview and its skeleton take the same space (ADR-0019 clause 1). */}
+      <div data-testid="note-bar" {...stylex.props(rowStyles.row)}>
         <button
           type="button"
           aria-expanded={open}
@@ -160,10 +156,15 @@ export function EntryNote({ realpath, label }: EntryNoteProps) {
             View note
           </button>
         )}
+        {status === 'loading' && (
+          <span {...stylex.props(styles.skeleton)}>
+            <NotePreviewSkeleton />
+          </span>
+        )}
         {!open && preview !== '' && (
-          <span data-testid="note-preview" {...stylex.props(styles.preview)}>
+          <span data-testid="note-preview" title={toPlainFirstLine(saved)} {...stylex.props(styles.preview)}>
             <NoteIcon />
-            <span {...stylex.props(styles.previewText)}>{preview}</span>
+            <span {...stylex.props(rowStyles.truncate)}>{preview}</span>
           </span>
         )}
       </div>

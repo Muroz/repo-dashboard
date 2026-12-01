@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OpenersApi, RepoEntry } from '../../../shared/types';
@@ -47,6 +47,12 @@ const renderWithOpeners = (ui: ReactElement) =>
 function renderCard(entry: RepoEntry) {
   renderWithOpeners(<RepoCard entry={entry} now={fx.NOW} />);
   return screen.getByTestId('repo-card');
+}
+
+/** Opens the card's worktree section, which starts closed. */
+function openWorktrees(card: HTMLElement) {
+  fireEvent.click(within(card).getByTestId('worktrees-toggle'));
+  return card;
 }
 
 const text = (card: HTMLElement, testId: string) => within(card).getByTestId(testId).textContent;
@@ -243,7 +249,7 @@ describe('RepoCard', () => {
   });
 
   it('lists each worktree with its branch or Detached, and prunable and missing labels', () => {
-    const card = renderCard(fx.withWorktrees);
+    const card = openWorktrees(renderCard(fx.withWorktrees));
     const rows = within(within(card).getByRole('region', { name: 'Current worktrees (4)' })).getAllByTestId('worktree-info');
     expect(rows.map((row) => row.textContent)).toEqual([
       '~/Coding/with-worktrees-featurefeature',
@@ -261,7 +267,25 @@ describe('RepoCard', () => {
         worktrees: [{ path: `${fx.HOME}/wt`, branch: 'wt', prunable: false, missing: false }],
       },
     };
-    expect(text(renderCard(outside), 'worktree-path')).toBe(`${fx.HOME}/wt`);
+    expect(text(openWorktrees(renderCard(outside)), 'worktree-path')).toBe(`${fx.HOME}/wt`);
+  });
+
+  it('shows the worktree heading closed, with no rows, until the user opens it', () => {
+    const card = renderCard(fx.withWorktrees);
+    const toggle = within(card).getByRole('button', { name: 'Current worktrees (4)' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.hasAttribute('aria-controls')).toBe(false);
+    expect(within(card).queryAllByTestId('worktree')).toEqual([]);
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const list = within(card).getAllByTestId('worktree')[0]!.parentElement!;
+    expect(toggle.getAttribute('aria-controls')).toBe(list.id);
+    expect(within(card).getAllByTestId('worktree')).toHaveLength(4);
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(within(card).queryAllByTestId('worktree')).toEqual([]);
   });
 
   it('has no worktree section when there are no worktrees', () => {
@@ -274,9 +298,14 @@ describe('RepoCard', () => {
     expect(within(card).queryByTestId('commit')).toBeNull();
   });
 
-  it('shows the error and no details when git failed', () => {
-    const card = renderCard(fx.failed);
-    expect(card.textContent).toContain('git status failed: exit 128');
-    expect(within(card).queryByTestId('commit')).toBeNull();
+  it.each<[string, RepoEntry]>([
+    ['with no earlier details', fx.failed],
+    ['that still holds details from an earlier scan', { ...fx.failed, details: fx.behindOnly.details! }],
+  ])('shows the error, and no details or pill, for a failed entry %s', (_name, entry) => {
+    const card = renderCard(entry);
+    expect(within(card).getByTestId('git-details-error').textContent).toBe('git status failed: exit 128');
+    expect(within(card).queryByTestId('git-details')).toBeNull();
+    expect(within(card).queryByTestId('upstream-pill')).toBeNull();
+    expect(card.hasAttribute('data-upstream-state')).toBe(false);
   });
 });

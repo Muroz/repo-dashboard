@@ -211,6 +211,7 @@ test.describe('read-only and offline', () => {
       const card = (name: string) =>
         cards.filter({ has: page.getByTestId('repo-name').getByText(name, { exact: true }) });
       await expect(card(FIXTURE_REPOS.detached).getByTestId('detached')).toBeVisible();
+      await card(FIXTURE_REPOS.main).getByRole('button', { name: 'Current worktrees (1)' }).click();
       await expect(card(FIXTURE_REPOS.main).getByTestId('worktree-branch')).toHaveText(['feature']);
       await expect(card(FIXTURE_REPOS.noCommit).getByText('No commits yet')).toBeVisible();
       await expect(card(FIXTURE_REPOS.noRemote).getByText('No remote')).toBeVisible();

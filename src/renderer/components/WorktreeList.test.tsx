@@ -55,7 +55,9 @@ function deferredApi() {
   return { api, getWorktreeDetails, pending };
 }
 
+/** Renders the card with its worktree section open, as after the user opens it. */
 function renderCard(entry: RepoEntry, store: WorktreeRowsStore) {
+  if (!store.isSectionOpen(entry.id)) store.toggleSection(entry.id);
   const ui = (current: RepoEntry) => (
     <OpenersProvider value={openers}>
       <NotesProvider value={notes}>
@@ -125,7 +127,9 @@ describe('WorktreeList', () => {
     expect(toggleFor(path).getAttribute('aria-expanded')).toBe('true');
     const details = within(rowFor(path)).getByTestId('worktree-details');
     expect(toggleFor(path).getAttribute('aria-controls')).toBe(details.id);
-    expect(within(details).getByRole('status').textContent).toBe('Loading worktree details…');
+    expect(within(details).getByRole('status', { name: 'Loading worktree details' })).toBe(
+      within(details).getByTestId('worktree-row-skeleton'),
+    );
     expect(getWorktreeDetails.mock.calls).toEqual([[fx.withWorktrees.id, FEATURE]]);
 
     await act(async () => pending[0]!.resolve({ ok: true, details: LOADED }));
@@ -191,6 +195,7 @@ describe('WorktreeList', () => {
         </NotesProvider>
       </OpenersProvider>,
     );
+    fireEvent.click(screen.getByTestId('worktrees-toggle'));
     fireEvent.click(toggleFor('~/Coding/with-worktrees-feature'));
     expect(within(rowFor('~/Coding/with-worktrees-feature')).getByRole('alert').textContent).toBe(WORKTREE_DETAILS_FAILED);
   });
@@ -246,6 +251,27 @@ describe('WorktreeList', () => {
       open: false,
       details: undefined,
     });
+  });
+
+  it.each([
+    { name: 'details', first: { ok: true, details: LOADED } as const, shown: (row: HTMLElement) => within(row).getByTestId('branch').textContent, before: 'feature' },
+    { name: 'an error', first: { ok: false, code: 'FAILED', message: 'git failed' } as const, shown: (row: HTMLElement) => within(row).getByRole('alert').textContent, before: 'git failed' },
+  ])('keeps the $name an open row shows across a Refresh, with no skeleton, until the new read arrives', async ({ first, shown, before }) => {
+    const { api, pending } = deferredApi();
+    const view = renderCard(fx.withWorktrees, createWorktreeRowsStore(api));
+    const feature = '~/Coding/with-worktrees-feature';
+    fireEvent.click(toggleFor(feature));
+    await act(async () => pending[0]!.resolve(first));
+    const details = () => within(rowFor(feature)).getByTestId('worktree-details');
+    expect(shown(details())).toBe(before);
+
+    view.rerender(withList(fx.withWorktrees.details!.worktrees.map((w) => ({ ...w }))));
+    expect(pending).toHaveLength(2);
+    expect(within(details()).queryByRole('status')).toBeNull();
+    expect(shown(details())).toBe(before);
+
+    await act(async () => pending[1]!.resolve({ ok: true, details: { ...LOADED, head: { kind: 'branch', name: 'fresh' } } }));
+    expect(within(details()).getByTestId('branch').textContent).toBe('fresh');
   });
 
   it('keeps an open row open when its card unmounts and mounts again with the same list', async () => {

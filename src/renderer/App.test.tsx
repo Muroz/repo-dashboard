@@ -87,7 +87,8 @@ describe('App worktree rows', () => {
     render(<App api={withScan} />);
     act(scan);
 
-    const toggle = () => screen.getByRole('button', { name: `Details for worktree ${tree}` });
+    fireEvent.click(screen.getByRole('button', { name: 'Current worktrees (1)' }));
+    const toggle =() => screen.getByRole('button', { name: `Details for worktree ${tree}` });
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
     await act(async () => fireEvent.click(toggle()));
     expect(getWorktreeDetails.mock.calls).toEqual([[repo, tree]]);

@@ -37,34 +37,47 @@ export function isDirty(entry: RepoEntry): boolean {
 }
 
 /** Milliseconds since the epoch, or `null` when there is no usable commit date. */
-function lastCommitTime(entry: RepoEntry): number | null {
+export function lastCommitTime(entry: RepoEntry): number | null {
   const date = entry.details?.lastCommit?.date;
   if (date === undefined) return null;
   const time = Date.parse(date);
   return Number.isNaN(time) ? null : time;
 }
 
+/**
+ * Name order reads nothing git returns, so details arriving never move an
+ * entry (R-22).
+ */
 export function compareByName(a: RepoEntry, b: RepoEntry): number {
   // Two repos can share a folder name, so the path keeps the order stable.
   return a.name.localeCompare(b.name) || a.path.localeCompare(b.path);
 }
 
 /**
- * Newest first. Returns 0 when either entry has no commit date;
- * `selectVisibleEntries` moves undated entries last before calling this.
+ * Newest first by the times in `commitTimes`, which the scan store takes when
+ * a scan ends. An entry missing from it, such as a repo with no commits or
+ * failed git calls, goes last. Ties go by name.
  */
-export function compareByLastCommit(a: RepoEntry, b: RepoEntry): number {
-  const timeA = lastCommitTime(a);
-  const timeB = lastCommitTime(b);
-  if (timeA === null || timeB === null) return 0;
-  return timeB - timeA;
+export function compareByLastCommit(
+  a: RepoEntry,
+  b: RepoEntry,
+  commitTimes: ReadonlyMap<string, number>,
+): number {
+  const timeA = commitTimes.get(a.id);
+  const timeB = commitTimes.get(b.id);
+  if (timeA !== timeB) {
+    if (timeA === undefined) return 1;
+    if (timeB === undefined) return -1;
+    return timeB - timeA;
+  }
+  return compareByName(a, b);
 }
 
 export function selectVisibleEntries(
   entries: readonly RepoEntry[],
   view: ListView,
+  commitTimes: ReadonlyMap<string, number>,
 ): { visible: RepoEntry[]; total: number } {
-  const compare = view.sort === 'lastCommit' ? compareByLastCommit : compareByName;
   const visible = entries
     .filter(
       (entry) =>
@@ -72,13 +85,6 @@ export function selectVisibleEntries(
         (!view.dirtyOnly || isDirty(entry)) &&
         matchesTypes(entry, view.typeFilter),
     )
-    .sort((a, b) => {
-      // In both orders, repos with no commits, failed git calls and details
-      // still loading go last.
-      const undatedA = lastCommitTime(a) === null;
-      const undatedB = lastCommitTime(b) === null;
-      if (undatedA !== undatedB) return undatedA ? 1 : -1;
-      return compare(a, b) || compareByName(a, b);
-    });
+    .sort((a, b) => (view.sort === 'lastCommit' ? compareByLastCommit(a, b, commitTimes) : compareByName(a, b)));
   return { visible, total: entries.length };
 }

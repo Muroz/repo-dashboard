@@ -345,9 +345,16 @@ describe('App', () => {
   it('shows a loading placeholder, then details or an inline error, for each entry', () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);
-    emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/a'), found('/code/b'));
+    emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/b'));
+    // Until discovery ends, placeholder rows stand in for the list, so a later
+    // find can't push a shown entry down (R-22).
+    expect(screen.getByRole('status', { name: 'Finding repositories' })).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Repositories' })).toBeNull();
+    emit(found('/code/a'), { type: 'discoveryFinished' });
+    expect(screen.queryByRole('status', { name: 'Finding repositories' })).toBeNull();
 
     const list = screen.getByRole('list', { name: 'Repositories' });
+    expect(listedNames()).toEqual(['a', 'b']);
     expect(within(list).getAllByRole('status', { name: 'Loading details' })).toHaveLength(2);
 
     emit({ type: 'repoError', id: '/code/b', message: 'git status failed' });
@@ -551,6 +558,30 @@ describe('list toolbar', () => {
     expect(listedNames()).toEqual(['beta', 'gamma', 'alpha']);
     expect(api.updateListPrefs).toHaveBeenCalledTimes(1);
     expect(api.updateListPrefs).toHaveBeenCalledWith({ sort: 'lastCommit' });
+  });
+
+  it('in last-commit order, re-sorts only when a Refresh ends (R-22)', async () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+    fireEvent.change(sortSelect(), { target: { value: 'lastCommit' } });
+    expect(listedNames()).toEqual(['beta', 'gamma', 'alpha']);
+
+    emit(
+      { type: 'scanStarted', roots: ['/code'] },
+      found('/code/alpha'),
+      found('/code/beta'),
+      found('/code/gamma'),
+      { type: 'discoveryFinished' },
+      { type: 'repoDetails', id: '/code/alpha', details: details('2026-09-01T00:00:00Z') },
+      { type: 'repoError', id: '/code/beta', message: 'git status failed' },
+    );
+    expect(listedNames()).toEqual(['beta', 'gamma', 'alpha']);
+
+    emit({ type: 'scanFinished' });
+    // A failed git call has no date, so `beta` goes last.
+    expect(listedNames()).toEqual(['alpha', 'gamma', 'beta']);
   });
 
   it('restores the saved sort and filter after a remount, with an empty search box', async () => {

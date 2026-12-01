@@ -95,7 +95,7 @@ describe('scan:start', () => {
 
     t.release();
     await t.ipc.idle();
-    expect(t.sent.map((event) => event.type)).toEqual(['scanStarted', 'scanFinished']);
+    expect(t.sent.map((event) => event.type)).toEqual(['scanStarted', 'discoveryFinished', 'scanFinished']);
 
     t.start();
     await vi.waitFor(() => expect(t.walkCalls).toHaveLength(2));
@@ -105,8 +105,10 @@ describe('scan:start', () => {
     expect(t.scan).toHaveBeenCalledTimes(2);
     expect(t.sent.map((event) => event.type)).toEqual([
       'scanStarted',
+      'discoveryFinished',
       'scanFinished',
       'scanStarted',
+      'discoveryFinished',
       'scanFinished',
     ]);
   });
@@ -130,7 +132,13 @@ describe('scan:start', () => {
     await t.ipc.idle();
 
     expect(t.scan).toHaveBeenCalledTimes(1);
-    expect(t.sent.map((event) => event.type)).toEqual(['scanStarted', 'scanFinished', 'scanStarted', 'scanFinished']);
+    expect(t.sent.map((event) => event.type)).toEqual([
+      'scanStarted',
+      'scanFinished',
+      'scanStarted',
+      'discoveryFinished',
+      'scanFinished',
+    ]);
     errorLog.mockRestore();
   });
 
@@ -145,9 +153,11 @@ describe('scan:start', () => {
 
     expect(t.log).toEqual([
       'scanStarted',
+      'discoveryFinished',
       'onScanResult',
       'scanFinished',
       'scanStarted',
+      'discoveryFinished',
       'onScanResult',
       'scanFinished',
     ]);
@@ -163,7 +173,7 @@ describe('scan:start', () => {
     t.release();
     await t.ipc.idle();
 
-    expect(t.sent.map((event) => event.type)).toEqual(['scanStarted', 'scanFinished']);
+    expect(t.sent.map((event) => event.type)).toEqual(['scanStarted', 'discoveryFinished', 'scanFinished']);
     expect(errorLog).toHaveBeenCalledWith('Could not reconcile notes after the scan', expect.any(Error));
     errorLog.mockRestore();
   });
@@ -188,7 +198,7 @@ describe('scan:start', () => {
     await ipc.idle();
 
     expect(onScanResult).not.toHaveBeenCalled();
-    expect(sent.map((event) => event.type)).toEqual(['scanStarted', 'scanFinished']);
+    expect(sent.map((event) => event.type)).toEqual(['scanStarted', 'discoveryFinished', 'scanFinished']);
     expect(errorLog).toHaveBeenCalledWith('Scan failed', expect.any(Error));
     errorLog.mockRestore();
   });

@@ -261,7 +261,11 @@ describe('runScan', () => {
   it('finishes an empty roots list at once', async () => {
     const { events, result } = await scan([]);
 
-    expect(events).toEqual([{ type: 'scanStarted', roots: [] }, { type: 'scanFinished' }]);
+    expect(events).toEqual([
+      { type: 'scanStarted', roots: [] },
+      { type: 'discoveryFinished' },
+      { type: 'scanFinished' },
+    ]);
     expect(result.repos).toEqual([]);
     expect(runGitMock).not.toHaveBeenCalled();
   });
@@ -288,6 +292,50 @@ describe('runScan', () => {
     expect(result.repos.map((repo) => repo.id).sort()).toEqual([main, submodule]);
     // Grouping waits for the walk, but never holds back scanFinished.
     expect(events.at(-1)).toEqual({ type: 'scanFinished' });
+  });
+
+  describe('discoveryFinished', () => {
+    const at = (events: ScanEvent[], type: ScanEvent['type']) => events.findIndex((event) => event.type === type);
+    const lastAt = (events: ScanEvent[], type: ScanEvent['type']) =>
+      events.findLastIndex((event) => event.type === type);
+
+    it.each([
+      { name: 'plain repos', worktree: null },
+      { name: 'a worktree grouped under its main repo', worktree: 'grouped' },
+      { name: 'a worktree whose main repo is outside the roots', worktree: 'outside' },
+      { name: 'a worktree whose check fails', worktree: 'failed' },
+    ] as const)('comes once, after every find and grouping, before scanFinished, with $name', async ({ worktree }) => {
+      const main = await fx.repo('root/main');
+      await fx.repo('root/other');
+      const outside = await fx.repo('elsewhere/main');
+      const wt = await fx.repo('root/a-worktree', 'file');
+      runGitMock.mockImplementation(
+        fakeGit({
+          linked: new Map(worktree === null ? [] : [[wt, worktree === 'outside' ? outside : main]]),
+          ...(worktree === 'failed' ? { failRevParse: new Set([wt]) } : {}),
+          delayMs: 1,
+        }),
+      );
+
+      const { events } = await scan([fx.abs('root')]);
+
+      expect(eventsOfType(events, 'discoveryFinished')).toHaveLength(1);
+      const discovered = at(events, 'discoveryFinished');
+      expect(discovered).toBeGreaterThan(lastAt(events, 'repoFound'));
+      expect(discovered).toBeGreaterThan(lastAt(events, 'repoGrouped'));
+      expect(eventsOfType(events, 'repoGrouped')).toHaveLength(worktree === 'grouped' ? 1 : 0);
+      expect(events.at(-1)).toEqual({ type: 'scanFinished' });
+    });
+
+    it('does not wait for the git jobs of repos that are not worktrees', async () => {
+      await fx.repo('a');
+      await fx.repo('b');
+      runGitMock.mockImplementation(fakeGit({ delayMs: 20 }));
+
+      const { events } = await scan([fx.base]);
+
+      expect(at(events, 'discoveryFinished')).toBeLessThan(at(events, 'repoDetails'));
+    });
   });
 
   it('keeps a linked worktree as its own entry when its main repo is outside the roots', async () => {
@@ -632,7 +680,7 @@ describe('runScan', () => {
       throw new Error('boom');
     });
     await expect(runScan(request(['/x']), (event) => events.push(event), { walk })).rejects.toThrow('boom');
-    expect(events.map((event) => event.type)).toEqual(['scanStarted', 'scanFinished']);
+    expect(events.map((event) => event.type)).toEqual(['scanStarted', 'discoveryFinished', 'scanFinished']);
   });
 });
 

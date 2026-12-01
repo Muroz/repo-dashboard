@@ -1,0 +1,164 @@
+// @vitest-environment jsdom
+
+// ADR-0019 clause 5 through the real wiring (App, scan store, list, card and
+// worktree store): a Refresh keeps every shown value in place until its new
+// result arrives, and never shows a skeleton for an entry that has details.
+
+import '../../notes/testDom';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { RepoDashboardApi, RepoDetails, ScanEvent, WorktreeDetailsResult } from '../../../shared/types';
+import { App } from '../../App';
+
+afterEach(cleanup);
+
+const REPO = '/code/app';
+const OTHER = '/code/other';
+const TREE = '/code/app-feature';
+
+function details(branch: string, subject: string): RepoDetails {
+  return {
+    head: { kind: 'branch', name: branch },
+    changes: { staged: 0, modified: 0, untracked: 0 },
+    upstream: null,
+    lastCommit: { subject, author: 'Ada', date: '2026-11-01T00:00:00Z' },
+    remoteUrl: null,
+    worktrees: [{ path: TREE, branch: 'feature', prunable: false, missing: false }],
+    projectTypes: [],
+  };
+}
+
+const found = (id: string): ScanEvent => ({
+  type: 'repoFound',
+  id,
+  name: id.split('/').pop()!,
+  path: id,
+  realpath: id,
+  displayPath: id,
+  maybeWorktree: false,
+});
+
+/** A bridge whose calls stay pending, except the scan events and worktree reads the test drives. */
+function fakeApi() {
+  let send: (event: ScanEvent) => void = () => {};
+  const replies: ((result: WorktreeDetailsResult) => void)[] = [];
+  const getWorktreeDetails = vi.fn(
+    () => new Promise<WorktreeDetailsResult>((resolve) => replies.push(resolve)),
+  );
+  const api = new Proxy({} as RepoDashboardApi, {
+    get: (_target, name) => {
+      if (name === 'onScanEvent') {
+        return (listener: (event: ScanEvent) => void) => {
+          send = listener;
+          return () => {};
+        };
+      }
+      if (name === 'startScan') return () => {};
+      if (name === 'getWorktreeDetails') return getWorktreeDetails;
+      return () => new Promise(() => {});
+    },
+  });
+  const emit = (...events: ScanEvent[]) =>
+    act(() => {
+      for (const event of events) send(event);
+    });
+  return { api, emit, replies, getWorktreeDetails };
+}
+
+const card = (name: string) =>
+  screen.getAllByTestId('repo-card').find((c) => within(c).getByTestId('repo-name').textContent === name)!;
+const skeletons = (name: string) => within(card(name)).queryAllByRole('status', { name: 'Loading details' });
+
+describe('a Refresh of a card that is already shown', () => {
+  it('keeps its values in the same slots, with no skeleton, until the new result replaces them', () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} />);
+    emit(
+      { type: 'scanStarted', roots: ['/code'] },
+      found(REPO),
+      { type: 'repoDetails', id: REPO, details: details('main', 'Old subject') },
+      { type: 'scanFinished' },
+    );
+    const slots = within(card('app')).getByTestId('git-details');
+    const branch = within(card('app')).getByTestId('branch');
+
+    emit({ type: 'scanStarted', roots: ['/code'] }, found(REPO), found(OTHER));
+    expect(skeletons('app')).toEqual([]);
+    expect(within(card('app')).getByTestId('branch').textContent).toBe('main');
+    expect(within(card('app')).getByTestId('commit-subject').textContent).toBe('Old subject');
+    // A repo the Refresh finds joins the list only when the scan ends (R-22).
+    expect(screen.getAllByTestId('repo-card')).toHaveLength(1);
+
+    emit({ type: 'repoDetails', id: REPO, details: details('next', 'New subject') });
+    expect(skeletons('app')).toEqual([]);
+    expect(within(card('app')).getByTestId('git-details')).toBe(slots);
+    expect(within(card('app')).getByTestId('branch')).toBe(branch);
+    expect(branch.textContent).toBe('next');
+    expect(within(card('app')).getByTestId('commit-subject').textContent).toBe('New subject');
+
+    emit({ type: 'scanFinished' });
+    expect(skeletons('app')).toEqual([]);
+    // It has no details yet, so it does show its skeleton.
+    expect(skeletons('other')).toHaveLength(1);
+  });
+
+  it('replaces its values with the error when the Refresh fails for it', () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} />);
+    emit(
+      { type: 'scanStarted', roots: ['/code'] },
+      found(REPO),
+      { type: 'repoDetails', id: REPO, details: details('main', 'Old subject') },
+      { type: 'scanFinished' },
+    );
+
+    emit({ type: 'scanStarted', roots: ['/code'] }, found(REPO));
+    emit({ type: 'repoError', id: REPO, message: 'git status failed: exit 128' });
+    expect(within(card('app')).getByTestId('git-details-error').textContent).toBe('git status failed: exit 128');
+    expect(within(card('app')).queryByTestId('git-details')).toBeNull();
+    expect(skeletons('app')).toEqual([]);
+
+    emit({ type: 'scanFinished' });
+    expect(within(card('app')).getByTestId('git-details-error').textContent).toBe('git status failed: exit 128');
+  });
+
+  it('keeps an open worktree row showing its details until the new read arrives', async () => {
+    const { api, emit, replies, getWorktreeDetails } = fakeApi();
+    render(<App api={api} />);
+    const scan = (branch: string) =>
+      emit(
+        { type: 'scanStarted', roots: ['/code'] },
+        found(REPO),
+        { type: 'repoDetails', id: REPO, details: details(branch, 'Subject') },
+        { type: 'scanFinished' },
+      );
+    scan('main');
+
+    // The section starts closed, so the scan added no rows.
+    expect(within(card('app')).queryByTestId('worktree')).toBeNull();
+    fireEvent.click(within(card('app')).getByTestId('worktrees-toggle'));
+    fireEvent.click(within(card('app')).getByTestId('worktree-toggle'));
+    const row = () => within(card('app')).getByTestId('worktree-details');
+    expect(within(row()).getByRole('status', { name: 'Loading worktree details' })).toBeTruthy();
+    const loaded = (name: string): WorktreeDetailsResult => ({
+      ok: true,
+      details: {
+        head: { kind: 'branch', name },
+        changes: { staged: 0, modified: 0, untracked: 0 },
+        upstream: null,
+        lastCommit: null,
+      },
+    });
+    await act(async () => replies[0]!(loaded('feature')));
+    expect(within(row()).getByTestId('branch').textContent).toBe('feature');
+
+    scan('main');
+    expect(getWorktreeDetails).toHaveBeenCalledTimes(2);
+    expect(within(row()).queryByRole('status')).toBeNull();
+    expect(within(row()).getByTestId('branch').textContent).toBe('feature');
+
+    await act(async () => replies[1]!(loaded('feature-2')));
+    expect(within(row()).queryByRole('status')).toBeNull();
+    expect(within(row()).getByTestId('branch').textContent).toBe('feature-2');
+  });
+});

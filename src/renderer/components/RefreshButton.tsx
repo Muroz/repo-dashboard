@@ -1,3 +1,7 @@
+// The Refresh control keeps one size in both states (ADR-0019 clause 4): its
+// width comes from `--size-refresh-width`, its label stays "Refresh", and the
+// spinner takes the icon's box.
+
 import * as stylex from '@stylexjs/stylex';
 
 const spin = stylex.keyframes({
@@ -8,25 +12,28 @@ const spin = stylex.keyframes({
 const styles = stylex.create({
   button: {
     alignItems: 'center',
+    boxSizing: 'border-box',
     display: 'inline-flex',
+    flexShrink: 0,
     font: 'inherit',
-    gap: 8,
-    paddingBlock: 6,
-    paddingInline: 12,
+    gap: 'var(--space-4)',
+    justifyContent: 'center',
+    paddingBlock: 'var(--space-3)',
+    paddingInline: 'var(--space-5)',
+    whiteSpace: 'nowrap',
+    width: 'var(--size-refresh-width)',
+  },
+  icon: {
+    display: 'inline-flex',
+    flexShrink: 0,
+    height: 'var(--size-icon-sm)',
+    width: 'var(--size-icon-sm)',
   },
   spinner: {
-    animationDuration: '0.8s',
+    animationDuration: 'calc(var(--motion-duration-slow) * 3)',
     animationIterationCount: 'infinite',
     animationName: spin,
     animationTimingFunction: 'linear',
-    borderColor: 'currentColor',
-    borderRadius: '50%',
-    borderStyle: 'solid',
-    borderTopColor: 'transparent',
-    borderWidth: 2,
-    display: 'inline-block',
-    height: 12,
-    width: 12,
   },
 });
 
@@ -48,7 +55,19 @@ export function RefreshButton({ scanning, onRefresh }: RefreshButtonProps) {
         if (!scanning) onRefresh();
       }}
     >
-      {scanning && <span role="progressbar" aria-label="Scanning" {...stylex.props(styles.spinner)} />}
+      {scanning ? (
+        <span role="progressbar" aria-label="Scanning" data-testid="refresh-icon" {...stylex.props(styles.icon)}>
+          <svg viewBox="0 0 12 12" width="100%" height="100%" fill="none" stroke="currentColor" strokeWidth="2" {...stylex.props(styles.spinner)}>
+            <path d="M6 1a5 5 0 1 1-5 5" />
+          </svg>
+        </span>
+      ) : (
+        <span aria-hidden="true" data-testid="refresh-icon" {...stylex.props(styles.icon)}>
+          <svg viewBox="0 0 12 12" width="100%" height="100%" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <path d="M10.5 6a4.5 4.5 0 1 1-1.3-3.2M10.5 1v2.5H8" />
+          </svg>
+        </span>
+      )}
       Refresh
     </button>
   );

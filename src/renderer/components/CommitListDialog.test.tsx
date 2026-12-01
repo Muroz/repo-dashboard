@@ -158,13 +158,14 @@ describe('the ahead and behind counts in the upstream pill', () => {
     expect(within(dialog).queryByTestId('more-commits')?.textContent ?? null).toBe(more);
   });
 
-  it('shows a loading line until the commits arrive', async () => {
+  it('shows a skeleton with one row per counted commit until the commits arrive', async () => {
     let resolve!: (result: CommitsBetweenResult) => void;
     const api = fakeCommits(() => new Promise((done) => (resolve = done)));
     const pill = renderCard(fx.aheadOnly, api);
     fireEvent.click(within(pill).getByTestId('ahead-commits-button'));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByRole('status').textContent).toBe('Loading commits…');
+    const skeleton = within(dialog).getByRole('status', { name: 'Loading commits' });
+    expect(skeleton.children).toHaveLength(fx.aheadOnly.details!.upstream!.ahead);
 
     await act(async () => resolve({ ok: true, commits: AHEAD }));
     expect(within(dialog).queryByRole('status')).toBeNull();

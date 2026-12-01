@@ -12,7 +12,7 @@ import { WorktreeRowsProvider } from './components/WorktreeList';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';
-import { createScanStore, type ScanStore } from './store/scanStore';
+import { createScanStore, selectListedEntries, type ScanStore } from './store/scanStore';
 import { createWorktreeRowsStore } from './store/worktreeRowsStore';
 import { OrphanedNotesView } from './views/OrphanedNotes';
 import { SettingsView } from './views/Settings';
@@ -102,6 +102,7 @@ export function App({ api, store: givenStore }: AppProps) {
   const [listPrefs, updateListPrefs] = useListPrefs(api);
   const notes = useNotes(api, `${scansFinished}:${notesChanged}`);
   const entries = useMemo(() => [...state.entries.values()], [state.entries]);
+  const listedEntries = useMemo(() => selectListedEntries(state), [state]);
   const rootErrors = useMemo(() => Object.values(state.rootErrors), [state.rootErrors]);
 
   const [view, setView] = useState<View>('repos');
@@ -172,7 +173,10 @@ export function App({ api, store: givenStore }: AppProps) {
                 <FastForwardProvider value={fastForward}>
                   <WorktreeRowsProvider value={worktreeRows}>
                     <RepoList
-                      entries={entries}
+                      entries={listedEntries}
+                      foundEntries={entries}
+                      commitTimes={state.commitTimes}
+                      finding={state.discovering && state.listed.size === 0}
                       rootErrors={rootErrors}
                       folderErrors={state.folderErrors}
                       finishedRoots={state.finishedRoots}

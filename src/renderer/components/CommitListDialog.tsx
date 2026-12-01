@@ -7,6 +7,9 @@ import * as stylex from '@stylexjs/stylex';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { MAX_LISTED_COMMITS, type CommitSide, type CommitSummary, type CommitsApi } from '../../shared/types';
 import { formatRelative } from './repoCard/format';
+import { rowStyles } from './rowLayout';
+import { CommitListSkeleton, expectedCommitListRows } from './skeletons/CommitListSkeleton';
+import { ErrorRows } from './skeletons/ErrorRows';
 import { termLookStyle } from './termLook';
 
 const mono = termLookStyle('mono');
@@ -50,28 +53,21 @@ const styles = stylex.create({
     fontSize: 16,
     margin: 0,
   },
+  // The list scrolls inside the dialog; its own height is its rows (ADR-0019 clause 1).
+  scroller: {
+    minHeight: 0,
+    overflowY: 'auto',
+  },
   list: {
     display: 'flex',
     flexDirection: 'column',
     fontSize: 13,
-    gap: 6,
+    gap: 0,
     listStyle: 'none',
     margin: 0,
-    overflowY: 'auto',
     padding: 0,
   },
-  commit: {
-    alignItems: 'baseline',
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
   note: {
-    fontSize: 13,
-    margin: 0,
-  },
-  error: {
-    color: '#b00020',
     fontSize: 13,
     margin: 0,
   },
@@ -166,50 +162,13 @@ export function CommitCountButton({ path, side, count, upstreamName, children, n
         <Dialog.Overlay {...stylex.props(styles.overlay)} />
         <Dialog.Content aria-modal="true" aria-describedby={undefined} {...stylex.props(styles.dialog)}>
           <Dialog.Title {...stylex.props(styles.title)}>{title}</Dialog.Title>
-          {list.status === 'loading' && (
-            <p role="status" {...stylex.props(styles.note)}>
-              Loading commits…
-            </p>
-          )}
-          {list.status === 'error' && (
-            <p role="alert" {...stylex.props(styles.error)}>
-              {list.message}
-            </p>
-          )}
-          {list.status === 'loaded' && (
-            <>
-              {list.commits.length === 0 ? (
-                <p {...stylex.props(styles.note)}>No commits.</p>
-              ) : (
-                <ol aria-label={title} {...stylex.props(styles.list)}>
-                  {list.commits.map((commit, index) => (
-                    <li key={`${index}:${commit.shortHash}`}data-testid="listed-commit" {...stylex.props(styles.commit)}>
-                      <span data-testid="listed-commit-hash" {...stylex.props(mono)}>
-                        {commit.shortHash}
-                      </span>
-                      <span data-testid="listed-commit-subject">{commit.subject}</span>
-                      <span data-testid="listed-commit-author" {...stylex.props(muted)}>
-                        {commit.author}
-                      </span>
-                      <time
-                        data-testid="listed-commit-date"
-                        dateTime={commit.date}
-                        title={commit.date}
-                        {...stylex.props(muted)}
-                      >
-                        {formatRelative(commit.date, clock)}
-                      </time>
-                    </li>
-                  ))}
-                </ol>
-              )}
-              {more > 0 && (
-                <p data-testid="more-commits" {...stylex.props(styles.note)}>
-                  and {more} more
-                </p>
-              )}
-            </>
-          )}
+          <div {...stylex.props(styles.scroller)}>
+            {list.status === 'loading' && <CommitListSkeleton count={count} />}
+            {list.status === 'error' && (
+              <ErrorRows rows={expectedCommitListRows(count)} message={list.message} alert />
+            )}
+            {list.status === 'loaded' && <CommitList label={title} commits={list.commits} more={more} now={clock} />}
+          </div>
           <div {...stylex.props(styles.actions)}>
             <Dialog.Close asChild>
               <button type="button" {...stylex.props(styles.close)}>
@@ -220,5 +179,57 @@ export function CommitCountButton({ path, side, count, upstreamName, children, n
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+export interface CommitListProps {
+  /** The list's accessible name. */
+  label: string;
+  commits: readonly CommitSummary[];
+  /** Commits past the listed ones, for the "and N more" row; 0 for none. */
+  more: number;
+  now: Date;
+}
+
+/**
+ * A loaded commit list in `commitListRows` fixed rows, the count
+ * `CommitListSkeleton` reserves for it.
+ */
+export function CommitList({ label, commits, more, now }: CommitListProps) {
+  return (
+    <div data-testid="commit-list" {...stylex.props(rowStyles.stack)}>
+      {commits.length === 0 ? (
+        <p {...stylex.props(rowStyles.row, styles.note)}>No commits.</p>
+      ) : (
+        <ol aria-label={label} {...stylex.props(styles.list)}>
+          {commits.map((commit, index) => (
+            <li key={`${index}:${commit.shortHash}`} data-testid="listed-commit" {...stylex.props(rowStyles.row)}>
+              <span data-testid="listed-commit-hash" {...stylex.props(mono, rowStyles.fixed)}>
+                {commit.shortHash}
+              </span>
+              <span data-testid="listed-commit-subject" title={commit.subject} {...stylex.props(rowStyles.truncate)}>
+                {commit.subject}
+              </span>
+              <span data-testid="listed-commit-author" title={commit.author} {...stylex.props(muted, rowStyles.truncate)}>
+                {commit.author}
+              </span>
+              <time
+                data-testid="listed-commit-date"
+                dateTime={commit.date}
+                title={commit.date}
+                {...stylex.props(muted, rowStyles.fixed)}
+              >
+                {formatRelative(commit.date, now)}
+              </time>
+            </li>
+          ))}
+        </ol>
+      )}
+      {more > 0 && (
+        <p data-testid="more-commits" {...stylex.props(rowStyles.row, styles.note)}>
+          and {more} more
+        </p>
+      )}
+    </div>
   );
 }

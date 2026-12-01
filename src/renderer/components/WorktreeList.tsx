@@ -1,4 +1,6 @@
-// The "Current worktrees" section of a repo card. Each row that git can still
+// The "Current worktrees" section of a repo card. Its heading is one fixed row
+// and a toggle; the rows show only after the user opens it, so a scan never
+// grows a card on its own (ADR-0019 clause 5). Each row that git can still
 // read expands to the card's branch, file counts, upstream pill and last
 // commit, read for that worktree only when the row first opens.
 
@@ -11,6 +13,9 @@ import { createWorktreeRowsStore, type WorktreeRowsStore } from '../store/worktr
 import { OpenActions } from './OpenActions';
 import { abbreviateHome } from './repoCard/format';
 import { HeadAndChanges, LastCommitLine } from './repoCard/StatusParts';
+import { rowStyles, WORKTREE_DETAILS_ROWS } from './rowLayout';
+import { ErrorRows } from './skeletons/ErrorRows';
+import { WorktreeRowSkeleton } from './skeletons/WorktreeRowSkeleton';
 import { TermLabel } from './TermLabel';
 import { termLookStyle } from './termLook';
 
@@ -18,27 +23,12 @@ const mono = termLookStyle('mono');
 
 const styles = stylex.create({
   heading: {
-    fontSize: 13,
-    fontWeight: 600,
-    marginBlock: 4,
-  },
-  list: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 2,
-    listStyle: 'none',
+    fontSize: 'var(--font-size-md)',
+    fontWeight: 'var(--font-weight-semibold)',
     margin: 0,
-    padding: 0,
   },
-  row: {
-    alignItems: 'baseline',
-    display: 'flex',
-    flexWrap: 'wrap',
-    fontSize: 13,
-    gap: 8,
-  },
-  toggle: {
-    backgroundColor: 'transparent',
+  sectionToggle: {
+    background: 'none',
     borderStyle: 'none',
     color: 'inherit',
     cursor: 'pointer',
@@ -48,28 +38,50 @@ const styles = stylex.create({
       content: '"▸ "',
     },
   },
+  list: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 0,
+    listStyle: 'none',
+    margin: 0,
+    padding: 0,
+  },
+  row: {
+    fontSize: 'var(--font-size-md)',
+  },
+  info: {
+    flexGrow: 1,
+  },
+  toggle: {
+    background: 'none',
+    borderStyle: 'none',
+    color: 'inherit',
+    cursor: 'pointer',
+    display: 'flex',
+    font: 'inherit',
+    minWidth: 0,
+    padding: 0,
+    '::before': {
+      content: '"▸ "',
+      flexShrink: 0,
+      whiteSpace: 'pre',
+    },
+  },
   toggleOpen: {
     '::before': {
       content: '"▾ "',
     },
   },
   details: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 4,
-    paddingBlock: 4,
-    paddingInlineStart: 16,
+    paddingBlock: 'var(--space-2)',
+    paddingInlineStart: 'var(--space-6)',
   },
   pill: {
-    alignSelf: 'flex-start',
-    borderRadius: 4,
-    fontSize: 11,
-    paddingBlock: 1,
-    paddingInline: 6,
-  },
-  error: {
-    color: '#b00020',
-    fontSize: 13,
+    borderRadius: 'var(--radius-sm)',
+    fontSize: 'var(--font-size-xs)',
+    // 1px: no space token is that small, and T-035 owns any change in size.
+    paddingBlock: 'calc(var(--space-1) / 2)',
+    paddingInline: 'var(--space-3)',
   },
 });
 
@@ -96,6 +108,8 @@ export function WorktreeList({ repoId, worktrees, homeDir, now }: WorktreeListPr
   const [fallback] = useState(() => (given === null ? createWorktreeRowsStore(null) : null));
   const store = given ?? fallback!;
   const headingId = useId();
+  const listId = useId();
+  const open = useSyncExternalStore(store.subscribe, () => store.isSectionOpen(repoId));
 
   useEffect(() => {
     store.sync(repoId, worktrees);
@@ -103,21 +117,32 @@ export function WorktreeList({ repoId, worktrees, homeDir, now }: WorktreeListPr
 
   return (
     <section aria-labelledby={headingId} data-testid="worktrees">
-      <h3 id={headingId} {...stylex.props(styles.heading)}>
-        Current worktrees ({worktrees.length})
+      <h3 id={headingId} {...stylex.props(rowStyles.row, styles.heading)}>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          data-testid="worktrees-toggle"
+          onClick={() => store.toggleSection(repoId)}
+          {...stylex.props(styles.sectionToggle, open && styles.toggleOpen)}
+        >
+          Current worktrees ({worktrees.length})
+        </button>
       </h3>
-      <ul {...stylex.props(styles.list)}>
-        {worktrees.map((worktree) => (
-          <WorktreeRow
-            key={worktree.path}
-            repoId={repoId}
-            worktree={worktree}
-            shownPath={homeDir === null ? worktree.path : abbreviateHome(worktree.path, homeDir)}
-            store={store}
-            now={now}
-          />
-        ))}
-      </ul>
+      {open && (
+        <ul id={listId} {...stylex.props(styles.list)}>
+          {worktrees.map((worktree) => (
+            <WorktreeRow
+              key={worktree.path}
+              repoId={repoId}
+              worktree={worktree}
+              shownPath={homeDir === null ? worktree.path : abbreviateHome(worktree.path, homeDir)}
+              store={store}
+              now={now}
+            />
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -136,11 +161,16 @@ function WorktreeRow({ repoId, worktree, shownPath, store, now }: WorktreeRowPro
   // git can't read a prunable or missing worktree, so it has nothing to expand.
   const expandable = !worktree.prunable && !worktree.missing;
   const open = expandable && row.open;
+  const path = (
+    <span data-testid="worktree-path" title={worktree.path} {...stylex.props(rowStyles.truncate)}>
+      {shownPath}
+    </span>
+  );
 
   return (
     <li data-testid="worktree">
-      <div {...stylex.props(styles.row)}>
-        <span data-testid="worktree-info" {...stylex.props(styles.row)}>
+      <div {...stylex.props(rowStyles.row, styles.row)}>
+        <span data-testid="worktree-info" {...stylex.props(rowStyles.shrink, styles.info)}>
           {expandable ? (
             <button
               type="button"
@@ -151,17 +181,15 @@ function WorktreeRow({ repoId, worktree, shownPath, store, now }: WorktreeRowPro
               onClick={() => store.toggle(repoId, worktree.path)}
               {...stylex.props(styles.toggle, mono, open && styles.toggleOpen)}
             >
-              <span data-testid="worktree-path">{shownPath}</span>
+              {path}
             </button>
           ) : (
-            <span data-testid="worktree-path" {...stylex.props(mono)}>
-              {shownPath}
-            </span>
+            <span {...stylex.props(mono, rowStyles.shrink)}>{path}</span>
           )}
           {worktree.branch === null ? (
             <TermLabel term="detached">Detached</TermLabel>
           ) : (
-            <TermLabel term="branch" testId="worktree-branch">
+            <TermLabel term="branch" testId="worktree-branch" truncateTitle={worktree.branch}>
               {worktree.branch}
             </TermLabel>
           )}
@@ -173,13 +201,11 @@ function WorktreeRow({ repoId, worktree, shownPath, store, now }: WorktreeRowPro
       {open && (
         <div id={detailsId} data-testid="worktree-details" {...stylex.props(styles.details)}>
           {row.details?.status === 'loaded' ? (
-            <LoadedDetails details={row.details.details} now={now} />
+            <WorktreeRowDetails details={row.details.details} now={now} />
           ) : row.details?.status === 'error' ? (
-            <span role="alert" {...stylex.props(styles.error)}>
-              {row.details.message}
-            </span>
+            <ErrorRows rows={WORKTREE_DETAILS_ROWS} message={row.details.message} alert />
           ) : (
-            <span role="status">Loading worktree details…</span>
+            <WorktreeRowSkeleton />
           )}
         </div>
       )}
@@ -187,19 +213,22 @@ function WorktreeRow({ repoId, worktree, shownPath, store, now }: WorktreeRowPro
   );
 }
 
-function LoadedDetails({ details, now }: { details: WorktreeDetails; now: Date }) {
+/** An expanded worktree row's details: `WORKTREE_DETAILS_ROWS` rows, as its skeleton reserves. */
+export function WorktreeRowDetails({ details, now }: { details: WorktreeDetails; now: Date }) {
   const state = upstreamState(details);
   return (
-    <>
+    <div data-testid="worktree-row-details" {...stylex.props(rowStyles.stack)}>
       <HeadAndChanges head={details.head} changes={details.changes} />
-      <span
-        data-testid="upstream-pill"
-        data-upstream-state={state}
-        {...stylex.props(styles.pill, upstreamPillStyle(state))}
-      >
-        {upstreamLabel(state, details)}
-      </span>
+      <div {...stylex.props(rowStyles.row)}>
+        <span
+          data-testid="upstream-pill"
+          data-upstream-state={state}
+          {...stylex.props(styles.pill, upstreamPillStyle(state))}
+        >
+          {upstreamLabel(state, details)}
+        </span>
+      </div>
       <LastCommitLine lastCommit={details.lastCommit} now={now} />
-    </>
+    </div>
   );
 }

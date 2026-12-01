@@ -154,6 +154,7 @@ describe('add-root empty state', () => {
     expect(api.getScanSettings.mock.calls.length).toBe(settingsReads + 1);
 
     emit({ type: 'scanStarted', roots: [CODING, '/work'] }, missing(CODING), found('/work/app'));
+    emit({ type: 'discoveryFinished' });
     expect(addRootPrompt()).toBeNull();
     expect(within(repoList()!).getByTestId('repo-name').textContent).toBe('app');
     emit({ type: 'scanFinished' });
@@ -216,6 +217,32 @@ describe('no-repos empty state', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('link', { name: 'Open Settings' })).toBeTruthy();
   });
+});
+
+// A first list shows only at `discoveryFinished`, but a repo found before then
+// already means the roots are not empty, whichever empty state showed last.
+describe('an empty state followed by a scan that finds repos', () => {
+  it.each([
+    { name: 'no roots', before: [{ type: 'scanStarted', roots: [] }] },
+    { name: 'the only root missing', before: [{ type: 'scanStarted', roots: [CODING] }, missing(CODING)] },
+    { name: 'every root empty', before: [{ type: 'scanStarted', roots: [CODING] }] },
+  ] satisfies { name: string; before: ScanEvent[] }[])(
+    'shows no prompt between repoFound and discoveryFinished after $name',
+    async ({ before }) => {
+      const { emit } = await renderApp();
+      emit(...before, { type: 'scanFinished' });
+      expect(addRootPrompt() ?? noReposState()).not.toBeNull();
+
+      emit({ type: 'scanStarted', roots: [CODING, '/work'] }, missing(CODING), found('/work/app'));
+      expect(addRootPrompt()).toBeNull();
+      expect(noReposState()).toBeNull();
+      expect(screen.getByRole('status', { name: 'Finding repositories' })).toBeTruthy();
+
+      emit({ type: 'discoveryFinished' });
+      expect(addRootPrompt()).toBeNull();
+      expect(within(repoList()!).getByTestId('repo-name').textContent).toBe('app');
+    },
+  );
 });
 
 describe('a missing root next to a root with repos', () => {

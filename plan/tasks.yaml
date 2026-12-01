@@ -1424,7 +1424,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-033
-    status: todo
+    status: done
     title: Size-reserving skeletons, one-line truncation and a fixed-size Refresh
       control
     description: Replaces T-009's loading placeholders with skeleton components that

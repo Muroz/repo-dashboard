@@ -32,7 +32,11 @@ function renderCard(entry: RepoEntry) {
       </NotesProvider>
     </OpenersProvider>,
   );
-  return screen.getByTestId('repo-card');
+  const card = screen.getByTestId('repo-card');
+  // The worktree section starts closed; open it so its rows render.
+  const worktrees = within(card).queryByTestId('worktrees-toggle');
+  if (worktrees !== null) fireEvent.click(worktrees);
+  return card;
 }
 
 /** The label element on `card` whose own text is `text`. */

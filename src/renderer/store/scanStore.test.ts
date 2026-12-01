@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { RepoDetails, ScanEvent } from '../../shared/types';
-import { createScanStore, initialScanState, reduceScan, rootForPath, type ScanState, UNMATCHED } from './scanStore';
+import {
+  createScanStore,
+  initialScanState,
+  reduceScan,
+  rootForPath,
+  selectListedEntries,
+  type ScanState,
+  UNMATCHED,
+} from './scanStore';
 
 const DETAILS: RepoDetails = {
   head: { kind: 'branch', name: 'main' },
@@ -357,6 +365,109 @@ describe('reduceScan', () => {
   it('ignores results for repos it never saw', () => {
     const state = apply([started]);
     expect(reduceScan(state, { type: 'repoDetails', id: '/nope', details: DETAILS })).toBe(state);
+  });
+});
+
+describe('listed entries and commit times (R-22)', () => {
+  const discovered: ScanEvent = { type: 'discoveryFinished' };
+  const details = (id: string, date: string | null = null): ScanEvent => ({
+    type: 'repoDetails',
+    id,
+    details: { ...DETAILS, lastCommit: date === null ? null : { subject: 's', author: 'a', date } },
+  });
+  const grouped = (id: string): ScanEvent => ({ type: 'repoGrouped', id, mainId: '/code/a' });
+  const listedIds = (state: ScanState) => selectListedEntries(state).map((entry) => entry.id).sort();
+  const firstScan = apply([started, found('/code/a'), found('/code/b'), discovered, details('/code/a'), finished]);
+
+  it.each<{ name: string; before?: ScanState; events: ScanEvent[]; listed: string[] }>([
+    { name: 'a first scan before discovery ends', events: [started, found('/code/a'), details('/code/a')], listed: [] },
+    {
+      name: 'a first scan once discovery ends',
+      events: [started, found('/code/b'), found('/code/a'), discovered],
+      listed: ['/code/a', '/code/b'],
+    },
+    {
+      name: 'a first scan whose worktree was grouped before discovery ended',
+      events: [started, found('/code/a'), found('/code/wt', { maybeWorktree: true }), grouped('/code/wt'), discovered],
+      listed: ['/code/a'],
+    },
+    {
+      name: 'a first scan that ends without discoveryFinished',
+      events: [started, found('/code/a'), finished],
+      listed: ['/code/a'],
+    },
+    {
+      name: 'a Refresh that finds a new repo, before it ends',
+      before: firstScan,
+      events: [started, found('/code/a'), found('/code/b'), found('/code/c'), discovered],
+      listed: ['/code/a', '/code/b'],
+    },
+    {
+      name: 'a Refresh that finds a new repo, once it ends',
+      before: firstScan,
+      events: [started, found('/code/a'), found('/code/b'), found('/code/c'), discovered, finished],
+      listed: ['/code/a', '/code/b', '/code/c'],
+    },
+    {
+      name: 'a Refresh that groups a shown entry, before it ends',
+      before: firstScan,
+      events: [started, found('/code/a'), found('/code/b', { maybeWorktree: true }), grouped('/code/b'), discovered],
+      listed: ['/code/a', '/code/b'],
+    },
+    {
+      name: 'a Refresh that groups a shown entry, once it ends',
+      before: firstScan,
+      events: [started, found('/code/a'), found('/code/b', { maybeWorktree: true }), grouped('/code/b'), finished],
+      listed: ['/code/a'],
+    },
+    {
+      name: 'a scan after one that found nothing, once discovery ends',
+      before: apply([started, discovered, finished]),
+      events: [started, found('/code/a'), discovered],
+      listed: ['/code/a'],
+    },
+  ])('lists the right entries after $name', ({ before = initialScanState, events, listed }) => {
+    expect(listedIds(apply(events, before))).toEqual(listed);
+  });
+
+  it('keeps a shown entry that a Refresh groups, with its details, until the scan ends', () => {
+    const during = apply([started, found('/code/b', { maybeWorktree: true }), grouped('/code/b')], firstScan);
+    expect(during.entries.get('/code/b')).toEqual(firstScan.entries.get('/code/b'));
+  });
+
+  it.each<{ name: string; events: ScanEvent[]; discovering: boolean }>([
+    { name: 'scanStarted', events: [started], discovering: true },
+    { name: 'repoFound', events: [started, found('/code/a')], discovering: true },
+    { name: 'discoveryFinished', events: [started, found('/code/a'), discovered], discovering: false },
+    { name: 'scanFinished alone', events: [started, found('/code/a'), finished], discovering: false },
+  ])('is discovering after $name: $discovering', ({ events, discovering }) => {
+    expect(apply(events).discovering).toBe(discovering);
+  });
+
+  it('takes commit times only when a scan ends, and only for entries with a usable date', () => {
+    const during = apply([
+      started,
+      found('/code/a'),
+      found('/code/b'),
+      found('/code/c'),
+      found('/code/d'),
+      found('/code/e'),
+      discovered,
+      details('/code/a', '2026-01-01T00:00:00Z'),
+      details('/code/b'),
+      { type: 'repoError', id: '/code/c', message: 'git failed' },
+      details('/code/d', 'not a date'),
+    ]);
+    expect(during.commitTimes.size).toBe(0);
+    const ended = reduceScan(during, finished);
+    expect([...ended.commitTimes]).toEqual([['/code/a', Date.parse('2026-01-01T00:00:00Z')]]);
+
+    // A newer result mid-scan, as after an update, leaves the times alone.
+    const updated = apply([started, details('/code/b', '2026-06-01T00:00:00Z')], ended);
+    expect(updated.commitTimes).toBe(ended.commitTimes);
+    expect(reduceScan(apply([found('/code/b')], updated), finished).commitTimes.get('/code/b')).toBe(
+      Date.parse('2026-06-01T00:00:00Z'),
+    );
   });
 });
 

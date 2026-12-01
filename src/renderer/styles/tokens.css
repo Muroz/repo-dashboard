@@ -166,9 +166,17 @@
   --space-7: 24px;
   --space-8: 32px;
 
+  /*
+   * Fixed heights for one line of content. A loaded region and its skeleton
+   * both take their height from these (ADR-0019 clause 1).
+   */
   --row-height-sm: 24px;
   --row-height-md: 32px;
   --row-height-lg: 40px;
+
+  /* Fixed control sizes, so a busy state keeps its box (ADR-0019 clause 4). */
+  --size-refresh-width: 96px;
+  --size-icon-sm: 12px;
 }
 
 @media (prefers-color-scheme: dark) {

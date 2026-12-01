@@ -136,6 +136,13 @@ export type ScanEvent =
    * job had not finished.
    */
   | { type: 'scanError'; code: 'GIT_NOT_FOUND'; message: string }
+  /**
+   * The walk has ended and every possible worktree is grouped or known to
+   * stay an entry, so no `repoFound` or `repoGrouped` follows. Sent at most
+   * once per scan, before `scanFinished`. A scan that fails early can skip
+   * it, and the renderer then shows the list at `scanFinished`.
+   */
+  | { type: 'discoveryFinished' }
   | { type: 'scanFinished' };
 
 export type SortOrder = 'name' | 'lastCommit';

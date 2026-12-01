@@ -27,7 +27,11 @@ function renderCard(entry: RepoEntry, openers = fakeOpeners()) {
       </NotesProvider>
     </OpenersProvider>,
   );
-  return { openers, card: screen.getByTestId('repo-card') };
+  const card = screen.getByTestId('repo-card');
+  // The worktree section starts closed; open it so its rows render.
+  const worktrees = within(card).queryByTestId('worktrees-toggle');
+  if (worktrees !== null) fireEvent.click(worktrees);
+  return { openers, card };
 }
 
 /** Lets the opener promise resolve and React apply the result. */

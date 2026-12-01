@@ -8,12 +8,14 @@ import * as stylex from '@stylexjs/stylex';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { canFastForward } from '../../shared/canFastForward';
 import type { FastForwardApi, RepoDetails } from '../../shared/types';
+import { rowStyles } from './rowLayout';
 
 const styles = stylex.create({
+  // The button sits in the card's upstream row, which has a fixed height.
   row: {
-    alignItems: 'baseline',
+    alignItems: 'center',
     display: 'flex',
-    flexWrap: 'wrap',
+    flexShrink: 0,
     fontSize: 13,
     gap: 8,
   },
@@ -61,11 +63,11 @@ const styles = stylex.create({
     paddingBlock: 6,
     paddingInline: 12,
   },
+  // One line in the upstream row; `title` holds the whole text (ADR-0019 clause 2).
   error: {
     color: '#b00020',
     fontSize: 13,
     margin: 0,
-    whiteSpace: 'pre-wrap',
   },
   note: {
     color: '#555',
@@ -108,7 +110,7 @@ export function UpdateButton({ id, name, details }: UpdateButtonProps) {
 
   if (context === null || !context.enabled) return null;
   const errorLine = error !== null && (
-    <p role="alert" data-testid="update-error" {...stylex.props(styles.error)}>
+    <p role="alert" data-testid="update-error" title={error} {...stylex.props(styles.error, rowStyles.truncate)}>
       {error}
     </p>
   );
@@ -116,7 +118,7 @@ export function UpdateButton({ id, name, details }: UpdateButtonProps) {
   if (!canFastForward(details, definesFilters)) {
     if (definesFilters && canFastForward(details, false)) {
       return (
-        <p data-testid="update-filters" {...stylex.props(styles.note)}>
+        <p data-testid="update-filters" title={FILTERS_NOTE} {...stylex.props(styles.note, rowStyles.truncate)}>
           {FILTERS_NOTE}
         </p>
       );

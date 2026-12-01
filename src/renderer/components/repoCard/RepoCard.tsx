@@ -6,6 +6,9 @@ import { PROJECT_TYPE_LABELS, typeColorStyle } from '../../theme/projectTypeColo
 import { CommitCountButton } from '../CommitListDialog';
 import { EntryNote } from '../EntryNote';
 import { OpenActions } from '../OpenActions';
+import { GIT_DETAILS_ROWS, rowStyles } from '../rowLayout';
+import { ErrorRows } from '../skeletons/ErrorRows';
+import { GitDetailsSkeleton } from '../skeletons/GitDetailsSkeleton';
 import { TermLabel } from '../TermLabel';
 import { UpdateButton } from '../UpdateButton';
 import { WorktreeList } from '../WorktreeList';
@@ -15,17 +18,12 @@ import { HeadAndChanges, LastCommitLine } from './StatusParts';
 
 const mono = termLookStyle('mono');
 
-const pulse = stylex.keyframes({
-  '0%': { opacity: 0.4 },
-  '50%': { opacity: 1 },
-  '100%': { opacity: 0.4 },
-});
-
 const styles = stylex.create({
   card: {
     display: 'flex',
     flexDirection: 'column',
     gap: 6,
+    minWidth: 0,
   },
   edged: {
     borderInlineStartStyle: 'solid',
@@ -33,42 +31,24 @@ const styles = stylex.create({
     paddingInlineStart: 8,
   },
   header: {
-    alignItems: 'center',
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: 8,
     justifyContent: 'space-between',
   },
   title: {
-    alignItems: 'center',
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: 8,
+    flexGrow: 1,
+    overflow: 'hidden',
   },
   name: {
     fontWeight: 600,
   },
-  row: {
-    alignItems: 'baseline',
-    display: 'flex',
-    flexWrap: 'wrap',
+  text: {
     fontSize: 13,
-    gap: 8,
   },
   badge: {
     borderRadius: 4,
+    flexShrink: 0,
     fontSize: 11,
     paddingBlock: 1,
     paddingInline: 6,
-  },
-  skeleton: {
-    animationDuration: '1.2s',
-    animationIterationCount: 'infinite',
-    animationName: pulse,
-    backgroundColor: '#e4e4e4',
-    borderRadius: 4,
-    height: 12,
-    width: '40%',
   },
   error: {
     color: '#b00020',
@@ -91,9 +71,14 @@ export interface RepoCardProps {
  * row reads its details through `WorktreeRowsProvider`, only when expanded. It shows the
  * remote URL as received: the main process strips credentials (ADR-0004
  * clause 7).
+ *
+ * Every row has a fixed height, so the card keeps its height from the first
+ * render: the git details take the rows `GitDetailsSkeleton` reserved, and
+ * only the user's expand or collapse changes the height (ADR-0019).
  */
 export function RepoCard({ entry, now }: RepoCardProps) {
-  const details = entry.status === 'loaded' ? entry.details : undefined;
+  // A Refresh that fails replaces the last scan's details with the error.
+  const details = entry.status === 'error' ? undefined : entry.details;
   const state = details === undefined ? undefined : upstreamState(details);
   const edge = state === undefined ? null : upstreamEdgeStyle(state);
 
@@ -103,9 +88,9 @@ export function RepoCard({ entry, now }: RepoCardProps) {
       data-upstream-state={state}
       {...stylex.props(styles.card, edge !== null && styles.edged, edge)}
     >
-      <div {...stylex.props(styles.header)}>
-        <span {...stylex.props(styles.title)}>
-          <span data-testid="repo-name" {...stylex.props(styles.name)}>
+      <div {...stylex.props(rowStyles.rowMd, styles.header)}>
+        <span {...stylex.props(rowStyles.shrink, styles.title)}>
+          <span data-testid="repo-name" title={entry.name} {...stylex.props(rowStyles.truncate, styles.name)}>
             {entry.name}
           </span>
           {details !== undefined && state !== undefined && (
@@ -117,18 +102,31 @@ export function RepoCard({ entry, now }: RepoCardProps) {
               <UpstreamPillLabel state={state} details={details} path={entry.path} now={now} />
             </span>
           )}
+          {details !== undefined && details.projectTypes.length > 0 && (
+            <span data-testid="type-badges" {...stylex.props(rowStyles.shrink, styles.text)}>
+              {details.projectTypes.map((type) => (
+                <span key={type} data-testid="type-badge" {...stylex.props(styles.badge, typeColorStyle(type))}>
+                  {PROJECT_TYPE_LABELS[type]}
+                </span>
+              ))}
+            </span>
+          )}
         </span>
         <OpenActions path={entry.path} label={entry.name} />
       </div>
-      <span data-testid="repo-path" {...stylex.props(mono)}>
-        {entry.displayPath}
-      </span>
-      {entry.status === 'loading' && (
-        <span role="status" aria-label="Loading details" {...stylex.props(styles.skeleton)} />
-      )}
-      {entry.status === 'error' && <span {...stylex.props(styles.error)}>{entry.error}</span>}
-      {entry.status === 'loaded' && entry.details !== undefined && (
-        <Details entry={entry} details={entry.details} now={now ?? new Date()} />
+      <div {...stylex.props(rowStyles.row)}>
+        <span data-testid="repo-path" title={entry.displayPath} {...stylex.props(mono, rowStyles.truncate)}>
+          {entry.displayPath}
+        </span>
+      </div>
+      {/* An entry with details keeps showing them while a Refresh reads it
+          again, so the skeleton shows only before the first result (ADR-0019 clause 5). */}
+      {entry.status === 'error' ? (
+        <ErrorRows rows={GIT_DETAILS_ROWS} message={entry.error ?? ''} testId="git-details-error" />
+      ) : details !== undefined ? (
+        <Details entry={entry} details={details} now={now ?? new Date()} />
+      ) : (
+        <GitDetailsSkeleton />
       )}
       <EntryNote realpath={entry.id} label={entry.name} />
     </article>
@@ -172,65 +170,72 @@ function UpstreamPillLabel({ state, details, path, now }: UpstreamPillLabelProps
   return button(state);
 }
 
-function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetails; now: Date }) {
-  const { head, changes, upstream, lastCommit, remoteUrl, worktrees, projectTypes } = details;
+/**
+ * The card's git details in `GIT_DETAILS_ROWS` fixed rows: branch and counts,
+ * upstream (with the Update button and any fetch error), last commit, remote,
+ * and the worktree heading or an empty row.
+ */
+export function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetails; now: Date }) {
+  const { head, changes, upstream, lastCommit, remoteUrl, worktrees } = details;
   // Worktree paths reach the renderer in full. Reuse the home folder the main
   // process abbreviated in `displayPath`, so the renderer needs no `os` call.
   const homeDir = homeDirFromDisplayPath(entry.path, entry.displayPath);
 
   return (
-    <>
-      {projectTypes.length > 0 && (
-        <div data-testid="type-badges" {...stylex.props(styles.row)}>
-          {projectTypes.map((type) => (
-            <span key={type} data-testid="type-badge" {...stylex.props(styles.badge, typeColorStyle(type))}>
-              {PROJECT_TYPE_LABELS[type]}
-            </span>
-          ))}
-        </div>
-      )}
-
+    <div data-testid="git-details" {...stylex.props(rowStyles.stack)}>
       <HeadAndChanges head={head} changes={changes} />
 
-      <div data-testid="upstream" {...stylex.props(styles.row)}>
-        {upstream === null ? (
-          <TermLabel term="noUpstream">No upstream</TermLabel>
-        ) : (
-          <>
-            <TermLabel term="upstream">{upstream.name}</TermLabel>
-            <TermLabel term="ahead" testId="ahead">
-              {upstream.ahead} ahead
-            </TermLabel>
-            <TermLabel term="behind" testId="behind">
-              {upstream.behind} behind
-            </TermLabel>
-            {/* The app fetches only with Fetch on refresh on (ADR-0008), so the counts can be stale. */}
-            <TermLabel term="asOfLastFetch">as of last fetch</TermLabel>
-          </>
+      <div {...stylex.props(rowStyles.row, styles.text)}>
+        <div data-testid="upstream" {...stylex.props(rowStyles.shrink)}>
+          {upstream === null ? (
+            <TermLabel term="noUpstream">No upstream</TermLabel>
+          ) : (
+            <>
+              <TermLabel term="upstream" truncateTitle={upstream.name}>
+                {upstream.name}
+              </TermLabel>
+              <TermLabel term="ahead" testId="ahead">
+                {upstream.ahead} ahead
+              </TermLabel>
+              <TermLabel term="behind" testId="behind">
+                {upstream.behind} behind
+              </TermLabel>
+              {/* The app fetches only with Fetch on refresh on (ADR-0008), so the counts can be stale. */}
+              <TermLabel term="asOfLastFetch">as of last fetch</TermLabel>
+            </>
+          )}
+        </div>
+        <UpdateButton id={entry.id} name={entry.name} details={details} />
+        {details.fetchError !== undefined && (
+          <span
+            data-testid="fetch-error"
+            title={details.fetchError}
+            {...stylex.props(styles.error, rowStyles.truncate)}
+          >
+            {details.fetchError}
+          </span>
         )}
       </div>
-
-      {details.fetchError !== undefined && (
-        <span data-testid="fetch-error" {...stylex.props(styles.error)}>
-          {details.fetchError}
-        </span>
-      )}
-
-      <UpdateButton id={entry.id} name={entry.name} details={details} />
 
       <LastCommitLine lastCommit={lastCommit} now={now} />
 
-      <div data-testid="remote" {...stylex.props(styles.row)}>
-        {remoteUrl === null ? (
-          <TermLabel term="noRemote">No remote</TermLabel>
-        ) : (
-          <TermLabel term="remote">{remoteUrl}</TermLabel>
-        )}
+      <div {...stylex.props(rowStyles.row, styles.text)}>
+        <div data-testid="remote" {...stylex.props(rowStyles.shrink)}>
+          {remoteUrl === null ? (
+            <TermLabel term="noRemote">No remote</TermLabel>
+          ) : (
+            <TermLabel term="remote" truncateTitle={remoteUrl}>
+              {remoteUrl}
+            </TermLabel>
+          )}
+        </div>
       </div>
 
-      {worktrees.length > 0 && (
+      {worktrees.length > 0 ? (
         <WorktreeList repoId={entry.id} worktrees={worktrees} homeDir={homeDir} now={now} />
+      ) : (
+        <div aria-hidden="true" {...stylex.props(rowStyles.row)} />
       )}
-    </>
+    </div>
   );
 }

@@ -70,7 +70,15 @@ pnpm run typecheck
 pnpm test
 ```
 
-`pnpm test` runs the Vitest suite, then `pnpm run lint:deps` and `pnpm run lint:git`. The next two sections describe them.
+`pnpm test` runs the Vitest suite, then `pnpm run lint:deps`, `pnpm run lint:git` and `pnpm run lint:styles`. The next two sections describe the first two lint checks.
+
+Vitest runs two projects. `unit` runs every other test in Node or jsdom. `layout` runs the `*.layout.test.tsx` files in headless Chromium, because they measure real element sizes, such as a skeleton's height against its loaded content ([ADR-0019](docs/adr/0019-loading-placeholders-reserve-the-loaded-size-and-o.md)). Install that browser once per machine:
+
+```sh
+pnpm exec playwright install --only-shell chromium
+```
+
+`pnpm run test:e2e` builds the app and runs the Playwright specs in `e2e/` against it. `e2e/layoutShift.spec.ts` fails if a list entry or the Refresh control moves during a scan or a Refresh ([ADR-0019](docs/adr/0019-loading-placeholders-reserve-the-loaded-size-and-o.md) clause 8, as amended by [ADR-0022](docs/adr/0022-the-layout-shift-test-lives-in-the-playwright-specs.md)).
 
 ## Read-only git
 

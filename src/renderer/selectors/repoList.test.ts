@@ -4,6 +4,7 @@ import {
   compareByLastCommit,
   compareByName,
   isDirty,
+  lastCommitTime,
   matchesSearch,
   matchesTypes,
   selectVisibleEntries,
@@ -41,6 +42,19 @@ function repo(
 
 const names = (entries: readonly RepoEntry[]) => entries.map((entry) => entry.name);
 const view: ListView = { query: '', dirtyOnly: false, typeFilter: [], sort: 'name' };
+
+/** The commit times a scan store would hold had a scan just ended with `entries`. */
+function timesOf(entries: readonly RepoEntry[]): Map<string, number> {
+  const times = new Map<string, number>();
+  for (const entry of entries) {
+    const time = lastCommitTime(entry);
+    if (time !== null) times.set(entry.id, time);
+  }
+  return times;
+}
+
+const select = (entries: readonly RepoEntry[], v: ListView, times = timesOf(entries)) =>
+  selectVisibleEntries(entries, v, times);
 
 describe('matchesSearch', () => {
   it('matches on the name and on the path', () => {
@@ -90,15 +104,15 @@ describe('selectVisibleEntries', () => {
   const entries = [repo('beta', { dirty: true }), repo('alpha'), repo('Alpine', { dirty: true }), repo('gamma')];
 
   it('filters by search and restores every entry once the query is cleared', () => {
-    expect(names(selectVisibleEntries(entries, { ...view, query: 'AL' }).visible)).toEqual(['alpha', 'Alpine']);
-    const cleared = selectVisibleEntries(entries, { ...view, query: '' });
+    expect(names(select(entries, { ...view, query: 'AL' }).visible)).toEqual(['alpha', 'Alpine']);
+    const cleared = select(entries, { ...view, query: '' });
     expect(names(cleared.visible)).toEqual(['alpha', 'Alpine', 'beta', 'gamma']);
     expect(cleared.total).toBe(4);
   });
 
   it('combines the dirty filter with search using AND', () => {
-    expect(names(selectVisibleEntries(entries, { ...view, dirtyOnly: true }).visible)).toEqual(['Alpine', 'beta']);
-    const both = selectVisibleEntries(entries, { ...view, dirtyOnly: true, query: 'al' });
+    expect(names(select(entries, { ...view, dirtyOnly: true }).visible)).toEqual(['Alpine', 'beta']);
+    const both = select(entries, { ...view, dirtyOnly: true, query: 'al' });
     expect(names(both.visible)).toEqual(['Alpine']);
     expect(both.total).toBe(4);
   });
@@ -110,8 +124,8 @@ describe('selectVisibleEntries', () => {
       repo('mid', { date: '2025-06-01T00:00:00Z' }),
       repo('also-new', { date: '2026-06-01T00:00:00Z' }),
     ];
-    expect(names(selectVisibleEntries(dated, view).visible)).toEqual(['also-new', 'mid', 'new', 'old']);
-    expect(names(selectVisibleEntries(dated, { ...view, sort: 'lastCommit' }).visible)).toEqual([
+    expect(names(select(dated, view).visible)).toEqual(['also-new', 'mid', 'new', 'old']);
+    expect(names(select(dated, { ...view, sort: 'lastCommit' }).visible)).toEqual([
       'also-new',
       'new',
       'mid',
@@ -119,7 +133,7 @@ describe('selectVisibleEntries', () => {
     ]);
   });
 
-  it('puts entries with no commits, loading details or an error last in both orders, by name', () => {
+  describe('R-22 sort rules', () => {
     const mixed = [
       repo('zeta', { status: 'loading' }),
       repo('empty', { date: null }),
@@ -128,27 +142,45 @@ describe('selectVisibleEntries', () => {
       repo('xray', { date: '2026-01-01T00:00:00Z' }),
       repo('bad-date', { date: 'not a date' }),
     ];
-    expect(names(selectVisibleEntries(mixed, view).visible)).toEqual([
-      'xray',
-      'yak',
-      'bad-date',
-      'broken',
-      'empty',
-      'zeta',
-    ]);
-    expect(names(selectVisibleEntries(mixed, { ...view, sort: 'lastCommit' }).visible)).toEqual([
-      'xray',
-      'yak',
-      'bad-date',
-      'broken',
-      'empty',
-      'zeta',
-    ]);
+    const byName = ['bad-date', 'broken', 'empty', 'xray', 'yak', 'zeta'];
+    const yak = mixed[2]!;
+    // `yak` got a newer commit after the last scan ended.
+    const yakNewer = repo('yak', { date: '2026-09-01T00:00:00Z' });
+    const afterUpdate = mixed.map((entry) => (entry === yak ? yakNewer : entry));
+
+    it.each<[string, readonly RepoEntry[], ListView['sort'], Map<string, number>, string[]]>([
+      ['name order uses the name alone, whatever the details', mixed, 'name', timesOf(mixed), byName],
+      ['name order ignores commit times', mixed, 'name', new Map([[mixed[0]!.id, 1]]), byName],
+      [
+        'last-commit order puts no commits, a bad date, an error and loading details last, by name',
+        mixed,
+        'lastCommit',
+        timesOf(mixed),
+        ['xray', 'yak', 'bad-date', 'broken', 'empty', 'zeta'],
+      ],
+      ['last-commit order with no finished scan is name order', mixed, 'lastCommit', new Map(), byName],
+      [
+        'last-commit order keeps the times of the last finished scan, not newer details',
+        afterUpdate,
+        'lastCommit',
+        timesOf(mixed),
+        ['xray', 'yak', 'bad-date', 'broken', 'empty', 'zeta'],
+      ],
+      [
+        'last-commit order moves an entry once a scan ends with its newer time',
+        afterUpdate,
+        'lastCommit',
+        timesOf(afterUpdate),
+        ['yak', 'xray', 'bad-date', 'broken', 'empty', 'zeta'],
+      ],
+    ])('%s', (_name, entries, sort, times, expected) => {
+      expect(names(select(entries, { ...view, sort }, times).visible)).toEqual(expected);
+    });
   });
 
   it('does not reorder the input array', () => {
     const input = [repo('b'), repo('a')];
-    selectVisibleEntries(input, view);
+    select(input, view);
     expect(names(input)).toEqual(['b', 'a']);
   });
 });
@@ -165,21 +197,21 @@ describe('type filter', () => {
   ];
 
   it('shows every repo, including untyped and loading ones, when no type is selected', () => {
-    const result = selectVisibleEntries(entries, view);
-    expect(names(result.visible)).toEqual(['docs', 'engine', 'full', 'tools', 'web', 'broken', 'pending']);
+    const result = select(entries, view);
+    expect(names(result.visible)).toEqual(['broken', 'docs', 'engine', 'full', 'pending', 'tools', 'web']);
     expect(result.total).toBe(7);
   });
 
   it('keeps only repos with the one selected type', () => {
-    expect(names(selectVisibleEntries(entries, { ...view, typeFilter: ['rust'] }).visible)).toEqual([
+    expect(names(select(entries, { ...view, typeFilter: ['rust'] }).visible)).toEqual([
       'engine',
       'full',
     ]);
-    expect(names(selectVisibleEntries(entries, { ...view, typeFilter: ['go'] }).visible)).toEqual(['tools']);
+    expect(names(select(entries, { ...view, typeFilter: ['go'] }).visible)).toEqual(['tools']);
   });
 
   it('keeps repos with any of two selected types', () => {
-    expect(names(selectVisibleEntries(entries, { ...view, typeFilter: ['node', 'python'] }).visible)).toEqual([
+    expect(names(select(entries, { ...view, typeFilter: ['node', 'python'] }).visible)).toEqual([
       'full',
       'tools',
       'web',
@@ -188,7 +220,7 @@ describe('type filter', () => {
 
   it('hides repos with no type, with details still loading or with an error while a type is selected', () => {
     const all: ProjectType[] = ['node', 'rust', 'python', 'go'];
-    expect(names(selectVisibleEntries(entries, { ...view, typeFilter: all }).visible)).toEqual([
+    expect(names(select(entries, { ...view, typeFilter: all }).visible)).toEqual([
       'engine',
       'full',
       'tools',
@@ -206,21 +238,21 @@ describe('type filter', () => {
       repo('web-api', { types: ['go'], dirty: true }),
       repo('web-site', { types: ['node'] }),
     ];
-    const result = selectVisibleEntries(many, { ...view, query: 'web', dirtyOnly: true, typeFilter: ['node'] });
+    const result = select(many, { ...view, query: 'web', dirtyOnly: true, typeFilter: ['node'] });
     expect(names(result.visible)).toEqual(['web-admin']);
     expect(result.total).toBe(10);
 
     // Each of the three filters, dropped alone, lets more repos through.
-    expect(names(selectVisibleEntries(many, { ...view, dirtyOnly: true, typeFilter: ['node'] }).visible)).toEqual([
+    expect(names(select(many, { ...view, dirtyOnly: true, typeFilter: ['node'] }).visible)).toEqual([
       'full',
       'web-admin',
     ]);
-    expect(names(selectVisibleEntries(many, { ...view, query: 'web', typeFilter: ['node'] }).visible)).toEqual([
+    expect(names(select(many, { ...view, query: 'web', typeFilter: ['node'] }).visible)).toEqual([
       'web',
       'web-admin',
       'web-site',
     ]);
-    expect(names(selectVisibleEntries(many, { ...view, query: 'web', dirtyOnly: true }).visible)).toEqual([
+    expect(names(select(many, { ...view, query: 'web', dirtyOnly: true }).visible)).toEqual([
       'web-admin',
       'web-api',
     ]);
@@ -235,10 +267,21 @@ describe('comparators', () => {
     expect(compareByName(b, a)).toBeGreaterThan(0);
   });
 
-  it('compareByLastCommit puts the newer commit first', () => {
+  it('compareByLastCommit puts the newer time first, a missing time last and a tie by name', () => {
     const older = repo('o', { date: '2025-01-01T00:00:00Z' });
     const newer = repo('n', { date: '2026-01-01T00:00:00Z' });
-    expect(compareByLastCommit(newer, older)).toBeLessThan(0);
-    expect(compareByLastCommit(older, repo('e', { date: null }))).toBe(0);
+    const none = repo('e', { date: null });
+    const times = timesOf([older, newer, none]);
+    expect(compareByLastCommit(newer, older, times)).toBeLessThan(0);
+    expect(compareByLastCommit(older, newer, times)).toBeGreaterThan(0);
+    expect(compareByLastCommit(older, none, times)).toBeLessThan(0);
+    expect(compareByLastCommit(none, older, times)).toBeGreaterThan(0);
+    // With no times, the name decides: `n` before `o`.
+    expect(compareByLastCommit(older, newer, new Map())).toBeGreaterThan(0);
+    const sameTime = new Map([
+      [older.id, 1],
+      [newer.id, 1],
+    ]);
+    expect(compareByLastCommit(newer, older, sameTime)).toBeLessThan(0);
   });
 });

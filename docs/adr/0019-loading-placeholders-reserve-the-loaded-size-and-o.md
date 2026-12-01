@@ -9,6 +9,7 @@ Proposed
 - Related to [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md) clauses 5, 6
 - Related to [ADR-0017](0017-every-style-value-comes-from-semantic-tokens-in-on.md)
 - Related to [ADR-0020](0020-worktree-rows-reuse-the-repo-card-s-detail-pipelin.md)
+- Amended by [ADR-0022](0022-the-layout-shift-test-lives-in-the-playwright-specs.md) clause 8
 
 ## Context
 R-54 requires placeholders for git details, worktree rows, commit lists and note previews to reserve the size of the content that replaces them, and the Refresh control to keep its size while busy, so nothing moves when content arrives. R-55 requires expanding sections to open inline with a short transition from the motion scale, pushing down only what is below, and to open without animation under macOS Reduce motion. Feedback item 2 says layout shifts a lot as content loads. ADR-0003 clauses 5 and 6 stream names first and details later, so each card fills in after it first appears, which causes the shifting unless placeholders match. Owner answer Q5 A chose reserved-size placeholders and inline expansion over fixed-height cards with dialogs.
