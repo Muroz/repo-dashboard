@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import type { RepoDetails, RepoEntry } from '../../../shared/types';
-import { upstreamEdgeStyle, upstreamPillStyle } from '../../repo/upstreamColors';
+import { upstreamEdgeStyle, upstreamPillStyle, upstreamTone } from '../../repo/upstreamColors';
 import { upstreamLabel, upstreamState } from '../../repo/upstreamState';
 import { PROJECT_TYPE_LABELS, typeColorStyle } from '../../theme/projectTypeColors';
 import { CommitListDisclosure } from '../CommitListDisclosure';
@@ -20,15 +20,16 @@ const mono = termLookStyle('mono');
 
 const styles = stylex.create({
   card: {
+    color: 'var(--color-text)',
     display: 'flex',
     flexDirection: 'column',
-    gap: 6,
+    gap: 'var(--space-3)',
     minWidth: 0,
   },
   edged: {
     borderInlineStartStyle: 'solid',
     borderInlineStartWidth: 4,
-    paddingInlineStart: 8,
+    paddingInlineStart: 'var(--space-4)',
   },
   header: {
     justifyContent: 'space-between',
@@ -38,21 +39,24 @@ const styles = stylex.create({
     overflow: 'hidden',
   },
   name: {
-    fontWeight: 600,
+    fontSize: 'var(--font-size-lg)',
+    fontWeight: 'var(--font-weight-semibold)',
   },
   text: {
-    fontSize: 13,
+    fontSize: 'var(--font-size-md)',
   },
   badge: {
-    borderRadius: 4,
+    borderRadius: 'var(--radius-pill)',
     flexShrink: 0,
-    fontSize: 11,
-    paddingBlock: 1,
-    paddingInline: 6,
+    fontSize: 'var(--font-size-xs)',
+    fontWeight: 'var(--font-weight-medium)',
+    lineHeight: 'var(--line-height-tight)',
+    paddingBlock: 'var(--space-1)',
+    paddingInline: 'var(--space-3)',
   },
   error: {
-    color: '#b00020',
-    fontSize: 13,
+    color: 'var(--color-status-error-fg)',
+    fontSize: 'var(--font-size-md)',
   },
 });
 
@@ -82,11 +86,13 @@ export function RepoCard({ entry, now }: RepoCardProps) {
   const details = entry.status === 'error' ? undefined : entry.details;
   const state = details === undefined ? undefined : upstreamState(details);
   const edge = state === undefined ? null : upstreamEdgeStyle(state);
+  const tone = state === undefined ? undefined : upstreamTone(state);
 
   return (
     <article
       data-testid="repo-card"
       data-upstream-state={state}
+      data-tone={tone}
       {...stylex.props(styles.card, edge !== null && styles.edged, edge)}
     >
       <div {...stylex.props(rowStyles.rowMd, styles.header)}>
@@ -98,6 +104,7 @@ export function RepoCard({ entry, now }: RepoCardProps) {
             <span
               data-testid="upstream-pill"
               data-upstream-state={state}
+              data-tone={tone}
               {...stylex.props(styles.badge, upstreamPillStyle(state))}
             >
               {upstreamLabel(state, details)}

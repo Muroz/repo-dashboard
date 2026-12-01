@@ -1,26 +1,18 @@
 import * as stylex from '@stylexjs/stylex';
 import { createContext, useContext, useRef, useState } from 'react';
 import type { OpenResult, OpenersApi } from '../../shared/types';
+import { controlStyles } from './controlStyles';
 
 const styles = stylex.create({
   actions: {
     alignItems: 'center',
     display: 'flex',
     flexWrap: 'wrap',
-    gap: 6,
-  },
-  button: {
-    font: 'inherit',
-    fontSize: 12,
-    paddingBlock: 2,
-    paddingInline: 8,
-  },
-  primary: {
-    fontWeight: 600,
+    gap: 'var(--space-3)',
   },
   message: {
-    color: '#b00020',
-    fontSize: 12,
+    color: 'var(--color-status-error-fg)',
+    fontSize: 'var(--font-size-sm)',
   },
 });
 
@@ -70,7 +62,7 @@ export function OpenActions({ path, label }: OpenActionsProps) {
       <button
         type="button"
         aria-label={`Open ${label} in VS Code`}
-        {...stylex.props(styles.button, styles.primary)}
+        {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing)}
         onClick={() => run((p) => openers.openInVSCode(p))}
       >
         Open
@@ -78,7 +70,7 @@ export function OpenActions({ path, label }: OpenActionsProps) {
       <button
         type="button"
         aria-label={`Reveal ${label} in Finder`}
-        {...stylex.props(styles.button)}
+        {...stylex.props(controlStyles.button, controlStyles.focusRing)}
         onClick={() => run((p) => openers.revealInFinder(p))}
       >
         Finder
@@ -86,7 +78,7 @@ export function OpenActions({ path, label }: OpenActionsProps) {
       <button
         type="button"
         aria-label={`Open ${label} in Terminal`}
-        {...stylex.props(styles.button)}
+        {...stylex.props(controlStyles.button, controlStyles.focusRing)}
         onClick={() => run((p) => openers.openTerminal(p))}
       >
         Terminal

@@ -1,28 +1,34 @@
 import * as stylex from '@stylexjs/stylex';
 import { PROJECT_TYPES, type ProjectType } from '../../shared/types';
 import { PROJECT_TYPE_LABELS, typeColorStyle } from '../theme/projectTypeColors';
+import { controlStyles } from './controlStyles';
 
 const styles = stylex.create({
   group: {
     alignItems: 'center',
     display: 'inline-flex',
-    gap: 4,
+    gap: 'var(--space-2)',
   },
   toggle: {
-    borderColor: 'transparent',
-    borderRadius: 4,
+    borderColor: {
+      default: 'var(--color-transparent)',
+      ':hover': 'var(--color-control-border-hover)',
+    },
+    borderRadius: 'var(--radius-sm)',
     borderStyle: 'solid',
     borderWidth: 2,
     cursor: 'pointer',
-    font: 'inherit',
-    fontSize: 12,
-    paddingBlock: 1,
-    paddingInline: 6,
+    fontFamily: 'inherit',
+    fontSize: 'var(--font-size-sm)',
+    fontWeight: 'var(--font-weight-medium)',
+    lineHeight: 'var(--line-height-tight)',
+    paddingBlock: 'var(--space-1)',
+    paddingInline: 'var(--space-3)',
   },
   // `currentColor` is the type's text colour, so the ring matches the type.
   pressed: {
     borderColor: 'currentColor',
-    fontWeight: 600,
+    fontWeight: 'var(--font-weight-semibold)',
   },
 });
 
@@ -51,7 +57,7 @@ export function TypeFilter({ selected, onChange }: TypeFilterProps) {
             aria-pressed={pressed}
             data-testid={`type-toggle-${type}`}
             onClick={() => toggle(type)}
-            {...stylex.props(styles.toggle, typeColorStyle(type), pressed && styles.pressed)}
+            {...stylex.props(styles.toggle, controlStyles.focusRing, typeColorStyle(type), pressed && styles.pressed)}
           >
             {PROJECT_TYPE_LABELS[type]}
           </button>

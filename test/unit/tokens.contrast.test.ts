@@ -29,6 +29,16 @@ const pairs: Pair[] = [
   ['--color-text', '--color-surface-raised'],
   ['--color-text-muted', '--color-surface'],
   ['--color-text-muted', '--color-surface-raised'],
+  // Controls, links and the selected view tab in the header.
+  ['--color-control-text', '--color-control-bg'],
+  ['--color-control-text', '--color-control-bg-hover'],
+  ['--color-on-accent', '--color-accent'],
+  ['--color-on-accent', '--color-accent-hover'],
+  ['--color-link', '--color-surface-raised'],
+  ['--color-link-hover', '--color-surface-raised'],
+  ['--color-link', '--color-surface-hover'],
+  ['--color-text', '--color-accent-subtle'],
+  ['--color-text-muted', '--color-surface-hover'],
 ];
 
 describe('tokens.css contrast', () => {

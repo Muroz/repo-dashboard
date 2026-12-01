@@ -1,0 +1,18 @@
+/*
+ * The page behind every view. It paints the window in the theme's surface,
+ * so the dark theme fills the whole window and not only the content column.
+ * `color-scheme` lets Chromium draw native controls (checkboxes, scrollbars,
+ * unstyled buttons) in the scheme the system reports, so no
+ * component needs to know the theme (ADR-0017 clause 4).
+ */
+
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-family-sans);
+  margin: 0;
+}

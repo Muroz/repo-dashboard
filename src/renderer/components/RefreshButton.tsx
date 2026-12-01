@@ -3,6 +3,7 @@
 // spinner takes the icon's box.
 
 import * as stylex from '@stylexjs/stylex';
+import { controlStyles } from './controlStyles';
 
 const spin = stylex.keyframes({
   from: { transform: 'rotate(0deg)' },
@@ -15,7 +16,6 @@ const styles = stylex.create({
     boxSizing: 'border-box',
     display: 'inline-flex',
     flexShrink: 0,
-    font: 'inherit',
     gap: 'var(--space-4)',
     justifyContent: 'center',
     paddingBlock: 'var(--space-3)',
@@ -46,7 +46,7 @@ export function RefreshButton({ scanning, onRefresh }: RefreshButtonProps) {
   return (
     <button
       type="button"
-      {...stylex.props(styles.button)}
+      {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.button)}
       disabled={scanning}
       aria-busy={scanning}
       onClick={() => {

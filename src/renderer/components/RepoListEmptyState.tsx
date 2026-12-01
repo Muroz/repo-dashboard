@@ -4,47 +4,49 @@
 
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
+import { controlStyles } from './controlStyles';
 
 const styles = stylex.create({
   box: {
     alignItems: 'flex-start',
-    borderColor: '#d0d0d0',
-    borderRadius: 6,
+    backgroundColor: 'var(--color-surface-raised)',
+    borderColor: 'var(--color-border-strong)',
+    borderRadius: 'var(--radius-lg)',
     borderStyle: 'dashed',
     borderWidth: 1,
     display: 'flex',
     flexDirection: 'column',
-    gap: 12,
-    padding: 24,
+    gap: 'var(--space-5)',
+    padding: 'var(--space-7)',
   },
   heading: {
-    fontSize: 16,
+    fontSize: 'var(--font-size-lg)',
+    fontWeight: 'var(--font-weight-semibold)',
     margin: 0,
   },
   text: {
-    color: '#555',
-    fontSize: 14,
+    color: 'var(--color-text-muted)',
+    fontSize: 'var(--font-size-md)',
     margin: 0,
   },
   path: {
-    fontFamily: 'ui-monospace, monospace',
-    fontSize: 13,
+    fontFamily: 'var(--font-family-mono)',
+    fontSize: 'var(--font-size-sm)',
     overflowWrap: 'anywhere',
   },
   actions: {
     alignItems: 'center',
     display: 'flex',
-    gap: 12,
+    gap: 'var(--space-5)',
   },
   button: {
-    cursor: 'pointer',
-    font: 'inherit',
-    paddingBlock: 6,
-    paddingInline: 12,
+    fontSize: 'var(--font-size-md)',
+    paddingBlock: 'var(--space-3)',
+    paddingInline: 'var(--space-5)',
   },
   error: {
-    color: '#b00020',
-    fontSize: 13,
+    color: 'var(--color-status-error-fg)',
+    fontSize: 'var(--font-size-md)',
     margin: 0,
   },
 });
@@ -65,6 +67,7 @@ export function RepoListEmptyState({ kind, roots, onAddRoot, onOpenSettings }: R
   const settingsLink = (
     <a
       href="#settings"
+      {...stylex.props(controlStyles.link, controlStyles.focusRing)}
       onClick={(event) => {
         event.preventDefault();
         onOpenSettings();
@@ -114,7 +117,7 @@ export function RepoListEmptyState({ kind, roots, onAddRoot, onOpenSettings }: R
         </p>
       )}
       <div {...stylex.props(styles.actions)}>
-        <button type="button" disabled={picking} onClick={() => void addRoot()} {...stylex.props(styles.button)}>
+        <button type="button" disabled={picking} onClick={() => void addRoot()} {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing, styles.button)}>
           Add root folder
         </button>
         {settingsLink}

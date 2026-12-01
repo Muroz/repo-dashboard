@@ -1,37 +1,48 @@
 import * as stylex from '@stylexjs/stylex';
 import { useId, useState } from 'react';
 import { type FolderError, type FolderErrorGroup, UNMATCHED } from '../store/scanStore';
+import { controlStyles } from './controlStyles';
 
 const styles = stylex.create({
   groups: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 8,
-    marginBottom: 12,
+    gap: 'var(--space-4)',
+    marginBottom: 'var(--space-5)',
   },
   group: {
-    fontSize: 13,
+    backgroundColor: 'var(--color-status-warning-bg)',
+    borderRadius: 'var(--radius-md)',
+    color: 'var(--color-status-warning-fg)',
+    fontSize: 'var(--font-size-md)',
+    paddingBlock: 'var(--space-3)',
+    paddingInline: 'var(--space-5)',
   },
   heading: {
-    fontSize: 13,
-    fontWeight: 600,
+    fontSize: 'var(--font-size-md)',
+    fontWeight: 'var(--font-weight-semibold)',
     margin: 0,
   },
   toggle: {
-    backgroundColor: 'transparent',
+    backgroundColor: {
+      default: 'var(--color-transparent)',
+      ':hover': 'var(--color-surface-hover)',
+    },
+    borderRadius: 'var(--radius-sm)',
     borderWidth: 0,
-    color: '#8a5300',
+    color: 'inherit',
     cursor: 'pointer',
-    font: 'inherit',
+    fontFamily: 'inherit',
+    fontSize: 'inherit',
     padding: 0,
-    textDecoration: 'underline',
+    textDecorationLine: 'underline',
   },
   list: {
-    marginBlock: 4,
-    paddingInlineStart: 20,
+    marginBlock: 'var(--space-2)',
+    paddingInlineStart: 'var(--space-7)',
   },
   path: {
-    fontFamily: 'ui-monospace, monospace',
+    fontFamily: 'var(--font-family-mono)',
   },
 });
 
@@ -52,7 +63,7 @@ export function FolderErrors({ errors }: FolderErrorsProps) {
         aria-expanded={expanded}
         aria-controls={listId}
         onClick={() => setExpanded((open) => !open)}
-        {...stylex.props(styles.toggle)}
+        {...stylex.props(styles.toggle, controlStyles.focusRing)}
       >
         {label}
       </button>

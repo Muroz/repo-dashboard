@@ -17,15 +17,20 @@ const mono = termLookStyle('mono');
 const muted = termLookStyle('muted');
 
 const styles = stylex.create({
-  // Looks like the row text around it.
+  // Reads as a link in the row text around it.
   trigger: {
     backgroundColor: {
-      default: 'transparent',
-      ':hover': 'var(--color-control-bg-hover)',
+      default: 'var(--color-transparent)',
+      ':hover': 'var(--color-surface-hover)',
     },
+    borderRadius: 'var(--radius-sm)',
     borderStyle: 'none',
-    color: 'inherit',
-    font: 'inherit',
+    color: {
+      default: 'var(--color-link)',
+      ':hover': 'var(--color-link-hover)',
+    },
+    fontFamily: 'inherit',
+    fontSize: 'inherit',
     padding: 0,
     textDecorationLine: 'underline',
     textDecorationStyle: 'dotted',
@@ -33,14 +38,15 @@ const styles = stylex.create({
   list: {
     display: 'flex',
     flexDirection: 'column',
-    fontSize: 13,
+    fontSize: 'var(--font-size-md)',
     gap: 0,
     listStyle: 'none',
     margin: 0,
     padding: 0,
   },
   note: {
-    fontSize: 13,
+    color: 'var(--color-text-muted)',
+    fontSize: 'var(--font-size-md)',
     margin: 0,
   },
 });

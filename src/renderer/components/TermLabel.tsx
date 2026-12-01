@@ -4,6 +4,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useId, useState, type ReactNode } from 'react';
 import { glossary, type Term } from '../glossary';
+import { controlStyles } from './controlStyles';
 import { rowStyles } from './rowLayout';
 import { termLookStyle } from './termLook';
 
@@ -18,22 +19,35 @@ const styles = stylex.create({
     minWidth: 0,
   },
   label: {
+    borderRadius: 'var(--radius-sm)',
     cursor: 'help',
+    // A dotted underline on hover shows that the label has a tooltip explaining it.
+    textDecorationColor: {
+      default: null,
+      ':hover': 'var(--color-link-hover)',
+    },
+    textDecorationLine: {
+      default: 'none',
+      ':hover': 'underline',
+    },
+    textDecorationStyle: 'dotted',
   },
   tooltip: {
-    backgroundColor: '#222',
-    borderRadius: 4,
-    color: 'white',
-    fontFamily: 'system-ui, sans-serif',
-    fontSize: 12,
-    fontWeight: 400,
+    backgroundColor: 'var(--color-text)',
+    borderRadius: 'var(--radius-md)',
+    boxShadow: 'var(--shadow-md)',
+    color: 'var(--color-surface)',
+    fontFamily: 'var(--font-family-sans)',
+    fontSize: 'var(--font-size-sm)',
+    fontWeight: 'var(--font-weight-regular)',
     insetInlineStart: 0,
+    lineHeight: 'var(--line-height-normal)',
     maxWidth: 280,
-    paddingBlock: 4,
-    paddingInline: 8,
+    paddingBlock: 'var(--space-2)',
+    paddingInline: 'var(--space-4)',
     pointerEvents: 'none',
     position: 'absolute',
-    top: 'calc(100% + 4px)',
+    top: 'calc(100% + var(--space-2))',
     whiteSpace: 'normal',
     width: 'max-content',
     zIndex: 10,
@@ -89,7 +103,7 @@ export function TermLabel({ term, children, testId, truncateTitle }: TermLabelPr
         onKeyDown={(event) => {
           if (event.key === 'Escape') setDismissed(true);
         }}
-        {...stylex.props(styles.label, termLookStyle(look), truncate && rowStyles.truncate)}
+        {...stylex.props(styles.label, controlStyles.focusRing, termLookStyle(look), truncate && rowStyles.truncate)}
       >
         {children}
       </span>

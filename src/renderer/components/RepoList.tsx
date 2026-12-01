@@ -17,30 +17,38 @@ const styles = stylex.create({
   list: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 8,
+    gap: 'var(--space-4)',
     listStyle: 'none',
     margin: 0,
     padding: 0,
   },
   entry: {
-    borderColor: '#d0d0d0',
-    borderRadius: 6,
+    backgroundColor: 'var(--color-surface-raised)',
+    borderColor: 'var(--color-border)',
+    borderRadius: 'var(--radius-lg)',
     borderStyle: 'solid',
     borderWidth: 1,
-    padding: 12,
+    boxShadow: 'var(--shadow-sm)',
+    padding: 'var(--space-5)',
   },
+  // A notice above the list: the scan error and each root that cannot be read.
   error: {
-    color: '#b00020',
-    fontSize: 13,
+    backgroundColor: 'var(--color-status-error-bg)',
+    borderRadius: 'var(--radius-md)',
+    color: 'var(--color-status-error-fg)',
+    fontSize: 'var(--font-size-md)',
+    margin: 0,
+    paddingBlock: 'var(--space-3)',
+    paddingInline: 'var(--space-5)',
   },
   scanError: {
-    marginBlock: '0 12px',
+    marginBottom: 'var(--space-5)',
   },
   rootErrors: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 4,
-    marginBottom: 12,
+    gap: 'var(--space-2)',
+    marginBottom: 'var(--space-5)',
   },
 });
 

@@ -1535,7 +1535,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-035
-    status: todo
+    status: done
     title: Restyle the list shell, toolbar and repo cards on the tokens
     description: Restyles the list shell, toolbar (search, filters, sort, count,
       Refresh), root error and unreadable-folder notices, and repo cards using

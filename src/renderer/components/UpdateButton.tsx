@@ -8,6 +8,7 @@ import * as stylex from '@stylexjs/stylex';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { canFastForward } from '../../shared/canFastForward';
 import type { FastForwardApi, RepoDetails } from '../../shared/types';
+import { controlStyles } from './controlStyles';
 import { rowStyles } from './rowLayout';
 
 const styles = stylex.create({
@@ -16,62 +17,60 @@ const styles = stylex.create({
     alignItems: 'center',
     display: 'flex',
     flexShrink: 0,
-    fontSize: 13,
-    gap: 8,
+    fontSize: 'var(--font-size-md)',
+    gap: 'var(--space-4)',
   },
-  button: {
-    font: 'inherit',
-    paddingBlock: 2,
-    paddingInline: 10,
-  },
+  // A later task restyles the dialog. For now these only swap its literals for tokens.
   overlay: {
-    backgroundColor: 'rgba(0, 0, 0, 0.3)',
+    backgroundColor: 'var(--color-overlay)',
     inset: 0,
     position: 'fixed',
   },
   dialog: {
-    backgroundColor: 'white',
-    borderRadius: 8,
-    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.2)',
+    backgroundColor: 'var(--color-surface-raised)',
+    borderRadius: 'var(--radius-lg)',
+    boxShadow: 'var(--shadow-lg)',
+    color: 'var(--color-text)',
     display: 'flex',
     flexDirection: 'column',
-    fontFamily: 'system-ui, sans-serif',
-    gap: 12,
+    fontFamily: 'var(--font-family-sans)',
+    gap: 'var(--space-5)',
     left: '50%',
     maxWidth: 480,
-    padding: 20,
+    padding: 'var(--space-7)',
     position: 'fixed',
     top: '50%',
     transform: 'translate(-50%, -50%)',
     width: '90vw',
   },
   title: {
-    fontSize: 16,
+    fontSize: 'var(--font-size-lg)',
+    fontWeight: 'var(--font-weight-semibold)',
     margin: 0,
   },
   text: {
-    fontSize: 13,
+    fontSize: 'var(--font-size-md)',
     margin: 0,
   },
   actions: {
     display: 'flex',
-    gap: 8,
+    gap: 'var(--space-4)',
     justifyContent: 'flex-end',
   },
   dialogButton: {
-    font: 'inherit',
-    paddingBlock: 6,
-    paddingInline: 12,
+    fontSize: 'var(--font-size-md)',
+    paddingBlock: 'var(--space-3)',
+    paddingInline: 'var(--space-5)',
   },
   // One line in the upstream row; `title` holds the whole text (ADR-0019 clause 2).
   error: {
-    color: '#b00020',
-    fontSize: 13,
+    color: 'var(--color-status-error-fg)',
+    fontSize: 'var(--font-size-md)',
     margin: 0,
   },
   note: {
-    color: '#555',
-    fontSize: 13,
+    color: 'var(--color-text-muted)',
+    fontSize: 'var(--font-size-md)',
     margin: 0,
   },
 });
@@ -158,7 +157,7 @@ export function UpdateButton({ id, name, details }: UpdateButtonProps) {
               type="button"
               data-testid="update-button"
               aria-label={`Update ${name}`}
-              {...stylex.props(styles.button)}
+              {...stylex.props(controlStyles.button, controlStyles.focusRing)}
             >
               Update
             </button>
@@ -172,11 +171,20 @@ export function UpdateButton({ id, name, details }: UpdateButtonProps) {
               </AlertDialog.Description>
               <div {...stylex.props(styles.actions)}>
                 <AlertDialog.Cancel asChild>
-                  <button type="button" disabled={busy} {...stylex.props(styles.dialogButton)}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.dialogButton)}
+                  >
                     Cancel
                   </button>
                 </AlertDialog.Cancel>
-                <button type="button" disabled={busy} onClick={confirm} {...stylex.props(styles.dialogButton)}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={confirm}
+                  {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing, styles.dialogButton)}
+                >
                   Update
                 </button>
               </div>

@@ -1,9 +1,11 @@
-// The only place the upstream-state colours live. Each `fg` on its `bg` has a
-// contrast ratio of at least 4.5:1 (WCAG AA for normal text);
-// `upstreamColors.test.ts` checks this. Every pill also shows its state as
-// text, so no state relies on colour alone.
+// The colours of each upstream state, taken from the status tone that
+// `styles/upstreamTone.ts` picks for it (ADR-0017 clause 5). tokens.css sets
+// every tone in both themes, and test/unit/tokens.contrast.test.ts checks each
+// `fg` on its `bg`. Every pill also shows its state as text, so no state relies
+// on colour alone.
 
 import * as stylex from '@stylexjs/stylex';
+import { TONE_COLORS, UPSTREAM_TONE, type Tone } from '../styles/upstreamTone';
 import type { UpstreamState } from './upstreamState';
 
 export interface UpstreamColor {
@@ -13,13 +15,26 @@ export interface UpstreamColor {
   edge: string | null;
 }
 
+/** States that draw the card's edge in their tone. The others keep no edge. */
+const EDGED: ReadonlySet<UpstreamState> = new Set(['behind', 'diverged']);
+
+function colorFor(state: UpstreamState): UpstreamColor {
+  const { bg, fg } = TONE_COLORS[UPSTREAM_TONE[state]];
+  return { bg, fg, edge: EDGED.has(state) ? fg : null };
+}
+
 export const UPSTREAM_COLORS: Readonly<Record<UpstreamState, UpstreamColor>> = {
-  none: { bg: '#ececec', fg: '#4a4a4a', edge: null },
-  upToDate: { bg: '#e3f4e8', fg: '#1d6331', edge: null },
-  ahead: { bg: '#e2ecfa', fg: '#1d4b8a', edge: null },
-  behind: { bg: '#fdf0d5', fg: '#7a4b00', edge: '#d98e04' },
-  diverged: { bg: '#fbe1e1', fg: '#9b1c1c', edge: '#d43c3c' },
+  none: colorFor('none'),
+  upToDate: colorFor('upToDate'),
+  ahead: colorFor('ahead'),
+  behind: colorFor('behind'),
+  diverged: colorFor('diverged'),
 };
+
+/** The tone name for `state`, for a `data-tone` attribute. */
+export function upstreamTone(state: UpstreamState): Tone {
+  return UPSTREAM_TONE[state];
+}
 
 const styles = stylex.create({
   pill: (bg: string, fg: string) => ({ backgroundColor: bg, color: fg }),

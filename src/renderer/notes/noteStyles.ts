@@ -1,4 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
+import { controlStyles } from '../components/controlStyles';
 
 /**
  * Styles for the element ProseMirror edits or renders into. The page's CSP
@@ -17,10 +18,6 @@ export const noteStyles = stylex.create({
     borderStyle: 'solid',
     borderWidth: 1,
     minHeight: 80,
-    outline: {
-      default: 'none',
-      ':focus': '2px solid #4a7dff',
-    },
     paddingBlock: 4,
     paddingInline: 8,
   },
@@ -28,5 +25,7 @@ export const noteStyles = stylex.create({
 
 /** The class string for a Tiptap `editorProps.attributes.class`. */
 export function noteContentClass(editable: boolean): string {
-  return stylex.props(noteStyles.content, editable && noteStyles.editable).className ?? '';
+  // Chromium matches :focus-visible on any focus of an editable element, so a
+  // click shows the ring too.
+  return stylex.props(noteStyles.content, editable && noteStyles.editable, editable && controlStyles.focusRing).className ?? '';
 }

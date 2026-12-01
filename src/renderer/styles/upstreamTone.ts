@@ -24,3 +24,18 @@ export const UPSTREAM_TONE: Readonly<Record<UpstreamToneKey, Tone>> = {
   none: 'neutral',
   noRemote: 'neutral',
 };
+
+export interface ToneColors {
+  fg: string;
+  bg: string;
+}
+
+// Spelled out, not built from the tone name, so a search for a token finds
+// its users and test/unit/tokens.references.test.ts can check each one.
+export const TONE_COLORS: Readonly<Record<Tone, ToneColors>> = {
+  success: { fg: 'var(--color-status-success-fg)', bg: 'var(--color-status-success-bg)' },
+  accent: { fg: 'var(--color-status-accent-fg)', bg: 'var(--color-status-accent-bg)' },
+  warning: { fg: 'var(--color-status-warning-fg)', bg: 'var(--color-status-warning-bg)' },
+  error: { fg: 'var(--color-status-error-fg)', bg: 'var(--color-status-error-bg)' },
+  neutral: { fg: 'var(--color-status-neutral-fg)', bg: 'var(--color-status-neutral-bg)' },
+};

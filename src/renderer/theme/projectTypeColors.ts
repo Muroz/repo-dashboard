@@ -1,7 +1,7 @@
-// One colour pair per project type. The card badges and the type filter
-// toggles both read it, so a type looks the same in both places. Each `fg` on
-// its `bg` has a contrast ratio of at least 4.5:1 (WCAG AA for normal text);
-// `projectTypeColors.test.ts` checks this.
+// One token pair per project type (ADR-0017 clause 5). The card badges and the
+// type filter toggles both read it, so a type looks the same in both places.
+// tokens.css sets each pair in both themes, and
+// test/unit/tokens.contrast.test.ts checks each `fg` on its `bg` reaches 4.5:1.
 
 import * as stylex from '@stylexjs/stylex';
 import type { ProjectType } from '../../shared/types';
@@ -12,10 +12,10 @@ export interface TypeColor {
 }
 
 export const PROJECT_TYPE_COLORS: Readonly<Record<ProjectType, TypeColor>> = {
-  node: { bg: '#e3f4e8', fg: '#1d6331' },
-  rust: { bg: '#fbe8df', fg: '#8f3510' },
-  python: { bg: '#e2ecfa', fg: '#1d4b8a' },
-  go: { bg: '#ddf3f6', fg: '#0b5a68' },
+  node: { bg: 'var(--color-badge-node-bg)', fg: 'var(--color-badge-node-fg)' },
+  rust: { bg: 'var(--color-badge-rust-bg)', fg: 'var(--color-badge-rust-fg)' },
+  python: { bg: 'var(--color-badge-python-bg)', fg: 'var(--color-badge-python-fg)' },
+  go: { bg: 'var(--color-badge-go-bg)', fg: 'var(--color-badge-go-fg)' },
 };
 
 export const PROJECT_TYPE_LABELS: Readonly<Record<ProjectType, string>> = {

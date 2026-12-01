@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ListPrefs, SortOrder } from '../../shared/types';
+import { controlStyles } from './controlStyles';
 import { TypeFilter } from './TypeFilter';
 
 const styles = stylex.create({
@@ -7,28 +8,24 @@ const styles = stylex.create({
     alignItems: 'center',
     display: 'flex',
     flexWrap: 'wrap',
-    gap: 12,
-    marginBottom: 12,
+    gap: 'var(--space-5)',
+    marginBottom: 'var(--space-5)',
   },
   search: {
     flexGrow: 1,
-    font: 'inherit',
     minWidth: 200,
-    paddingBlock: 4,
-    paddingInline: 8,
   },
   label: {
     alignItems: 'center',
+    color: 'var(--color-text)',
+    cursor: 'pointer',
     display: 'inline-flex',
-    fontSize: 14,
-    gap: 6,
-  },
-  select: {
-    font: 'inherit',
+    fontSize: 'var(--font-size-md)',
+    gap: 'var(--space-3)',
   },
   count: {
-    color: '#555',
-    fontSize: 13,
+    color: 'var(--color-text-muted)',
+    fontSize: 'var(--font-size-sm)',
     margin: 0,
   },
 });
@@ -56,11 +53,12 @@ export function ListToolbar({ query, onQueryChange, prefs, onPrefsChange, shown,
         placeholder="Search by name or path"
         value={query}
         onChange={(event) => onQueryChange(event.target.value)}
-        {...stylex.props(styles.search)}
+        {...stylex.props(controlStyles.field, controlStyles.focusRing, styles.search)}
       />
       <label {...stylex.props(styles.label)}>
         <input
           type="checkbox"
+          {...stylex.props(controlStyles.checkbox, controlStyles.focusRing)}
           checked={prefs.filter === 'changes'}
           onChange={(event) => onPrefsChange({ filter: event.target.checked ? 'changes' : 'all' })}
         />
@@ -72,7 +70,7 @@ export function ListToolbar({ query, onQueryChange, prefs, onPrefsChange, shown,
         <select
           value={prefs.sort}
           onChange={(event) => onPrefsChange({ sort: event.target.value as SortOrder })}
-          {...stylex.props(styles.select)}
+          {...stylex.props(controlStyles.field, controlStyles.focusRing)}
         >
           {(Object.keys(SORT_LABELS) as SortOrder[]).map((sort) => (
             <option key={sort} value={sort}>

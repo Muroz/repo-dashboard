@@ -81,6 +81,10 @@
   --color-border: var(--palette-slate-200);
   --color-border-strong: var(--palette-slate-300);
   --color-shadow: rgb(15 23 42 / 0.08);
+  /* Dims the page behind a modal dialog. */
+  --color-overlay: rgb(0 0 0 / 0.3);
+  /* For a control that shows no fill or border until hovered. */
+  --color-transparent: transparent;
 
   --color-accent: var(--palette-indigo-600);
   --color-accent-hover: var(--palette-indigo-700);
@@ -190,6 +194,8 @@
     --color-border: var(--palette-slate-700);
     --color-border-strong: var(--palette-slate-600);
     --color-shadow: rgb(2 6 23 / 0.5);
+    --color-overlay: rgb(0 0 0 / 0.5);
+    --color-transparent: transparent;
 
     --color-accent: var(--palette-indigo-400);
     --color-accent-hover: var(--palette-indigo-300);

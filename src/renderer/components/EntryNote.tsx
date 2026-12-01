@@ -6,6 +6,7 @@ import type { NotesState } from '../hooks/useNotes';
 import { toPlainFirstLine } from '../notes/markdown';
 import { NoteDialog } from '../notes/NoteDialog';
 import { NoteEditor } from '../notes/NoteEditor';
+import { controlStyles } from './controlStyles';
 import { Disclosure } from './Disclosure';
 import { rowStyles } from './rowLayout';
 import { NotePreviewSkeleton } from './skeletons/NotePreviewSkeleton';
@@ -14,7 +15,7 @@ const styles = stylex.create({
   note: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 4,
+    gap: 'var(--space-2)',
   },
   skeleton: {
     flexGrow: 1,
@@ -22,25 +23,21 @@ const styles = stylex.create({
   },
   toggle: {
     flexShrink: 0,
-    font: 'inherit',
-    fontSize: 12,
-    paddingBlock: 2,
-    paddingInline: 8,
   },
   preview: {
     alignItems: 'center',
-    color: '#555',
+    color: 'var(--color-text-muted)',
     display: 'flex',
-    fontSize: 12,
-    gap: 4,
+    fontSize: 'var(--font-size-sm)',
+    gap: 'var(--space-2)',
     minWidth: 0,
   },
   icon: {
     flexShrink: 0,
   },
   message: {
-    color: '#b00020',
-    fontSize: 12,
+    color: 'var(--color-status-error-fg)',
+    fontSize: 'var(--font-size-sm)',
   },
 });
 
@@ -148,7 +145,7 @@ export function EntryNote({ realpath, label }: EntryNoteProps) {
           disabled={status !== 'ready'}
           title={status === 'error' ? 'Notes could not load.' : undefined}
           regionTestId="note-editor-region"
-          triggerStyle={styles.toggle}
+          triggerStyle={[controlStyles.button, styles.toggle]}
           regionStyle={rowStyles.below}
         >
           {draft !== null && (
@@ -161,7 +158,7 @@ export function EntryNote({ realpath, label }: EntryNoteProps) {
               type="button"
               aria-label={`View note for ${label}`}
               onClick={() => setViewing(true)}
-              {...stylex.props(styles.toggle)}
+              {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.toggle)}
             >
               View note
             </button>

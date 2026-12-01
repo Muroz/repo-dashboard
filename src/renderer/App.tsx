@@ -2,6 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { RepoDashboardApi, RepoDetails } from '../shared/types';
 import { CommitsProvider } from './components/CommitListDisclosure';
+import { controlStyles } from './components/controlStyles';
 import { NotesProvider } from './components/EntryNote';
 import { LegendDialog } from './components/LegendDialog';
 import { OpenersProvider } from './components/OpenActions';
@@ -19,41 +20,56 @@ import { SettingsView } from './views/Settings';
 
 const styles = stylex.create({
   main: {
-    fontFamily: 'system-ui, sans-serif',
+    color: 'var(--color-text)',
+    fontFamily: 'var(--font-family-sans)',
+    fontSize: 'var(--font-size-md)',
+    lineHeight: 'var(--line-height-normal)',
     marginInline: 'auto',
     maxWidth: 960,
-    padding: 24,
+    padding: 'var(--space-7)',
   },
   header: {
     alignItems: 'center',
     display: 'flex',
+    gap: 'var(--space-5)',
     justifyContent: 'space-between',
-    marginBottom: 16,
+    marginBottom: 'var(--space-6)',
   },
   title: {
-    fontSize: 20,
+    fontSize: 'var(--font-size-xl)',
+    fontWeight: 'var(--font-weight-semibold)',
+    lineHeight: 'var(--line-height-tight)',
     margin: 0,
   },
   nav: {
     display: 'flex',
-    gap: 4,
+    gap: 'var(--space-2)',
     marginInlineStart: 'auto',
-    marginInlineEnd: 12,
   },
   navButton: {
-    backgroundColor: 'transparent',
-    borderColor: 'transparent',
-    borderRadius: 4,
+    backgroundColor: {
+      default: 'var(--color-transparent)',
+      ':hover': 'var(--color-surface-hover)',
+    },
+    borderColor: 'var(--color-transparent)',
+    borderRadius: 'var(--radius-md)',
     borderStyle: 'solid',
     borderWidth: 1,
+    color: 'var(--color-text-muted)',
     cursor: 'pointer',
-    font: 'inherit',
-    paddingBlock: 4,
-    paddingInline: 10,
+    fontFamily: 'inherit',
+    fontSize: 'var(--font-size-md)',
+    fontWeight: 'var(--font-weight-medium)',
+    paddingBlock: 'var(--space-2)',
+    paddingInline: 'var(--space-5)',
   },
   navButtonCurrent: {
-    borderColor: '#888',
-    fontWeight: 600,
+    backgroundColor: {
+      default: 'var(--color-accent-subtle)',
+      ':hover': 'var(--color-accent-subtle)',
+    },
+    color: 'var(--color-text)',
+    fontWeight: 'var(--font-weight-semibold)',
   },
 });
 
@@ -155,7 +171,7 @@ export function App({ api, store: givenStore }: AppProps) {
               type="button"
               aria-current={view === id ? 'page' : undefined}
               onClick={() => setView(id)}
-              {...stylex.props(styles.navButton, view === id && styles.navButtonCurrent)}
+              {...stylex.props(styles.navButton, controlStyles.focusRing, view === id && styles.navButtonCurrent)}
             >
               {label}
             </button>

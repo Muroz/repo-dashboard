@@ -7,24 +7,26 @@ import type { TermLook } from '../glossary';
 const styles = stylex.create({
   plain: {},
   label: {
-    borderColor: '#b0b0b0',
-    borderRadius: 4,
+    borderColor: 'var(--color-border-strong)',
+    borderRadius: 'var(--radius-sm)',
     borderStyle: 'solid',
     borderWidth: 1,
-    fontSize: 11,
-    paddingInline: 4,
+    color: 'var(--color-text-muted)',
+    fontSize: 'var(--font-size-xs)',
+    fontWeight: 'var(--font-weight-medium)',
+    paddingInline: 'var(--space-2)',
   },
   mono: {
-    color: '#666',
-    fontFamily: 'ui-monospace, monospace',
-    fontSize: 12,
+    color: 'var(--color-text-muted)',
+    fontFamily: 'var(--font-family-mono)',
+    fontSize: 'var(--font-size-sm)',
   },
   muted: {
-    color: '#777',
+    color: 'var(--color-text-muted)',
   },
   hint: {
-    color: '#777',
-    fontSize: 11,
+    color: 'var(--color-text-muted)',
+    fontSize: 'var(--font-size-xs)',
   },
 });
 

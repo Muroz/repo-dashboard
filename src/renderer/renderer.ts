@@ -1,5 +1,6 @@
 import './styles/fonts.css';
 import './styles/tokens.css';
+import './styles/base.css';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { RepoDashboardApi } from '../shared/types';
