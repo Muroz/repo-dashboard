@@ -255,7 +255,10 @@ describe('package.json wiring', () => {
     expect(scripts['lint:vars']).toBe('tsx scripts/check-css-vars.mts');
   });
 
-  it('runs lint:vars from test, right after lint:git', () => {
-    expect(scripts.test).toContain('pnpm run lint:git && pnpm run lint:vars');
+  it('runs lint:vars from test, after lint:git', () => {
+    const steps = scripts.test!.split(' && ');
+    expect(steps).toContain('pnpm run lint:git');
+    expect(steps).toContain('pnpm run lint:vars');
+    expect(steps.indexOf('pnpm run lint:vars')).toBeGreaterThan(steps.indexOf('pnpm run lint:git'));
   });
 });

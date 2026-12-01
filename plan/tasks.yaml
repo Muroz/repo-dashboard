@@ -1887,7 +1887,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-041
-    status: todo
+    status: done
     title: "Renderer boundary check: no theme detection in src/renderer"
     description: "Adds `scripts/check-renderer-boundaries.mts`, run as `pnpm run
       lint:renderer` from the `test` script. Its first rule fails when any file
