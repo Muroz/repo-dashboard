@@ -91,7 +91,7 @@ describe('App worktree rows', () => {
     render(<App api={withScan} />);
     act(scan);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Current worktrees (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Current worktrees' }));
     const toggle =() => screen.getByRole('button', { name: `Details for worktree ${tree}` });
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
     await act(async () => fireEvent.click(toggle()));

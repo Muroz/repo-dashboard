@@ -68,7 +68,8 @@ test.describe('layout shift', () => {
       const cards = page.getByTestId('repo-card');
       for (const name of LAYOUT_WORKTREE_REPOS) {
         const card = cards.filter({ has: page.getByTestId('repo-name').getByText(name, { exact: true }) });
-        await expect(card.getByRole('button', { name: 'Current worktrees (1)' })).toBeVisible();
+        await expect(card.getByRole('button', { name: 'Current worktrees', exact: true })).toBeVisible();
+        await expect(card.getByTestId('worktrees-count')).toHaveText('(1)');
       }
       await expect(page.getByTestId('branch').filter({ hasText: 'feature/' })).toHaveAttribute('title', LAYOUT_LONG_BRANCH);
 

@@ -81,14 +81,21 @@ describe('TermLabel on a card', () => {
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
-  it('explains prunable on a worktree row on hover and focus', () => {
-    const card = renderCard(fx.withWorktrees);
-    const label = within(within(card).getAllByTestId('worktree-info')[2]!).getByText('prunable');
+  it.each([
+    { term: 'prunable' as const, text: 'Prunable', worktree: { prunable: true, missing: false } },
+    { term: 'missing' as const, text: 'Missing', worktree: { prunable: false, missing: true } },
+  ])('explains $text on a worktree row on hover and focus', ({ term, text, worktree }) => {
+    const entry: RepoEntry = {
+      ...fx.withWorktrees,
+      details: { ...fx.withWorktrees.details!, worktrees: [{ path: '/wt', branch: 'b', ...worktree }] },
+    };
+    const card = renderCard(entry);
+    const label = within(within(card).getByTestId('worktree-state')).getByText(text);
     fireEvent.mouseEnter(label);
-    expectExplained(label, glossary.prunable.explanation);
+    expectExplained(label, glossary[term].explanation);
     fireEvent.mouseLeave(label);
     act(() => label.focus());
-    expectExplained(label, glossary.prunable.explanation);
+    expectExplained(label, glossary[term].explanation);
   });
 
   type Step = 'enter' | 'leave' | 'focus' | 'blur' | 'escape';
@@ -118,7 +125,12 @@ describe('TermLabel on a card', () => {
 
   it('makes every card and worktree label focusable with its own explanation', () => {
     const shown = new Set<string>();
-    for (const entry of [fx.cleanWithUpstream, fx.dirty, fx.detached, fx.noRemote, fx.withWorktrees]) {
+    // `withWorktrees` has no worktree that is only missing; a prunable one shows Prunable.
+    const missingWorktree: RepoEntry = {
+      ...fx.withWorktrees,
+      details: { ...fx.withWorktrees.details!, worktrees: [{ path: '/wt', branch: 'b', prunable: false, missing: true }] },
+    };
+    for (const entry of [fx.cleanWithUpstream, fx.dirty, fx.detached, fx.noRemote, fx.withWorktrees, missingWorktree]) {
       const card = renderCard(entry);
       for (const label of card.querySelectorAll<HTMLElement>('[data-term]')) {
         const term = label.dataset.term as keyof typeof glossary;

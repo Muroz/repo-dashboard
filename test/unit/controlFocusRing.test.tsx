@@ -34,13 +34,11 @@ const OVERLAY = classesOf(stylex.props(expected.overlay));
 const INTERACTIVE = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
 
 /**
- * Every keyboard-reachable control on the page, by name. It skips the worktree
- * section, which a later task restyles, and the empty spans Radix places around an
- * open dialog to keep Tab inside it.
+ * Every keyboard-reachable control on the page, by name. It skips the empty
+ * spans Radix places around an open dialog to keep Tab inside it.
  */
 function controls(): { name: string; ringed: boolean }[] {
   return [...document.body.querySelectorAll<HTMLElement>(INTERACTIVE)]
-    .filter((element) => element.closest('[data-testid="worktrees"]') === null)
     .filter((element) => !element.hasAttribute('data-radix-focus-guard'))
     .map((element) => ({
       name: element.getAttribute('aria-label') ?? (element.textContent ?? '').trim(),
@@ -107,6 +105,21 @@ describe('focus ring on every in-scope control', () => {
       'card with an ahead commit list and no note',
       () => render(card(fx.aheadOnly, '')),
       ['Commits ahead of origin/main', `Add note for ${fx.aheadOnly.name}`],
+    ],
+    [
+      'card with its worktree section open',
+      () => {
+        render(card(fx.withWorktrees, ''));
+        fireEvent.click(screen.getByRole('button', { name: 'Current worktrees' }));
+      },
+      [
+        'Current worktrees',
+        'Details for worktree ~/Coding/with-worktrees-feature',
+        'Details for worktree ~/Coding/with-worktrees-gone',
+        'Open worktree ~/Coding/with-worktrees-feature in VS Code',
+        'Reveal worktree ~/Coding/with-worktrees-feature in Finder',
+        'Open worktree ~/Coding/with-worktrees-feature in Terminal',
+      ],
     ],
   ])('%s', (_name, setup, names) => {
     setup();

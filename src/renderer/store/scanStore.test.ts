@@ -8,6 +8,7 @@ import {
   selectListedEntries,
   type ScanState,
   UNMATCHED,
+  WORKTREE_SUMMARY_MISSING,
 } from './scanStore';
 
 const DETAILS: RepoDetails = {
@@ -44,6 +45,102 @@ function groupsOf(state: ScanState): Record<string, string[]> {
   }
   return groups;
 }
+
+describe('worktree summaries', () => {
+  const REPO = '/code/app';
+  const A = '/code/app-a';
+  const B = '/code/app-b';
+  const GONE = '/code/app-gone';
+  const withTrees: RepoDetails = {
+    ...DETAILS,
+    worktrees: [
+      { path: A, branch: 'a', prunable: false, missing: false },
+      { path: B, branch: null, prunable: false, missing: false },
+      { path: GONE, branch: 'g', prunable: true, missing: false },
+    ],
+  };
+  const SUMMARY = { head: { kind: 'branch' as const, name: 'a' }, changes: { staged: 1, modified: 0, untracked: 0 }, upstream: null };
+  const details = (d: RepoDetails = withTrees): ScanEvent => ({ type: 'repoDetails', id: REPO, details: d });
+  const summaryOf = (index: number): ScanEvent => ({ type: 'worktreeSummary', repoId: REPO, index, summary: SUMMARY });
+  const summaries = (state: ScanState) => state.entries.get(REPO)?.worktreeSummaries;
+
+  it('keys a summary or an error by the path at its index', () => {
+    const state = apply([started, found(REPO), details(), summaryOf(0), { type: 'worktreeSummary', repoId: REPO, index: 1, error: 'boom' }]);
+    expect([...summaries(state)!]).toEqual([
+      [A, { summary: SUMMARY }],
+      [B, { error: 'boom' }],
+    ]);
+  });
+
+  it.each([
+    { name: 'an unknown repo', event: { type: 'worktreeSummary', repoId: '/nope', index: 0, summary: SUMMARY } as ScanEvent },
+    { name: 'an index past the list', event: summaryOf(7) },
+  ])('ignores a summary for $name', ({ event }) => {
+    const before = apply([started, found(REPO), details()]);
+    expect(reduceScan(before, event)).toBe(before);
+  });
+
+  it('ignores a summary that comes before its repo details', () => {
+    const before = apply([started, found(REPO)]);
+    expect(reduceScan(before, summaryOf(0))).toBe(before);
+  });
+
+  it('keeps the last summaries of still-readable worktrees when new details arrive, and drops the rest', () => {
+    const first = apply([started, found(REPO), details(), summaryOf(0), summaryOf(1), finished]);
+    const next = apply([started, found(REPO), details({ ...withTrees, worktrees: [withTrees.worktrees[0]!, { ...withTrees.worktrees[1]!, missing: true }] })], first);
+    expect([...summaries(next)!]).toEqual([[A, { summary: SUMMARY }]]);
+    const none = apply([started, found(REPO), details({ ...withTrees, worktrees: [] })], first);
+    expect(none.entries.get(REPO)!.worktreeSummaries).toBeUndefined();
+  });
+
+  it('drops the summaries when the repo fails', () => {
+    const first = apply([started, found(REPO), details(), summaryOf(0), finished]);
+    const failed = apply([started, found(REPO), { type: 'repoError', id: REPO, message: 'x' }], first);
+    expect(failed.entries.get(REPO)!.worktreeSummaries).toBeUndefined();
+  });
+
+  it('gives each readable worktree still without a summary an error at scanFinished, and none to a prunable one', () => {
+    const state = apply([started, found(REPO), details(), summaryOf(0), finished]);
+    expect([...summaries(state)!]).toEqual([
+      [A, { summary: SUMMARY }],
+      [B, { error: WORKTREE_SUMMARY_MISSING }],
+    ]);
+  });
+
+  it('leaves an entry with every summary unchanged at scanFinished', () => {
+    const before = apply([started, found(REPO), details(), summaryOf(0), summaryOf(1)]);
+    expect(reduceScan(before, finished).entries.get(REPO)).toBe(before.entries.get(REPO));
+  });
+
+  // Main takes this scan's worktree list at `repoDetails`, before the renderer
+  // does, so a worktree index is unsafe from `scanStarted` until then.
+  it.each<{ name: string; refresh: boolean; events: ScanEvent[]; stale: true | undefined }>([
+    { name: 'a first scan before its details', refresh: false, events: [started, found(REPO)], stale: undefined },
+    { name: 'a first scan with its details', refresh: false, events: [started, found(REPO), details()], stale: undefined },
+    { name: 'a Refresh at scanStarted', refresh: true, events: [started], stale: true },
+    { name: 'a Refresh after repoFound', refresh: true, events: [started, found(REPO)], stale: true },
+    { name: 'a Refresh after a summary', refresh: true, events: [started, found(REPO), summaryOf(0)], stale: true },
+    { name: 'a Refresh after repoDetails', refresh: true, events: [started, found(REPO), details()], stale: undefined },
+    {
+      name: 'a Refresh after repoError',
+      refresh: true,
+      events: [started, found(REPO), { type: 'repoError', id: REPO, message: 'x' }],
+      stale: undefined,
+    },
+    // Main holds no worktree list for a repo its last scan never detailed, so
+    // the flag ends with the scan.
+    { name: 'a Refresh that ends without a result', refresh: true, events: [started, found(REPO), finished], stale: undefined },
+    {
+      name: 'a Refresh that ends after scanError',
+      refresh: true,
+      events: [started, found(REPO), { type: 'scanError', code: 'GIT_NOT_FOUND', message: 'x' }, finished],
+      stale: undefined,
+    },
+  ])('marks the details stale for $name: $stale', ({ refresh, events, stale }) => {
+    const first = refresh ? apply([started, found(REPO), details(), finished]) : initialScanState;
+    expect(apply(events, first).entries.get(REPO)!.detailsStale).toBe(stale);
+  });
+});
 
 describe('scanError', () => {
   const gitMissing: ScanEvent = { type: 'scanError', code: 'GIT_NOT_FOUND', message: 'git was not found.' };

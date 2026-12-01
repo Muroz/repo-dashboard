@@ -125,11 +125,18 @@ describe('a Refresh of a card that is already shown', () => {
   it('keeps an open worktree row showing its details until the new read arrives', async () => {
     const { api, emit, replies, getWorktreeDetails } = fakeApi();
     render(<App api={api} />);
+    const summary = (modified: number): ScanEvent => ({
+      type: 'worktreeSummary',
+      repoId: REPO,
+      index: 0,
+      summary: { head: { kind: 'branch', name: 'feature' }, changes: { staged: 0, modified, untracked: 0 }, upstream: null },
+    });
     const scan = (branch: string) =>
       emit(
         { type: 'scanStarted', roots: ['/code'] },
         found(REPO),
         { type: 'repoDetails', id: REPO, details: details(branch, 'Subject') },
+        summary(1),
         { type: 'scanFinished' },
       );
     scan('main');
@@ -137,6 +144,7 @@ describe('a Refresh of a card that is already shown', () => {
     // The section starts closed, so the scan added no rows.
     expect(within(card('app')).queryByTestId('worktree')).toBeNull();
     fireEvent.click(within(card('app')).getByTestId('worktrees-toggle'));
+    expect(within(card('app')).getByTestId('worktree-changes').textContent).toBe('0 staged1 modified0 untracked');
     fireEvent.click(within(card('app')).getByTestId('worktree-toggle'));
     const row = () => within(card('app')).getByTestId('worktree-details');
     expect(within(row()).getByRole('status', { name: 'Loading worktree details' })).toBeTruthy();
@@ -160,5 +168,38 @@ describe('a Refresh of a card that is already shown', () => {
     await act(async () => replies[1]!(loaded('feature-2')));
     expect(within(row()).queryByRole('status')).toBeNull();
     expect(within(row()).getByTestId('branch').textContent).toBe('feature-2');
+  });
+
+  it("keeps a worktree row's summary, with no skeleton, until the Refresh sends a new one", () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} />);
+    const summary = (untracked: number): ScanEvent => ({
+      type: 'worktreeSummary',
+      repoId: REPO,
+      index: 0,
+      summary: { head: { kind: 'branch', name: 'feature' }, changes: { staged: 0, modified: 0, untracked }, upstream: null },
+    });
+    emit(
+      { type: 'scanStarted', roots: ['/code'] },
+      found(REPO),
+      { type: 'repoDetails', id: REPO, details: details('main', 'Subject') },
+      { type: 'discoveryFinished' },
+    );
+    fireEvent.click(within(card('app')).getByTestId('worktrees-toggle'));
+    // The row waits for its summary in a skeleton of the row's own size.
+    expect(within(card('app')).getByRole('status', { name: 'Loading worktree' })).toBeTruthy();
+    emit(summary(2), { type: 'scanFinished' });
+    const changes = () => within(card('app')).getByTestId('worktree-changes').textContent;
+    expect(changes()).toBe('0 staged0 modified2 untracked');
+
+    emit({ type: 'scanStarted', roots: ['/code'] }, found(REPO), {
+      type: 'repoDetails',
+      id: REPO,
+      details: details('main', 'Subject'),
+    });
+    expect(within(card('app')).queryByRole('status', { name: 'Loading worktree' })).toBeNull();
+    expect(changes()).toBe('0 staged0 modified2 untracked');
+    emit(summary(0));
+    expect(within(card('app')).getByTestId('worktree-changes').textContent).toBe('Clean');
   });
 });

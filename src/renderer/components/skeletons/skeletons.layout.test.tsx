@@ -14,12 +14,12 @@ import * as fx from '../repoCard/fixtures';
 import { RepoCard } from '../repoCard/RepoCard';
 import { GIT_DETAILS_ROWS, NOTE_BAR_ROWS, WORKTREE_DETAILS_ROWS } from '../rowLayout';
 import { FastForwardProvider } from '../UpdateButton';
-import { WorktreeRowDetails } from '../WorktreeList';
+import { RepoDetails } from '../RepoDetails';
 import { CommitListSkeleton } from './CommitListSkeleton';
 import { ErrorRows } from './ErrorRows';
 import { GitDetailsSkeleton } from './GitDetailsSkeleton';
 import { NotePreviewSkeleton } from './NotePreviewSkeleton';
-import { WorktreeRowSkeleton } from './WorktreeRowSkeleton';
+import { WorktreeDetailsSkeleton } from './WorktreeDetailsSkeleton';
 
 afterEach(cleanup);
 
@@ -175,20 +175,21 @@ const WORKTREE_LOADED: WorktreeDetails = {
   lastCommit: { subject: `Long subject ${'y'.repeat(300)}`, author: 'Ada Lovelace', date: '2026-11-28T12:00:00Z' },
 };
 
-describe('WorktreeRowSkeleton', () => {
-  it('is WORKTREE_DETAILS_ROWS rows tall, like the loaded details and an error', () => {
-    const skeleton = heightOf(<WorktreeRowSkeleton />, 'worktree-row-skeleton');
+describe('WorktreeDetailsSkeleton', () => {
+  it("is WORKTREE_DETAILS_ROWS rows tall, like a worktree's RepoDetails and an error", () => {
+    const skeleton = heightOf(<WorktreeDetailsSkeleton />, 'worktree-details-skeleton');
     expect(skeleton).toBe(WORKTREE_DETAILS_ROWS * rowHeight());
-    expect(heightOf(<WorktreeRowDetails details={WORKTREE_LOADED} now={fx.NOW} />, 'worktree-row-details')).toBe(
-      skeleton,
+    const details = (loaded: WorktreeDetails) => (
+      <RepoDetails details={loaded} now={fx.NOW} showUpdate={false} />
     );
+    expect(heightOf(details(WORKTREE_LOADED), 'repo-details')).toBe(skeleton);
     const empty: WorktreeDetails = {
       head: { kind: 'detached', shortHash: 'abc1234' },
       changes: { staged: 0, modified: 0, untracked: 0 },
       upstream: null,
       lastCommit: null,
     };
-    expect(heightOf(<WorktreeRowDetails details={empty} now={fx.NOW} />, 'worktree-row-details')).toBe(skeleton);
+    expect(heightOf(details(empty), 'repo-details')).toBe(skeleton);
     expect(heightOf(<ErrorRows rows={WORKTREE_DETAILS_ROWS} message="gone" testId="error" />, 'error')).toBe(skeleton);
   });
 });

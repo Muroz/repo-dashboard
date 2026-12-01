@@ -274,31 +274,37 @@ describe('RepoCard', () => {
     expect(text(renderCard(fx.noRemote), 'remote')).toBe('No remote');
   });
 
-  it('lists each worktree with its branch or Detached, and prunable and missing labels', () => {
+  it('lists each worktree with its path, branch or Detached, and Prunable label', () => {
     const card = openWorktrees(renderCard(fx.withWorktrees));
-    const rows = within(within(card).getByRole('region', { name: 'Current worktrees (4)' })).getAllByTestId('worktree-info');
-    expect(rows.map((row) => row.textContent)).toEqual([
-      '~/Coding/with-worktrees-featurefeature',
-      '~/Coding/with-worktrees-detachedDetached',
-      '~/Coding/with-worktrees-goneoldprunablemissing',
-      '/Volumes/ext/with-worktrees-extextprunable',
+    const rows = within(within(card).getByRole('region', { name: 'Current worktrees' })).getAllByTestId('worktree');
+    expect(rows.map((row) => within(row).getByTestId('worktree-path').textContent)).toEqual([
+      '~/Coding/with-worktrees-feature',
+      '~/Coding/with-worktrees-detached',
+      '~/Coding/with-worktrees-gone',
+      '/Volumes/ext/with-worktrees-ext',
     ]);
+    expect(rows.map((row) => within(row).getByTestId('worktree-branch-cell').textContent)).toEqual([
+      'feature',
+      'Detached',
+      'old',
+      'ext',
+    ]);
+    expect(within(rows[2]!).getByTestId('worktree-state').textContent).toBe('Prunable');
   });
 
   it('shows worktree paths in full when the repo is outside home', () => {
+    const path = `${fx.HOME}/wt`;
     const outside: RepoEntry = {
       ...fx.noTypes,
-      details: {
-        ...fx.noTypes.details!,
-        worktrees: [{ path: `${fx.HOME}/wt`, branch: 'wt', prunable: false, missing: false }],
-      },
+      details: { ...fx.noTypes.details!, worktrees: [{ path, branch: 'wt', prunable: false, missing: false }] },
+      worktreeSummaries: new Map([[path, { error: 'x' }]]),
     };
-    expect(text(openWorktrees(renderCard(outside)), 'worktree-path')).toBe(`${fx.HOME}/wt`);
+    expect(text(openWorktrees(renderCard(outside)), 'worktree-path')).toBe(path);
   });
 
   it('shows the worktree heading closed, with no rows, until the user opens it', () => {
     const card = renderCard(fx.withWorktrees);
-    const toggle = within(card).getByRole('button', { name: 'Current worktrees (4)' });
+    const toggle = within(card).getByRole('button', { name: 'Current worktrees' });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(toggle.hasAttribute('aria-controls')).toBe(false);
     expect(within(card).queryAllByTestId('worktree')).toEqual([]);

@@ -64,14 +64,42 @@ export const noTypes = entry('no-types', { projectTypes: [] }, '/srv/code/no-typ
 
 export const severalTypes = entry('several-types', { projectTypes: ['node', 'rust', 'python', 'go'] });
 
-export const withWorktrees = entry('with-worktrees', {
-  worktrees: [
-    { path: `${HOME}/Coding/with-worktrees-feature`, branch: 'feature', prunable: false, missing: false },
-    { path: `${HOME}/Coding/with-worktrees-detached`, branch: null, prunable: false, missing: false },
-    { path: `${HOME}/Coding/with-worktrees-gone`, branch: 'old', prunable: true, missing: true },
-    { path: '/Volumes/ext/with-worktrees-ext', branch: 'ext', prunable: true, missing: false },
-  ],
-});
+/**
+ * Two readable worktrees with their summaries from the scan, then a prunable
+ * one that is also missing and a prunable one.
+ */
+export const withWorktrees: RepoEntry = {
+  ...entry('with-worktrees', {
+    worktrees: [
+      { path: `${HOME}/Coding/with-worktrees-feature`, branch: 'feature', prunable: false, missing: false },
+      { path: `${HOME}/Coding/with-worktrees-detached`, branch: null, prunable: false, missing: false },
+      { path: `${HOME}/Coding/with-worktrees-gone`, branch: 'old', prunable: true, missing: true },
+      { path: '/Volumes/ext/with-worktrees-ext', branch: 'ext', prunable: true, missing: false },
+    ],
+  }),
+  worktreeSummaries: new Map([
+    [
+      `${HOME}/Coding/with-worktrees-feature`,
+      {
+        summary: {
+          head: { kind: 'branch', name: 'feature' },
+          changes: { staged: 1, modified: 2, untracked: 3 },
+          upstream: { name: 'origin/feature', ahead: 0, behind: 3 },
+        },
+      },
+    ],
+    [
+      `${HOME}/Coding/with-worktrees-detached`,
+      {
+        summary: {
+          head: { kind: 'detached', shortHash: 'abc1234' },
+          changes: { staged: 0, modified: 0, untracked: 0 },
+          upstream: null,
+        },
+      },
+    ],
+  ]),
+};
 
 export const noWorktrees = entry('no-worktrees', { worktrees: [] });
 

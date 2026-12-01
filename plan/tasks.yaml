@@ -1715,7 +1715,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-038
-    status: todo
+    status: done
     title: Rework the card's worktree section into aligned rows that expand to
       RepoDetails
     description: Replaces T-028's worktree list with a "Current worktrees" section

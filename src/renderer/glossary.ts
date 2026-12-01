@@ -105,13 +105,13 @@ export const glossary = {
   prunable: {
     label: 'Prunable',
     explanation: 'Git marks this worktree for removal, usually because its folder is gone. git worktree prune would remove its record.',
-    sample: 'prunable',
+    sample: 'Prunable',
     look: 'label',
   },
   missing: {
     label: 'Missing',
     explanation: 'The folder of this worktree no longer exists on disk. Git still lists it until you prune it.',
-    sample: 'missing',
+    sample: 'Missing',
     look: 'label',
   },
 } as const satisfies Record<string, GlossaryEntry>;

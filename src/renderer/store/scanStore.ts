@@ -1,7 +1,13 @@
 // Renderer state for scans. `reduceScan` applies one `ScanEvent` from the
 // main process; `createScanStore` wraps it so React can subscribe.
 
-import type { RepoEntry, ScanEvent } from '../../shared/types';
+import {
+  worktreeState,
+  type RepoDetails,
+  type RepoEntry,
+  type ScanEvent,
+  type WorktreeSummaryResult,
+} from '../../shared/types';
 import { lastCommitTime } from '../selectors/repoList';
 
 export interface RootError {
@@ -184,12 +190,54 @@ function without(map: ReadonlyMap<string, RepoEntry>, id: string): Map<string, R
   return next;
 }
 
+/** The tooltip on a worktree row's 'Could not read' label when the scan ended without sending its summary. */
+export const WORKTREE_SUMMARY_MISSING = 'The scan sent no summary for this worktree.';
+
+/**
+ * The summaries from the last result that still name a readable worktree in
+ * `details`. A row keeps showing one until this scan's summary replaces it,
+ * so a Refresh never puts a skeleton back (ADR-0019 clause 5).
+ */
+function keptSummaries(
+  previous: RepoEntry['worktreeSummaries'],
+  details: RepoDetails | undefined,
+): RepoEntry['worktreeSummaries'] {
+  if (previous === undefined || details === undefined) return undefined;
+  const readable = new Set(details.worktrees.filter((w) => worktreeState(w) === 'ok').map((w) => w.path));
+  const kept = new Map([...previous].filter(([path]) => readable.has(path)));
+  return kept.size > 0 ? kept : undefined;
+}
+
 /** Replaces one listed entry with its git result. */
 function settle(state: ScanState, id: string, patch: Pick<RepoEntry, 'status' | 'details' | 'error'>): ScanState {
   const current = state.entries.get(id);
   if (current === undefined) return state;
-  const { details: _details, error: _error, ...base } = current;
-  return { ...state, entries: withEntry(state.entries, { ...base, ...patch }) };
+  const { details: _details, error: _error, worktreeSummaries, detailsStale: _stale, ...base } = current;
+  const next: RepoEntry = { ...base, ...patch };
+  const kept = keptSummaries(worktreeSummaries, patch.details);
+  if (kept !== undefined) next.worktreeSummaries = kept;
+  return { ...state, entries: withEntry(state.entries, next) };
+}
+
+/** Gives each readable worktree of a loaded entry with no summary an error, so no row loads forever. */
+function endSummaries(entry: RepoEntry): RepoEntry {
+  const worktrees = entry.details?.worktrees ?? [];
+  const waiting = worktrees.filter((w) => worktreeState(w) === 'ok' && !entry.worktreeSummaries?.has(w.path));
+  if (waiting.length === 0) return entry;
+  const summaries = new Map(entry.worktreeSummaries);
+  for (const worktree of waiting) summaries.set(worktree.path, { error: WORKTREE_SUMMARY_MISSING });
+  return { ...entry, worktreeSummaries: summaries };
+}
+
+/**
+ * Clears `detailsStale` on an entry this scan never settled. Main keeps no
+ * worktree list for it after `scanFinished`, so no newer list can disagree
+ * with the one the renderer shows.
+ */
+function endStale(entry: RepoEntry): RepoEntry {
+  if (entry.detailsStale === undefined) return entry;
+  const { detailsStale: _stale, ...rest } = entry;
+  return rest;
 }
 
 export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
@@ -200,6 +248,12 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
       return {
         ...state,
         scanning: true,
+        entries: new Map(
+          [...state.entries].map(([id, entry]) => [
+            id,
+            entry.details === undefined ? entry : { ...entry, detailsStale: true as const },
+          ]),
+        ),
         seen: new Set(),
         seenRootErrors: new Set(),
         seenFolderErrors: new Set(),
@@ -235,9 +289,15 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
     case 'repoError':
       return settle(state, event.id, { status: 'error', error: event.message });
 
-    // The worktree rows don't show summaries yet, so the list keeps none.
-    case 'worktreeSummary':
-      return state;
+    case 'worktreeSummary': {
+      const entry = state.entries.get(event.repoId);
+      // `index` names a worktree in the details this scan sent just before.
+      const worktree = entry?.details?.worktrees[event.index];
+      if (entry === undefined || worktree === undefined) return state;
+      const result: WorktreeSummaryResult = 'summary' in event ? { summary: event.summary } : { error: event.error };
+      const worktreeSummaries = new Map(entry.worktreeSummaries).set(worktree.path, result);
+      return { ...state, entries: withEntry(state.entries, { ...entry, worktreeSummaries }) };
+    }
 
     case 'repoGrouped': {
       const seen = new Set(state.seen);
@@ -275,7 +335,9 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
       return { ...state, scanError: event.message, seenScanError: true };
 
     case 'scanFinished': {
-      const entries = new Map([...state.entries].filter(([id]) => state.seen.has(id)));
+      const entries = new Map(
+        [...state.entries].filter(([id]) => state.seen.has(id)).map(([id, entry]) => [id, endStale(endSummaries(entry))]),
+      );
       if (state.seenScanError) {
         // These entries never got a git job, and the scan-wide message already
         // says why, so they stop loading without an error of their own.

@@ -43,6 +43,18 @@ const entry: RepoEntry = {
     remoteUrl: `https://example.com/${long('remote-')}.git`,
     worktrees: [{ path: worktreePath, branch: long('wt-branch-'), prunable: false, missing: false }],
   },
+  worktreeSummaries: new Map([
+    [
+      worktreePath,
+      {
+        summary: {
+          head: { kind: 'branch', name: long('wt-branch-') },
+          changes: { staged: 0, modified: 0, untracked: 0 },
+          upstream: null,
+        },
+      },
+    ],
+  ]),
 };
 const details = entry.details!;
 const noteLine = long('note-');

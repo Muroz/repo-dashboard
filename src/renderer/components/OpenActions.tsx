@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { createContext, useContext, useRef, useState } from 'react';
-import type { OpenResult, OpenersApi } from '../../shared/types';
+import type { OpenResult, OpenTarget, OpenersApi } from '../../shared/types';
 import { controlStyles } from './controlStyles';
 
 const styles = stylex.create({
@@ -31,27 +31,32 @@ const FAILURE_MESSAGES: Record<Exclude<OpenResult, { ok: true }>['code'], string
 };
 
 export interface OpenActionsProps {
-  /** The repo or worktree path exactly as the scan sent it. Main accepts no other. */
-  path: string;
+  /**
+   * A repo path exactly as the scan sent it, or a worktree's `WorktreeRef`.
+   * A worktree row sends the ref, never the path, so main resolves and checks
+   * the path itself (ADR-0020 clause 8).
+   */
+  target: OpenTarget;
   /** Names the folder in the button labels, for screen readers. */
   label: string;
+  disabled?: boolean | undefined;
 }
 
 /** Shows the Open in VS Code, Reveal in Finder and Open Terminal buttons for one folder. */
-export function OpenActions({ path, label }: OpenActionsProps) {
+export function OpenActions({ target, label, disabled }: OpenActionsProps) {
   const openers = useContext(OpenersContext);
   if (openers === null) throw new Error('OpenActions needs an OpenersProvider');
   const [message, setMessage] = useState<string | null>(null);
   const latestRequest = useRef(0);
 
-  const run = (open: (p: string) => Promise<OpenResult>) => {
+  const run = (open: (t: OpenTarget) => Promise<OpenResult>) => {
     const request = ++latestRequest.current;
     // A slow earlier click must not overwrite the message from a newer one.
     const show = (text: string | null) => {
       if (request === latestRequest.current) setMessage(text);
     };
     setMessage(null);
-    open(path).then(
+    open(target).then(
       (result) => show(result.ok ? null : FAILURE_MESSAGES[result.code]),
       () => show(FAILURE_MESSAGES.FAILED),
     );
@@ -62,24 +67,27 @@ export function OpenActions({ path, label }: OpenActionsProps) {
       <button
         type="button"
         aria-label={`Open ${label} in VS Code`}
+        disabled={disabled}
         {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing)}
-        onClick={() => run((p) => openers.openInVSCode(p))}
+        onClick={() => run((t) => openers.openInVSCode(t))}
       >
         Open
       </button>
       <button
         type="button"
         aria-label={`Reveal ${label} in Finder`}
+        disabled={disabled}
         {...stylex.props(controlStyles.button, controlStyles.focusRing)}
-        onClick={() => run((p) => openers.revealInFinder(p))}
+        onClick={() => run((t) => openers.revealInFinder(t))}
       >
         Finder
       </button>
       <button
         type="button"
         aria-label={`Open ${label} in Terminal`}
+        disabled={disabled}
         {...stylex.props(controlStyles.button, controlStyles.focusRing)}
-        onClick={() => run((p) => openers.openTerminal(p))}
+        onClick={() => run((t) => openers.openTerminal(t))}
       >
         Terminal
       </button>

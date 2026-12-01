@@ -4,11 +4,14 @@
 
 import * as stylex from '@stylexjs/stylex';
 
-/** A card's git details: branch and counts, upstream, last commit, remote, worktrees heading. */
-export const GIT_DETAILS_ROWS = 5;
+/** `RepoDetails`: branch and counts, upstream, last commit. */
+export const REPO_DETAILS_ROWS = 3;
 
-/** An expanded worktree row: branch and counts, upstream pill, last commit. */
-export const WORKTREE_DETAILS_ROWS = 3;
+/** A card's git details: `RepoDetails`, then remote and the worktrees heading. */
+export const GIT_DETAILS_ROWS = REPO_DETAILS_ROWS + 2;
+
+/** An expanded worktree row shows `RepoDetails`, nothing more. */
+export const WORKTREE_DETAILS_ROWS = REPO_DETAILS_ROWS;
 
 /** The note bar under each card: the note buttons and the preview. */
 export const NOTE_BAR_ROWS = 1;

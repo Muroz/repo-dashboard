@@ -106,6 +106,9 @@ export type WorktreeDetails = Pick<RepoDetails, 'head' | 'changes' | 'upstream' 
  */
 export type WorktreeSummary = Pick<RepoDetails, 'head' | 'changes' | 'upstream'>;
 
+/** What the renderer keeps from one `worktreeSummary` event. */
+export type WorktreeSummaryResult = { summary: WorktreeSummary } | { error: string };
+
 export type RepoStatus = 'loading' | 'loaded' | 'error';
 
 export interface RepoEntry {
@@ -124,6 +127,19 @@ export interface RepoEntry {
   status: RepoStatus;
   details?: RepoDetails;
   error?: string;
+  /**
+   * Each linked worktree's summary, keyed by its path in `details.worktrees`.
+   * A worktree with no key here is still loading, unless it is prunable or
+   * missing, which never get one (ADR-0020 clause 5).
+   */
+  worktreeSummaries?: ReadonlyMap<string, WorktreeSummaryResult>;
+  /**
+   * `true` from `scanStarted` until this scan sends the entry's `repoDetails`
+   * or `repoError`, or until `scanFinished` if it sends neither, for an entry
+   * that already has `details`. Main may already hold this scan's worktree list then, so
+   * a `WorktreeRef` index from `details.worktrees` could name another worktree.
+   */
+  detailsStale?: true;
 }
 
 /**

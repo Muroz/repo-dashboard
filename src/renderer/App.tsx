@@ -9,7 +9,7 @@ import { OpenersProvider } from './components/OpenActions';
 import { RefreshButton } from './components/RefreshButton';
 import { RepoList } from './components/RepoList';
 import { FastForwardProvider } from './components/UpdateButton';
-import { WorktreeRowsProvider } from './components/WorktreeList';
+import { WorktreeRowsProvider } from './components/WorktreeSection';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';

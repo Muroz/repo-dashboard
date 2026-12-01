@@ -2,7 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { OpenResult, OpenersApi, RepoEntry } from '../../shared/types';
+import type { OpenResult, OpenTarget, OpenersApi, RepoEntry } from '../../shared/types';
 import { NotesProvider } from '../components/EntryNote';
 import { INSTALL_CODE_MESSAGE, OpenActions, OpenersProvider } from '../components/OpenActions';
 import type { NotesState } from '../hooks/useNotes';
@@ -11,9 +11,9 @@ import { RepoCard } from '../components/repoCard/RepoCard';
 
 function fakeOpeners(result: () => Promise<OpenResult> = async () => ({ ok: true })) {
   return {
-    openInVSCode: vi.fn((_path: string) => result()),
-    revealInFinder: vi.fn((_path: string) => result()),
-    openTerminal: vi.fn((_path: string) => result()),
+    openInVSCode: vi.fn((_target: OpenTarget) => result()),
+    revealInFinder: vi.fn((_target: OpenTarget) => result()),
+    openTerminal: vi.fn((_target: OpenTarget) => result()),
   } satisfies OpenersApi;
 }
 
@@ -75,7 +75,7 @@ describe('OpenActions on a repo card', () => {
     expect(openers.openInVSCode).toHaveBeenCalledWith(entry.path);
   });
 
-  it.each(ACTIONS)("each worktree row's $button button sends that row's path, not the repo's", async ({ button, method }) => {
+  it.each(ACTIONS)("each worktree row's $button button sends { repoId, index }, never a path", async ({ button, method }) => {
     const { openers, card } = renderCard(fx.withWorktrees);
     const rows = within(card).getAllByTestId('worktree');
     const worktrees = fx.withWorktrees.details!.worktrees;
@@ -84,8 +84,9 @@ describe('OpenActions on a repo card', () => {
     for (const row of rows) fireEvent.click(within(row).getByText(button));
     await settle();
 
-    expect(openers[method].mock.calls).toEqual(worktrees.map((worktree) => [worktree.path]));
-    expect(openers[method]).not.toHaveBeenCalledWith(fx.withWorktrees.path);
+    // Prunable and missing rows keep their actions too (ADR-0020 clause 5).
+    expect(openers[method].mock.calls).toEqual(worktrees.map((_, index) => [{ repoId: fx.withWorktrees.id, index }]));
+    for (const [target] of openers[method].mock.calls) expect(Object.keys(target as object)).toEqual(['repoId', 'index']);
   });
 });
 
@@ -93,7 +94,7 @@ describe('OpenActions results', () => {
   function renderActions(openers: OpenersApi) {
     render(
       <OpenersProvider value={openers}>
-        <OpenActions path="/code/app" label="app" />
+        <OpenActions target="/code/app" label="app" />
       </OpenersProvider>,
     );
   }
@@ -158,7 +159,7 @@ describe('OpenActions results', () => {
 
   it('fails loudly without a provider rather than rendering dead buttons', () => {
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(() => render(<OpenActions path="/code/app" label="app" />)).toThrow('OpenersProvider');
+    expect(() => render(<OpenActions target="/code/app" label="app" />)).toThrow('OpenersProvider');
     errorLog.mockRestore();
   });
 });

@@ -1,21 +1,19 @@
 import * as stylex from '@stylexjs/stylex';
-import type { RepoDetails, RepoEntry } from '../../../shared/types';
+import type { RepoDetails as RepoDetailsData, RepoEntry } from '../../../shared/types';
 import { upstreamEdgeStyle, upstreamPillStyle, upstreamTone } from '../../repo/upstreamColors';
 import { upstreamLabel, upstreamState } from '../../repo/upstreamState';
 import { PROJECT_TYPE_LABELS, typeColorStyle } from '../../theme/projectTypeColors';
 import { badgeStyles } from '../badgeStyles';
-import { CommitListDisclosure } from '../CommitListDisclosure';
 import { EntryNote } from '../EntryNote';
 import { OpenActions } from '../OpenActions';
+import { RepoDetails } from '../RepoDetails';
 import { GIT_DETAILS_ROWS, rowStyles } from '../rowLayout';
 import { ErrorRows } from '../skeletons/ErrorRows';
 import { GitDetailsSkeleton } from '../skeletons/GitDetailsSkeleton';
 import { TermLabel } from '../TermLabel';
-import { UpdateButton } from '../UpdateButton';
-import { WorktreeList } from '../WorktreeList';
+import { WorktreeSection } from '../WorktreeSection';
 import { termLookStyle } from '../termLook';
 import { homeDirFromDisplayPath } from './format';
-import { HeadAndChanges, LastCommitLine } from './StatusParts';
 
 const mono = termLookStyle('mono');
 
@@ -44,10 +42,6 @@ const styles = stylex.create({
     fontWeight: 'var(--font-weight-semibold)',
   },
   text: {
-    fontSize: 'var(--font-size-md)',
-  },
-  error: {
-    color: 'var(--color-status-error-fg)',
     fontSize: 'var(--font-size-md)',
   },
 });
@@ -112,7 +106,7 @@ export function RepoCard({ entry, now }: RepoCardProps) {
             </span>
           )}
         </span>
-        <OpenActions path={entry.path} label={entry.name} />
+        <OpenActions target={entry.path} label={entry.name} />
       </div>
       <div {...stylex.props(rowStyles.row)}>
         <span data-testid="repo-path" title={entry.displayPath} {...stylex.props(mono, rowStyles.truncate)}>
@@ -134,71 +128,26 @@ export function RepoCard({ entry, now }: RepoCardProps) {
 }
 
 /**
- * The card's git details in `GIT_DETAILS_ROWS` fixed rows: branch and counts,
- * upstream (with the Update button, any fetch error and the commit lists),
- * last commit, remote, and the worktree heading or an empty row. Only an open
- * commit list adds height, below the upstream row.
+ * The card's git details in `GIT_DETAILS_ROWS` fixed rows: `RepoDetails`
+ * (branch and counts, upstream with the Update button, last commit), remote,
+ * and the worktree heading or an empty row. Only an open commit list or
+ * worktree section adds height.
  */
-export function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetails; now: Date }) {
-  const { head, changes, upstream, lastCommit, remoteUrl, worktrees } = details;
+export function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetailsData; now: Date }) {
+  const { remoteUrl, worktrees } = details;
   // Worktree paths reach the renderer in full. Reuse the home folder the main
   // process abbreviated in `displayPath`, so the renderer needs no `os` call.
-  const homeDir = homeDirFromDisplayPath(entry.path, entry.displayPath);
+  const home = homeDirFromDisplayPath(entry.path, entry.displayPath) ?? '';
 
   return (
     <div data-testid="git-details" {...stylex.props(rowStyles.stack)}>
-      <HeadAndChanges head={head} changes={changes} />
-
-      <div data-testid="upstream-row" {...stylex.props(rowStyles.disclosureRow, styles.text)}>
-        <div data-testid="upstream" {...stylex.props(rowStyles.shrink, rowStyles.fit, rowStyles.lineHeight)}>
-          {upstream === null ? (
-            <TermLabel term="noUpstream">No upstream</TermLabel>
-          ) : (
-            <>
-              <TermLabel term="upstream" truncateTitle={upstream.name}>
-                {upstream.name}
-              </TermLabel>
-              <TermLabel term="ahead" testId="ahead">
-                {upstream.ahead} ahead
-              </TermLabel>
-              <TermLabel term="behind" testId="behind">
-                {upstream.behind} behind
-              </TermLabel>
-              {/* The app fetches only with Fetch on refresh on (ADR-0008), so the counts can be stale. */}
-              <TermLabel term="asOfLastFetch">as of last fetch</TermLabel>
-            </>
-          )}
-        </div>
-        <div {...stylex.props(rowStyles.shrink, rowStyles.fit)}>
-          <UpdateButton id={entry.id} name={entry.name} details={details} />
-          {details.fetchError !== undefined && (
-            <span
-              data-testid="fetch-error"
-              title={details.fetchError}
-              {...stylex.props(styles.error, rowStyles.truncate)}
-            >
-              {details.fetchError}
-            </span>
-          )}
-        </div>
-        {upstream !== null &&
-          (['ahead', 'behind'] as const).map(
-            (side) =>
-              upstream[side] > 0 && (
-                <CommitListDisclosure
-                  key={side}
-                  path={entry.path}
-                  side={side}
-                  count={upstream[side]}
-                  upstreamName={upstream.name}
-                  now={now}
-                  regionStyle={rowStyles.below}
-                />
-              ),
-          )}
-      </div>
-
-      <LastCommitLine lastCommit={lastCommit} now={now} />
+      <RepoDetails
+        details={details}
+        path={entry.path}
+        now={now}
+        showUpdate
+        update={{ id: entry.id, name: entry.name, details }}
+      />
 
       <div {...stylex.props(rowStyles.row, styles.text)}>
         <div data-testid="remote" {...stylex.props(rowStyles.shrink)}>
@@ -213,7 +162,7 @@ export function Details({ entry, details, now }: { entry: RepoEntry; details: Re
       </div>
 
       {worktrees.length > 0 ? (
-        <WorktreeList repoId={entry.id} worktrees={worktrees} homeDir={homeDir} now={now} />
+        <WorktreeSection entry={entry} worktrees={worktrees} home={home} now={now} />
       ) : (
         <div aria-hidden="true" {...stylex.props(rowStyles.row)} />
       )}
