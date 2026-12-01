@@ -1,5 +1,6 @@
 // Launches the built app against scratch repos and checks that it leaves them
-// untouched and makes no network requests (ADR-0001, ADR-0002). The app writes
+// untouched and makes no network requests (ADR-0001, ADR-0002), and that the
+// bundled Inter font loads from the app itself (ADR-0018). The app writes
 // two spy logs for this test, named by `E2E_GIT_LOG` and `E2E_NET_LOG` (see
 // `src/main/e2eLog.ts`).
 
@@ -189,6 +190,22 @@ test.describe('read-only and offline', () => {
     try {
       const page = await app.firstWindow();
       await waitForListing(page, Object.values(FIXTURE_REPOS));
+
+      // ADR-0018 clause 5. `check` also returns true when no face named Inter
+      // exists, so the test lists the faces too. It asks for each weight,
+      // because a face loads only when some text uses it.
+      const fonts = await page.evaluate(async () => {
+        await document.fonts.ready;
+        await Promise.all(['400', '500', '600'].map((weight) => document.fonts.load(`${weight} 16px Inter`)));
+        return {
+          check: document.fonts.check('16px Inter'),
+          faces: [...document.fonts]
+            .filter((face) => face.family.replace(/"/g, '') === 'Inter')
+            .map((face) => `${face.weight} ${face.style} ${face.status}`),
+        };
+      });
+      expect(fonts.check).toBe(true);
+      expect(fonts.faces.sort()).toEqual(['400 normal loaded', '500 normal loaded', '600 normal loaded']);
 
       const cards = page.getByTestId('repo-card');
       const card = (name: string) =>

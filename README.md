@@ -112,6 +112,8 @@ Three things block every other request:
 - **Dependency check:** `scripts/check-forbidden-deps.mts` fails if `package.json` or `src/` references an auto-updater, crash reporter, telemetry or analytics package. Besides a list of known vendors, it flags any package whose name contains words such as `analytics`, `telemetry` or `tracker`. It also catches calls to `crashReporter.start` and `autoUpdater`.
 - **Window settings:** the window turns off spellcheck, which would download dictionaries. It also blocks new windows and any navigation away from the app bundle at `app://bundle/`. `src/main/bundle.ts` holds these guards and `test/bundle.test.ts` covers them.
 
+The app ships its font, Inter, inside the bundle. `src/renderer/styles/fonts.css` loads the `.woff2` files in `src/renderer/assets/fonts/`, and the page's `font-src 'self'` policy blocks any hosted font. [ADR-0018](docs/adr/0018-inter-ships-as-local-font-files-inside-the-app-bun.md) records this rule. After you upgrade `@fontsource/inter`, run `pnpm exec tsx scripts/copy-inter-fonts.mts` to refresh the files.
+
 The main process also turns down every browser permission, such as camera, microphone, notifications and geolocation. `denyAllPermissions` in `src/main/permissions.ts` sets both of the default session's permission handlers to deny, before the first window opens.
 
 Apart from the opt-in fetch, the scanner and git runner never touch the network. See [ADR-0003](docs/adr/0003-main-process-fs-readdir-scanner-streams-repo-names.md) for how the scanner works and [ADR-0001](docs/adr/0001-read-git-state-only-through-allowlisted-read-only-.md) for the git commands the app may run.
