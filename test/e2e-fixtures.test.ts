@@ -3,10 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  AHEAD_REPOS,
   FIXTURE_REPOS,
   LAYOUT_LONG_BRANCH,
   LAYOUT_REPOS,
   LAYOUT_WORKTREE_REPOS,
+  buildAheadFixture,
   buildFixtureTree,
   buildLayoutFixture,
   fixtureGit,
@@ -43,6 +45,31 @@ describe('layout-shift fixture', () => {
       expect(listed.map((line) => line.slice('worktree '.length)), name).toEqual(expected);
     }
     expect(git(path.join(root, 'charlie'), 'branch', '--show-current').trim()).toBe(LAYOUT_LONG_BRANCH);
+  });
+});
+
+describe('ahead fixture', () => {
+  let base = '';
+
+  afterAll(() => {
+    if (base) rmSync(base, { recursive: true, force: true });
+  });
+
+  it('builds clones under the root, each ahead of its upstream outside it', () => {
+    base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-ahead-fixture-')));
+    const root = path.join(base, 'repos');
+    const origins = path.join(base, 'origins');
+    const configDir = path.join(base, 'config');
+    mkdirSync(configDir);
+    buildAheadFixture(root, origins, configDir);
+
+    expect(readdirSync(root).sort()).toEqual([...AHEAD_REPOS]);
+    AHEAD_REPOS.forEach((name, index) => {
+      const git = (...args: string[]) => fixtureGit(path.join(root, name), configDir, ...args).trim();
+      expect(git('rev-parse', '--abbrev-ref', '@{upstream}'), name).toBe('origin/main');
+      expect(git('rev-list', '--left-right', '--count', '@{upstream}...HEAD'), name).toBe(`0\t${index + 1}`);
+      expect(git('remote', 'get-url', 'origin'), name).toBe(path.join(origins, name));
+    });
   });
 });
 

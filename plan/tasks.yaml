@@ -1486,7 +1486,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-034
-    status: todo
+    status: done
     title: Inline Disclosure component with token-timed expand, used for commit
       lists and note previews
     description: Adds one `Disclosure` component that opens a section inline below

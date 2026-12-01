@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { RepoDashboardApi, RepoDetails } from '../shared/types';
-import { CommitsProvider } from './components/CommitListDialog';
+import { CommitsProvider } from './components/CommitListDisclosure';
 import { NotesProvider } from './components/EntryNote';
 import { LegendDialog } from './components/LegendDialog';
 import { OpenersProvider } from './components/OpenActions';

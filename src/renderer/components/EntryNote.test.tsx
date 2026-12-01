@@ -87,17 +87,44 @@ describe('EntryNote', () => {
 
   it('expands into a rich text editor holding the rendered note, and collapses back to the preview', () => {
     renderNote({ '/code/app': '# Fix the build' });
+    const region = screen.getByTestId('note-editor-region');
+    expect(toggle().getAttribute('aria-controls')).toBe(region.id);
+    expect(toggle().nextElementSibling).toBe(region);
+    expect(region.hasAttribute('inert')).toBe(true);
+
     fireEvent.click(toggle());
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
-    expect(toggle().getAttribute('aria-controls')).toBe(editorElement().parentElement!.id);
+    expect(region.hasAttribute('inert')).toBe(false);
+    expect(region.contains(editorElement())).toBe(true);
     expect(editorElement().querySelector('h1')?.textContent).toBe('Fix the build');
     expect(screen.getByRole('toolbar', { name: 'Formatting for app' })).toBeTruthy();
     expect(screen.queryByTestId('note-preview')).toBeNull();
     expect(viewButton()).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
 
     fireEvent.click(toggle());
-    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    // The editor stays in the closed, inert region, so the region collapses with it.
+    expect(region.hasAttribute('inert')).toBe(true);
     expect(screen.getByTestId('note-preview').textContent).toBe('Fix the build');
+  });
+
+  it('opens the editor on the saved text each time, not on what it held when it closed', () => {
+    renderNote({ '/code/app': 'first' });
+    fireEvent.click(toggle());
+    act(() => void editor().commands.focus('end'));
+    type(' draft');
+    fireEvent.click(toggle());
+    expect(editor().getText()).toBe('first draft');
+
+    // This provider never updates its texts, so the stored note is still the old one.
+    fireEvent.click(toggle());
+    expect(editor().getText()).toBe('first');
+  });
+
+  it('shows no editor before the first open', () => {
+    renderNote({ '/code/app': 'first' });
+    expect(screen.queryByRole('textbox')).toBeNull();
   });
 
   it('never saves a note the user opened and closed without editing', () => {
@@ -286,6 +313,24 @@ describe('the View note dialog', () => {
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Edit' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    const region = screen.getByTestId('note-editor-region');
+    expect(region.hasAttribute('inert')).toBe(false);
+    expect(region.contains(editorElement())).toBe(true);
     expect(editorElement().querySelector('h1')?.textContent).toBe('Release plan');
+  });
+
+  it('Edit reopens the editor on the saved note, not on an earlier unsaved draft', () => {
+    renderNote({ '/code/app': 'first' });
+    fireEvent.click(toggle());
+    act(() => void editor().commands.focus('end'));
+    type(' draft');
+    fireEvent.click(toggle());
+
+    // This provider never updates its texts, so the stored note is still the old one.
+    fireEvent.click(viewButton()!);
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Edit' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('note-editor-region').hasAttribute('inert')).toBe(false);
+    expect(editor().getText()).toBe('first');
   });
 });

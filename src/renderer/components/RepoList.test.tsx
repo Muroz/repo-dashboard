@@ -285,7 +285,7 @@ describe('App with the Update button (ADR-0009)', () => {
 });
 
 describe('App', () => {
-  it('passes the bridge to the commit list, which asks for commits only when a count is clicked', async () => {
+  it('passes the bridge to the commit list, which asks for commits only when it opens', async () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);
     emit(
@@ -301,10 +301,10 @@ describe('App', () => {
     expect(api.getCommitsBetween).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId('ahead-commits-button'));
-    const dialog = screen.getByRole('dialog', { name: 'Commits ahead of origin/main' });
+    const list = screen.getByTestId('ahead-commits');
     expect(api.getCommitsBetween.mock.calls).toEqual([[{ path: '/code/alpha', side: 'ahead' }]]);
     await settle();
-    expect(within(dialog).getByTestId('listed-commit-subject').textContent).toBe('Fix it');
+    expect(within(list).getByTestId('listed-commit-subject').textContent).toBe('Fix it');
   });
 
   it('starts a scan on mount and unsubscribes on unmount', () => {

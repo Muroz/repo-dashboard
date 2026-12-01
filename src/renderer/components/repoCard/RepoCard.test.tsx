@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import '../../notes/testDom';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -216,6 +217,31 @@ describe('RepoCard', () => {
       expect(paintedColors(card)).toEqual([]);
       cleanup();
     }
+  });
+
+  it('opens its commit lists and note editor inline, inside the card, with no dialog (ADR-0019 clause 6)', () => {
+    const card = renderCard(fx.cleanWithUpstream);
+    const triggers = [
+      within(card).getByTestId('ahead-commits-button'),
+      within(card).getByTestId('behind-commits-button'),
+      within(card).getByRole('button', { name: 'Edit note for clean' }),
+    ];
+    for (const trigger of triggers) {
+      fireEvent.click(trigger);
+      const region = document.getElementById(trigger.getAttribute('aria-controls')!)!;
+      expect(trigger.getAttribute('aria-expanded')).toBe('true');
+      expect(trigger.nextElementSibling).toBe(region);
+      expect(card.contains(region)).toBe(true);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    }
+  });
+
+  it('still opens the full-note dialog from View note', () => {
+    const card = renderCard(fx.cleanWithUpstream);
+    fireEvent.click(within(card).getByRole('button', { name: 'View note for clean' }));
+    const dialog = screen.getByRole('dialog', { name: 'Note for clean' });
+    expect(card.contains(dialog)).toBe(false);
+    expect(within(dialog).getByTestId('note-dialog-body').textContent).toContain('Release on Friday');
   });
 
   it('shows No upstream when there is none', () => {

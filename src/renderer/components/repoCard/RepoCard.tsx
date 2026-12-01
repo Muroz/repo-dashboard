@@ -1,9 +1,9 @@
 import * as stylex from '@stylexjs/stylex';
-import type { CommitSide, RepoDetails, RepoEntry } from '../../../shared/types';
+import type { RepoDetails, RepoEntry } from '../../../shared/types';
 import { upstreamEdgeStyle, upstreamPillStyle } from '../../repo/upstreamColors';
-import { upstreamLabel, upstreamState, type UpstreamState } from '../../repo/upstreamState';
+import { upstreamLabel, upstreamState } from '../../repo/upstreamState';
 import { PROJECT_TYPE_LABELS, typeColorStyle } from '../../theme/projectTypeColors';
-import { CommitCountButton } from '../CommitListDialog';
+import { CommitListDisclosure } from '../CommitListDisclosure';
 import { EntryNote } from '../EntryNote';
 import { OpenActions } from '../OpenActions';
 import { GIT_DETAILS_ROWS, rowStyles } from '../rowLayout';
@@ -64,17 +64,18 @@ export interface RepoCardProps {
 
 /**
  * Shows one repo from data the scan already sent. The card never runs git and
- * reads no IPC; its open buttons call the bridge from `OpenersProvider` and
- * its ahead and behind counts the one from `CommitsProvider`, only when
- * clicked, and its note saves through `NotesProvider`. Its Update button
- * calls the one from `FastForwardProvider`, only after a confirmation. A worktree
- * row reads its details through `WorktreeRowsProvider`, only when expanded. It shows the
- * remote URL as received: the main process strips credentials (ADR-0004
+ * reads no IPC. Its open buttons call the bridge from `OpenersProvider`. Its
+ * commit lists call the one from `CommitsProvider`, only when opened. Its note
+ * saves through `NotesProvider`. Its Update button calls the one from
+ * `FastForwardProvider`, only after a confirmation. A worktree row reads its
+ * details through `WorktreeRowsProvider`, only when expanded. The card shows
+ * the remote URL as received: the main process strips credentials (ADR-0004
  * clause 7).
  *
  * Every row has a fixed height, so the card keeps its height from the first
  * render: the git details take the rows `GitDetailsSkeleton` reserved, and
- * only the user's expand or collapse changes the height (ADR-0019).
+ * only the user's expand or collapse changes the height. Commit lists and the
+ * note editor open inline through `Disclosure` (ADR-0019 clauses 5 and 6).
  */
 export function RepoCard({ entry, now }: RepoCardProps) {
   // A Refresh that fails replaces the last scan's details with the error.
@@ -99,7 +100,7 @@ export function RepoCard({ entry, now }: RepoCardProps) {
               data-upstream-state={state}
               {...stylex.props(styles.badge, upstreamPillStyle(state))}
             >
-              <UpstreamPillLabel state={state} details={details} path={entry.path} now={now} />
+              {upstreamLabel(state, details)}
             </span>
           )}
           {details !== undefined && details.projectTypes.length > 0 && (
@@ -133,47 +134,11 @@ export function RepoCard({ entry, now }: RepoCardProps) {
   );
 }
 
-interface UpstreamPillLabelProps {
-  state: UpstreamState;
-  details: RepoDetails;
-  path: string;
-  now: Date | undefined;
-}
-
-/**
- * The pill's text, with each ahead or behind count as a button that lists its
- * commits. The text matches `upstreamLabel`.
- */
-function UpstreamPillLabel({ state, details, path, now }: UpstreamPillLabelProps) {
-  const { upstream } = details;
-  if (upstream === null || (state !== 'ahead' && state !== 'behind' && state !== 'diverged')) {
-    return <>{upstreamLabel(state, details)}</>;
-  }
-  const button = (side: CommitSide) => (
-    <CommitCountButton
-      path={path}
-      side={side}
-      count={upstream[side]}
-      upstreamName={upstream.name}
-      {...(now === undefined ? {} : { now })}
-    >
-      {upstream[side]} {side}
-    </CommitCountButton>
-  );
-  if (state === 'diverged') {
-    return (
-      <>
-        {button('ahead')}, {button('behind')}
-      </>
-    );
-  }
-  return button(state);
-}
-
 /**
  * The card's git details in `GIT_DETAILS_ROWS` fixed rows: branch and counts,
- * upstream (with the Update button and any fetch error), last commit, remote,
- * and the worktree heading or an empty row.
+ * upstream (with the Update button, any fetch error and the commit lists),
+ * last commit, remote, and the worktree heading or an empty row. Only an open
+ * commit list adds height, below the upstream row.
  */
 export function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetails; now: Date }) {
   const { head, changes, upstream, lastCommit, remoteUrl, worktrees } = details;
@@ -185,8 +150,8 @@ export function Details({ entry, details, now }: { entry: RepoEntry; details: Re
     <div data-testid="git-details" {...stylex.props(rowStyles.stack)}>
       <HeadAndChanges head={head} changes={changes} />
 
-      <div {...stylex.props(rowStyles.row, styles.text)}>
-        <div data-testid="upstream" {...stylex.props(rowStyles.shrink)}>
+      <div data-testid="upstream-row" {...stylex.props(rowStyles.disclosureRow, styles.text)}>
+        <div data-testid="upstream" {...stylex.props(rowStyles.shrink, rowStyles.fit, rowStyles.lineHeight)}>
           {upstream === null ? (
             <TermLabel term="noUpstream">No upstream</TermLabel>
           ) : (
@@ -205,16 +170,33 @@ export function Details({ entry, details, now }: { entry: RepoEntry; details: Re
             </>
           )}
         </div>
-        <UpdateButton id={entry.id} name={entry.name} details={details} />
-        {details.fetchError !== undefined && (
-          <span
-            data-testid="fetch-error"
-            title={details.fetchError}
-            {...stylex.props(styles.error, rowStyles.truncate)}
-          >
-            {details.fetchError}
-          </span>
-        )}
+        <div {...stylex.props(rowStyles.shrink, rowStyles.fit)}>
+          <UpdateButton id={entry.id} name={entry.name} details={details} />
+          {details.fetchError !== undefined && (
+            <span
+              data-testid="fetch-error"
+              title={details.fetchError}
+              {...stylex.props(styles.error, rowStyles.truncate)}
+            >
+              {details.fetchError}
+            </span>
+          )}
+        </div>
+        {upstream !== null &&
+          (['ahead', 'behind'] as const).map(
+            (side) =>
+              upstream[side] > 0 && (
+                <CommitListDisclosure
+                  key={side}
+                  path={entry.path}
+                  side={side}
+                  count={upstream[side]}
+                  upstreamName={upstream.name}
+                  now={now}
+                  regionStyle={rowStyles.below}
+                />
+              ),
+          )}
       </div>
 
       <LastCommitLine lastCommit={lastCommit} now={now} />

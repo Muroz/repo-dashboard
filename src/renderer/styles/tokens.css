@@ -151,7 +151,7 @@
   --shadow-lg: 0 8px 24px var(--color-shadow);
 
   --motion-duration-fast: 120ms;
-  --motion-duration-normal: 200ms;
+  --motion-duration-medium: 200ms;
   --motion-duration-slow: 300ms;
   --motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
   --motion-easing-enter: cubic-bezier(0, 0, 0, 1);
@@ -232,7 +232,7 @@
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-duration-fast: 0ms;
-    --motion-duration-normal: 0ms;
+    --motion-duration-medium: 0ms;
     --motion-duration-slow: 0ms;
   }
 }

@@ -7,7 +7,7 @@ import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CommitSummary, OpenersApi, RepoEntry, WorktreeDetails } from '../../../shared/types';
 import type { NotesState } from '../../hooks/useNotes';
-import { CommitList } from '../CommitListDialog';
+import { CommitList } from '../CommitListDisclosure';
 import { EntryNote, NotesProvider } from '../EntryNote';
 import { OpenersProvider } from '../OpenActions';
 import * as fx from '../repoCard/fixtures';

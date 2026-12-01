@@ -71,6 +71,52 @@ export const rowStyles = stylex.create({
   fixed: {
     flexShrink: 0,
   },
+  /**
+   * A one-line row whose `Disclosure` regions open below it. The regions take
+   * `below`, so they wrap onto lines of their own after every other item,
+   * and the row grows only by their height (ADR-0019 clauses 5 and 6). Give
+   * shrinking items `fit`, so a long text truncates instead of wrapping.
+   */
+  disclosureRow: {
+    alignContent: 'flex-start',
+    alignItems: 'center',
+    columnGap: 'var(--space-4)',
+    display: 'flex',
+    flexShrink: 0,
+    flexWrap: 'wrap',
+    minHeight: 'var(--row-height-sm)',
+    minWidth: 0,
+    rowGap: 0,
+    whiteSpace: 'nowrap',
+  },
+  /**
+   * An item of `disclosureRow` that grows up to its content and shrinks to
+   * nothing. Its basis of 0 means its text can never push the row to wrap.
+   */
+  fit: {
+    flexBasis: 0,
+    flexGrow: 1,
+    flexShrink: 1,
+    maxWidth: 'max-content',
+    minWidth: 0,
+  },
+  /** Like `fit`, but takes all the space left on the line. */
+  fill: {
+    flexBasis: 0,
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  /** Holds a `disclosureRow` line at exactly one row, whatever else it holds. */
+  lineHeight: {
+    height: 'var(--row-height-sm)',
+  },
+  /** A `Disclosure` region in a `disclosureRow`: a full-width line after the row's items. */
+  below: {
+    flexBasis: '100%',
+    order: 1,
+    whiteSpace: 'normal',
+  },
 });
 
 const frameStyles = stylex.create({

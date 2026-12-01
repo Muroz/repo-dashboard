@@ -1,11 +1,12 @@
-// A count in a card's upstream pill, as a button that opens the list of the
-// commits behind it. The dialog asks main for the commits only when it opens:
-// that ranged `git log` never runs during a scan (ADR-0010 clause 3).
+// The commits ahead of or behind a card's upstream, listed inline in the card
+// through `Disclosure` (ADR-0019 clause 6). The list asks main for the commits
+// only when it opens: that ranged `git log` never runs during a scan
+// (ADR-0010 clause 3).
 
-import * as Dialog from '@radix-ui/react-dialog';
 import * as stylex from '@stylexjs/stylex';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { MAX_LISTED_COMMITS, type CommitSide, type CommitSummary, type CommitsApi } from '../../shared/types';
+import { Disclosure } from './Disclosure';
 import { formatRelative } from './repoCard/format';
 import { rowStyles } from './rowLayout';
 import { CommitListSkeleton, expectedCommitListRows } from './skeletons/CommitListSkeleton';
@@ -16,47 +17,18 @@ const mono = termLookStyle('mono');
 const muted = termLookStyle('muted');
 
 const styles = stylex.create({
-  // Looks like the pill text around it, so the pill keeps its colours.
-  count: {
-    backgroundColor: 'transparent',
+  // Looks like the row text around it.
+  trigger: {
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'var(--color-control-bg-hover)',
+    },
     borderStyle: 'none',
     color: 'inherit',
-    cursor: 'pointer',
     font: 'inherit',
     padding: 0,
     textDecorationLine: 'underline',
     textDecorationStyle: 'dotted',
-  },
-  overlay: {
-    backgroundColor: 'rgba(0, 0, 0, 0.3)',
-    inset: 0,
-    position: 'fixed',
-  },
-  dialog: {
-    backgroundColor: 'white',
-    borderRadius: 8,
-    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.2)',
-    display: 'flex',
-    flexDirection: 'column',
-    fontFamily: 'system-ui, sans-serif',
-    gap: 12,
-    left: '50%',
-    maxHeight: '80vh',
-    maxWidth: 720,
-    padding: 20,
-    position: 'fixed',
-    top: '50%',
-    transform: 'translate(-50%, -50%)',
-    width: '90vw',
-  },
-  title: {
-    fontSize: 16,
-    margin: 0,
-  },
-  // The list scrolls inside the dialog; its own height is its rows (ADR-0019 clause 1).
-  scroller: {
-    minHeight: 0,
-    overflowY: 'auto',
   },
   list: {
     display: 'flex',
@@ -71,23 +43,15 @@ const styles = stylex.create({
     fontSize: 13,
     margin: 0,
   },
-  actions: {
-    display: 'flex',
-    justifyContent: 'flex-end',
-  },
-  close: {
-    font: 'inherit',
-    paddingBlock: 6,
-    paddingInline: 12,
-  },
 });
 
 const CommitsContext = createContext<CommitsApi | null>(null);
 
-/** Gives every `CommitCountButton` below it the bridge call to use. `App` passes the preload API. */
+/** Gives every `CommitListDisclosure` below it the bridge call to use. `App` passes the preload API. */
 export const CommitsProvider = CommitsContext.Provider;
 
 type ListState =
+  | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'loaded'; commits: CommitSummary[] }
   | { status: 'error'; message: string };
@@ -95,30 +59,37 @@ type ListState =
 const UNKNOWN_PATH_MESSAGE = 'This folder is not in the current scan. Refresh and try again.';
 const FAILED_MESSAGE = 'Could not list the commits.';
 
-export interface CommitCountButtonProps {
+export interface CommitListDisclosureProps {
   /** The repo path exactly as the scan sent it. Main accepts no other. */
   path: string;
   side: CommitSide;
-  /** The count the pill shows, from the scan. */
+  /** The count from the scan. */
   count: number;
   /** The upstream branch, for example `origin/main`. */
   upstreamName: string;
-  /** The button text. */
-  children: ReactNode;
   /** The clock for relative dates. Tests pass a fixed one. */
-  now?: Date;
+  now?: Date | undefined;
+  /** Places the region in its row, such as `rowStyles.below`. */
+  regionStyle?: stylex.StyleXStyles | undefined;
 }
 
-export function CommitCountButton({ path, side, count, upstreamName, children, now }: CommitCountButtonProps) {
+export function CommitListDisclosure({ path, side, count, upstreamName, now, regionStyle }: CommitListDisclosureProps) {
   const api = useContext(CommitsContext);
   const [open, setOpen] = useState(false);
-  const [list, setList] = useState<ListState>({ status: 'loading' });
+  // Idle until the first open, so a closed card holds no loading status.
+  const [list, setList] = useState<ListState>({ status: 'idle' });
+
+  const onToggle = (next: boolean) => {
+    setOpen(next);
+    // Set here, not in the effect, so the region opens on the skeleton
+    // rather than on an empty first frame.
+    if (next) setList({ status: 'loading' });
+  };
 
   useEffect(() => {
     if (!open) return;
     // A late reply after a close, or after a newer open, must not show.
     let current = true;
-    setList({ status: 'loading' });
     if (api === null) {
       setList({ status: 'error', message: FAILED_MESSAGE });
       return;
@@ -144,41 +115,25 @@ export function CommitCountButton({ path, side, count, upstreamName, children, n
   // filled the whole list and the scan saw more.
   const listed = list.status === 'loaded' ? list.commits.length : 0;
   const more = listed === MAX_LISTED_COMMITS && count > listed ? count - listed : 0;
-  const clock = now ?? new Date();
 
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger asChild>
-        <button
-          type="button"
-          data-testid={`${side}-commits-button`}
-          aria-label={`List the ${count} commits ${side === 'ahead' ? 'ahead of' : 'behind'} ${upstreamName}`}
-          {...stylex.props(styles.count)}
-        >
-          {children}
-        </button>
-      </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Overlay {...stylex.props(styles.overlay)} />
-        <Dialog.Content aria-modal="true" aria-describedby={undefined} {...stylex.props(styles.dialog)}>
-          <Dialog.Title {...stylex.props(styles.title)}>{title}</Dialog.Title>
-          <div {...stylex.props(styles.scroller)}>
-            {list.status === 'loading' && <CommitListSkeleton count={count} />}
-            {list.status === 'error' && (
-              <ErrorRows rows={expectedCommitListRows(count)} message={list.message} alert />
-            )}
-            {list.status === 'loaded' && <CommitList label={title} commits={list.commits} more={more} now={clock} />}
-          </div>
-          <div {...stylex.props(styles.actions)}>
-            <Dialog.Close asChild>
-              <button type="button" {...stylex.props(styles.close)}>
-                Close
-              </button>
-            </Dialog.Close>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <Disclosure
+      open={open}
+      onToggle={onToggle}
+      label={side === 'ahead' ? 'Commits ahead' : 'Commits behind'}
+      ariaLabel={title}
+      title={`List the ${count} commits ${side === 'ahead' ? 'ahead of' : 'behind'} ${upstreamName}`}
+      triggerTestId={`${side}-commits-button`}
+      regionTestId={`${side}-commits`}
+      triggerStyle={styles.trigger}
+      regionStyle={regionStyle}
+    >
+      {list.status === 'loading' && <CommitListSkeleton count={count} />}
+      {list.status === 'error' && <ErrorRows rows={expectedCommitListRows(count)} message={list.message} alert />}
+      {list.status === 'loaded' && (
+        <CommitList label={title} commits={list.commits} more={more} now={now ?? new Date()} />
+      )}
+    </Disclosure>
   );
 }
 

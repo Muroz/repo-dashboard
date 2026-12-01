@@ -152,6 +152,27 @@ export function buildLayoutFixture(root: string, worktreesDir: string, configDir
   git(path.join(root, 'bravo'), 'commit', '-q', '--allow-empty', '-m', `A long subject ${'that goes on '.repeat(20)}`);
 }
 
+/** The repos `buildAheadFixture` makes under its root. The one at index `i` is `i + 1` commits ahead. */
+export const AHEAD_REPOS = ['ahead-a', 'ahead-b', 'ahead-c', 'ahead-d'] as const;
+
+/**
+ * Builds the repos the disclosure test scans: each of `AHEAD_REPOS` is a clone
+ * under `root` of a repo in `originsDir`, with commits its upstream lacks, so
+ * every card has an ahead commit list. Keep `originsDir` outside `root`.
+ */
+export function buildAheadFixture(root: string, originsDir: string, configDir: string): void {
+  const git = gitRunner(configDir);
+  mkdirSync(root, { recursive: true });
+  mkdirSync(originsDir, { recursive: true });
+  AHEAD_REPOS.forEach((name, index) => {
+    const origin = path.join(originsDir, name);
+    const clone = path.join(root, name);
+    committedRepo(git, origin);
+    git(originsDir, 'clone', '-q', origin, clone);
+    for (let i = 0; i <= index; i++) git(clone, 'commit', '-q', '--allow-empty', '-m', `ahead ${i + 1}`);
+  });
+}
+
 /** Builds `count` small committed repos named `repo-000`, `repo-001` and so on under `root`. */
 export function buildManyRepos(root: string, configDir: string, count: number): string[] {
   const git = gitRunner(configDir);

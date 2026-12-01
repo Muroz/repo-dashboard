@@ -1,6 +1,6 @@
 [
   "src/renderer/App.tsx",
-  "src/renderer/components/CommitListDialog.tsx",
+  "src/renderer/components/CommitListDisclosure.tsx",
   "src/renderer/components/EntryNote.tsx",
   "src/renderer/components/FolderErrors.tsx",
   "src/renderer/components/LegendDialog.tsx",

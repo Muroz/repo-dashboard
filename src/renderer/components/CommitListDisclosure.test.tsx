@@ -11,7 +11,7 @@ import type {
   RepoEntry,
 } from '../../shared/types';
 import type { NotesState } from '../hooks/useNotes';
-import { CommitCountButton, CommitsProvider } from './CommitListDialog';
+import { CommitListDisclosure, CommitsProvider } from './CommitListDisclosure';
 import { NotesProvider } from './EntryNote';
 import { OpenersProvider } from './OpenActions';
 import * as fx from './repoCard/fixtures';
@@ -57,21 +57,23 @@ function renderCard(entry: RepoEntry, api: CommitsApi) {
       </CommitsProvider>
     </OpenersProvider>,
   );
-  return screen.getByTestId('upstream-pill');
+  return screen.getByTestId('repo-card');
 }
 
 /** Lets the bridge promise resolve and React apply it. */
 const settle = () => act(async () => {});
 
-async function open(pill: HTMLElement, side: 'ahead' | 'behind', dialogName: string) {
-  fireEvent.click(within(pill).getByTestId(`${side}-commits-button`));
-  const dialog = screen.getByRole('dialog', { name: dialogName });
+const trigger = (card: HTMLElement, side: 'ahead' | 'behind') => within(card).getByTestId(`${side}-commits-button`);
+const region = (card: HTMLElement, side: 'ahead' | 'behind') => within(card).getByTestId(`${side}-commits`);
+
+async function open(card: HTMLElement, side: 'ahead' | 'behind') {
+  fireEvent.click(trigger(card, side));
   await settle();
-  return dialog;
+  return region(card, side);
 }
 
-const rows = (dialog: HTMLElement) =>
-  within(dialog)
+const rows = (list: HTMLElement) =>
+  within(list)
     .queryAllByTestId('listed-commit')
     .map((row) => ({
       hash: within(row).getByTestId('listed-commit-hash').textContent,
@@ -81,62 +83,101 @@ const rows = (dialog: HTMLElement) =>
       absolute: within(row).getByTestId('listed-commit-date').getAttribute('title'),
     }));
 
-describe('the ahead and behind counts in the upstream pill', () => {
-  it('are buttons with the pill text unchanged, and ask for no commits until clicked', () => {
+describe('the ahead and behind commit lists', () => {
+  it('have a closed trigger each in the upstream row, leave the pill as text, and ask for no commits until opened', () => {
     const api = fakeCommits();
-    const pill = renderCard(fx.diverged, api);
+    const card = renderCard(fx.diverged, api);
+    const pill = within(card).getByTestId('upstream-pill');
     expect(pill.textContent).toBe('2 ahead, 3 behind');
-    expect(within(pill).getAllByRole('button').map((button) => button.textContent)).toEqual(['2 ahead', '3 behind']);
+    expect(within(pill).queryAllByRole('button')).toEqual([]);
+
+    const row = within(card).getByTestId('upstream-row');
+    for (const side of ['ahead', 'behind'] as const) {
+      expect(row.contains(trigger(card, side))).toBe(true);
+      expect(trigger(card, side).getAttribute('aria-expanded')).toBe('false');
+      expect(region(card, side).hasAttribute('inert')).toBe(true);
+    }
+    expect(trigger(card, 'ahead').getAttribute('aria-label')).toBe('Commits ahead of origin/main');
+    expect(trigger(card, 'behind').getAttribute('aria-label')).toBe('Commits behind origin/main');
+    expect(trigger(card, 'ahead').title).toBe('List the 2 commits ahead of origin/main');
     expect(api.getCommitsBetween).not.toHaveBeenCalled();
+    // Nothing loads in a closed list, so a card holds no loading status.
+    expect(within(card).queryByRole('status')).toBeNull();
   });
 
   it.each([
     ['upToDate', fx.upToDate],
     ['noUpstream', fx.noUpstream],
     ['detached', fx.detached],
-  ] as const)('are not shown on a %s pill', (_name, entry) => {
-    expect(within(renderCard(entry, fakeCommits())).queryAllByRole('button')).toEqual([]);
+  ] as const)('are not shown on a %s card', (_name, entry) => {
+    const card = renderCard(entry, fakeCommits());
+    expect(within(card).queryByTestId('ahead-commits-button')).toBeNull();
+    expect(within(card).queryByTestId('behind-commits-button')).toBeNull();
   });
 
-  it('lists the ahead commits with hash, subject, author and relative date, with the absolute date on hover', async () => {
+  it('offers only the side with commits', () => {
+    const card = renderCard(fx.aheadOnly, fakeCommits());
+    expect(within(card).queryByTestId('ahead-commits-button')).not.toBeNull();
+    expect(within(card).queryByTestId('behind-commits-button')).toBeNull();
+  });
+
+  it('opens inline in the card, with no dialog, and lists hash, subject, author and relative date', async () => {
     const api = fakeCommits();
-    const pill = renderCard(fx.aheadOnly, api);
-    expect(pill.textContent).toBe('2 ahead');
+    const card = renderCard(fx.aheadOnly, api);
 
-    const dialog = await open(pill, 'ahead', 'Commits ahead of origin/main');
+    const list = await open(card, 'ahead');
 
+    expect(card.contains(list)).toBe(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger(card, 'ahead').getAttribute('aria-expanded')).toBe('true');
+    expect(list.hasAttribute('inert')).toBe(false);
     expect(api.getCommitsBetween.mock.calls).toEqual([[{ path: fx.aheadOnly.path, side: 'ahead' }]]);
-    expect(rows(dialog)).toEqual([
+    expect(within(list).getByRole('list', { name: 'Commits ahead of origin/main' })).toBeTruthy();
+    expect(rows(list)).toEqual([
       { hash: 'aaa1111', subject: 'Add the list', author: 'Alan Turing', relative: 'yesterday', absolute: '2026-11-28T12:00:00Z' },
       { hash: 'bbb2222', subject: 'Start the list', author: 'Ada Lovelace', relative: '3 days ago', absolute: '2026-11-26T12:00:00Z' },
     ]);
-    expect(within(dialog).queryByTestId('more-commits')).toBeNull();
+    expect(within(list).queryByTestId('more-commits')).toBeNull();
   });
 
-  it('lists the behind commits', async () => {
+  it('lists the behind commits inline', async () => {
     const api = fakeCommits();
-    const pill = renderCard(fx.behindOnly, api);
+    const card = renderCard(fx.behindOnly, api);
 
-    const dialog = await open(pill, 'behind', 'Commits behind origin/main');
+    const list = await open(card, 'behind');
 
+    expect(card.contains(list)).toBe(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(api.getCommitsBetween.mock.calls).toEqual([[{ path: fx.behindOnly.path, side: 'behind' }]]);
-    expect(rows(dialog)).toEqual([
+    expect(rows(list)).toEqual([
       { hash: 'ccc3333', subject: 'Fix upstream', author: 'Grace Hopper', relative: '3 hours ago', absolute: '2026-11-29T09:00:00Z' },
     ]);
   });
 
-  it('opens each side of a diverged pill on its own', async () => {
+  it('opens and closes each side of a diverged card on its own', async () => {
     const api = fakeCommits();
-    const pill = renderCard(fx.diverged, api);
+    const card = renderCard(fx.diverged, api);
 
-    const behind = await open(pill, 'behind', 'Commits behind origin/main');
+    const behind = await open(card, 'behind');
     expect(rows(behind).map((row) => row.hash)).toEqual(['ccc3333']);
-    fireEvent.click(within(behind).getByRole('button', { name: 'Close' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger(card, 'ahead').getAttribute('aria-expanded')).toBe('false');
 
-    const ahead = await open(pill, 'ahead', 'Commits ahead of origin/main');
+    const ahead = await open(card, 'ahead');
     expect(rows(ahead).map((row) => row.hash)).toEqual(['aaa1111', 'bbb2222']);
+    expect(trigger(card, 'behind').getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.click(trigger(card, 'behind'));
+    expect(trigger(card, 'behind').getAttribute('aria-expanded')).toBe('false');
+    expect(behind.hasAttribute('inert')).toBe(true);
+    expect(trigger(card, 'ahead').getAttribute('aria-expanded')).toBe('true');
     expect(api.getCommitsBetween.mock.calls.map(([request]) => request.side)).toEqual(['behind', 'ahead']);
+  });
+
+  it('keeps the list in the region while it collapses', async () => {
+    const card = renderCard(fx.aheadOnly, fakeCommits());
+    const list = await open(card, 'ahead');
+    fireEvent.click(trigger(card, 'ahead'));
+    expect(rows(list)).toHaveLength(2);
   });
 
   // The count comes from the last scan, so it can be stale by the time the
@@ -152,30 +193,30 @@ describe('the ahead and behind counts in the upstream pill', () => {
     const upstream = { name: 'origin/main', ahead: side === 'ahead' ? count : 0, behind: side === 'behind' ? count : 0 };
     const entry: RepoEntry = { ...fx.aheadOnly, details: { ...fx.aheadOnly.details!, upstream } };
 
-    const dialog = await open(renderCard(entry, api), side, `Commits ${side === 'ahead' ? 'ahead of' : 'behind'} origin/main`);
+    const list = await open(renderCard(entry, api), side);
 
-    expect(rows(dialog)).toHaveLength(loaded);
-    expect(within(dialog).queryByTestId('more-commits')?.textContent ?? null).toBe(more);
+    expect(rows(list)).toHaveLength(loaded);
+    expect(within(list).queryByTestId('more-commits')?.textContent ?? null).toBe(more);
   });
 
   it('shows a skeleton with one row per counted commit until the commits arrive', async () => {
     let resolve!: (result: CommitsBetweenResult) => void;
     const api = fakeCommits(() => new Promise((done) => (resolve = done)));
-    const pill = renderCard(fx.aheadOnly, api);
-    fireEvent.click(within(pill).getByTestId('ahead-commits-button'));
-    const dialog = screen.getByRole('dialog');
-    const skeleton = within(dialog).getByRole('status', { name: 'Loading commits' });
+    const card = renderCard(fx.aheadOnly, api);
+    fireEvent.click(trigger(card, 'ahead'));
+    const list = region(card, 'ahead');
+    const skeleton = within(list).getByRole('status', { name: 'Loading commits' });
     expect(skeleton.children).toHaveLength(fx.aheadOnly.details!.upstream!.ahead);
 
     await act(async () => resolve({ ok: true, commits: AHEAD }));
-    expect(within(dialog).queryByRole('status')).toBeNull();
-    expect(rows(dialog)).toHaveLength(2);
+    expect(within(list).queryByRole('status')).toBeNull();
+    expect(rows(list)).toHaveLength(2);
   });
 
   it('shows No commits for an empty list', async () => {
     const api = fakeCommits(async () => ({ ok: true, commits: [] }));
-    const dialog = await open(renderCard(fx.aheadOnly, api), 'ahead', 'Commits ahead of origin/main');
-    expect(within(dialog).getByText('No commits.')).toBeTruthy();
+    const list = await open(renderCard(fx.aheadOnly, api), 'ahead');
+    expect(within(list).getByText('No commits.')).toBeTruthy();
   });
 
   it.each([
@@ -185,38 +226,45 @@ describe('the ahead and behind counts in the upstream pill', () => {
     ['a rejected promise', async () => Promise.reject(new Error('gone')), 'Could not list the commits.'],
   ] as const)('shows an error for %s', async (_name, reply, message) => {
     const api = fakeCommits(reply as () => Promise<CommitsBetweenResult>);
-    const dialog = await open(renderCard(fx.aheadOnly, api), 'ahead', 'Commits ahead of origin/main');
-    expect(within(dialog).getByRole('alert').textContent).toBe(message);
-    expect(rows(dialog)).toEqual([]);
+    const list = await open(renderCard(fx.aheadOnly, api), 'ahead');
+    expect(within(list).getByRole('alert').textContent).toBe(message);
+    expect(rows(list)).toEqual([]);
   });
 
   it('fetches again on each open and drops a reply that arrives after the close', async () => {
     const replies: ((result: CommitsBetweenResult) => void)[] = [];
     const api = fakeCommits(() => new Promise((done) => replies.push(done)));
-    const pill = renderCard(fx.aheadOnly, api);
+    const card = renderCard(fx.aheadOnly, api);
 
-    fireEvent.click(within(pill).getByTestId('ahead-commits-button'));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
-    fireEvent.click(within(pill).getByTestId('ahead-commits-button'));
-    const dialog = screen.getByRole('dialog');
+    fireEvent.click(trigger(card, 'ahead'));
+    fireEvent.click(trigger(card, 'ahead'));
+    fireEvent.click(trigger(card, 'ahead'));
+    const list = region(card, 'ahead');
     expect(api.getCommitsBetween).toHaveBeenCalledTimes(2);
 
     await act(async () => replies[0]!({ ok: false, code: 'FAILED', message: 'stale' }));
-    expect(within(dialog).queryByRole('alert')).toBeNull();
-    expect(within(dialog).getByRole('status')).toBeTruthy();
+    expect(within(list).queryByRole('alert')).toBeNull();
+    expect(within(list).getByRole('status')).toBeTruthy();
 
     await act(async () => replies[1]!({ ok: true, commits: BEHIND }));
-    expect(rows(dialog).map((row) => row.hash)).toEqual(['ccc3333']);
+    expect(rows(list).map((row) => row.hash)).toEqual(['ccc3333']);
+  });
+
+  it('drops a reply that arrives while the list is closed', async () => {
+    let resolve!: (result: CommitsBetweenResult) => void;
+    const api = fakeCommits(() => new Promise((done) => (resolve = done)));
+    const card = renderCard(fx.aheadOnly, api);
+    fireEvent.click(trigger(card, 'ahead'));
+    fireEvent.click(trigger(card, 'ahead'));
+
+    await act(async () => resolve({ ok: true, commits: AHEAD }));
+    expect(rows(region(card, 'ahead'))).toEqual([]);
   });
 
   it('shows an error instead of crashing when no CommitsProvider is set', async () => {
-    render(
-      <CommitCountButton path="/code/app" side="ahead" count={1} upstreamName="origin/main">
-        1 ahead
-      </CommitCountButton>,
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'List the 1 commits ahead of origin/main' }));
+    render(<CommitListDisclosure path="/code/app" side="ahead" count={1} upstreamName="origin/main" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Commits ahead of origin/main' }));
     await settle();
-    expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toBe('Could not list the commits.');
+    expect(within(screen.getByTestId('ahead-commits')).getByRole('alert').textContent).toBe('Could not list the commits.');
   });
 });

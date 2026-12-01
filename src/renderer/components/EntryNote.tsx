@@ -1,11 +1,12 @@
 import * as stylex from '@stylexjs/stylex';
-import { createContext, useCallback, useContext, useId, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useRef, useState } from 'react';
 import { MAX_NOTE_LENGTH, type NoteSaveResult } from '../../shared/types';
 import { useDebouncedNoteSave } from '../hooks/useDebouncedNoteSave';
 import type { NotesState } from '../hooks/useNotes';
 import { toPlainFirstLine } from '../notes/markdown';
 import { NoteDialog } from '../notes/NoteDialog';
 import { NoteEditor } from '../notes/NoteEditor';
+import { Disclosure } from './Disclosure';
 import { rowStyles } from './rowLayout';
 import { NotePreviewSkeleton } from './skeletons/NotePreviewSkeleton';
 
@@ -84,13 +85,14 @@ export function EntryNote({ realpath, label }: EntryNoteProps) {
   if (notes === null) throw new Error('EntryNote needs a NotesProvider');
   const { save: saveNote, status, texts } = notes;
   const saved = texts.get(realpath) ?? '';
-  // The text the editor opened with; `null` while the note is collapsed.
-  const [draft, setDraft] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  // The text the editor last opened with, and a key that remounts it on each
+  // open. It outlives a close, so the region collapses with its content.
+  const [draft, setDraft] = useState<{ key: number; text: string } | null>(null);
   const [viewing, setViewing] = useState(false);
   const [tooLong, setTooLong] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const latestSave = useRef(0);
-  const editorId = useId();
 
   const save = useCallback(
     (text: string) => {
@@ -108,15 +110,18 @@ export function EntryNote({ realpath, label }: EntryNoteProps) {
   );
   const { schedule, flush } = useDebouncedNoteSave(save);
 
-  const open = draft !== null;
   const preview = notePreview(saved);
-  const toggle = () => {
-    if (open) {
-      flush();
-      setDraft(null);
-      setTooLong(false);
+  const openEditor = () => {
+    setDraft((last) => ({ key: (last?.key ?? 0) + 1, text: saved }));
+    setOpen(true);
+  };
+  const toggle = (next: boolean) => {
+    if (next) {
+      openEditor();
     } else {
-      setDraft(saved);
+      flush();
+      setOpen(false);
+      setTooLong(false);
     }
   };
 
@@ -132,43 +137,48 @@ export function EntryNote({ realpath, label }: EntryNoteProps) {
 
   return (
     <div data-testid="entry-note" {...stylex.props(styles.note)}>
-      {/* One fixed row, so the preview and its skeleton take the same space (ADR-0019 clause 1). */}
-      <div data-testid="note-bar" {...stylex.props(rowStyles.row)}>
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={open ? editorId : undefined}
-          aria-label={`${open ? 'Close' : saved === '' ? 'Add' : 'Edit'} note for ${label}`}
+      {/* One row while closed, so the preview and its skeleton take the same
+          space (ADR-0019 clause 1). The editor opens inline below it (clause 6). */}
+      <div data-testid="note-bar" {...stylex.props(rowStyles.disclosureRow)}>
+        <Disclosure
+          open={open}
+          onToggle={toggle}
+          label={open ? 'Close note' : saved === '' ? 'Add note' : 'Edit note'}
+          ariaLabel={`${open ? 'Close' : saved === '' ? 'Add' : 'Edit'} note for ${label}`}
           disabled={status !== 'ready'}
           title={status === 'error' ? 'Notes could not load.' : undefined}
-          onClick={toggle}
-          {...stylex.props(styles.toggle)}
+          regionTestId="note-editor-region"
+          triggerStyle={styles.toggle}
+          regionStyle={rowStyles.below}
         >
-          {open ? 'Close note' : saved === '' ? 'Add note' : 'Edit note'}
-        </button>
-        {!open && saved.trim() !== '' && (
-          <button
-            type="button"
-            aria-label={`View note for ${label}`}
-            onClick={() => setViewing(true)}
-            {...stylex.props(styles.toggle)}
-          >
-            View note
-          </button>
-        )}
-        {status === 'loading' && (
-          <span {...stylex.props(styles.skeleton)}>
-            <NotePreviewSkeleton />
-          </span>
-        )}
-        {!open && preview !== '' && (
-          <span data-testid="note-preview" title={toPlainFirstLine(saved)} {...stylex.props(styles.preview)}>
-            <NoteIcon />
-            <span {...stylex.props(rowStyles.truncate)}>{preview}</span>
-          </span>
-        )}
+          {draft !== null && (
+            <NoteEditor key={draft.key} initialText={draft.text} label={label} onChange={onEdit} onBlur={flush} />
+          )}
+        </Disclosure>
+        <span {...stylex.props(rowStyles.shrink, rowStyles.fill, rowStyles.lineHeight)}>
+          {!open && saved.trim() !== '' && (
+            <button
+              type="button"
+              aria-label={`View note for ${label}`}
+              onClick={() => setViewing(true)}
+              {...stylex.props(styles.toggle)}
+            >
+              View note
+            </button>
+          )}
+          {status === 'loading' && (
+            <span {...stylex.props(styles.skeleton)}>
+              <NotePreviewSkeleton />
+            </span>
+          )}
+          {!open && preview !== '' && (
+            <span data-testid="note-preview" title={toPlainFirstLine(saved)} {...stylex.props(styles.preview)}>
+              <NoteIcon />
+              <span {...stylex.props(rowStyles.truncate)}>{preview}</span>
+            </span>
+          )}
+        </span>
       </div>
-      {open && <NoteEditor id={editorId} initialText={draft} label={label} onChange={onEdit} onBlur={flush} />}
       {shownMessage !== null && (
         <span role="alert" {...stylex.props(styles.message)}>
           {shownMessage}
@@ -181,7 +191,7 @@ export function EntryNote({ realpath, label }: EntryNoteProps) {
         text={saved}
         onEdit={() => {
           setViewing(false);
-          setDraft(saved);
+          openEditor();
         }}
       />
     </div>

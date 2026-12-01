@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OpenersApi, RepoEntry } from '../../shared/types';
 import type { NotesState } from '../hooks/useNotes';
-import { CommitList } from './CommitListDialog';
+import { CommitList } from './CommitListDisclosure';
 import { NotesProvider } from './EntryNote';
 import { OpenersProvider } from './OpenActions';
 import { RefreshButton } from './RefreshButton';
@@ -145,6 +145,40 @@ describe('one-line truncation (ADR-0019 clause 2)', () => {
   it('keeps the note preview one row tall', () => {
     const card = renderCard();
     expect(within(card).getByTestId('note-preview').getBoundingClientRect().height).toBeLessThanOrEqual(rowHeight());
+  });
+});
+
+describe('closed Disclosure rows (ADR-0019 clauses 2 and 5)', () => {
+  const diverged: RepoEntry = { ...entry, details: { ...details, upstream: { name: upstreamName, ahead: 3, behind: 2 } } };
+  const upstreamText = (card: HTMLElement) => within(within(card).getByTestId('upstream')).getByText(upstreamName);
+
+  // Each row holds its Disclosure triggers next to long text. Closed, it stays
+  // exactly one row high, and the long text cuts rather than wraps.
+  it.each<[string, RepoEntry, string, string[], ((card: HTMLElement) => HTMLElement)[]]>([
+    [
+      'upstream row, ahead and behind',
+      diverged,
+      'upstream-row',
+      ['ahead-commits-button', 'behind-commits-button'],
+      [upstreamText, byTestId('fetch-error')],
+    ],
+    ['upstream row, behind only', entry, 'upstream-row', ['behind-commits-button', 'update-button'], [upstreamText, byTestId('fetch-error')]],
+    ['note bar', entry, 'note-bar', [], [byTestId('note-preview')]],
+  ])('keeps the closed %s one row high', (_name, shown, rowId, triggers, texts) => {
+    const card = renderCard(shown);
+    const row = within(card).getByTestId(rowId);
+    for (const trigger of triggers) expect(row.contains(within(card).getByTestId(trigger))).toBe(true);
+    expect(row.getBoundingClientRect().height).toBe(rowHeight());
+    for (const find of texts) {
+      const text = find(card);
+      expect(row.contains(text)).toBe(true);
+      expect(text.getBoundingClientRect().height).toBeLessThanOrEqual(rowHeight());
+    }
+  });
+
+  it.each([upstreamText, byTestId('fetch-error')])('cuts the long text in the diverged upstream row (%#)', (find) => {
+    const text = find(renderCard(diverged));
+    expect(text.scrollWidth).toBeGreaterThan(text.clientWidth);
   });
 });
 

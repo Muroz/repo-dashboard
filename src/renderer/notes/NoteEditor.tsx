@@ -137,8 +137,6 @@ export interface NoteEditorProps {
   initialText: string;
   /** Names the note for screen readers. */
   label: string;
-  /** The `id` the card's toggle points `aria-controls` at. */
-  id?: string;
   /**
    * Gets the note as Markdown after each edit. It never runs for a note the
    * user only opened, so an untouched note is never rewritten.
@@ -153,7 +151,7 @@ export interface NoteEditorProps {
  * italic, and Mod-K for a link. A plain click on a link places the cursor;
  * Mod-click opens it.
  */
-export function NoteEditor({ initialText, label, id, onChange, onBlur }: NoteEditorProps) {
+export function NoteEditor({ initialText, label, onChange, onBlur }: NoteEditorProps) {
   const onLinkClick = useNoteLinkClick({ modifierOnly: true });
   const linkInputId = useId();
   const [linkDraft, setLinkDraft] = useState<string | null>(null);
@@ -295,7 +293,7 @@ export function NoteEditor({ initialText, label, id, onChange, onBlur }: NoteEdi
           {LINK_SCHEME_MESSAGE}
         </span>
       )}
-      <EditorContent editor={editor} id={id} onClick={onLinkClick} />
+      <EditorContent editor={editor} onClick={onLinkClick} />
     </div>
   );
 }
