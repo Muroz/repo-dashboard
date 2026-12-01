@@ -1976,7 +1976,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-043
-    status: todo
+    status: done
     title: Git boundary check finds remote URL parsing outside remoteUrl.ts
     description: "Extends `scripts/check-git-boundaries.mts`, already run as `pnpm
       run lint:git`, so it fails when a file under `src/` other than

@@ -1,10 +1,17 @@
 // Enforces ADR-0001: git runs only through src/main/git/runGit.ts.
 // Fails when package.json lists a git library, or when any code file in the
 // repo other than those in CHILD_PROCESS_ALLOWED imports child_process.
+//
+// Also enforces ADR-0026: only src/main/git/remoteUrl.ts parses remote URLs.
+// Fails on `new URL(` or `url.parse(` in a file under src/ that is not on
+// URL_PARSE_ALLOWLIST, and on an scp-style `user@host:path` regex in any file
+// under src/, allowlisted or not.
 
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import ts from 'typescript';
 
 // dugite ships its own git binary, so it also breaks "system git only".
 const GIT_LIBRARY = /libgit2|nodegit|isomorphic-git|simple-git|dugite/i;
@@ -41,6 +48,35 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'test/renderer-boundaries.test.ts',
 ]);
 const CHILD_PROCESS = /['"`](?:node:)?child_process['"`]/;
+
+export interface AllowlistEntry {
+  /** Relative to `src/`, with `/` separators. */
+  file: string;
+  /** One line on why the file never receives a git remote value. */
+  reason: string;
+}
+
+// Exempts only `new URL(` and `url.parse(`. An scp-style regex is reported
+// even in these files (ADR-0026 clause 3). Review judges whether each reason
+// is true.
+export const URL_PARSE_ALLOWLIST: AllowlistEntry[] = [
+  {
+    file: 'main/bundle.ts',
+    reason: 'Parses the app:// page URLs Electron loads from the renderer bundle, never a git remote.',
+  },
+  {
+    file: 'main/network.ts',
+    reason: 'Reads the scheme of each URL Electron requests to block network access, never a git remote.',
+  },
+  {
+    file: 'shared/externalUrl.ts',
+    reason: 'Checks links the user writes in a note before the browser opens them, never a git remote.',
+  },
+];
+
+const REMOTE_URL_MODULE = 'main/git/remoteUrl.ts';
+// An `@` with a `:` somewhere after it, as in `git@github.com:acme/app.git`.
+const SCP_STYLE = /@.*:/s;
 
 const DEPENDENCY_FIELDS = [
   'dependencies',
@@ -90,6 +126,111 @@ export function findGitBoundaryViolations(
   return problems;
 }
 
+interface Finding {
+  line: number;
+  kind: 'url-parse' | 'scp-regex';
+  what: string;
+}
+
+/** Joins the literal parts of a string or template, or returns null for any other expression. */
+function literalText(node: ts.Expression): string | null {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  if (ts.isTemplateExpression(node)) {
+    return node.head.text + node.templateSpans.map((span) => span.literal.text).join('');
+  }
+  if (ts.isTaggedTemplateExpression(node)) return literalText(node.template);
+  return null;
+}
+
+function scanSource(file: string, text: string): Finding[] {
+  const kind = /\.[jt]sx$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+  const findings: Finding[] = [];
+  const add = (node: ts.Node, kind: Finding['kind'], what: string): void => {
+    const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+    findings.push({ line: line + 1, kind, what });
+  };
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) {
+      if (node.expression.text === 'URL') add(node, 'url-parse', 'new URL(');
+      if (node.expression.text === 'RegExp' && node.arguments?.[0]) {
+        const source = literalText(node.arguments[0]);
+        if (source !== null && SCP_STYLE.test(source)) add(node, 'scp-regex', 'new RegExp(');
+      }
+    } else if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      ts.isIdentifier(node.expression.expression) &&
+      node.expression.expression.text === 'url' &&
+      node.expression.name.text === 'parse'
+    ) {
+      add(node, 'url-parse', 'url.parse(');
+    } else if (ts.isRegularExpressionLiteral(node)) {
+      const source = node.text.slice(1, node.text.lastIndexOf('/'));
+      if (SCP_STYLE.test(source)) add(node, 'scp-regex', 'regex literal');
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return findings;
+}
+
+/**
+ * Returns one message per remote URL parse outside `src/main/git/remoteUrl.ts`
+ * (ADR-0026), and one per allowlist entry with an empty reason or a file that
+ * is not a code file under `src/`. `sources` has repo-relative paths, as from
+ * `readSources`; files outside `src/` are ignored.
+ */
+export function findRemoteUrlViolations(sources: Source[], allowlist: AllowlistEntry[]): string[] {
+  const problems: string[] = [];
+  const inSrc = sources
+    .filter((s) => s.file.startsWith('src/'))
+    .map((s) => ({ file: s.file.slice('src/'.length), text: s.text }));
+  const srcFiles = new Set(inSrc.map((s) => s.file));
+
+  for (const entry of allowlist) {
+    if (entry.reason.trim() === '') {
+      problems.push(`URL_PARSE_ALLOWLIST entry ${entry.file}: reason is empty`);
+    }
+    if (!srcFiles.has(entry.file)) {
+      problems.push(`URL_PARSE_ALLOWLIST entry ${entry.file}: no such code file under src/`);
+    }
+  }
+
+  const allowed = new Set(allowlist.map((e) => e.file));
+  for (const { file, text } of inSrc) {
+    if (file === REMOTE_URL_MODULE) continue;
+    for (const { line, kind, what } of scanSource(file, text)) {
+      if (kind === 'url-parse' && !allowed.has(file)) {
+        problems.push(
+          `src/${file}:${line}: ${what} outside remoteUrl.ts; call src/main/git/remoteUrl.ts or add the file to URL_PARSE_ALLOWLIST with a reason`,
+        );
+      } else if (kind === 'scp-regex') {
+        problems.push(
+          `src/${file}:${line}: ${what} matches scp-style user@host:path remotes; call src/main/git/remoteUrl.ts instead`,
+        );
+      }
+    }
+  }
+
+  return problems;
+}
+
+/** Reads an allowlist from JSON, for tests that need entries other than the real ones. */
+export function parseAllowlist(json: string): AllowlistEntry[] {
+  const value: unknown = JSON.parse(json);
+  const isEntry = (e: unknown): e is AllowlistEntry =>
+    typeof e === 'object' &&
+    e !== null &&
+    typeof (e as AllowlistEntry).file === 'string' &&
+    typeof (e as AllowlistEntry).reason === 'string';
+  if (!Array.isArray(value) || !value.every(isEntry)) {
+    throw new Error('allowlist must be a JSON array of { "file": string, "reason": string }');
+  }
+  return value;
+}
+
 // Walks the tree by hand rather than with `readdir({ recursive: true })`: that
 // would descend into node_modules, and its `Dirent.parentPath` needs Node
 // 20.12 or later.
@@ -112,18 +253,34 @@ export async function readSources(root: string): Promise<Source[]> {
   return sources;
 }
 
+// `--root` and `--allowlist` let tests run the script against a temporary
+// tree and allowlist. With no arguments it checks this repo.
 async function main(): Promise<void> {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const { values } = parseArgs({
+    options: { root: { type: 'string' }, allowlist: { type: 'string' } },
+  });
+  const root = values.root
+    ? path.resolve(values.root)
+    : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const allowlist = values.allowlist
+    ? parseAllowlist(await readFile(values.allowlist, 'utf8'))
+    : URL_PARSE_ALLOWLIST;
   const packageJson = JSON.parse(
     await readFile(path.join(root, 'package.json'), 'utf8'),
   ) as Record<string, unknown>;
-  const problems = findGitBoundaryViolations(packageJson, await readSources(root));
+  const sources = await readSources(root);
+  const problems = [
+    ...findGitBoundaryViolations(packageJson, sources),
+    ...findRemoteUrlViolations(sources, allowlist),
+  ];
   if (problems.length > 0) {
-    console.error('Git boundary violations found (see ADR-0001):');
+    console.error('Git boundary violations found (see ADR-0001 and ADR-0026):');
     for (const problem of problems) console.error(`  ${problem}`);
     process.exit(1);
   }
-  console.log('lint:git: git runs only through src/main/git/runGit.ts.');
+  console.log(
+    'lint:git: git runs only through src/main/git/runGit.ts, and only src/main/git/remoteUrl.ts parses remote URLs.',
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
