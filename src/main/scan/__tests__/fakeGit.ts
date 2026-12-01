@@ -95,6 +95,41 @@ export function fakeGit(options: FakeGitOptions = {}) {
   };
 }
 
+type Git = (repoPath: string, args: readonly string[]) => Promise<GitResult>;
+
+/**
+ * Wraps `git` to record the highest number of calls in flight at once. Each
+ * call that `shouldHold` picks waits until `size` picked calls are in flight
+ * together, so a pool of `size` always fills on a slow machine too. Once that
+ * happens, the gate stays open and later calls run straight through. A pool
+ * that can never fill leaves the held calls waiting, and the test times out.
+ */
+export function poolProbe(
+  size: number,
+  git: Git,
+  shouldHold: (repoPath: string, args: readonly string[]) => boolean = () => true,
+) {
+  let inFlight = 0;
+  let heldInFlight = 0;
+  let peak = 0;
+  let open!: () => void;
+  const full = new Promise<void>((resolve) => (open = resolve));
+  const run: Git = async (repoPath, args) => {
+    const held = shouldHold(repoPath, args);
+    inFlight++;
+    peak = Math.max(peak, inFlight);
+    if (held && ++heldInFlight >= size) open();
+    try {
+      if (held) await full;
+      return await git(repoPath, args);
+    } finally {
+      inFlight--;
+      if (held) heldInFlight--;
+    }
+  };
+  return { run, peak: () => peak };
+}
+
 export function eventsOfType<T extends ScanEvent['type']>(
   events: readonly ScanEvent[],
   type: T,

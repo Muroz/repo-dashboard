@@ -7,7 +7,7 @@ import { getNotesStore } from '../../persistence/stores';
 import { createNotesStore } from '../../persistence/notesStore';
 import { runScan, toDisplayPath, type ScanRequest } from '../orchestrator';
 import { createPool } from '../pool';
-import { eventsOfType, fakeGit } from './fakeGit';
+import { eventsOfType, fakeGit, poolProbe } from './fakeGit';
 
 // The real locateGit would make these tests depend on the machine's git.
 vi.mock('../../git/runGit', async (importOriginal) => ({
@@ -186,24 +186,12 @@ describe('runScan', () => {
 
   it('never has more than 8 git detail jobs in flight', async () => {
     for (let i = 0; i < 30; i++) await fx.repo(`r${i}`);
-    let inFlight = 0;
-    let peak = 0;
-    runGitMock.mockImplementation(
-      fakeGit({
-        delayMs: 10,
-        onCall: () => {
-          inFlight++;
-          peak = Math.max(peak, inFlight);
-        },
-        onSettle: () => {
-          inFlight--;
-        },
-      }),
-    );
+    const probe = poolProbe(8, fakeGit());
+    runGitMock.mockImplementation(probe.run);
 
     const { events } = await scan([fx.base]);
 
-    expect(peak).toBe(8);
+    expect(probe.peak()).toBe(8);
     expect(eventsOfType(events, 'repoDetails')).toHaveLength(30);
   });
 
@@ -532,25 +520,12 @@ describe('runScan', () => {
       const repos: string[] = [];
       for (let i = 0; i < 20; i++) repos.push(await fx.repo(`r${i}`));
       const local = await fx.repo('local-only');
-      let inFlight = 0;
-      let peak = 0;
-      runGitMock.mockImplementation(
-        fakeGit({
-          delayMs: 5,
-          noRemote: new Set([local]),
-          onCall: () => {
-            inFlight++;
-            peak = Math.max(peak, inFlight);
-          },
-          onSettle: () => {
-            inFlight--;
-          },
-        }),
-      );
+      const probe = poolProbe(8, fakeGit({ noRemote: new Set([local]) }));
+      runGitMock.mockImplementation(probe.run);
 
       const { events } = await fetchScan(true);
 
-      expect(peak).toBe(8);
+      expect(probe.peak()).toBe(8);
       for (const repo of repos) {
         expect(callsFor(repo)).toEqual([
           'remote -v',
@@ -689,6 +664,59 @@ describe('toDisplayPath', () => {
     expect(toDisplayPath('/Users/me', '/Users/me')).toBe('~');
     expect(toDisplayPath('/Users/me/Coding/app', '/Users/me')).toBe('~/Coding/app');
     expect(toDisplayPath('/Users/meow/app', '/Users/me')).toBe('/Users/meow/app');
+  });
+});
+
+describe('poolProbe', () => {
+  it('holds each picked call until the given number are in flight, then lets them all finish', async () => {
+    const answered: string[] = [];
+    const probe = poolProbe(
+      4,
+      async (repoPath) => {
+        answered.push(repoPath);
+        return { ok: true, stdout: '' };
+      },
+      (repoPath) => repoPath !== 'free',
+    );
+
+    const held = [probe.run('a', ['status']), probe.run('b', ['status'])];
+    // Two held calls are short of four, so only the unpicked call goes through.
+    await probe.run('free', ['status']);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(answered).toEqual(['free']);
+
+    await Promise.all([...held, probe.run('c', ['status']), probe.run('d', ['status'])]);
+    expect(answered.sort()).toEqual(['a', 'b', 'c', 'd', 'free']);
+    expect(probe.peak()).toBe(4);
+  });
+
+  it('counts only held calls toward the fill threshold', async () => {
+    const answered: string[] = [];
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    const probe = poolProbe(
+      2,
+      async (repoPath) => {
+        if (repoPath === 'free') await slow;
+        answered.push(repoPath);
+        return { ok: true, stdout: '' };
+      },
+      (repoPath) => repoPath !== 'free',
+    );
+
+    const free = probe.run('free', ['status']);
+    const a = probe.run('a', ['status']);
+    // Two calls are in flight, but only one is held, so the gate stays shut.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(answered).toEqual([]);
+
+    await Promise.all([a, probe.run('b', ['status'])]);
+    expect(answered.sort()).toEqual(['a', 'b']);
+    // The gate stays open once the pool fills.
+    await probe.run('c', ['status']);
+    release();
+    await free;
+    expect(probe.peak()).toBe(3);
   });
 });
 

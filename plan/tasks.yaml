@@ -1791,7 +1791,7 @@ tasks:
     risk: high
     estimate: L
   - id: T-039
-    status: todo
+    status: done
     title: Remove the style migration pending list so the token rules cover every
       renderer file
     description: Deletes `stylelint.pending.json` and every reader of it, so the

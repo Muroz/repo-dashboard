@@ -8,7 +8,7 @@ import type { ScanEvent } from '../../../shared/types';
 import { validateGitArgs } from '../../git/allowlist';
 import { GIT_NOT_FOUND_MESSAGE, runGit, type GitResult } from '../../git/runGit';
 import { runScan, WORKTREE_GONE_MESSAGE } from '../orchestrator';
-import { eventsOfType, fakeGit, type FakeGitOptions } from './fakeGit';
+import { eventsOfType, fakeGit, poolProbe, type FakeGitOptions } from './fakeGit';
 
 vi.mock('../../git/runGit', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../git/runGit')>()),
@@ -162,45 +162,26 @@ describe('worktree summaries', () => {
       for (let i = 0; i < 6; i++) trees.push([await fx.dir(`trees/${name}-${i}`)]);
       lists.set(main, trees);
     }
-    let running = 0;
-    let peak = 0;
-    runGitMock.mockImplementation(
-      gitWithWorktrees(lists, {
-        delayMs: 2,
-        onCall: () => {
-          running++;
-          peak = Math.max(peak, running);
-        },
-        onSettle: () => {
-          running--;
-        },
-      }),
-    );
+    // Only worktree statuses wait: the four repos alone can never fill 8 slots.
+    const probe = poolProbe(8, gitWithWorktrees(lists), (cwd) => !lists.has(cwd));
+    runGitMock.mockImplementation(probe.run);
 
     const events = await scan([fx.abs('root')]);
 
     expect(eventsOfType(events, 'worktreeSummary')).toHaveLength(24);
     expect(calls().filter(({ cwd }) => !lists.has(cwd))).toHaveLength(24);
-    expect(peak).toBeLessThanOrEqual(8);
     // The 24 summaries do fill the pool, so the cap is what holds them back.
-    expect(peak).toBe(8);
+    expect(probe.peak()).toBe(8);
   });
 
   it('honours a smaller pool for the worktree jobs too', async () => {
     const main = await fx.repo('root/app');
     const trees: [string][] = [];
     for (let i = 0; i < 5; i++) trees.push([await fx.dir(`trees/t${i}`)]);
-    let running = 0;
-    let peak = 0;
-    runGitMock.mockImplementation(
-      gitWithWorktrees(new Map([[main, trees]]), {
-        delayMs: 2,
-        onCall: () => (peak = Math.max(peak, ++running)),
-        onSettle: () => running--,
-      }),
-    );
+    const probe = poolProbe(2, gitWithWorktrees(new Map([[main, trees]])), (cwd) => cwd !== main);
+    runGitMock.mockImplementation(probe.run);
     await scan([fx.abs('root')], 2);
-    expect(peak).toBe(2);
+    expect(probe.peak()).toBe(2);
   });
 
   it('emits a summary error when the worktree status fails', async () => {

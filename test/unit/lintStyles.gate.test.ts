@@ -1,11 +1,45 @@
-// `npm run lint:styles` fails on a renderer stylesheet outside the pending list.
+// `pnpm run lint:styles` checks every renderer stylesheet except tokens.css.
 
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import stylelint from 'stylelint';
 import { describe, expect, it } from 'vitest';
+import config from '../../stylelint.config.mjs';
 import { ruleName } from '../../tools/stylelint/no-literal-style-values.mjs';
-import { LINT_FIXTURE_DIR } from './helpers/rendererFiles';
+import { LINT_FIXTURE_DIR, TOKENS_FILE, rendererFiles } from './helpers/rendererFiles';
+
+const warningsIn = async (file: string, code?: string): Promise<string[]> => {
+  const { results } = await stylelint.lint({
+    configFile: 'stylelint.config.mjs',
+    ...(code === undefined ? { files: [file] } : { code, codeFilename: file }),
+  });
+  return results.flatMap(({ warnings }) => warnings.map(({ line, text }) => `${line}: ${text}`));
+};
+
+describe('stylelint config', () => {
+  it('skips tokens.css and nothing else', () => {
+    expect(config.ignoreFiles).toEqual([TOKENS_FILE]);
+  });
+});
+
+describe('renderer stylesheets', () => {
+  const files = rendererFiles(['.css']).filter((file) => file !== TOKENS_FILE);
+
+  it('scans the renderer stylesheets', () => {
+    expect(files.length).toBeGreaterThan(0);
+  });
+
+  it.each(files)('%s passes the repo stylelint config', async (file) => {
+    expect(await warningsIn(file)).toEqual([]);
+  });
+
+  it('reports a literal value in a renderer stylesheet', async () => {
+    const warnings = await warningsIn('src/renderer/example.css', '.a {\n  color: #fff;\n}\n');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(ruleName);
+  });
+});
 
 describe('npm run lint:styles', () => {
   it('exits non-zero on a literal colour in a new renderer stylesheet', () => {

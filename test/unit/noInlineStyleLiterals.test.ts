@@ -1,19 +1,21 @@
 // ADR-0017 clause 3 for `.tsx` files: no `style` prop or `stylex.create`
-// object sets a listed property to a literal value. Files in
-// stylelint.pending.json are skipped until the task that moves them to tokens.
+// object sets a listed property to a literal value. Every renderer `.tsx` file
+// is checked.
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { findStyleLiterals } from './helpers/inlineStyleLiterals';
-import { readPendingList } from './helpers/pendingList';
 import { rendererFiles } from './helpers/rendererFiles';
 
 const literalsIn = (source: string) =>
   findStyleLiterals('fixture.tsx', source).map(({ property, literal }) => `${property}: ${literal}`);
 
 describe('no literal style values in .tsx files', () => {
-  const pending = new Set(readPendingList());
-  const files = rendererFiles(['.tsx']).filter((file) => !pending.has(file));
+  const files = rendererFiles(['.tsx']);
+
+  it('scans the renderer components', () => {
+    expect(files.length).toBeGreaterThan(0);
+  });
 
   it.each(files)('%s uses tokens only', (file) => {
     expect(findStyleLiterals(file, readFileSync(file, 'utf8'))).toEqual([]);
