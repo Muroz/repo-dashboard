@@ -3,7 +3,7 @@
 Date: 2026-12-01
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0017](0017-every-style-value-comes-from-semantic-tokens-in-on.md) clause 4

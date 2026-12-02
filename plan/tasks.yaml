@@ -2814,3 +2814,1260 @@ tasks:
       - "Credential helper changes: T-056"
     risk: high
     estimate: S
+  - id: T-058
+    status: todo
+    title: Bundle the README's Fetch on refresh help section into the renderer at
+      build time
+    description: Adds a build-time step that extracts the README.md section headed
+      'Set up git access before Fetch on refresh' and gives it to the renderer as
+      a compile-time constant. The in-app help dialog (T-059) can then render it
+      offline, with no hand-written copy under src/. The task treats README.md as
+      trusted app code and assumes the renderer build in scripts/rendererBuild.mts
+      supports esbuild `define`.
+    requirementIds:
+      - R-73
+      - R-74
+    adrRefs:
+      - ADR-0038
+      - ADR-0002
+    dependsOn:
+      - T-025
+      - T-057
+    acceptanceCriteria:
+      - README.md contains a Markdown heading whose text is exactly 'Set up git
+        access before Fetch on refresh', followed by a non-empty body. The body
+        covers adding the SSH key to ssh-agent and using a credential helper for
+        HTTPS. If the heading is missing, this task adds it.
+      - "A new module scripts/fetchHelpSection.mts exports
+        `extractFetchHelpSection(markdown: string): string`. It returns the text
+        after that heading up to the next heading of the same or a higher level,
+        or to the end of the file, with leading and trailing blank lines trimmed."
+      - "`extractFetchHelpSection` throws an Error whose message contains 'Set up
+        git access before Fetch on refresh' in two cases: no heading has exactly
+        that text, or the body is empty or whitespace only. A new test file
+        test/unit/fetchHelpSection.test.ts covers both cases with sample Markdown
+        strings. It also has a third case asserting that calling it on the repo's
+        README.md returns a non-empty string."
+      - scripts/rendererBuild.mts (called by scripts/build.mts) reads README.md,
+        calls `extractFetchHelpSection` and passes the result as the esbuild
+        define `__FETCH_HELP_MARKDOWN__` (JSON-stringified). A throw from the
+        extractor makes `pnpm run build` exit non-zero.
+      - vitest.config.mts defines `__FETCH_HELP_MARKDOWN__` the same way, by
+        calling `extractFetchHelpSection` on README.md.
+      - A new file src/renderer/fetchHelpSection.ts declares
+        `__FETCH_HELP_MARKDOWN__` as a string and exports `FETCH_HELP_MARKDOWN`
+        and `FETCH_HELP_TITLE = 'Set up git access before Fetch on refresh'`.
+        `pnpm run typecheck` passes.
+      - This task does not create test/unit/fetchHelp.test.ts. T-059 creates that
+        file.
+    outOfScope:
+      - "The dialog and link components that display the section: T-059."
+      - "test/unit/fetchHelp.test.ts, with its README comparison, hand-written
+        copy scan and offline dialog-rendering case: T-059."
+      - "The Settings hint: T-060."
+      - "The card fetch-error link: T-061."
+      - Rewriting other README sections.
+    risk: low
+    estimate: S
+  - id: T-059
+    status: todo
+    title: "FetchHelpDialog and FetchHelpLink: render the bundled help offline in
+      one shared dialog"
+    description: Creates the only dialog that shows the Fetch on refresh help and
+      the only link component that opens it, so the Settings hint and every card
+      fetch error share one entry point. The dialog renders `FETCH_HELP_MARKDOWN`
+      from T-058 as plain React elements, with no images and no clickable links,
+      and makes no network request. It also creates test/unit/fetchHelp.test.ts,
+      the unit test that ADR-0038 and R-73 name. It trusts the bundled Markdown as
+      app code and never receives repo data or stderr.
+    requirementIds:
+      - R-73
+      - R-74
+    adrRefs:
+      - ADR-0038
+      - ADR-0002
+      - ADR-0017
+    dependsOn:
+      - T-058
+      - T-036
+    acceptanceCriteria:
+      - "A new file src/renderer/components/fetchHelpBlocks.ts exports
+        `toFetchHelpBlocks(markdown: string)`. It returns a block list made of
+        headings (levels 3 to 6), paragraphs, bullet lists, numbered lists and
+        fenced code blocks, with inline code spans kept as code."
+      - In `toFetchHelpBlocks` output, a Markdown image `![alt](src)` is removed
+        and leaves no text. A link `[label](url)` becomes the plain text 'label
+        (url)'. src/renderer/components/fetchHelpBlocks.test.ts covers both cases,
+        plus one case for each block kind.
+      - A new file src/renderer/components/FetchHelpDialog.tsx exports
+        `FetchHelpProvider` and `FetchHelpDialog`. The provider renders exactly
+        one `FetchHelpDialog` and supplies an `open()` function through React
+        context.
+      - The dialog's title is `FETCH_HELP_TITLE` and its body renders
+        `toFetchHelpBlocks(FETCH_HELP_MARKDOWN)`. It renders no <img> and no <a>
+        elements. It uses the shared styles from
+        src/renderer/components/dialogStyles.ts. It closes on its Close button and
+        on Escape, and focus returns to the link that opened it.
+      - A new file src/renderer/components/FetchHelpLink.tsx renders a <button>
+        with the text 'How to set up git access' and
+        data-testid='fetch-help-link'. Clicking it calls the provider's `open()`.
+        Rendering it outside `FetchHelpProvider` throws an Error whose message
+        names FetchHelpProvider.
+      - src/renderer/App.tsx wraps its content in `FetchHelpProvider`.
+      - "src/renderer/components/FetchHelpDialog.test.tsx (new) covers four cases:
+        clicking two different FetchHelpLink instances opens the same single
+        dialog, the dialog shows the title, the dialog contains no img or a
+        element, and focus returns to the link on close."
+      - This task (T-059) creates test/unit/fetchHelp.test.ts, the unit test that
+        R-73 and ADR-0038 clause 7 (ADR-0038) name. The file does not exist before
+        this task, and this task's diff adds it.
+      - "test/unit/fetchHelp.test.ts has an offline rendering case. It runs in a
+        jsdom environment (a `// @vitest-environment jsdom` comment if the file's
+        default is not jsdom). It replaces `globalThis.fetch`, `XMLHttpRequest`,
+        `WebSocket` and `EventSource` with stubs that record every call, then
+        renders `FetchHelpDialog` open (with `React.createElement`, since the file
+        is .ts). It asserts three things: the heading text equals 'Set up git
+        access before Fetch on refresh'; the dialog body's text contains the first
+        non-blank line of `FETCH_HELP_MARKDOWN` (the copy bundled with the app)
+        with Markdown syntax removed; and the stubs recorded zero calls. The stubs
+        are restored after the case."
+      - test/unit/fetchHelp.test.ts asserts that `FETCH_HELP_MARKDOWN` from
+        src/renderer/fetchHelpSection.ts equals
+        `extractFetchHelpSection(readFileSync('README.md', 'utf8'))` from
+        scripts/fetchHelpSection.mts.
+      - test/unit/fetchHelp.test.ts walks every file under src/ and fails if any
+        file contains a non-blank line of the README section body that is 30
+        characters or longer after trimming. A test case shows this check fails on
+        a temporary fixture string holding one such line.
+      - test/unit/fetchHelp.test.ts parses FetchHelpLink.tsx and
+        FetchHelpDialog.tsx with the TypeScript compiler API
+        (`ts.createSourceFile`) and walks the AST. It fails if it finds a call or
+        property access named `openPath` or `openExternal`, a call or property
+        access named `open` on `window`, or a string or template literal
+        containing 'http://' or 'https://'. A test case runs the same walker on a
+        sample source string containing `window.open('x')` and shows that it
+        reports it.
+      - The new files contain no literal colour or spacing values. `pnpm test`
+        passes, including `pnpm run lint:styles`, `pnpm run lint:vars` and
+        test/unit/noInlineStyleLiterals.test.ts.
+    outOfScope:
+      - "Placing the link under the Fetch on refresh setting: T-060."
+      - "Placing the link under card fetch errors: T-061."
+      - "The offline e2e case: T-060."
+      - "The README section extractor and its build wiring: T-058."
+      - Making links inside the help clickable or opening them in a browser.
+    risk: low
+    estimate: M
+  - id: T-060
+    status: todo
+    title: Fetch on refresh hint and help link in Settings, with an offline e2e check
+    description: Adds a short hint under the Fetch on refresh setting saying that
+      the fetch uses the user's own git credentials without prompting, followed by
+      the shared FetchHelpLink. This tells the user what the setting needs before
+      they turn it on. It relies on T-059 for the dialog and on the existing e2e
+      network harness to prove that no request is made.
+    requirementIds:
+      - R-73
+    adrRefs:
+      - ADR-0038
+      - ADR-0002
+    dependsOn:
+      - T-059
+      - T-013
+    acceptanceCriteria:
+      - src/renderer/views/Settings.tsx renders, directly under the Fetch on
+        refresh control, the text 'Fetch uses your own git credentials (SSH key or
+        credential helper) and never prompts for a password or passphrase.'
+        followed by one `FetchHelpLink`.
+      - The hint and link show whether the setting is on or off.
+      - "src/renderer/views/Settings.test.tsx asserts three things: exactly one
+        element with data-testid='fetch-help-link' is in the Settings view, it
+        comes after the Fetch on refresh control, and clicking it opens a dialog
+        titled 'Set up git access before Fetch on refresh'."
+      - e2e/readonly-offline.spec.ts gains a case that opens Settings, clicks 'How
+        to set up git access', asserts that the dialog title is visible, and
+        asserts that the spec's existing network-request recorder logged zero
+        requests during the open. `pnpm run test:e2e` runs it.
+    outOfScope:
+      - "Card fetch-error links: T-061."
+      - Changing what Fetch on refresh does or its default value.
+    risk: low
+    estimate: S
+  - id: T-061
+    status: todo
+    title: Show the help link under every card fetch error, chosen by result kind,
+      never by stderr
+    description: "Every fetch failure a card shows gains the shared FetchHelpLink
+      inside the error's reserved space. This covers SSH_KEY, other auth failures
+      including HTTPS, the 20-second timeout, other errors, and the 'git fetch
+      skipped:' refusal. Each failure keeps its existing message. The task treats
+      stderr as hostile: the link depends only on whether the result is a fetch
+      failure."
+    requirementIds:
+      - R-74
+      - R-72
+    adrRefs:
+      - ADR-0039
+      - ADR-0038
+      - ADR-0037
+      - ADR-0019
+      - ADR-0008
+      - ADR-0014
+    dependsOn:
+      - T-059
+      - T-057
+    acceptanceCriteria:
+      - When the entry's fetch result is a failure,
+        src/renderer/components/repoCard/RepoCard.tsx renders exactly one
+        `FetchHelpLink` inside the element that holds the fetch error. The link
+        comes after the message text and before the SSH_KEY raw-lines disclosure.
+      - "src/renderer/components/repoCard/RepoCard.test.tsx has one case per
+        failure kind: SSH_KEY, HTTPS auth failure, timeout, other fetch error, and
+        the 'git fetch skipped:' refusal. Each case asserts exactly one
+        data-testid='fetch-help-link' inside the card and an unchanged message
+        text."
+      - src/renderer/components/repoCard/RepoCard.test.tsx has a case with a
+        non-SSH_KEY kind whose stderr contains 'How to set up git access', '<a
+        href="https://evil">x</a>' and 'Permission denied (publickey)'. It asserts
+        exactly one fetch-help-link, that clicking it opens the 'Set up git access
+        before Fetch on refresh' dialog, and that the stderr renders as text only.
+      - src/renderer/components/repoCard/RepoCard.test.tsx asserts that no
+        fetch-help-link renders for a card with a read-only git error, a
+        fast-forward error, or a successful fetch.
+      - src/main/git/fetch.ts is unchanged in the diff, and
+        src/main/git/fetch.test.ts passes unchanged.
+      - e2e/fixtures/buildFixtures.ts gains a repo whose origin is a non-existent
+        local path, so fetch fails without network. e2e/layoutShift.spec.ts gains
+        a case with Fetch on refresh enabled. It records that repo's card box and
+        error box from first paint to scan end, and asserts that neither height
+        changes once the error shows.
+    outOfScope:
+      - New messages for timeouts or HTTPS failures (ADR-0037 clause 3 still
+        holds).
+      - Changes to fetch classification in src/main/git/fetch.ts.
+      - "The Settings hint: T-060."
+    risk: medium
+    estimate: M
+  - id: T-062
+    status: todo
+    title: Store repo groups and membership in the settings file, with create,
+      rename, delete and move over IPC
+    description: "Adds groups (a main-generated id and a name) and membership
+      records (realpath, credential-stripped origin URL and group id) to the
+      settings JSON. All writes go through settingsStore.ts inside the existing
+      write queue. The task exposes create, rename, delete, move and list over IPC
+      and preload. Realpaths and origin URLs are hostile scan data: main looks
+      them up in its own scan results and accepts nothing from the renderer except
+      the realpath key."
+    requirementIds:
+      - R-75
+      - R-77
+    adrRefs:
+      - ADR-0040
+      - ADR-0004
+    dependsOn:
+      - T-003
+      - T-047
+      - T-008
+    acceptanceCriteria:
+      - "src/shared/types.ts adds `RepoGroup { id: string; name: string }`,
+        `GroupMember { realpath: string; originUrl: string | null; groupId: string
+        }` and `GroupResult = { ok: true } | { ok: false; error: 'invalid-name' |
+        'duplicate-name' | 'unknown-group' | 'unknown-repo' | 'limit' }`."
+      - "src/main/persistence/settingsStore.ts stores `groups: RepoGroup[]` and
+        `groupMembers: GroupMember[]` in the settings JSON. A settings file
+        without these keys loads as empty lists, and entries with missing or
+        wrong-typed fields are dropped on load.
+        src/main/persistence/settingsStore.test.ts covers both cases."
+      - createGroup(name) trims the name and requires 1 to 60 characters. It
+        rejects a name equal to an existing name ignoring case ('duplicate-name'),
+        allows at most 100 groups ('limit') and assigns the id with
+        crypto.randomUUID in main. settingsStore.test.ts covers each error.
+      - renameGroup(id, name) changes only that group's name, applies the same
+        name rules, and leaves membership records byte-identical
+        (settingsStore.test.ts).
+      - deleteGroup(id) removes the group and every member record with that
+        groupId in one queued write (settingsStore.test.ts asserts a single write
+        call).
+      - moveRepo(realpath, groupId | null) replaces any existing record for that
+        realpath in the same queued write, so at most one record per realpath
+        exists. With null it removes the record (settingsStore.test.ts).
+      - "renameGroup, deleteGroup and moveRepo given a groupId not in `groups`
+        return { ok: false, error: 'unknown-group' } and write nothing
+        (settingsStore.test.ts)."
+      - listGroups returns a stored member whose groupId names no existing group
+        as having no group (settingsStore.test.ts).
+      - src/main/ipc/settingsHandlers.ts registers 'groups:list', 'groups:create',
+        'groups:rename', 'groups:delete' and 'groups:move'. 'groups:move' looks up
+        the realpath in the current scan results in src/main/scannedRepos.ts. If
+        the realpath is absent, it returns 'unknown-repo' and writes nothing.
+        Otherwise it stores the scan's origin URL after `stripCredentials` from
+        src/main/git/remoteUrl.ts. src/main/ipc/settingsHandlers.test.ts covers
+        both paths.
+      - "'groups:list' returns `{ groups, members: { realpath, groupId }[] }`,
+        with members limited to those whose groupId exists
+        (settingsHandlers.test.ts)."
+      - src/preload/preload.ts exposes listGroups, createGroup, renameGroup,
+        deleteGroup and moveRepoToGroup. test/preload.test.ts asserts they invoke
+        the matching channels.
+      - No group code parses a URL. `pnpm run lint:git` passes.
+    outOfScope:
+      - "Reconciling membership after a scan: T-063."
+      - "List sections and collapse: T-064."
+      - "Settings UI for managing groups: T-065."
+      - "Card control for moving a repo: T-066."
+      - Grouping worktrees separately from their repo.
+    risk: high
+    estimate: M
+  - id: T-063
+    status: todo
+    title: Reconcile group membership after each scan the way notes follow a moved repo
+    description: After a scan finishes, membership records are reconciled with the
+      same rule notes use in src/main/notes/reconcile.ts. A record whose realpath
+      is gone moves to a current repo only if exactly one current repo has the
+      same normalized origin URL. Otherwise it stays stored and the repo shows as
+      Ungrouped. The task treats scanned realpaths and URLs as hostile and
+      compares them only after remoteUrl.ts normalizes them.
+    requirementIds:
+      - R-77
+    adrRefs:
+      - ADR-0040
+      - ADR-0004
+    dependsOn:
+      - T-062
+      - T-015
+    acceptanceCriteria:
+      - src/main/scanAndNotesIpc.ts runs group reconciliation in the same
+        post-scan step as note reconciliation, using the matching function from
+        src/main/notes/reconcile.ts. The task does not copy that function.
+      - Reconciliation finishes and its write is queued in
+        src/main/persistence/writeQueue.ts before the scan-end message is sent to
+        the renderer (src/main/notes/reconcileAfterScan.test.ts asserts the
+        order).
+      - src/main/notes/reconcileAfterScan.test.ts covers a record whose realpath
+        is absent while exactly one current repo has the same normalized origin
+        URL. The record's realpath and originUrl are rewritten to that repo, and
+        the groupId is kept.
+      - "It covers the case where two current repos share the URL: the record is
+        unchanged."
+      - "It covers the case where no current repo has the URL: the record is
+        unchanged and stays stored."
+      - "It covers the case where the record's originUrl is null: the record is
+        unchanged."
+      - It covers the case where the target repo already has its own record. The
+        existing record wins and the moved one stays unchanged, so no realpath
+        ends up with two records.
+      - A record whose realpath is present in the scan is never rewritten
+        (reconcileAfterScan.test.ts).
+      - "Records survive a relaunch: a test in
+        src/main/persistence/settingsStore.test.ts writes groups and members,
+        reloads the store from the same file, and gets identical lists."
+    outOfScope:
+      - Showing orphaned memberships anywhere in the UI.
+      - "Renderer refresh of groups after the scan ends: T-064."
+    risk: high
+    estimate: S
+  - id: T-064
+    status: todo
+    title: Collapsible group sections and an Ungrouped section in the repo list
+    description: Splits the searched, filtered and sorted list into one section per
+      group plus an Ungrouped section, each with a header that collapses and
+      expands. Sections are built only in src/renderer/selectors/repoList.ts, and
+      tags never create sections. Group names are text the user wrote and render
+      as plain text.
+    requirementIds:
+      - R-76
+      - R-34
+    adrRefs:
+      - ADR-0040
+      - ADR-0019
+    dependsOn:
+      - T-062
+      - T-034
+      - T-011
+    acceptanceCriteria:
+      - A new hook src/renderer/hooks/useGroups.ts loads groups through listGroups
+        on mount, after each successful group mutation, and each time a scan ends.
+        src/renderer/hooks/useGroups.test.ts asserts the three reload triggers.
+      - src/renderer/selectors/repoList.ts exports `selectSections(repos, prefs,
+        groups, members)`. It applies search, filters and sort first. It then
+        returns one section per group in `groups` order, followed by an
+        'Ungrouped' section, and each section keeps the sorted order
+        (src/renderer/selectors/repoList.test.ts).
+      - A member whose groupId is not in `groups`, or whose realpath matches no
+        repo, puts no repo in any group section. The repo appears under Ungrouped
+        (repoList.test.ts).
+      - Repos that carry tags but have no group appear only in Ungrouped, and no
+        section is created per tag (repoList.test.ts).
+      - When `groups` is empty, `selectSections` returns a single section with no
+        header, and src/renderer/components/RepoList.tsx renders the list with no
+        section header (RepoList.test.tsx).
+      - When groups exist, RepoList.tsx renders each section header as a <button>
+        with aria-expanded, showing the group name and the number of shown repos
+        as 'Name (n)'. Ungrouped shows 'Ungrouped (n)'. A section with zero shown
+        repos renders its header with 'No repos' under it (RepoList.test.tsx).
+      - Clicking a header toggles aria-expanded and hides or shows that section's
+        cards using src/renderer/components/Disclosure.tsx. Collapse state is held
+        in renderer memory keyed by group id, with the key 'ungrouped' for
+        Ungrouped. The state for a deleted group id is discarded
+        (RepoList.test.tsx).
+      - A group named '<img src=x onerror=alert(1)>' renders as that literal text
+        with no img element (RepoList.test.tsx).
+      - The shown/total count from T-011 still counts all shown repos across
+        sections (RepoList.test.tsx).
+    outOfScope:
+      - Persisting collapse state across relaunches.
+      - "Creating, renaming and deleting groups: T-065."
+      - "Moving a repo between groups: T-066."
+      - Tag assignment or tag filtering (R-34 remains future work).
+      - Reordering groups.
+    risk: medium
+    estimate: M
+  - id: T-065
+    status: todo
+    title: "Groups editor in Settings: create, rename and delete groups"
+    description: Adds a Groups section to Settings where the user creates a group by
+      name, renames it inline and deletes it. Deleting a group sends its repos to
+      Ungrouped. The section uses the IPC from T-062 and shows main's error
+      results as text, so a group deleted or renamed elsewhere doesn't leave a
+      stale row.
+    requirementIds:
+      - R-75
+    adrRefs:
+      - ADR-0040
+      - ADR-0017
+    dependsOn:
+      - T-064
+      - T-036
+    acceptanceCriteria:
+      - src/renderer/views/Settings.tsx shows a 'Groups' section listing every
+        group by name in stored order, with a text input and an 'Add group' button
+        that calls createGroup (src/renderer/views/Settings.test.tsx).
+      - Each group row has a 'Rename' button that turns the name into an input
+        with Save and Cancel, and a 'Delete' button that calls deleteGroup with
+        that id (Settings.test.tsx).
+      - "When createGroup or renameGroup returns an error, the section shows its
+        message and the list is unchanged: 'invalid-name' shows 'Enter a name of 1
+        to 60 characters.', 'duplicate-name' shows 'A group with that name already
+        exists.' and 'limit' shows 'You can have at most 100 groups.'
+        (Settings.test.tsx, one case each)."
+      - When renameGroup or deleteGroup returns 'unknown-group', the section shows
+        'That group no longer exists.' and reloads the list through useGroups
+        (Settings.test.tsx).
+      - Group names render as text only (Settings.test.tsx with the name
+        '<b>x</b>').
+      - The new UI uses only semantic tokens and existing control styles from
+        src/renderer/components/controlStyles.ts, and `pnpm test` passes,
+        including lint:styles and lint:vars.
+    outOfScope:
+      - "Moving repos into or out of groups: T-066."
+      - A confirmation step or undo for delete.
+      - Reordering groups.
+    risk: low
+    estimate: S
+  - id: T-066
+    status: todo
+    title: Card control to move a repo into or out of a group
+    description: Adds a 'Group' select to each repo card that lists Ungrouped and
+      every group, so the user can move the repo into a group or back to
+      Ungrouped. The select always renders at a fixed width, so the card never
+      shifts when groups load. It handles a group deleted elsewhere through main's
+      'unknown-group' result.
+    requirementIds:
+      - R-75
+    adrRefs:
+      - ADR-0040
+      - ADR-0019
+    dependsOn:
+      - T-064
+    acceptanceCriteria:
+      - src/renderer/components/repoCard/RepoCard.tsx renders a <select> labelled
+        'Group' whose options are 'Ungrouped' followed by every group name in
+        stored order. Its value is the repo's current group id, or Ungrouped
+        (src/renderer/components/repoCard/RepoCard.test.tsx).
+      - Choosing a group calls moveRepoToGroup(realpath, id). Choosing 'Ungrouped'
+        calls moveRepoToGroup(realpath, null) (RepoCard.test.tsx).
+      - The select renders disabled when no groups exist, and enabled once at
+        least one exists (RepoCard.test.tsx).
+      - When moveRepoToGroup returns 'unknown-group', the card shows 'That group
+        no longer exists.' in its existing error line, the groups reload, and the
+        select shows the repo's stored group (RepoCard.test.tsx). When it returns
+        'unknown-repo', the card shows 'This repo is no longer in the scan.'
+        (RepoCard.test.tsx).
+      - The select has a fixed width from a spacing or size token.
+        e2e/layoutShift.spec.ts gains a case with one group defined that records
+        the card box from first paint to scan end and asserts no change in height.
+    outOfScope:
+      - Group controls on worktree rows.
+      - Drag and drop between sections.
+      - "Creating groups from the card: T-065."
+    risk: low
+    estimate: S
+  - id: T-067
+    status: todo
+    title: Detect Swift, Java, Kotlin, Ruby, PHP, .NET and Elixir from marker file
+      names, with badge tokens
+    description: "Extends the ProjectType union and the marker table to the eleven
+      types of R-12. It also adds AA-contrast fg and bg tokens for each new type
+      in both themes and maps them in projectTypeColors.ts, so cards show the new
+      badges. Repo folders are hostile: detection compares only top-folder entry
+      names from readdir and never reads, stats or follows them."
+    requirementIds:
+      - R-12
+      - R-40
+    adrRefs:
+      - ADR-0041
+      - ADR-0006
+      - ADR-0017
+    dependsOn:
+      - T-007
+      - T-021
+      - T-030
+    acceptanceCriteria:
+      - "src/shared/types.ts defines `ProjectType` as 'node' | 'rust' | 'python' |
+        'go' | 'swift' | 'java' | 'kotlin' | 'ruby' | 'php' | 'dotnet' | 'elixir'.
+        It exports `ALL_PROJECT_TYPES` in that order, and `PROJECT_TYPE_LABELS:
+        Record<ProjectType, string>` with the labels Node, Rust, Python, Go,
+        Swift, Java, Kotlin, Ruby, PHP, .NET and Elixir."
+      - "src/main/project/detectProjectTypes.ts exports
+        `detectProjectTypes(entryNames: string[]): ProjectType[]`. It matches the
+        ADR-0041 clause 1 table with case-sensitive exact names. For
+        '*.xcodeproj', '*.csproj', '*.fsproj' and '*.sln', a name matches only if
+        it ends with that suffix and has at least one character before it."
+      - detectProjectTypes.ts imports nothing from 'fs', 'node:fs',
+        'child_process' or 'node:child_process'. The scan passes it the names from
+        its existing fs.readdir of the repo's top folder.
+      - src/main/project/__tests__/detectProjectTypes.test.ts has at least one
+        case per marker in the table. It also covers a repo with both build.gradle
+        and build.gradle.kts (Java and Kotlin), a repo with no marker (empty
+        list), the bare names '.csproj' and '.sln' (no type), 'gemfile' in lower
+        case (no type), and 'App.xcodeproj' (Swift).
+      - src/renderer/styles/tokens.css declares `--color-badge-<id>-fg` and
+        `--color-badge-<id>-bg` for swift, java, kotlin, ruby, php, dotnet and
+        elixir in both the light and dark themes.
+        test/unit/tokens.contrast.test.ts asserts a contrast of at least 4.5:1 for
+        each fg/bg pair in both themes.
+      - src/renderer/theme/projectTypeColors.ts is typed `Record<ProjectType, …>`
+        and maps all eleven types. src/renderer/theme/projectTypeColors.test.ts
+        asserts that each new entry uses its own token names.
+      - The card badge in src/renderer/components/repoCard/RepoCard.tsx shows
+        `PROJECT_TYPE_LABELS[type]`, coloured from projectTypeColors.ts.
+        RepoCard.test.tsx asserts the '.NET' and 'Kotlin' badges.
+      - "`pnpm run typecheck`, `pnpm run lint:vars` and `pnpm run lint:styles`
+        pass."
+    outOfScope:
+      - "Showing only detected types in the filter: T-068."
+      - "Moving the filter to its own row: T-069."
+      - Reading marker file contents or detecting types in subfolders.
+      - Legend or glossary entries for the new types.
+    risk: high
+    estimate: M
+  - id: T-068
+    status: todo
+    title: Type filter lists only types from the last finished scan and keeps saved
+      absent types
+    description: "The filter shows toggles only for types found in the repos of the
+      last finished scan. The list is computed in repoList.ts and updates only
+      when a scan ends, so no toggle appears while repos stream in. A saved
+      selected type that no scanned repo has stays shown as a selected toggle
+      until the user clears it. repoList.ts is the only renderer file that reads
+      ALL_PROJECT_TYPES (from T-067): it uses it for ordering and also exports the
+      full ordered list for the inert sizing layer of T-069, so TypeFilter takes
+      everything it renders from repoList.ts."
+    requirementIds:
+      - R-40
+      - R-54
+    adrRefs:
+      - ADR-0041
+    dependsOn:
+      - T-067
+    acceptanceCriteria:
+      - "src/renderer/selectors/repoList.ts exports
+        `selectAvailableTypes(lastFinishedScanRepos, savedTypes)`. It returns, in
+        ALL_PROJECT_TYPES order, every type present in those repos plus every
+        saved type, each flagged `present: boolean`
+        (src/renderer/selectors/repoList.test.ts)."
+      - "src/renderer/selectors/repoList.ts exports `selectSizingTypes(): readonly
+        ProjectType[]`, which returns every type in ALL_PROJECT_TYPES order. It is
+        used only to size the filter row, never to render toggles.
+        src/renderer/selectors/repoList.test.ts asserts it equals
+        ALL_PROJECT_TYPES."
+      - The store keeps the repo list of the last finished scan and replaces it
+        only on scan end. Before the first scan ends, the available list holds
+        only saved types. src/renderer/store/scanStore.test.ts asserts that
+        streaming entries during a scan leave the list unchanged and that scan end
+        replaces it.
+      - src/renderer/components/TypeFilter.tsx renders toggles only from
+        `selectAvailableTypes`. Every list of types it renders comes from
+        src/renderer/selectors/repoList.ts, and it imports no list of project
+        types from anywhere else (src/renderer/components/TypeFilter.test.tsx
+        asserts that only the available types render as toggles).
+      - scripts/check-renderer-boundaries.mts gains a rule, using the TypeScript
+        compiler API, that reports an import of `ALL_PROJECT_TYPES` in any
+        non-test file under src/renderer other than
+        src/renderer/selectors/repoList.ts. test/renderer-boundaries.test.ts gains
+        a sample import of it at path src/renderer/components/TypeFilter.tsx that
+        the rule reports, and the same import at path
+        src/renderer/selectors/repoList.ts that it does not report. `pnpm run
+        lint:renderer` passes on the merged tree.
+      - TypeFilter.test.tsx covers a saved selection of ['ruby'] with no Ruby
+        repo. A selected Ruby toggle renders and the type selection still holds
+        'ruby'. Clicking the toggle deselects it, and it disappears.
+      - src/renderer/hooks/useListPrefs.ts ignores a saved value that is not a
+        ProjectType on load (TypeFilter.test.tsx).
+      - The type filter still combines with search and Has changes, and the
+        selection persists through useListPrefs.ts
+        (src/renderer/selectors/repoList.test.ts).
+      - e2e/layoutShift.spec.ts gains a case that records the bounding boxes of
+        every type toggle from scan start until scan end. It asserts that the set
+        and positions do not change before the scan-end event.
+    outOfScope:
+      - "Moving the toggles to their own wrapping row, the sizing layer that
+        renders `selectSizingTypes`, and reserving the row's height: T-069."
+      - "Detection of new types: T-067."
+    risk: medium
+    estimate: M
+  - id: T-069
+    status: todo
+    title: Move the type filter toggles to their own wrapping row under the search
+      bar, sized for all eleven types
+    description: Moves TypeFilter out of the toolbar into its own row directly under
+      the toolbar's search bar, wrapping onto more lines when the toggles don't
+      fit. A scan end can add types, and if the row grew then, ADR-0022 clauses 1
+      and 2 would count it as a move of every entry below. So the row always
+      reserves the height that all eleven types need when wrapped at the current
+      width, using a hidden, aria-hidden sizing layer of inert labels rendered
+      from `selectSizingTypes()` in src/renderer/selectors/repoList.ts (T-068), in
+      the same grid cell as the visible toggles. This works because the visible
+      toggles are always a subset of those types in the same order, and TypeFilter
+      still takes everything it renders from repoList.ts.
+    requirementIds:
+      - R-78
+      - R-54
+      - R-40
+    adrRefs:
+      - ADR-0022
+      - ADR-0041
+      - ADR-0017
+      - ADR-0019
+    dependsOn:
+      - T-068
+      - T-035
+    acceptanceCriteria:
+      - src/renderer/components/ListToolbar.tsx no longer renders TypeFilter. The
+        component that renders ListToolbar renders an element with
+        data-testid='type-filter-row' as ListToolbar's next sibling, containing
+        TypeFilter (src/renderer/components/RepoList.test.tsx or the existing test
+        of that component).
+      - "The row is a single-cell CSS grid holding two layers in the same cell.
+        One layer holds the visible toggles from `selectAvailableTypes`. The other
+        is a sizing layer that renders one inert <span> per entry of
+        `selectSizingTypes()` from src/renderer/selectors/repoList.ts, with the
+        same label text and the same box styles as a toggle, `visibility: hidden`
+        and `aria-hidden='true'`. The sizing layer contains no button, input or
+        other focusable element and no toggle. Both layers use flex-wrap: wrap
+        with the same gap from a spacing token. `pnpm run lint:styles` and `pnpm
+        run lint:vars` pass."
+      - TypeFilter.tsx imports no project-type list other than
+        `selectAvailableTypes` and `selectSizingTypes` from
+        src/renderer/selectors/repoList.ts, and `pnpm run lint:renderer` passes
+        (the T-068 rule).
+      - "src/renderer/components/TypeFilter.test.tsx asserts four things: the
+        sizing layer is aria-hidden, it contains no element with a button,
+        checkbox or switch role and nothing reachable with Tab, its span count
+        equals `selectSizingTypes().length`, and clicking the visible toggles
+        still changes the selection."
+      - src/renderer/components/TypeFilter.layout.test.tsx (new, using
+        test/layout/setup.ts) renders the row in a 480px-wide container with all
+        eleven types visible. It asserts that the toggles span more than one line,
+        that every toggle's right edge is within the row, and that the row's
+        scrollWidth equals its clientWidth.
+      - The same layout test renders the row at 480px with zero, one, and all
+        eleven types visible, and asserts the three row heights are equal. It
+        repeats this at 1200px and asserts the three heights are equal there too.
+      - e2e/layoutShift.spec.ts gains a case that starts with no saved type
+        selection. It records the top of the first list entry below the
+        type-filter row from first paint until after the scan-end event, and
+        asserts it does not change, including at scan end when the toggles first
+        appear.
+    outOfScope:
+      - "Which types are listed, when the list updates, and the
+        `selectSizingTypes` selector itself: T-068."
+      - Height changes caused by the user resizing the window.
+      - "Sort label spacing: T-070."
+      - Restyling the toggles themselves.
+    risk: low
+    estimate: S
+  - id: T-070
+    status: todo
+    title: Widen the space between the Sort label and its dropdown with a spacing token
+    description: Increases the gap between the toolbar's 'Sort' label and its
+      select, taking the value from a spacing token in tokens.css. The task
+      assumes the toolbar layout from T-035 and the layout test harness in
+      test/layout/setup.ts.
+    requirementIds:
+      - R-79
+    adrRefs:
+      - ADR-0017
+    dependsOn:
+      - T-035
+    acceptanceCriteria:
+      - In src/renderer/components/ListToolbar.tsx, the space between the 'Sort'
+        label and the sort <select> is set by one `var(--space-*)` token declared
+        in src/renderer/styles/tokens.css, with no literal length.
+      - src/renderer/components/ListToolbar.layout.test.tsx (new, using
+        test/layout/setup.ts) measures the pixel distance from the label's right
+        edge to the select's left edge. It asserts that the distance equals the
+        chosen token's resolved value and is greater than the distance before this
+        change. The test records the old distance as a named constant, with a
+        comment giving the old token or value.
+      - "`pnpm run lint:styles` and `pnpm run lint:vars` pass."
+    outOfScope:
+      - "Moving the type filter: T-069."
+      - Spacing of other toolbar controls.
+    risk: low
+    estimate: S
+  - id: T-071
+    status: todo
+    title: "Boundary checks: only hostCounts.ts makes network requests, and the
+      renderer never opens URLs itself"
+    description: Adds the deterministic checks that ADR-0043 clause 2 and ADR-0042
+      clause 5 rely on, ahead of the features that need them. A new script reports
+      network calls anywhere under src/ except src/main/hosts/hostCounts.ts
+      (created by T-077). check-renderer-boundaries.mts gains a rule against
+      window.open and Electron shell use in the renderer. Both parse code with the
+      TypeScript compiler API, so comments and strings never trigger them.
+    requirementIds:
+      - R-80
+      - R-81
+      - R-30
+    adrRefs:
+      - ADR-0043
+      - ADR-0042
+      - ADR-0002
+    dependsOn:
+      - T-001
+      - T-041
+    acceptanceCriteria:
+      - "A new script scripts/check-network-boundaries.mts parses every .ts, .tsx
+        and .mts file under src/ with `ts.createSourceFile`. It skips files named
+        *.test.ts or *.test.tsx and files under any __tests__/ folder. It prints
+        each finding as 'path:line: message' and exits non-zero when it finds
+        one."
+      - "Outside src/main/hosts/hostCounts.ts the script reports three forms: a
+        call whose callee is `fetch`, `globalThis.fetch` or `window.fetch`; an
+        import of `net` from 'electron' (under any local name) followed by a
+        `.request` or `.fetch` access on that name; and any import from 'http',
+        'https', 'node:http', 'node:https', 'undici', 'node-fetch' or 'axios'."
+      - 'package.json gains the script "lint:net": "tsx
+        scripts/check-network-boundaries.mts", and the `test` script runs `pnpm
+        run lint:net` after `pnpm run lint:git`.'
+      - "A new test file test/network-boundaries.test.ts runs the checker on
+        sample sources and asserts a finding for each of: `fetch('x')`,
+        `globalThis.fetch(u)`, `import { net } from 'electron'; net.request(o)`,
+        `import { net as n } from 'electron'; n.fetch(u)`, `import https from
+        'node:https'` and `import { request } from 'http'`."
+      - "test/network-boundaries.test.ts asserts no finding for: `// fetch(x)` in
+        a comment, the string literal 'net.request', `fetch(u)` in a file at path
+        src/main/hosts/hostCounts.ts, and `fetch(u)` in a file at path
+        src/main/x.test.ts."
+      - scripts/check-renderer-boundaries.mts gains a rule, using the TypeScript
+        compiler API, for non-test files under src/renderer. It reports a call to
+        `window.open` or `globalThis.open`, any import of `shell` from 'electron',
+        and a `.openExternal` or `.openPath` access on an identifier named
+        `shell`. test/renderer-boundaries.test.ts gains one sample violation per
+        form that the rule reports, and a sample with `window.open` inside a
+        comment that it does not report.
+      - "`pnpm test` passes on the tree as merged, so no existing file under src/
+        violates either rule."
+    outOfScope:
+      - "Creating src/main/hosts/hostCounts.ts: T-077."
+      - "Allowing counts requests through the network lockdown in
+        src/main/network.ts: T-078."
+      - Changing the renderer Content-Security-Policy.
+      - The FetchHelpLink and FetchHelpDialog checks, which T-059 covers in
+        test/unit/fetchHelp.test.ts.
+    risk: low
+    estimate: M
+  - id: T-072
+    status: todo
+    title: remoteUrl.ts builds a credential-free https web page URL and the
+      github.com or gitlab.com repo identity with issue and pull request list URLs
+    description: Adds pure functions in src/main/git/remoteUrl.ts that turn a
+      hostile remote URL into a credential-free https web page URL. They also turn
+      it into a validated github.com or gitlab.com repo identity with its issue
+      and pull request list URLs. Every later task gets these URLs only from here,
+      so lint:git (T-043) keeps URL parsing in one file. The functions do string
+      work only and make no network or DNS request.
+    requirementIds:
+      - R-80
+      - R-82
+      - R-61
+    adrRefs:
+      - ADR-0042
+      - ADR-0043
+    dependsOn:
+      - T-006
+      - T-043
+    acceptanceCriteria:
+      - "src/main/git/remoteUrl.ts exports `toWebPageUrl(remote: string): string |
+        null`. A non-null result starts with 'https://', has no user name,
+        password or token, has no port, query or fragment, and has no trailing
+        '.git'."
+      - "test/remoteUrl.test.ts has one row per shape:
+        'https://github.com/o/r.git' → 'https://github.com/o/r';
+        'http://example.org/o/r' → 'https://example.org/o/r';
+        'ssh://git@github.com:22/o/r.git' → 'https://github.com/o/r';
+        'git@gitlab.com:g/sub/r.git' → 'https://gitlab.com/g/sub/r';
+        'https://user:tok@github.com/o/r' → 'https://github.com/o/r'."
+      - "test/remoteUrl.test.ts has rows that return null for: 'file:///tmp/r',
+        'ext::sh -c x', '/Users/me/r', '../r', 'git:///r' (no host),
+        'https://github.com/o/../r', 'https://github.com/o//r',
+        'https://localhost/o/r', 'https://127.0.0.1/o/r', 'https://[::1]/o/r', a
+        remote with a query or fragment, and a remote containing whitespace, a
+        control character or a '%' escape."
+      - A host counts as a DNS name only if it is not an IP literal and has at
+        least two dot-separated labels, each of 1 to 63 characters from
+        [A-Za-z0-9-] that does not start or end with '-'. The host is lower-cased
+        in the result.
+      - "src/main/git/remoteUrl.ts exports `toHostedRepo(remote: string): { host:
+        'github.com' | 'gitlab.com'; path: string } | null`. It returns non-null
+        only when `toWebPageUrl` is non-null and the host is exactly github.com or
+        gitlab.com. The path must have exactly two segments for github.com and two
+        or more for gitlab.com, each matching ^[A-Za-z0-9._-]+$ and not '.' or
+        '..'. test/remoteUrl.test.ts has rows returning null for a three-segment
+        github.com path, a self-hosted host and a segment holding '+'."
+      - src/main/git/remoteUrl.ts exports `toIssuesListUrl(repo)` and
+        `toPullRequestsListUrl(repo)`. For github.com they return
+        'https://github.com/<path>/issues' and '…/pulls'. For gitlab.com they
+        return 'https://gitlab.com/<path>/-/issues' and '…/-/merge_requests'
+        (test/remoteUrl.test.ts).
+      - The new functions import nothing from 'dns', 'node:dns', 'net',
+        'node:net', 'http', 'https' or 'electron'. `pnpm run lint:git` and `pnpm
+        run lint:net` pass.
+    outOfScope:
+      - "Putting the URL on scan entries and opening it: T-073."
+      - "The card link: T-074."
+      - "Building API request URLs and making requests: T-077."
+      - Support for self-hosted GitHub or GitLab servers.
+    risk: high
+    estimate: M
+  - id: T-073
+    status: todo
+    title: Scan entries carry the web page URL, and main opens a repo's page or host
+      lists by realpath only
+    description: Adds `webPageUrl` to each scan entry for display. It also adds IPC
+      channels that open a repo's web page or its issue or pull request list,
+      given only the repo's realpath. Main rebuilds the URL from the remote of the
+      latest scan in src/main/scannedRepos.ts with the T-072 functions, and opens
+      it with shell.openExternal only when it is https. A realpath missing from
+      the latest scan, or whose remote now maps to nothing, returns STALE and
+      opens nothing.
+    requirementIds:
+      - R-80
+      - R-82
+    adrRefs:
+      - ADR-0042
+      - ADR-0043
+    dependsOn:
+      - T-072
+      - T-012
+      - T-008
+    acceptanceCriteria:
+      - "The repo entry type in src/shared/types.ts gains `webPageUrl: string |
+        null`, set in main from `toWebPageUrl` on the entry's selected remote.
+        src/main/scan/__tests__/orchestrator.test.ts asserts that an entry with
+        remote 'git@github.com:o/r.git' carries 'https://github.com/o/r' and an
+        entry with no remote carries null."
+      - src/main/scannedRepos.ts keeps each repo's selected remote URL for the
+        latest scan, replacing the previous scan's records when a scan ends
+        (src/main/scannedRepos.test.ts).
+      - "src/main/ipc/openExternal.ts registers 'repo:openWebPage', taking
+        `realpath`, and 'repo:openHostList', taking `realpath` and `kind: 'issues'
+        | 'pulls'`. Each returns `{ ok: true }` or `{ ok: false, error: 'STALE'
+        }`. Neither accepts a URL argument."
+      - src/main/ipc/openExternal.test.ts asserts five cases with a mocked
+        `shell.openExternal`. A realpath not in the latest scan returns STALE and
+        the mock is not called. A repo whose remote changed between scans to
+        'file:///x' returns STALE with no call. A repo whose remote changed to
+        another github.com repo opens the new repo's URL. 'repo:openHostList' for
+        a gitlab.com repo with kind 'pulls' opens the '/-/merge_requests' URL. A
+        repo on a host other than github.com or gitlab.com returns STALE from
+        'repo:openHostList'.
+      - Both channels call `shell.openExternal` only with a URL whose protocol is
+        'https:'. src/main/ipc/openExternal.test.ts asserts that a stubbed builder
+        returning 'http://x' or 'javascript:x' opens nothing and returns STALE.
+      - src/preload/preload.ts exposes `openRepoWebPage(realpath)` and
+        `openRepoHostList(realpath, kind)`, and test/preload.test.ts asserts they
+        invoke the matching channels.
+      - Existing channels in src/main/ipc/openExternal.ts keep their current
+        behaviour, and their existing tests pass unchanged.
+    outOfScope:
+      - "Rendering the web page link on cards: T-074."
+      - "Rendering counts and list links: T-079."
+      - Changing how note links open.
+    risk: high
+    estimate: S
+  - id: T-074
+    status: todo
+    title: Web page link on each repo card, with an offline e2e check
+    description: Shows a link on the card's existing remote line that opens the
+      repo's web page through `openRepoWebPage(realpath)` from T-073. A repo with
+      no web page URL shows no link and no placeholder. The task treats the URL as
+      hostile display text and relies on the T-071 renderer rule to keep
+      window.open and shell out of the renderer.
+    requirementIds:
+      - R-80
+      - R-30
+    adrRefs:
+      - ADR-0042
+      - ADR-0019
+      - ADR-0017
+    dependsOn:
+      - T-073
+      - T-071
+      - T-035
+    acceptanceCriteria:
+      - When the entry's `webPageUrl` is non-null,
+        src/renderer/components/repoCard/RepoCard.tsx renders a <button> with the
+        text 'Open web page' and data-testid='web-page-link' on the same line as
+        the remote URL (R-17). Its title attribute shows `webPageUrl` as text.
+      - Clicking the button calls `openRepoWebPage` with the entry's realpath and
+        no URL (src/renderer/components/repoCard/RepoCard.test.tsx).
+      - When `openRepoWebPage` returns STALE, the card shows 'This link is out of
+        date. Refresh to update it.' in its existing error line
+        (RepoCard.test.tsx).
+      - A card whose `webPageUrl` is null renders no element with
+        data-testid='web-page-link' and no empty placeholder for it
+        (RepoCard.test.tsx, for a repo with no remote and one with a 'file://'
+        remote).
+      - "The button adds no new row to the card:
+        src/renderer/components/repoCard/RepoCard.test.tsx asserts it sits inside
+        the same element as the remote URL text."
+      - e2e/fixtures/buildFixtures.ts gains a repo whose origin is
+        'https://github.com/example/fixture.git'. e2e/readonly-offline.spec.ts
+        gains a case that renders the list with networking blocked, asserts that
+        repo's card shows 'Open web page', and asserts that the spec's
+        network-request recorder logged zero requests. The case does not click the
+        link.
+      - The new styles use only semantic tokens, and `pnpm test` passes, including
+        lint:renderer, lint:styles and lint:vars.
+    outOfScope:
+      - "Building the URL: T-072."
+      - "Opening the URL in main: T-073."
+      - "Issue and pull request counts and list links: T-079."
+      - Links on worktree rows.
+    risk: medium
+    estimate: S
+  - id: T-075
+    status: todo
+    title: Show issue and pull request counts setting, off by default
+    description: Adds the boolean setting `showHostCounts`, default false, stored in
+      the settings file through settingsStore.ts. It also adds a Settings toggle
+      with a line saying it contacts each repo's host. This setting is the only
+      switch that lets the app request counts (T-077 reads it). The task makes no
+      request itself.
+    requirementIds:
+      - R-81
+      - R-30
+    adrRefs:
+      - ADR-0043
+      - ADR-0004
+      - ADR-0002
+    dependsOn:
+      - T-003
+      - T-013
+    acceptanceCriteria:
+      - "src/main/persistence/defaultSettings.ts sets `showHostCounts: false`, and
+        src/shared/types.ts adds the field to the settings type."
+      - "src/main/persistence/settingsStore.ts loads a missing or non-boolean
+        `showHostCounts` as false and writes it through the existing write queue.
+        src/main/persistence/settingsStore.test.ts covers three cases: missing,
+        the string 'true', and true."
+      - The existing settings IPC in src/main/ipc/settingsHandlers.ts reads and
+        sets `showHostCounts` (src/main/ipc/settingsHandlers.test.ts).
+      - src/renderer/views/Settings.tsx shows a checkbox labelled 'Show issue and
+        pull request counts', unchecked by default. Under it is the text 'Contacts
+        github.com and gitlab.com for each repo hosted there, using your own git
+        credentials without prompting.' src/renderer/views/Settings.test.tsx
+        asserts the default state and that toggling the checkbox calls the
+        settings setter with true.
+      - The new UI uses only semantic tokens and existing control styles, and
+        `pnpm test` passes.
+    outOfScope:
+      - "Making counts requests: T-077."
+      - "Showing counts on cards: T-079."
+      - A separate setting per host.
+    risk: low
+    estimate: S
+  - id: T-076
+    status: todo
+    title: Allowlisted `git credential fill` run outside any repo with only the
+      user's own helpers, never prompting
+    description: Adds `credential fill` as one more allowlisted git shape. It also
+      adds a module, src/main/git/credentialFill.ts, that looks up a credential
+      for https://<host>/<path> using the helpers, username and useHttpPath that
+      the ADR-0036 resolver from T-056 returns for that URL. The module runs
+      outside any repo with prompts disabled and returns null when no helper
+      answers. The user's global and system config is trusted. Every repo's config
+      is hostile and never consulted.
+    requirementIds:
+      - R-81
+    adrRefs:
+      - ADR-0044
+      - ADR-0036
+      - ADR-0006
+    dependsOn:
+      - T-056
+      - T-002
+    acceptanceCriteria:
+      - src/main/git/allowlist.ts accepts `credential fill` and refuses
+        `credential approve`, `credential reject`, `credential store` and
+        `credential` with no subcommand. test/git-allowlist.test.ts covers each.
+        test/unit/allowlistUnchanged.test.ts is updated to the new allowlist, with
+        only this shape added.
+      - "src/main/git/credentialFill.ts exports `fillCredential(host: 'github.com'
+        | 'gitlab.com', path: string): Promise<{ username: string; password:
+        string } | null>`. To resolve helpers, username and useHttpPath for a URL,
+        it reuses the function T-056 uses in src/main/git/fetch.ts, exporting it
+        if needed, and does not copy it."
+      - The git call passes `-c credential.helper=` first, then one `-c
+        credential.helper=<h>` per resolved helper, plus `-c credential.username=`
+        and `-c credential.useHttpPath=` when resolved. It never passes `--local`,
+        `--worktree` or `--file`. Its working directory is a fresh empty folder
+        from `fs.mkdtemp` under `os.tmpdir()`, with `GIT_CEILING_DIRECTORIES` set
+        to that folder's parent (src/main/git/credentialFill.test.ts).
+      - The call keeps every ADR-0006 option from runGit and sets
+        `GIT_TERMINAL_PROMPT=0`, `GIT_ASKPASS=` (empty), `-c core.askPass=` and
+        `SSH_ASKPASS_REQUIRE=never` (credentialFill.test.ts).
+      - Stdin is exactly 'protocol=https\nhost=<host>\n', plus 'path=<path>\n'
+        only when useHttpPath resolves true, followed by a blank line
+        (credentialFill.test.ts, one case each way).
+      - A non-zero exit, or output with no 'password=' line, returns null. Only
+        the 'username=' and 'password=' lines of stdout are read
+        (credentialFill.test.ts).
+      - test/integration/fetch.integration.test.ts gains three rows using a
+        temporary HOME and XDG_CONFIG_HOME. With no helper configured,
+        `fillCredential` returns null within 5 seconds with stdin closed and no
+        prompt. With a helper script set in the temporary global config, it
+        returns that helper's password. With the process working directory inside
+        a repo whose .git/config names a helper that writes a marker file, the
+        marker file is never created.
+      - "The password is never passed to any logging function:
+        credentialFill.test.ts spies on console and src/main/e2eLog.ts and asserts
+        no call contains the password."
+      - scripts/check-git-boundaries.mts reports, using the TypeScript compiler
+        API, any import of src/main/git/credentialFill.ts from a non-test file
+        other than src/main/hosts/hostCounts.ts. test/git-boundaries.test.ts
+        asserts it reports a sample import from src/main/scan/orchestrator.ts and
+        does not report one from src/main/hosts/hostCounts.ts.
+    outOfScope:
+      - "Sending the credential to a host API: T-077."
+      - Running credential approve, reject or store, ever.
+      - Changing how Fetch on refresh resolves credentials.
+    risk: high
+    estimate: M
+  - id: T-077
+    status: todo
+    title: "hostCounts.ts: request open issue and pull request counts from
+      github.com or gitlab.com, only while the setting is on"
+    description: Creates src/main/hosts/hostCounts.ts, the only module allowed to
+      make network requests (T-071). Given a repo's remote, it returns OFF,
+      UNSUPPORTED, UNAVAILABLE or two non-negative integer counts. It uses fixed
+      API bases, a credential from T-076 looked up per request, at most 4 requests
+      at a time and a 10-second timeout. Its tests live in
+      test/unit/hostCounts.test.ts, the file ADR-0043 and ADR-0044 name. Responses
+      are hostile, and only an integer is read from each.
+    requirementIds:
+      - R-81
+      - R-82
+      - R-30
+    adrRefs:
+      - ADR-0043
+      - ADR-0044
+      - ADR-0002
+    dependsOn:
+      - T-071
+      - T-072
+      - T-075
+      - T-076
+    acceptanceCriteria:
+      - "src/main/hosts/hostCounts.ts exports `getHostCounts(remote: string |
+        null, deps?)`. It returns `{ kind: 'OFF' } | { kind: 'UNSUPPORTED' } | {
+        kind: 'UNAVAILABLE' } | { kind: 'OK'; issues: number; pulls: number }`.
+        `deps` lets tests replace the fetcher (default Electron `net.fetch`), the
+        settings reader and `fillCredential`."
+      - A new test file test/unit/hostCounts.test.ts holds every test this task
+        names. No hostCounts test file is created under src/.
+      - It reads `showHostCounts` from the settings store before each call. When
+        the setting is false, it returns OFF and calls neither the fetcher nor
+        `fillCredential` (test/unit/hostCounts.test.ts).
+      - A null remote, or a remote for which `toHostedRepo` from
+        src/main/git/remoteUrl.ts returns null, returns UNSUPPORTED with no
+        fetcher or credential call. test/unit/hostCounts.test.ts has rows for a
+        self-hosted gitlab host and a github.com path with three segments.
+      - The API bases are the constants 'https://api.github.com' and
+        'https://gitlab.com/api/v4'. GitHub uses 'GET /search/issues?q=' with the
+        URL-encoded queries 'repo:<o>/<r> type:issue state:open' and 'repo:<o>/<r>
+        type:pr state:open', reading `total_count`. GitLab uses 'GET
+        /projects/<URL-encoded path>/issues_statistics?scope=all', reading
+        `statistics.counts.opened`, and 'GET /projects/<URL-encoded
+        path>/merge_requests?state=opened&per_page=1', reading the `X-Total`
+        header. test/unit/hostCounts.test.ts asserts the exact request URLs for
+        one repo on each host.
+      - "A value counts only when it is a safe integer of 0 or more. Each of the
+        following returns UNAVAILABLE: a non-2xx status, any 3xx status (requests
+        use redirect: 'manual'), a body that is not JSON or lacks the field, a
+        missing `X-Total` header, a fetcher rejection, and a request still pending
+        after 10 seconds. test/unit/hostCounts.test.ts has one case each, using
+        fake timers for the timeout."
+      - "No more than 4 requests are in flight at once:
+        test/unit/hostCounts.test.ts starts 10 calls against a fetcher that never
+        resolves and asserts it was called 4 times."
+      - "For each call, `fillCredential` is called once with the repo's host and
+        path. When it returns a credential, the request carries `Authorization:
+        Bearer <password>` and is sent only to that host's API base. When it
+        returns null, the request carries no Authorization header
+        (test/unit/hostCounts.test.ts)."
+      - test/unit/hostCounts.test.ts runs the real `fillCredential` from
+        src/main/git/credentialFill.ts with runGit stubbed. It asserts that the
+        git arguments start with `-c credential.helper=` and contain no `--local`,
+        `--worktree` or `--file`. It asserts that the working directory is not the
+        process working directory and not inside any repo path passed to the scan.
+        It asserts that `GIT_TERMINAL_PROMPT=0` and `SSH_ASKPASS_REQUIRE=never`
+        are set, and that stdin holds only 'protocol=https', the host, and 'path='
+        only when useHttpPath is true.
+      - "The credential is not kept between calls: two calls for the same repo
+        call `fillCredential` twice. test/unit/hostCounts.test.ts asserts that the
+        module's exports and return values never contain the password."
+      - When src/main/e2eLog.ts logging is enabled, each request writes the line
+        'host-counts-request <host>', with no path, header or credential
+        (test/unit/hostCounts.test.ts).
+      - "`pnpm run lint:net` passes with this file as the only one making
+        requests."
+    outOfScope:
+      - "Calling getHostCounts during a scan and letting requests through
+        src/main/network.ts: T-078."
+      - "Showing counts on cards: T-079."
+      - Hosts other than github.com and gitlab.com.
+      - Caching counts across scans.
+    risk: high
+    estimate: M
+  - id: T-078
+    status: todo
+    title: Request counts after each repo's git details, outside the git pool, and
+      allow only the two API bases through the network lockdown
+    description: Wires getHostCounts into the scan. After a repo's git details
+      arrive, main requests its counts outside the ADR-0003 git pool and sends a
+      result tagged with the repo's realpath, its normalized remote URL and the
+      scan id. The scan ends and other cards render whatever happens to the
+      counts. The network lockdown in src/main/network.ts lets main-process
+      requests through to exactly the two API bases, and only while the setting is
+      on.
+    requirementIds:
+      - R-81
+      - R-82
+      - R-30
+    adrRefs:
+      - ADR-0043
+      - ADR-0003
+      - ADR-0002
+    dependsOn:
+      - T-077
+      - T-008
+    acceptanceCriteria:
+      - Once a repo's git details are sent, src/main/scan/orchestrator.ts calls
+        `getHostCounts` for it without taking a slot in the git detail pool. It
+        sends 'scan:hostCounts' with `{ scanId, realpath, remoteUrl, result }`,
+        where remoteUrl is the normalized remote from src/main/git/remoteUrl.ts
+        (src/main/scan/__tests__/orchestrator.test.ts).
+      - With a counts stub that never resolves,
+        src/main/scan/__tests__/orchestrator.test.ts asserts that every repo's
+        details and the scan-end message are still sent.
+      - A result that arrives after a newer scan has started is not sent
+        (orchestrator.test.ts). A Refresh or rescan calls `getHostCounts` again
+        for every repo (orchestrator.test.ts).
+      - When `getHostCounts` returns OFF for a repo, no 'scan:hostCounts' message
+        is sent for it (orchestrator.test.ts).
+      - src/main/network.ts allows a main-process request only when
+        `showHostCounts` is true and the URL starts with 'https://api.github.com/'
+        or 'https://gitlab.com/api/v4/'. test/network.test.ts asserts that with
+        the setting true, a request to 'https://api.github.com/search/issues?q=x'
+        is allowed and one to 'https://example.com/' is cancelled. With the
+        setting false, both are cancelled.
+      - The renderer's Content-Security-Policy is unchanged in the diff, and its
+        existing test in test/network.test.ts passes unchanged.
+      - src/preload/preload.ts exposes `onHostCounts(callback)` for the
+        'scan:hostCounts' channel, and test/preload.test.ts asserts it subscribes
+        to that channel.
+    outOfScope:
+      - "Storing and showing counts in the renderer: T-079."
+      - "The request logic itself: T-077."
+    risk: high
+    estimate: M
+  - id: T-079
+    status: todo
+    title: Show issue and pull request counts on cards in a reserved slot, linking
+      to the host lists, and drop stale results
+    description: "The renderer stores count results for the current scan only. It
+      drops any result whose realpath is not in the latest scan or whose remote
+      URL no longer matches, and clears all results when a scan starts. With the
+      setting on, each card shows a fixed-size count slot holding one of three
+      things: open issue and pull request counts that open the host lists through
+      `openRepoHostList(realpath, kind)`, an unavailable label, or nothing. Counts
+      are hostile numbers rendered as text."
+    requirementIds:
+      - R-82
+      - R-30
+      - R-54
+    adrRefs:
+      - ADR-0043
+      - ADR-0042
+      - ADR-0019
+      - ADR-0017
+    dependsOn:
+      - T-078
+      - T-073
+      - T-074
+      - T-033
+    acceptanceCriteria:
+      - "src/renderer/store/scanStore.ts keeps count results keyed by realpath.
+        src/renderer/store/scanStore.test.ts asserts four cases: a result whose
+        realpath is not in the current scan is dropped; a result whose remoteUrl
+        differs from the entry's current remote is dropped; a result whose scanId
+        is not the current scan is dropped; and starting a scan clears all stored
+        results, so no previous number is shown."
+      - With `showHostCounts` off, src/renderer/components/repoCard/RepoCard.tsx
+        renders no count slot
+        (src/renderer/components/repoCard/RepoCard.test.tsx).
+      - With the setting on, every card renders an element with
+        data-testid='host-counts' whose height comes from a size token declared in
+        src/renderer/styles/tokens.css. Before a result arrives, and for
+        UNSUPPORTED, the slot is empty. For UNAVAILABLE it shows 'Counts
+        unavailable'. For OK it shows two buttons, 'Issues <n>' and 'Pull requests
+        <n>' (RepoCard.test.tsx, one case each).
+      - Clicking 'Issues <n>' calls `openRepoHostList(realpath, 'issues')`, and
+        clicking 'Pull requests <n>' calls it with 'pulls', with no URL argument.
+        A STALE result shows 'This link is out of date. Refresh to update it.' in
+        the card's existing error line (RepoCard.test.tsx).
+      - e2e/layoutShift.spec.ts gains a case with Show issue and pull request
+        counts on and the github.com fixture repo from T-074 under the spec's
+        networking block. It records that card's box from first paint to after
+        scan end and asserts that its height does not change when 'Counts
+        unavailable' appears.
+      - e2e/readonly-offline.spec.ts gains a case with the setting on and
+        networking blocked. It asserts that the github.com fixture card shows
+        'Counts unavailable' and every other card renders its details.
+      - e2e/readonly-offline.spec.ts gains a case that launches with default
+        settings, completes a scan, and asserts that the e2e log written through
+        src/main/e2eLog.ts holds no 'host-counts-request' line.
+      - The new styles use only semantic tokens, and `pnpm test` passes, including
+        lint:styles, lint:vars and lint:renderer.
+    outOfScope:
+      - "Requesting counts: T-077 and T-078."
+      - "The Settings toggle: T-075."
+      - "The github.com fixture repo: T-074."
+      - Counts on worktree rows.
+      - Showing counts from an earlier scan while a new one runs.
+    risk: medium
+    estimate: M

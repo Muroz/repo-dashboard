@@ -7,6 +7,7 @@ Accepted
 
 ## Relations
 - Related to [ADR-0004](0004-settings-and-notes-live-in-two-atomically-written-.md) clauses 1, 2
+- Related to [ADR-0040](0040-repo-groups-live-in-the-settings-file-keyed-by-rea.md)
 
 ## Context
 R-65, feedback item 9. `src/main/ipc/settingsHandlers.ts` checks the size of the roots and ignore-pattern lists before queuing the write. Two concurrent or rapid adds can both pass that check and store a list longer than the cap.
