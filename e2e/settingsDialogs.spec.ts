@@ -188,9 +188,9 @@ test('every control in Settings and in each dialog shows the focus ring', async 
       ...(await dialogStops(page, page.getByRole('button', { name: `Delete note from ${ORPHAN_PATH}` }), 'alertdialog')),
     );
 
-    // Settings, from its first control to the Theme select.
+    // Settings, from its first control to the checked Theme radio.
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await expect(page.getByRole('combobox', { name: 'Theme' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('radiogroup', { name: 'Theme' })).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Settings', exact: true }).focus();
     stops.push(...(await tabThrough(page, 'section[aria-labelledby^="settings-"]', MAX_TABS)));
 
@@ -214,7 +214,7 @@ test('every control in Settings and in each dialog shows the focus ring', async 
       'input[text] New skip list entry',
       'button Reset to defaults',
       'input[checkbox]',
-      'select',
+      'input[radio]',
     ]) {
       expect(names.some((name) => name.startsWith(expected)), `${expected} in ${names.join(' | ')}`).toBe(true);
     }
@@ -243,11 +243,14 @@ test('captures Settings, Orphaned notes and the Legend in light and dark', async
 
     for (const theme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
-      const select = page.getByRole('combobox', { name: 'Theme' });
-      await expect(select).toBeVisible({ timeout: 30_000 });
-      await select.selectOption(theme);
+      const radio = page.getByRole('radiogroup', { name: 'Theme' }).getByRole('radio', {
+        name: theme === 'dark' ? 'Dark' : 'Light',
+        exact: true,
+      });
+      await expect(radio).toBeVisible({ timeout: 30_000 });
+      await radio.click();
       await expect.poll(prefersDark).toBe(theme === 'dark');
-      await expect(select).toBeEnabled();
+      await expect(radio).toBeChecked();
       painted[theme] = await surface();
       await shot(`settings-${theme}`);
 

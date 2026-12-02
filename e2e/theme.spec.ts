@@ -41,24 +41,30 @@ test.describe('theme setting', () => {
   async function openSettings(app: ElectronApplication) {
     const page = await app.firstWindow();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    const theme = page.getByRole('combobox', { name: 'Theme' });
-    await expect(theme).toBeVisible({ timeout: 30_000 });
-    return { page, theme };
+    const group = page.getByRole('radiogroup', { name: 'Theme' });
+    await expect(group).toBeVisible({ timeout: 30_000 });
+    const radio = (name: 'Light' | 'Dark' | 'System') => group.getByRole('radio', { name, exact: true });
+    return { page, radio };
   }
 
   test('Dark makes the page prefer dark, and stays after a relaunch', async () => {
     const first = await launch();
     try {
-      const { page, theme } = await openSettings(first);
-      await expect(theme).toHaveValue('system');
+      const { page, radio } = await openSettings(first);
+      await expect(radio('System')).toBeChecked();
 
       // Light first, so the Dark check below cannot pass on a Mac already in dark mode.
-      await theme.selectOption({ label: 'Light' });
+      // `click`, not `check`: the radio shows the stored setting, so it turns
+      // checked only once main has saved the choice.
+      await radio('Light').click();
+      await expect(radio('Light')).toBeChecked();
       await expect.poll(() => prefersDark(page)).toBe(false);
 
-      await theme.selectOption({ label: 'Dark' });
+      // The radios share one name, so an arrow key moves the choice to Dark.
+      await radio('Light').press('ArrowRight');
       await expect.poll(() => prefersDark(page)).toBe(true);
-      await expect(theme).toHaveValue('dark');
+      await expect(radio('Dark')).toBeChecked();
+      await expect(radio('Dark')).toBeFocused();
     } finally {
       await first.close();
     }
@@ -67,10 +73,11 @@ test.describe('theme setting', () => {
 
     const second = await launch();
     try {
-      const { page, theme } = await openSettings(second);
+      const { page, radio } = await openSettings(second);
       expect(await prefersDark(page)).toBe(true);
-      await expect(theme).toHaveValue('dark');
-      await expect(theme.locator('option:checked')).toHaveText('Dark');
+      await expect(radio('Dark')).toBeChecked();
+      await expect(radio('Light')).not.toBeChecked();
+      await expect(radio('System')).not.toBeChecked();
     } finally {
       await second.close();
     }

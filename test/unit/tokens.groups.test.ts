@@ -22,6 +22,7 @@ describe('tokens.css groups', () => {
     '--motion-easing-',
     '--space-',
     '--row-height-',
+    '--theme-preview-',
   ])('defines %s tokens', (prefix) => {
     expect(names.some((name) => name.startsWith(prefix))).toBe(true);
   });

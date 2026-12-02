@@ -2612,7 +2612,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-055
-    status: todo
+    status: done
     title: Theme setting as three preview cards driven by fixed --theme-preview-* tokens
     description: Declares `--theme-preview-light-<name>` and
       `--theme-preview-dark-<name>` tokens once under `:root` in `tokens.css`.

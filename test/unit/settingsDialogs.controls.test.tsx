@@ -137,10 +137,11 @@ describe('hover and focus ring on every control in Settings, Orphaned notes, the
       'New skip list entry',
       'Reset to defaults',
     ]);
-    // `expectStyled` checks every control, these unnamed ones included.
-    expect(controls().filter((control) => control.name === '')).toHaveLength(2);
+    // `expectStyled` checks every control, these unnamed ones included: the
+    // two switches and the three theme radios, named by their labels.
+    expect(controls().filter((control) => control.name === '')).toHaveLength(5);
     expect(screen.getAllByRole('switch')).toHaveLength(2);
-    expect(screen.getByRole('combobox', { name: 'Theme' })).toBeTruthy();
+    expect(screen.getAllByRole('radio')).toHaveLength(3);
   });
 
   it('Orphaned notes and its Reattach dialog', async () => {

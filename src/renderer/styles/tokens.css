@@ -121,6 +121,21 @@
   --color-badge-go-fg: var(--palette-cyan-800);
   --color-badge-go-bg: var(--palette-cyan-100);
 
+  /*
+   * Theme picker swatches (ADR-0035). Each holds what `--color-<name>` is in
+   * the named theme, in both themes, so the Light card looks light even in
+   * dark mode. Declare them here only, never in the dark block.
+   * `test/unit/tokens.themes.test.ts` keeps them equal to the real tokens.
+   */
+  --theme-preview-light-surface: var(--palette-slate-50);
+  --theme-preview-light-text: var(--palette-slate-900);
+  --theme-preview-light-accent: var(--palette-indigo-600);
+  --theme-preview-light-border: var(--palette-slate-200);
+  --theme-preview-dark-surface: var(--palette-slate-900);
+  --theme-preview-dark-text: var(--palette-slate-50);
+  --theme-preview-dark-accent: var(--palette-indigo-400);
+  --theme-preview-dark-border: var(--palette-slate-700);
+
   /* Focus ring (ADR-0017 clause 7). */
   --focus-ring-color: var(--color-focus-ring);
   --focus-ring-width: 2px;
@@ -181,6 +196,8 @@
   /* Fixed control sizes, so a busy state keeps its box (ADR-0019 clause 4). */
   --size-refresh-width: 96px;
   --size-icon-sm: 12px;
+  /* One card in the Settings theme picker. */
+  --size-theme-card: 160px;
 
   /* Icon buttons and the glyph inside them (ADR-0034 clause 7). */
   --size-icon-button-md: 32px;

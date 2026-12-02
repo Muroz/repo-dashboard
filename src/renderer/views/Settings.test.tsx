@@ -313,44 +313,89 @@ describe('Settings view', () => {
   });
 
   describe('Theme (ADR-0017 clauses 8 and 9)', () => {
-    const themeSelect = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Theme' });
+    const radio = (name: string) => screen.getByRole<HTMLInputElement>('radio', { name });
+    const checkedRadios = () =>
+      within(screen.getByRole('radiogroup', { name: 'Theme' }))
+        .getAllByRole<HTMLInputElement>('radio')
+        .filter((input) => input.checked)
+        .map((input) => input.value);
 
-    it('offers System, Light and Dark in that order and shows the saved theme', async () => {
+    it('shows the stored system setting as the checked System card', async () => {
+      await renderView(fakeApi().api);
+      expect(radio('System').checked).toBe(true);
+      expect(checkedRadios()).toEqual(['system']);
+    });
+
+    it('shows a stored light setting as the checked Light card without saving', async () => {
       const { api, saved } = fakeApi();
       saved.theme = 'light';
       await renderView(api);
-      const options = within(themeSelect()).getAllByRole<HTMLOptionElement>('option');
-      expect(options.map((option) => option.textContent)).toEqual(['System', 'Light', 'Dark']);
-      expect(options.map((option) => option.value)).toEqual(['system', 'light', 'dark']);
-      expect(themeSelect().value).toBe('light');
+      expect(checkedRadios()).toEqual(['light']);
       expect(api.setTheme).not.toHaveBeenCalled();
     });
 
-    it.each(['dark', 'light', 'system'] as const)('sends { theme: %j } and shows what main saved', async (theme) => {
+    it('saves { theme: "dark" } once when Dark is clicked', async () => {
       const { api, saved } = fakeApi();
-      saved.theme = theme === 'system' ? 'dark' : 'system';
       await renderView(api);
-      fireEvent.change(themeSelect(), { target: { value: theme } });
+      fireEvent.click(radio('Dark'));
       await settle();
-      expect(api.setTheme.mock.calls).toEqual([[theme]]);
-      expect(saved.theme).toBe(theme);
-      expect(themeSelect().value).toBe(theme);
+      expect(api.setTheme.mock.calls).toEqual([['dark']]);
+      expect(saved.theme).toBe('dark');
+      expect(checkedRadios()).toEqual(['dark']);
       expect(api.setFetchOnRefresh).not.toHaveBeenCalled();
       expect(api.setAllowFastForward).not.toHaveBeenCalled();
     });
 
-    it('is disabled while saving, then stays as saved and says so when the save fails', async () => {
+    it.each(['light', 'system'] as const)('saves { theme: %j } and shows what main saved', async (theme) => {
+      const { api, saved } = fakeApi();
+      saved.theme = 'dark';
+      await renderView(api);
+      fireEvent.click(radio(theme === 'light' ? 'Light' : 'System'));
+      await settle();
+      expect(api.setTheme.mock.calls).toEqual([[theme]]);
+      expect(checkedRadios()).toEqual([theme]);
+    });
+
+    it('shows what main saved, not what was clicked', async () => {
+      const { api } = fakeApi();
+      api.setTheme.mockResolvedValueOnce('light');
+      await renderView(api);
+      fireEvent.click(radio('Dark'));
+      await settle();
+      expect(checkedRadios()).toEqual(['light']);
+    });
+
+    it('keeps the stored card checked while saving and drops a second choice', async () => {
+      const { api } = fakeApi();
+      let resolve!: (theme: Theme) => void;
+      api.setTheme.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+      await renderView(api);
+      fireEvent.click(radio('Dark'));
+      expect(checkedRadios()).toEqual(['system']);
+      fireEvent.click(radio('Light'));
+      expect(api.setTheme.mock.calls).toEqual([['dark']]);
+      await act(async () => resolve('dark'));
+      expect(checkedRadios()).toEqual(['dark']);
+
+      fireEvent.click(radio('Light'));
+      await settle();
+      expect(api.setTheme.mock.calls).toEqual([['dark'], ['light']]);
+    });
+
+    it('stays as saved and says so when the save fails', async () => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       const { api } = fakeApi();
-      let reject!: (reason: unknown) => void;
-      api.setTheme.mockImplementationOnce(() => new Promise((_resolve, r) => (reject = r)));
+      api.setTheme.mockRejectedValueOnce(new Error('disk full'));
       await renderView(api);
-      fireEvent.change(themeSelect(), { target: { value: 'dark' } });
-      expect(themeSelect().disabled).toBe(true);
-      await act(async () => reject(new Error('disk full')));
-      expect(themeSelect().disabled).toBe(false);
-      expect(themeSelect().value).toBe('system');
+      fireEvent.click(radio('Dark'));
+      await settle();
+      expect(checkedRadios()).toEqual(['system']);
       expect(within(section('Theme')).getByRole('alert').textContent).toMatch(/Could not save/);
+
+      fireEvent.click(radio('Dark'));
+      await settle();
+      expect(checkedRadios()).toEqual(['dark']);
+      expect(within(section('Theme')).queryByRole('alert')).toBeNull();
       error.mockRestore();
     });
 

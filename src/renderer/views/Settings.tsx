@@ -7,8 +7,9 @@
 
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { THEMES, type ListEditResult, type ScanSettings, type SettingsApi, type Theme } from '../../shared/types';
+import type { ListEditResult, ScanSettings, SettingsApi, Theme } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
+import { ThemePicker } from '../components/ThemePicker';
 
 const styles = stylex.create({
   view: {
@@ -77,10 +78,6 @@ const styles = stylex.create({
     fontSize: 'var(--font-size-md)',
     paddingBlock: 'var(--space-2)',
     paddingInline: 'var(--space-5)',
-  },
-  // A select in a column would stretch to the full width.
-  select: {
-    alignSelf: 'flex-start',
   },
   actions: {
     display: 'flex',
@@ -269,8 +266,6 @@ function SettingSwitch({ id, title, help, on, save, onSaved }: SettingSwitchProp
   );
 }
 
-const THEME_LABELS: Record<Theme, string> = { system: 'System', light: 'Light', dark: 'Dark' };
-
 interface ThemeSettingProps {
   theme: Theme;
   /** Saves the theme and resolves to the one main saved. */
@@ -286,7 +281,11 @@ function ThemeSetting({ theme, save, onSaved }: ThemeSettingProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // The radios stay enabled while a save runs so keyboard focus is not lost;
+  // a choice made before main answers is dropped, and the picker keeps
+  // showing the stored theme until main returns it.
   const choose = (next: Theme) => {
+    if (busy) return;
     setError(null);
     setBusy(true);
     save(next).then(
@@ -306,19 +305,7 @@ function ThemeSetting({ theme, save, onSaved }: ThemeSettingProps) {
       <h2 id="settings-theme" {...stylex.props(styles.heading)}>
         Theme
       </h2>
-      <select
-        aria-labelledby="settings-theme"
-        value={theme}
-        disabled={busy}
-        onChange={(event) => choose(event.target.value as Theme)}
-        {...stylex.props(...field, styles.select)}
-      >
-        {THEMES.map((value) => (
-          <option key={value} value={value}>
-            {THEME_LABELS[value]}
-          </option>
-        ))}
-      </select>
+      <ThemePicker value={theme} onChange={choose} />
       {error !== null && (
         <p role="alert" {...stylex.props(styles.error)}>
           {error}
