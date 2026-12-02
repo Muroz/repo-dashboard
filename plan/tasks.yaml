@@ -2815,7 +2815,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-058
-    status: todo
+    status: done
     title: Bundle the README's Fetch on refresh help section into the renderer at
       build time
     description: Adds a build-time step that extracts the README.md section headed
@@ -3499,7 +3499,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-070
-    status: todo
+    status: done
     title: Widen the space between the Sort label and its dropdown with a spacing token
     description: Increases the gap between the toolbar's 'Sort' label and its
       select, taking the value from a spacing token in tokens.css. The task

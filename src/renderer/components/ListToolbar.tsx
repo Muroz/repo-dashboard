@@ -23,6 +23,10 @@ const styles = stylex.create({
     fontSize: 'var(--font-size-md)',
     gap: 'var(--space-3)',
   },
+  // A wider gap than the checkbox label, so "Sort" doesn't crowd its select.
+  sortLabel: {
+    gap: 'var(--space-4)',
+  },
   count: {
     color: 'var(--color-text-muted)',
     fontSize: 'var(--font-size-sm)',
@@ -65,8 +69,8 @@ export function ListToolbar({ query, onQueryChange, prefs, onPrefsChange, shown,
         Has changes
       </label>
       <TypeFilter selected={prefs.typeFilter} onChange={(typeFilter) => onPrefsChange({ typeFilter })} />
-      <label {...stylex.props(styles.label)}>
-        Sort
+      <label {...stylex.props(styles.label, styles.sortLabel)}>
+        <span>Sort</span>
         <select
           value={prefs.sort}
           onChange={(event) => onPrefsChange({ sort: event.target.value as SortOrder })}
