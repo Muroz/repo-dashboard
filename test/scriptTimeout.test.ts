@@ -6,19 +6,20 @@ import { SCRIPT_TEST_TIMEOUT_MS } from './scriptTimeout';
 vi.setConfig({ testTimeout: SCRIPT_TEST_TIMEOUT_MS });
 
 const root = path.resolve(__dirname, '..');
-const STARTS_SCRIPT = /'--import',\s*'tsx'/;
-const SETS_TIMEOUT = 'vi.setConfig({ testTimeout: SCRIPT_TEST_TIMEOUT_MS });';
+const STARTS_TSX = /['"]--import['"],\s*['"]tsx['"]/;
+const RAISES_TIMEOUT = 'vi.setConfig({ testTimeout: SCRIPT_TEST_TIMEOUT_MS });';
 
-const testFiles = ['src', 'test'].flatMap((dir) =>
-  readdirSync(path.join(root, dir), { recursive: true, encoding: 'utf8' })
-    .filter((file) => /\.test\.tsx?$/.test(file))
-    .map((file) => path.join(dir, file)),
-);
-const startsScript = (file: string): boolean => STARTS_SCRIPT.test(readFileSync(path.join(root, file), 'utf8'));
+function testFilesStartingTsx(): string[] {
+  return ['src', 'test']
+    .flatMap((dir) => readdirSync(path.join(root, dir), { recursive: true, encoding: 'utf8' }).map((f) => path.join(dir, f)))
+    .filter((file) => /\.test\.tsx?$/.test(file) && STARTS_TSX.test(readFileSync(path.join(root, file), 'utf8')))
+    .map((file) => file.split(path.sep).join('/'))
+    .sort();
+}
 
-describe('test files that start a check script under tsx', () => {
-  it('include every boundary check, and no file that only runs git', () => {
-    const found = testFiles.filter(startsScript).map((file) => file.split(path.sep).join('/'));
+describe('test files that start a check script through tsx', () => {
+  it('finds the known ones and no file that only runs git, so the check below is not empty', () => {
+    const found = testFilesStartingTsx();
     expect(found).toEqual(
       expect.arrayContaining([
         'test/css-vars.test.ts',
@@ -30,8 +31,8 @@ describe('test files that start a check script under tsx', () => {
     expect(found).not.toContain('test/run-git.test.ts');
   });
 
-  it.each(testFiles.filter(startsScript))('%s raises the test timeout', (file) => {
-    expect(readFileSync(path.join(root, file), 'utf8')).toContain(SETS_TIMEOUT);
+  it.each(testFilesStartingTsx())('%s raises its test timeout', (file) => {
+    expect(readFileSync(path.join(root, file), 'utf8').includes(RAISES_TIMEOUT)).toBe(true);
   });
 
   it('applies the raised timeout to tests collected after the call', ({ task }) => {

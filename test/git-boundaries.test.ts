@@ -65,8 +65,7 @@ describe('findGitBoundaryViolations', () => {
       { cwd: root, encoding: 'utf8' },
     );
     expect(output).toContain('lint:git');
-    // Starting tsx and reading the whole repo takes seconds when the full suite loads the machine.
-  }, 20_000);
+  });
 });
 
 describe('findRemoteUrlViolations', () => {
@@ -245,7 +244,7 @@ describe('findCredentialFillImportViolations (ADR-0044 clause 1)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  }, 20_000);
+  });
 });
 
 describe('parseAllowlist', () => {
