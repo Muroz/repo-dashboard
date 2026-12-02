@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
 import stylex from '@stylexjs/unplugin';
 import { playwright } from '@vitest/browser-playwright';
 import { configDefaults, defineConfig } from 'vitest/config';
+import { extractFetchHelpSection } from './scripts/fetchHelpSection.mts';
 
 // Layout tests measure real boxes, which jsdom can't compute, so they run in
 // headless Chromium. Name them `*.layout.test.tsx`.
@@ -11,6 +13,12 @@ export default defineConfig({
   // `css-only` keeps the plugin on under Vitest's dev server without its HMR
   // runtime, and serves the compiled CSS the layout tests load.
   plugins: [stylex.vite({ devMode: 'css-only' })],
+  // The renderer build defines the same constant (scripts/rendererBuild.mts).
+  define: {
+    __FETCH_HELP_MARKDOWN__: JSON.stringify(
+      extractFetchHelpSection(readFileSync(new URL('./README.md', import.meta.url), 'utf8')),
+    ),
+  },
   test: {
     projects: [
       {

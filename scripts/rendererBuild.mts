@@ -3,11 +3,13 @@
 // packages all of dist/ (see forge.config.ts), so whatever lands in the
 // renderer folder ships inside the app bundle.
 
+import { readFileSync } from 'node:fs';
 import { copyFile, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import stylex from '@stylexjs/unplugin';
 import type { BuildOptions } from 'esbuild';
 import picomatch from 'picomatch';
+import { extractFetchHelpSection } from './fetchHelpSection.mts';
 
 export const FONTS_DIR = 'src/renderer/assets/fonts';
 
@@ -20,7 +22,16 @@ export const FONT_FILES_GLOB = `${FONTS_DIR}/{*.woff2,OFL.txt}`;
 /** Where the fonts sit inside the renderer output folder. */
 export const FONTS_OUT_DIR = 'assets/fonts';
 
-export function rendererBuildOptions(outdir: string): BuildOptions {
+/**
+ * The Fetch on refresh help section of `readmePath`, which the renderer reads
+ * as `__FETCH_HELP_MARKDOWN__` (ADR-0038 clause 1). Throws when the section is
+ * missing or empty, which fails `pnpm run build` (ADR-0038 clause 2).
+ */
+export function readFetchHelpSection(readmePath = 'README.md'): string {
+  return extractFetchHelpSection(readFileSync(readmePath, 'utf8'));
+}
+
+export function rendererBuildOptions(outdir: string, readmePath = 'README.md'): BuildOptions {
   return {
     bundle: true,
     sourcemap: true,
@@ -30,7 +41,10 @@ export function rendererBuildOptions(outdir: string): BuildOptions {
     platform: 'browser',
     format: 'iife',
     jsx: 'automatic',
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: {
+      'process.env.NODE_ENV': '"production"',
+      __FETCH_HELP_MARKDOWN__: JSON.stringify(readFetchHelpSection(readmePath)),
+    },
     // The CSS the entry imports (fonts.css, tokens.css) goes to renderer.css.
     // The StyleX plugin compiles stylex.create calls and appends their CSS to
     // that same file. index.html links it.
