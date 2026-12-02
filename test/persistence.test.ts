@@ -148,7 +148,11 @@ describe('settings store', () => {
     expect(settings.roots).toHaveLength(1);
     // A first launch saves the defaults, and only that file.
     expect(files(userDataDir)).toEqual(['settings.json']);
-    expect(JSON.parse(readFileSync(path.join(userDataDir, 'settings.json'), 'utf8'))).toEqual(settings);
+    expect(JSON.parse(readFileSync(path.join(userDataDir, 'settings.json'), 'utf8'))).toEqual({
+      ...settings,
+      groups: [],
+      groupMembers: [],
+    });
   });
 
   it('keeps a saved empty roots list after reload', async () => {
