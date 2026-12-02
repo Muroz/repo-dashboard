@@ -11,6 +11,7 @@ Accepted
 - Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 10: adds three paths to the list: a repo's own `protocol.<name>.allow`, which turns `ext::`, `file://` and remote helpers back on; the `core.gitProxy` a repo sets ahead of `-c`; and `core.alternateRefsCommand`.
 - Related to [ADR-0011](0011-rungit-blocks-every-transport-so-a-promisor-remote-c.md)
 - Related to [ADR-0014](0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md), which closes the cookie file path the Consequences below leave open.
+- Related to [ADR-0036](0036-a-fetch-passes-on-the-credential-helpers-username-.md)
 
 ## Context
 T-025 built the fetch ADR-0008 allows and tested it against real git 2.39 with repos whose config names a marker script. Plain git ran every marker, which proves each path is real. With only ADR-0008 clause 6's options, a fetch through `runGit` still ran four of them:

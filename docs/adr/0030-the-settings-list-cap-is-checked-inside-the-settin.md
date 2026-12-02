@@ -3,7 +3,7 @@
 Date: 2026-12-01
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Related to [ADR-0004](0004-settings-and-notes-live-in-two-atomically-written-.md) clauses 1, 2

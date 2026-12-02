@@ -3,7 +3,7 @@
 Date: 2026-12-01
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0014](0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md) clause 2: `runGit` runs `rev-parse` to find the repo's config files before it refuses a fetch.

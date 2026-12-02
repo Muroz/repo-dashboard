@@ -65,6 +65,14 @@ One user: me, a developer on macOS. No accounts, no sharing, no network sync. Th
 - R-65: The settings store's write queue enforces the size cap on settings lists (roots and ignore patterns). Concurrent or rapid adds never store a list longer than the cap.
 - R-66: When the system git is the Xcode command-line shim and it fails because the Xcode licence has not been accepted, the app reports git as missing, exactly as it does when no git is installed.
 
+## From feedback-2026-12-02-design-and-fetch.md, 2026-12-01
+- R-67: A repo card's Reveal in Finder and Open Terminal controls are 32px icon buttons, and each worktree row's Finder and Terminal controls are 28px icon buttons, as in the design. Each button has an accessible label naming its action and shows that action in the R-41 tooltip on hover and on keyboard focus.
+- R-68: The header's Settings control is a gear icon button and its Legend control is an info-circle icon button. Each has an accessible label naming its action and shows that action in the R-41 tooltip on hover and on keyboard focus.
+- R-69: Every icon is an inline SVG component from a permissively licensed set such as Lucide, vendored under src/renderer and drawn with currentColor so its colour comes from the semantic tokens (R-49). Icons render with networking disabled and the app makes no icon request (R-30).
+- R-70: The Theme setting is a radio group of three cards, Light, Dark and System. Each card shows a swatch of that theme, System's swatch is split between the light and dark swatches, and the chosen card is ringed in the accent colour. The swatch colours come from named preview tokens in the tokens file (for example --theme-preview-light-surface and --theme-preview-dark-surface), which have the same values in both themes and are taken from each theme's real tokens.
+- R-71: A fetch passes on every credential helper the user's system, global and XDG git config resolves for the remote's URL, including site-specific keys such as credential.https://github.com.helper, along with the matching credential username and useHttpPath values, resolved with `git config --get-urlmatch`. A credential key in the repo's own config is never used (ADR-0006, ADR-0008).
+- R-72: When a fetch fails with `Permission denied (publickey)`, the card shows a message saying SSH couldn't use the user's key and that adding the key to ssh-agent fixes it, with git's raw error lines under a details disclosure. Other fetch errors are shown as before, and the app never prompts for a passphrase.
+
 ## Later, not the first release
 
 - File watching so entries update without a manual refresh.

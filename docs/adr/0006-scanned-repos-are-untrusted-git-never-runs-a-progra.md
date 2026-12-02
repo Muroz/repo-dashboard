@@ -20,6 +20,7 @@ Accepted
 - Amended by [ADR-0016](0016-the-fast-forward-is-refused-when-the-repo-s-config-could-steer-a-global-filter-or-move-the-work-tree.md) clause 7
 - Amended by [ADR-0016](0016-the-fast-forward-is-refused-when-the-repo-s-config-could-steer-a-global-filter-or-move-the-work-tree.md) clause 10
 - Related to [ADR-0020](0020-worktree-rows-reuse-the-repo-card-s-detail-pipelin.md) clauses 1, 2
+- Related to [ADR-0036](0036-a-fetch-passes-on-the-credential-helpers-username-.md)
 
 ## Context
 The scanner runs git in every repo under the user's roots (ADR-0003), including repos cloned from strangers or unpacked from an archive. Git reads each repo's own config, attributes and submodules, and some settings there name a program that even a read-only command such as `git status` or `git log` then runs. A planted repo could use that to run code as the user the moment the dashboard scans it.

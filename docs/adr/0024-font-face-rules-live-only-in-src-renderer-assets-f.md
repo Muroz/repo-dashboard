@@ -3,7 +3,7 @@
 Date: 2026-12-01
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0018](0018-inter-ships-as-local-font-files-inside-the-app-bun.md) clause 2

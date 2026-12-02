@@ -14,6 +14,8 @@ Accepted
 - Amended by [ADR-0013](0013-a-fetch-sets-git-allow-protocol-and-git-proxy-comma.md) clause 7
 - Amended by [ADR-0014](0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md) clause 2
 - Related to [ADR-0011](0011-rungit-blocks-every-transport-so-a-promisor-remote-c.md)
+- Amended by [ADR-0036](0036-a-fetch-passes-on-the-credential-helpers-username-.md) clause 6
+- Related to [ADR-0037](0037-only-an-ssh-publickey-failure-gets-a-friendly-fetc.md)
 
 ## Context
 Ahead and behind counts come from the last fetch the user ran in a terminal, so they go stale (R-15). QA asked for Refresh to fetch each repo. ADR-0002 clauses 2 to 4 allow a fetch only behind a setting that defaults to off, and only once an ADR amends ADR-0001 clause 4. A fetch reads more of a repo's config than `git status` does, and several of those settings name a program, so ADR-0006's list of closed paths has to grow with it.

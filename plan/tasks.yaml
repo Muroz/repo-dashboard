@@ -2361,3 +2361,456 @@ tasks:
       - "New Xcode-licence test cases: T-048."
     risk: low
     estimate: S
+  - id: T-051
+    status: todo
+    title: Boundary and dependency checks for vendored icons and theme preview tokens
+    description: Extends `scripts/check-renderer-boundaries.mts` and
+      `scripts/check-forbidden-deps.mts` with the rules that ADR-0034 clauses 2, 3
+      and 4 and ADR-0035 clause 3 say they enforce. The icon and preview-token
+      tasks then land behind a gate that already fails on violations. The renderer
+      rules parse `.ts`/`.tsx` files with the TypeScript compiler API (the
+      `typescript` package `pnpm run typecheck` already uses) and `.css` files
+      with `postcss`. They do not scan source text with regexes, so comments never
+      trigger them. Both scripts already run inside `pnpm test`.
+    requirementIds:
+      - R-69
+      - R-70
+    adrRefs:
+      - ADR-0034
+      - ADR-0035
+      - ADR-0025
+    dependsOn:
+      - T-041
+    acceptanceCriteria:
+      - "`scripts/check-renderer-boundaries.mts` parses each `.ts`/`.tsx` file
+        under `src/renderer/components/icons/` with `ts.createSourceFile`. It
+        reports a JSX element named `img`, and any string literal or template
+        literal text that contains `url(` or `@font-face`. Each report gives the
+        file path and line, and the script exits non-zero."
+      - The same script reports any file under `src/renderer/components/icons/`
+        whose extension is not `.ts` or `.tsx`, except
+        `src/renderer/components/icons/LICENSE.txt`. This covers `.css`, `.svg`,
+        font and sprite files.
+      - For each JSX attribute named `fill` or `stroke` in a file under
+        `src/renderer/components/icons/`, the script reports it unless its value
+        is the string literal `"currentColor"` or `"none"`. An expression value
+        such as `fill={color}` is reported.
+      - The script reports any string literal or template literal text containing
+        `--theme-preview-` in a `.ts`/`.tsx` file under `src/renderer/`. The
+        allowed files are `src/renderer/views/Settings.tsx`,
+        `src/renderer/components/ThemePicker.tsx` and files ending `.test.ts` or
+        `.test.tsx`.
+      - Using `postcss`, the script reports any declaration whose value contains
+        `--theme-preview-` in a `.css` file under `src/renderer/` other than
+        `src/renderer/styles/tokens.css`. `postcss` is added to devDependencies in
+        `package.json` if it is not already a direct dependency.
+      - A comment containing `<img`, `url(`, `fill="red"` or
+        `--theme-preview-light-surface` in an icon file or a non-allowed renderer
+        file is not reported.
+      - '`test/renderer-boundaries.test.ts` gains one failing-sample case for each
+        of the four rules above, each run on a temporary fixture tree. It also
+        gains one passing case: an icon component with `stroke="currentColor"
+        fill="none"` and a commented-out `<img>`.'
+      - "`scripts/check-forbidden-deps.mts` reports `lucide-react`, `react-icons`
+        and any package name starting with `@fortawesome/` in `dependencies`,
+        `devDependencies` or `optionalDependencies` of `package.json`.
+        `test/forbidden-deps.test.ts` has one failing case per name and one for
+        `@fortawesome/free-solid-svg-icons`."
+      - "`pnpm test` passes on the current repo, which has no
+        `src/renderer/components/icons/` folder yet. The existing theme-detection
+        rules from T-041 and the cases in `test/unit/rendererNoThemeLogic.test.ts`
+        still pass unchanged."
+    outOfScope:
+      - "Creating icon components, `IconButton` or size tokens: T-052"
+      - "Declaring the `--theme-preview-*` tokens and the value test: T-055"
+      - "Checking that icons render offline in e2e: T-054"
+      - Adding ESLint to the repo
+    risk: low
+    estimate: M
+  - id: T-052
+    status: todo
+    title: Vendored Lucide icon components and a shared IconButton with required
+      label and R-41 tooltip
+    description: "Adds the four icons the redesign needs as inline SVG React
+      components copied from Lucide, with Lucide's ISC licence beside them and a
+      test that renders every icon file in the folder. It also adds one
+      `IconButton` component that every icon-only control renders through: it has
+      a required `label` used as the `aria-label` and as the R-41 tooltip text.
+      Size tokens for the 32px and 28px buttons go in the tokens file. The task
+      trusts T-022's tooltip, which already shows on hover and on keyboard focus,
+      and T-051's checks."
+    requirementIds:
+      - R-67
+      - R-68
+      - R-69
+      - R-41
+      - R-49
+      - R-30
+    adrRefs:
+      - ADR-0034
+    dependsOn:
+      - T-051
+      - T-022
+      - T-030
+      - T-044
+    acceptanceCriteria:
+      - New files `src/renderer/components/icons/FolderOpenIcon.tsx`,
+        `TerminalIcon.tsx`, `GearIcon.tsx` and `InfoCircleIcon.tsx` copy the path
+        data of the Lucide icons `folder-open`, `square-terminal`, `settings` and
+        `info`. `src/renderer/components/icons/index.ts` re-exports the four
+        icons.
+      - "`src/renderer/components/icons/LICENSE.txt` holds the Lucide ISC licence
+        text."
+      - New `test/unit/icons.test.tsx` lists every `.tsx` file in
+        `src/renderer/components/icons/` with `fs.readdirSync`, imports each one
+        and renders each of its exports. For each it asserts that the root element
+        is an `svg` with `stroke="currentColor"`, `fill="none"`,
+        `aria-hidden="true"` and `focusable="false"`, and that its width and
+        height are `var(--size-icon-glyph)`. It also asserts that every listed
+        file's exports are re-exported from
+        `src/renderer/components/icons/index.ts`. A test case renders a fixture
+        component returning a `<span>` through the same assertion helper and
+        expects it to fail.
+      - "`src/renderer/styles/tokens.css` declares `--size-icon-button-md: 32px`,
+        `--size-icon-button-sm: 28px` and `--size-icon-glyph: 16px` under `:root`.
+        `test/unit/tokens.groups.test.ts` is updated if it requires every token to
+        belong to a listed group."
+      - "New `src/renderer/components/IconButton.tsx` exports `IconButton` with
+        these props: `label: string` (required), `icon: React.ComponentType`,
+        `size: 'md' | 'sm'` (required), `onClick` and optional `disabled`. Its
+        props type does not accept `title`, `aria-label` or `children`."
+      - '`IconButton` renders a `<button type="button">` with `aria-label` equal
+        to `label`. Its width and height are `var(--size-icon-button-md)` for
+        `size="md"` and `var(--size-icon-button-sm)` for `size="sm"`. Its icon
+        colour comes from a semantic colour token through `currentColor`, and its
+        focus ring follows the existing `:focus-visible` rule.'
+      - "`IconButton` shows `label` in the shared tooltip that
+        `src/renderer/components/TermLabel.tsx` uses. If that tooltip is not
+        exported on its own, it is moved into new
+        `src/renderer/components/Tooltip.tsx` and imported by both.
+        `src/renderer/components/TermLabel.test.tsx` and
+        `src/renderer/components/LegendDialog.test.tsx` still pass unchanged."
+      - "New `test/unit/iconButton.test.tsx` checks five things: the button's
+        accessible name equals `label`; the tooltip text appears on `mouseenter`
+        and is gone after `mouseleave`; it appears on keyboard `focus` and is gone
+        after `blur`; the button has no `title` attribute; and the svg has no
+        `fill` or `stroke` other than `currentColor`/`none`."
+      - '`test/unit/iconButton.test.tsx` contains a `// @ts-expect-error` line
+        rendering `<IconButton icon={GearIcon} size="md" onClick={...} />` without
+        `label`, so `pnpm run typecheck` fails if `label` becomes optional.
+        `tsconfig.json` includes that file.'
+      - "`pnpm test` passes, including `lint:renderer`, `lint:deps`, `lint:vars`
+        and `lint:styles`, `test/unit/noInlineStyleLiterals.test.ts` and
+        `test/unit/tokens.contrast.test.ts`. `package.json` gains no icon
+        package."
+    outOfScope:
+      - "Replacing the card and worktree-row text buttons: T-053"
+      - "Replacing the header Settings and Legend buttons and the offline e2e
+        check: T-054"
+      - "Theme picker cards: T-055"
+      - Icons for Open in VS Code or any other control not named in feedback items
+        1 and 2
+    risk: low
+    estimate: M
+  - id: T-053
+    status: todo
+    title: Repo card and worktree row Finder and Terminal controls as icon buttons
+    description: Replaces the text buttons for Reveal in Finder and Open Terminal
+      with `IconButton`s. They are 32px (`size="md"`) on the repo card and 28px
+      (`size="sm"`) on each worktree row, as the design draws them. The click
+      handlers and the IPC calls they make (T-012) do not change; only the
+      rendered control changes. The task trusts T-052's `IconButton` and icons.
+    requirementIds:
+      - R-67
+      - R-69
+    adrRefs:
+      - ADR-0034
+    dependsOn:
+      - T-052
+      - T-012
+      - T-038
+    acceptanceCriteria:
+      - On a repo card, `src/renderer/components/OpenActions.tsx` renders Reveal
+        in Finder as `IconButton` with `icon={FolderOpenIcon}`, `size="md"` and
+        `label="Reveal in Finder"`. It renders Open Terminal with
+        `icon={TerminalIcon}`, `size="md"` and `label="Open Terminal"`.
+      - On a worktree row (`src/renderer/components/WorktreeRow.tsx`, via
+        `OpenActions.tsx` if it renders them there), the same two actions render
+        as `IconButton` with `size="sm"` and the labels `Reveal in Finder` and
+        `Open Terminal`.
+      - "Clicking each icon button sends the same IPC call, with the same path
+        argument, as the text button did before.
+        `src/renderer/__tests__/OpenActions.test.tsx` finds the buttons with
+        `getByRole('button', { name: 'Reveal in Finder' })` and `{ name: 'Open
+        Terminal' }` for both the card and the row, and asserts the call."
+      - "`src/renderer/__tests__/OpenActions.test.tsx` asserts that the card
+        buttons use `var(--size-icon-button-md)` and the row buttons use
+        `var(--size-icon-button-sm)`."
+      - No element in `OpenActions.tsx`, `WorktreeRow.tsx` or
+        `src/renderer/components/repoCard/RepoCard.tsx` renders the visible text
+        `Reveal in Finder` or `Open Terminal` outside the tooltip.
+      - "`src/renderer/components/__tests__/WorktreeSection.layout.test.tsx` and
+        `src/renderer/components/repoCard/RepoCard.test.tsx` pass, updated only
+        where they matched the old button text. The worktree row columns in
+        `src/renderer/components/worktreeGrid.ts` stay aligned at the new 28px
+        width."
+      - "`e2e/listScreenshots.spec.ts` and any e2e spec that clicked these buttons
+        by text select them by role and accessible name, and `pnpm run test:e2e`
+        passes."
+    outOfScope:
+      - The Open in VS Code control, which stays as it is
+      - "Header Settings and Legend buttons: T-054"
+      - Changing what the open actions do or their path checks (T-012, T-037)
+    risk: low
+    estimate: S
+  - id: T-054
+    status: todo
+    title: Header Settings and Legend as gear and info-circle icon buttons, with an
+      offline icon e2e check
+    description: Replaces the header's Settings and Legend text buttons with
+      `IconButton`s at 32px. Settings uses the gear icon and Legend the
+      info-circle icon. Each opens the same view or dialog as before. The task
+      also extends `e2e/readonly-offline.spec.ts` to show that the header and card
+      icons render with networking blocked and that no request is made. It trusts
+      T-052 and T-053.
+    requirementIds:
+      - R-68
+      - R-69
+      - R-30
+      - R-51
+    adrRefs:
+      - ADR-0034
+    dependsOn:
+      - T-052
+      - T-053
+      - T-017
+    acceptanceCriteria:
+      - Where the header renders Settings and Legend today (`src/renderer/App.tsx`
+        or `src/renderer/components/ListToolbar.tsx`), Settings is `IconButton`
+        with `icon={GearIcon}`, `size="md"` and `label="Settings"`. Legend is
+        `IconButton` with `icon={InfoCircleIcon}`, `size="md"` and
+        `label="Legend"`.
+      - "`src/renderer/App.test.tsx` clicks `getByRole('button', { name:
+        'Settings' })` and asserts the Settings view opens. It clicks
+        `getByRole('button', { name: 'Legend' })` and asserts the Legend dialog
+        opens."
+      - No visible header text reads `Settings` or `Legend` outside the tooltip.
+      - "`e2e/readonly-offline.spec.ts` asserts that, with networking blocked as
+        the spec already does, the header gear and info-circle buttons and one
+        repo card's Finder and Terminal buttons each contain an `svg` with a
+        bounding box larger than 0×0."
+      - "`e2e/readonly-offline.spec.ts` asserts that no request with an `http:`,
+        `https:` or `ws:` URL is made while the window loads and these icons
+        render."
+      - "`e2e/settingsDialogs.spec.ts`, `e2e/first-launch.spec.ts` and
+        `e2e/focusRing.spec.ts` find Settings and Legend by role and accessible
+        name, and `pnpm run test:e2e` passes."
+    outOfScope:
+      - "Card and worktree-row icon buttons: T-053"
+      - Changing the Legend dialog's content (T-022, T-036)
+      - "Theme picker in Settings: T-055"
+    risk: low
+    estimate: S
+  - id: T-055
+    status: todo
+    title: Theme setting as three preview cards driven by fixed --theme-preview-* tokens
+    description: Declares `--theme-preview-light-<name>` and
+      `--theme-preview-dark-<name>` tokens once under `:root` in `tokens.css`.
+      Their values are copied from each theme's real `--color-<name>` tokens, and
+      a test keeps them in step. The Theme setting in Settings becomes a radio
+      group of three cards, Light, Dark and System, built by new
+      `src/renderer/components/ThemePicker.tsx`; each card has a swatch, System's
+      is split between light and dark, and the chosen card is ringed in the
+      accent. The picker shows the stored `theme` setting and writes it through
+      the existing settings path (T-031); it never detects the system theme.
+    requirementIds:
+      - R-70
+      - R-49
+      - R-60
+    adrRefs:
+      - ADR-0035
+      - ADR-0017
+      - ADR-0025
+    dependsOn:
+      - T-051
+      - T-031
+      - T-036
+    acceptanceCriteria:
+      - "`src/renderer/styles/tokens.css` declares `--theme-preview-light-<name>`
+        and `--theme-preview-dark-<name>` under `:root` only, for exactly four
+        names. The four are the existing semantic tokens for page surface, primary
+        text, accent and border, listed in a `PREVIEW_NAMES` constant in
+        `test/unit/tokens.themes.test.ts`. The `@media (prefers-color-scheme:
+        dark)` block declares none of them."
+      - "`test/unit/tokens.themes.test.ts` uses
+        `test/unit/helpers/parseTokens.ts`. It asserts that each
+        `--theme-preview-light-<name>` equals the resolved light value of
+        `--color-<name>` and each `--theme-preview-dark-<name>` equals its
+        resolved dark value. It also asserts that no `--theme-preview-*` is
+        declared inside the dark media block. Changing one value in a fixture
+        makes the test fail."
+      - New `src/renderer/components/ThemePicker.tsx` renders an element with
+        `role="radiogroup"` and an accessible name `Theme`. It holds three native
+        `<input type="radio" name="theme">` cards labelled `Light`, `Dark` and
+        `System`, so arrow keys move the selection.
+      - "The Light card's swatch uses only `var(--theme-preview-light-*)` values
+        and the Dark card's only `var(--theme-preview-dark-*)`. The System swatch
+        has two halves: the light half uses `--theme-preview-light-*` and the dark
+        half uses `--theme-preview-dark-*`."
+      - The checked card has a ring coloured with `var(--color-accent)` (the
+        accent semantic token in `tokens.css`) and unchecked cards do not. The
+        card's keyboard focus ring follows the existing `:focus-visible` rule
+        checked by `test/unit/focusVisibleRing.rule.test.ts`.
+      - "`src/renderer/views/Settings.tsx` renders `ThemePicker` in place of the
+        current Theme control. `src/renderer/views/Settings.test.tsx` asserts that
+        the stored setting `system` shows System as checked. It also asserts that
+        clicking `Dark` calls the existing settings update with `theme: 'dark'`
+        exactly once."
+      - "`ThemePicker.tsx` does not call `matchMedia` or read `nativeTheme`. `pnpm
+        run lint:renderer` passes with its ADR-0025 rules and T-051's
+        preview-token rule, and `ThemePicker.tsx` is the only component file
+        besides `Settings.tsx` that references `--theme-preview-`."
+      - "`pnpm test` passes, including `lint:vars`, `lint:styles`,
+        `test/unit/tokens.contrast.test.ts` and `test/unit/tokens.groups.test.ts`,
+        updated if it lists token groups. `e2e/theme.spec.ts` selects the theme by
+        the radio's accessible name and passes."
+    outOfScope:
+      - Changing how the theme is applied (nativeTheme.themeSource, T-031)
+      - Any renderer theme detection, which R-60 and ADR-0025 ban
+      - "Icon buttons: T-052, T-053, T-054"
+      - Preview tokens beyond the four listed names
+    risk: low
+    estimate: M
+  - id: T-056
+    status: todo
+    title: Fetch passes on URL-matched credential helper, username and useHttpPath
+      from the user's config only
+    description: Before each fetch, `src/main/git/fetch.ts` runs `git config -z
+      --system --get-urlmatch credential <url>` and the `--global` form through
+      `runGit`, from the working directory `/` and never from the repo. It passes
+      the resolved helpers, `username` and `useHttpPath` as `-c` arguments after
+      `-c credential.helper=`. `repoFilters.ts` refuses a fetch whose repo config
+      sets a credential `username` or `useHttpPath`. The user's system, global and
+      XDG config are trusted. The remote URL comes from a hostile repo and is
+      passed as one argv element, only when it starts with `https://`.
+    requirementIds:
+      - R-71
+    adrRefs:
+      - ADR-0036
+      - ADR-0006
+      - ADR-0008
+      - ADR-0013
+      - ADR-0014
+    dependsOn:
+      - T-025
+      - T-002
+    acceptanceCriteria:
+      - "`src/main/git/allowlist.ts` allows `git config` only in the exact shape
+        `config -z --system|--global --get-urlmatch credential <url>`.
+        `test/git-allowlist.test.ts` rejects `--local`, `--worktree`, `--file`,
+        `--includes`, `--get`, `--add` and any other `config` form.
+        `test/unit/allowlistUnchanged.test.ts` is updated to the new allowlist and
+        still fails on any other change."
+      - "For an `https://` remote URL, `fetch.ts` runs the system lookup and then
+        the global lookup with `cwd: '/'`, the URL as its own argv element and no
+        `-C` argument. `src/main/git/fetch.test.ts` asserts these argv arrays and
+        the `cwd` against a fake `runGit`."
+      - "`fetch.ts` parses the `-z` output and keeps only `credential.helper`,
+        `credential.username` and `credential.usehttppath`; other keys are
+        dropped. An empty `credential.helper` value clears the helpers collected
+        before it. Exit code 1 (no match) gives an empty result."
+      - Every fetch argv contains `-c credential.helper=` and then one `-c
+        credential.helper=<value>` per resolved helper, system first and then
+        global. It contains `-c credential.useHttpPath=<value>` with the user's
+        value, or `false` when none is set, and `-c credential.username=<value>`
+        only when the user sets one. `fetch.test.ts` checks this for a
+        site-specific `credential.https://github.com.helper osxkeychain`, for a
+        `!`-prefixed helper and for no helpers.
+      - When the remote URL starts with `-`, does not start with `https://`, or a
+        lookup exits with a code other than 0 or 1, `fetch.ts` runs no lookup (or
+        ignores the failed one). The fetch argv then has `-c credential.helper=`
+        and `-c credential.useHttpPath=false` and no other credential keys.
+        `fetch.test.ts` covers an `ssh://` URL, a `-https://x` URL and a lookup
+        that exits 128.
+      - Lookups are made on every fetch and never cached. `fetch.test.ts` fetches
+        the same repo twice, with the remote URL changed from
+        `https://a.example/r.git` to `https://b.example/r.git` in between, and
+        asserts that the second fetch's lookups use the new URL and pass its
+        helper.
+      - "`collectConnectionKeys` in `src/main/git/repoFilters.ts` also reports a
+        `username` or `useHttpPath` key in any `credential` or `credential.<url>`
+        section of the repo's config. The fetch is then refused with a `git fetch
+        skipped:` result, and `test/repo-filters.test.ts` has a case for each
+        key."
+      - "`test/integration/fetch.integration.test.ts` adds three rows. (1) A
+        site-specific helper script in a temporary `HOME`'s `.gitconfig` is run
+        during the fetch, shown by a marker file it writes. (2) A site-specific
+        helper in the repo's `.git/config` writes its marker when plain `git
+        fetch` runs, and writes nothing when the app's fetch runs. (3) A repo-set
+        `credential.username` gives a `git fetch skipped:` result."
+      - The existing `BatchMode=yes` and `SSH_ASKPASS_REQUIRE=never` assertions in
+        `test/integration/fetch.integration.test.ts` still pass. `pnpm test`
+        passes, including `lint:git`.
+    outOfScope:
+      - "SSH publickey failure message: T-057"
+      - Credential keys other than helper, username and useHttpPath
+      - Reading the repo's own config for credentials (ADR-0006, ADR-0008)
+      - Non-HTTPS remotes, which get no helper lookup
+    risk: high
+    estimate: M
+  - id: T-057
+    status: todo
+    title: Friendly message for an SSH publickey fetch failure, with git's raw lines
+      under a disclosure
+    description: "Classifies a failed fetch as `SSH_KEY` when a stderr line that
+      does not start with `remote:` contains `Permission denied (publickey)`. The
+      repo card then shows a fixed message saying SSH couldn't use the user's key
+      and that adding the key to ssh-agent fixes it. git's raw stderr lines sit
+      below the message, as plain text, in a collapsed `Disclosure`. Every other
+      failure is shown as before. Stderr is hostile text: it only picks the
+      message and is never rendered as HTML or Markdown."
+    requirementIds:
+      - R-72
+    adrRefs:
+      - ADR-0037
+      - ADR-0008
+      - ADR-0013
+    dependsOn:
+      - T-056
+      - T-034
+    acceptanceCriteria:
+      - The fetch result type in `src/shared/types.ts` gains an `SSH_KEY` kind
+        that carries the raw stderr lines as `string[]`.
+      - "`src/main/git/fetch.ts` returns `SSH_KEY` only when some stderr line not
+        starting with `remote:` contains `Permission denied (publickey)`.
+        `src/main/git/fetch.test.ts` covers four cases: that line with `fatal:
+        Could not read from remote repository.` gives `SSH_KEY`; `remote:
+        Permission denied (publickey)` alone gives the existing error result;
+        `Host key verification failed.` gives the existing error result; an HTTPS
+        auth failure gives the existing error result."
+      - "For an `SSH_KEY` result, the card shows exactly the text `SSH couldn't
+        use your key for this remote. Adding the key to ssh-agent fixes this.` It
+        does not show `fatal: Could not read from remote repository` outside the
+        disclosure."
+      - Below the message, a `Disclosure` from
+        `src/renderer/components/Disclosure.tsx` labelled `Details` is collapsed
+        by default. When expanded, it shows each raw stderr line as a text node. A
+        test in `src/renderer/components/repoCard/RepoCard.test.tsx` passes a line
+        containing `<b>x</b>` and `**y**` and asserts that it renders as literal
+        text with no `b` or `strong` element.
+      - For any other fetch failure, the card shows the same output as before. An
+        existing error case in
+        `src/renderer/components/repoCard/RepoCard.test.tsx` still passes
+        unchanged.
+      - "`test/integration/fetch.integration.test.ts` still asserts
+        `BatchMode=yes` and `SSH_ASKPASS_REQUIRE=never` on the fetch. It also
+        asserts that no `ssh-add` process is spawned, and
+        `src/main/git/allowlist.ts` does not contain `ssh-add`."
+      - "`pnpm test` and `pnpm run test:e2e` pass."
+    outOfScope:
+      - Messages for `Host key verification failed` or other SSH/git errors
+        (ADR-0037 clause 3)
+      - Prompting for a passphrase or running ssh-add
+      - "Credential helper changes: T-056"
+    risk: high
+    estimate: S

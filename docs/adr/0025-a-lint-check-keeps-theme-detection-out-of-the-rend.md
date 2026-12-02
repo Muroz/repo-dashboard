@@ -3,10 +3,11 @@
 Date: 2026-12-01
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0017](0017-every-style-value-comes-from-semantic-tokens-in-on.md) clause 9
+- Related to [ADR-0035](0035-theme-preview-swatches-read-fixed-theme-preview-to.md)
 
 ## Context
 R-60, feedback item 3. Under ADR-0017 clauses 4 and 9, the main process picks the theme through `nativeTheme.themeSource`, and the renderer adds no listener of its own. T-031 relied on that, but only `test/unit/rendererNoThemeLogic.test.ts` and review guarded it. A `matchMedia('(prefers-color-scheme: dark)')` call or a `nativeTheme` reference in the renderer would split the theme logic between two processes.
