@@ -175,6 +175,14 @@ describe('RepoCard', () => {
     expect(badges).toEqual(['Node', 'Rust', 'Python', 'Go']);
   });
 
+  it('labels the .NET and Kotlin badges and paints each with its own tokens', () => {
+    const card = renderCard(fx.dotnetAndKotlin);
+    const badges = within(card).getAllByTestId('type-badge');
+    expect(badges.map((badge) => badge.textContent)).toEqual(['.NET', 'Kotlin']);
+    expect(paintedColors(badges[0]!)).toEqual(['var(--color-badge-dotnet-bg)', 'var(--color-badge-dotnet-fg)']);
+    expect(paintedColors(badges[1]!)).toEqual(['var(--color-badge-kotlin-bg)', 'var(--color-badge-kotlin-fg)']);
+  });
+
   it('shows no badge row when the repo has no types', () => {
     expect(within(renderCard(fx.noTypes)).queryByTestId('type-badges')).toBeNull();
   });

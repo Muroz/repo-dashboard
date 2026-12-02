@@ -74,8 +74,22 @@ describe('TypeFilter', () => {
   it('shows one toggle per type in a fixed order, with aria-pressed from the selection', () => {
     render(<TypeFilter selected={['python']} onChange={() => {}} />);
     const toggles = within(screen.getByRole('group', { name: 'Project type' })).getAllByRole('button');
-    expect(toggles.map((t) => t.textContent)).toEqual(['Node', 'Rust', 'Python', 'Go']);
-    expect(toggles.map((t) => t.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true', 'false']);
+    expect(toggles.map((t) => t.textContent)).toEqual([
+      'Node',
+      'Rust',
+      'Python',
+      'Go',
+      'Swift',
+      'Java',
+      'Kotlin',
+      'Ruby',
+      'PHP',
+      '.NET',
+      'Elixir',
+    ]);
+    expect(toggles.map((t) => t.getAttribute('aria-pressed'))).toEqual(
+      toggles.map((_, i) => (i === 2 ? 'true' : 'false')),
+    );
   });
 
   it('adds a type on press and removes it on a second press, keeping the fixed order', () => {

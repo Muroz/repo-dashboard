@@ -3304,7 +3304,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-067
-    status: todo
+    status: done
     title: Detect Swift, Java, Kotlin, Ruby, PHP, .NET and Elixir from marker file
       names, with badge tokens
     description: "Extends the ProjectType union and the marker table to the eleven
@@ -3590,7 +3590,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-072
-    status: todo
+    status: done
     title: remoteUrl.ts builds a credential-free https web page URL and the
       github.com or gitlab.com repo identity with issue and pull request list URLs
     description: Adds pure functions in src/main/git/remoteUrl.ts that turn a

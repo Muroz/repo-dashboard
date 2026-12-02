@@ -8,7 +8,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PROJECT_TYPES } from '../../src/shared/types';
+import { ALL_PROJECT_TYPES, type ProjectType } from '../../src/shared/types';
 import { badgeStyles } from '../../src/renderer/components/badgeStyles';
 import { LegendDialog } from '../../src/renderer/components/LegendDialog';
 import { upstreamPillStyle } from '../../src/renderer/repo/upstreamColors';
@@ -39,9 +39,9 @@ describe('Legend swatches', () => {
   it('paints each project type with its badge token pair, as the card badge does', () => {
     const dialog = openLegend();
     const swatches = within(dialog).getAllByTestId('legend-type-swatch');
-    expect(swatches.map((swatch) => swatch.getAttribute('data-type'))).toEqual([...PROJECT_TYPES]);
+    expect(swatches.map((swatch) => swatch.getAttribute('data-type'))).toEqual([...ALL_PROJECT_TYPES]);
     for (const swatch of swatches) {
-      const type = swatch.getAttribute('data-type') as (typeof PROJECT_TYPES)[number];
+      const type = swatch.getAttribute('data-type') as ProjectType;
       expect(inlineValues(swatch)).toEqual(pair(`--color-badge-${type}`));
       expect(swatch.className).toBe(stylex.props(badgeStyles.badge, typeColorStyle(type)).className);
     }
