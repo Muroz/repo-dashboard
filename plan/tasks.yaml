@@ -2513,7 +2513,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-053
-    status: todo
+    status: done
     title: Repo card and worktree row Finder and Terminal controls as icon buttons
     description: Replaces the text buttons for Reveal in Finder and Open Terminal
       with `IconButton`s. They are 32px (`size="md"`) on the repo card and 28px

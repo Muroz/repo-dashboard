@@ -20,6 +20,7 @@ const expected = stylex.create({
   md: { height: 'var(--size-icon-button-md)', width: 'var(--size-icon-button-md)' },
   sm: { height: 'var(--size-icon-button-sm)', width: 'var(--size-icon-button-sm)' },
   colour: { color: 'var(--color-text-muted)' },
+  hidden: { clipPath: 'inset(50%)', height: 1, overflow: 'hidden', position: 'absolute', width: 1 },
 });
 
 const hasClasses = (element: Element, classes: string[]) => classes.every((name) => element.classList.contains(name));
@@ -97,6 +98,19 @@ describe('IconButton', () => {
     const button = renderButton();
     fireEvent.mouseEnter(button);
     expect(button.hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('links a description as hidden text, keeping the name and the tooltip to the label', () => {
+    render(<IconButton label={LABEL} icon={GearIcon} size="md" onClick={vi.fn()} description="app" />);
+    const button = screen.getByRole('button', { name: LABEL });
+    fireEvent.mouseEnter(button);
+
+    const description = document.getElementById(button.getAttribute('aria-describedby') ?? '');
+    expect(description?.textContent).toBe('app');
+    expect(description).not.toBe(screen.getByRole('tooltip'));
+    expect(hasClasses(description!, classesOf(stylex.props(expected.hidden)))).toBe(true);
+    expect(screen.getByRole('tooltip').textContent).toBe(LABEL);
+    expect(button.textContent).toBe('');
   });
 
   it('sets no title attribute', () => {

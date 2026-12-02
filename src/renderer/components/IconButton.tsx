@@ -4,7 +4,7 @@
 // can't give the button a second name or a native tooltip.
 
 import * as stylex from '@stylexjs/stylex';
-import type { ComponentType } from 'react';
+import { useId, type ComponentType } from 'react';
 import { controlStyles } from './controlStyles';
 import { Tooltip } from './Tooltip';
 
@@ -44,6 +44,17 @@ const styles = stylex.create({
     height: 'var(--size-icon-button-sm)',
     width: 'var(--size-icon-button-sm)',
   },
+  // Read by screen readers but not drawn.
+  visuallyHidden: {
+    borderWidth: 0,
+    clipPath: 'inset(50%)',
+    height: 1,
+    overflow: 'hidden',
+    padding: 0,
+    position: 'absolute',
+    whiteSpace: 'nowrap',
+    width: 1,
+  },
 });
 
 export interface IconButtonProps {
@@ -54,25 +65,38 @@ export interface IconButtonProps {
   size: 'md' | 'sm';
   onClick: () => void;
   disabled?: boolean;
+  /**
+   * Hidden text a screen reader reads after the name, such as the folder the
+   * action applies to. Use it when several buttons on screen share a label.
+   */
+  description?: string;
 }
 
-export function IconButton({ label, icon: Icon, size, onClick, disabled = false }: IconButtonProps) {
+export function IconButton({ label, icon: Icon, size, onClick, disabled = false, description }: IconButtonProps) {
+  const descriptionId = useId();
   return (
     <Tooltip text={label} disabled={disabled}>
       {(trigger) => (
-        <button
-          type="button"
-          aria-label={label}
-          disabled={disabled}
-          onClick={onClick}
-          {...trigger}
-          // The tooltip repeats the accessible name, so linking it as the
-          // description would make a screen reader say the label twice.
-          aria-describedby={undefined}
-          {...stylex.props(styles.button, styles[size], controlStyles.focusRing)}
-        >
-          <Icon />
-        </button>
+        <>
+          <button
+            type="button"
+            aria-label={label}
+            disabled={disabled}
+            onClick={onClick}
+            {...trigger}
+            // Never the tooltip: it repeats the accessible name, so linking it
+            // would make a screen reader say the label twice.
+            aria-describedby={description === undefined ? undefined : descriptionId}
+            {...stylex.props(styles.button, styles[size], controlStyles.focusRing)}
+          >
+            <Icon />
+          </button>
+          {description !== undefined && (
+            <span id={descriptionId} {...stylex.props(styles.visuallyHidden)}>
+              {description}
+            </span>
+          )}
+        </>
       )}
     </Tooltip>
   );

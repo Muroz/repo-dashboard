@@ -106,7 +106,7 @@ export function RepoCard({ entry, now }: RepoCardProps) {
             </span>
           )}
         </span>
-        <OpenActions target={entry.path} label={entry.name} />
+        <OpenActions target={entry.path} label={entry.name} size="md" />
       </div>
       <div {...stylex.props(rowStyles.row)}>
         <span data-testid="repo-path" title={entry.displayPath} {...stylex.props(mono, rowStyles.truncate)}>

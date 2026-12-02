@@ -117,8 +117,8 @@ describe('focus ring on every in-scope control', () => {
         'Details for worktree ~/Coding/with-worktrees-feature',
         'Details for worktree ~/Coding/with-worktrees-gone',
         'Open worktree ~/Coding/with-worktrees-feature in VS Code',
-        'Reveal worktree ~/Coding/with-worktrees-feature in Finder',
-        'Open worktree ~/Coding/with-worktrees-feature in Terminal',
+        'Reveal in Finder',
+        'Open Terminal',
       ],
     ],
   ])('%s', (_name, setup, names) => {

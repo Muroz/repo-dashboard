@@ -110,8 +110,8 @@ test('every control from the toolbar to the first card note button shows a focus
     'button Go',
     'select',
     `button Open ${firstName} in VS Code`,
-    `button Reveal ${firstName} in Finder`,
-    `button Open ${firstName} in Terminal`,
+    'button Reveal in Finder',
+    'button Open Terminal',
     'button Commits ahead of',
   ]) {
     expect(names.some((name) => name.startsWith(expected)), `${expected} in ${names.join(' | ')}`).toBe(true);

@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 
+import * as stylex from '@stylexjs/stylex';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ComponentType } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OpenResult, OpenTarget, OpenersApi, RepoEntry } from '../../shared/types';
 import { NotesProvider } from '../components/EntryNote';
+import { FolderOpenIcon, TerminalIcon } from '../components/icons';
 import { INSTALL_CODE_MESSAGE, OpenActions, OpenersProvider } from '../components/OpenActions';
 import type { NotesState } from '../hooks/useNotes';
 import * as fx from '../components/repoCard/fixtures';
@@ -39,19 +42,69 @@ const settle = () => act(async () => {});
 
 afterEach(cleanup);
 
-const ACTIONS = [
-  { button: 'Open', method: 'openInVSCode' },
-  { button: 'Finder', method: 'revealInFinder' },
-  { button: 'Terminal', method: 'openTerminal' },
+/** Finds one action's button inside `scope`. */
+type Find = (scope: HTMLElement) => HTMLElement;
+
+const byName =
+  (name: string): Find =>
+  (scope) =>
+    within(scope).getByRole('button', { name });
+
+const openButton: Find = (scope) => within(scope).getByText('Open');
+
+const ICON_ACTIONS = [
+  { button: 'Reveal in Finder', find: byName('Reveal in Finder'), method: 'revealInFinder', icon: FolderOpenIcon },
+  { button: 'Open Terminal', find: byName('Open Terminal'), method: 'openTerminal', icon: TerminalIcon },
 ] as const;
+
+const ACTIONS = [{ button: 'Open', find: openButton, method: 'openInVSCode' }, ...ICON_ACTIONS] as const;
+
+/** The svg markup `icon` draws when rendered on its own. */
+function markupOf(Icon: ComponentType) {
+  const { container, unmount } = render(<Icon />);
+  const markup = container.innerHTML;
+  unmount();
+  return markup;
+}
+
+function expectIcon(button: HTMLElement, icon: ComponentType) {
+  expect(button.querySelector('svg')?.outerHTML).toBe(markupOf(icon));
+}
+
+/** The text `aria-describedby` points at, or null when it points nowhere. */
+function descriptionOf(button: HTMLElement) {
+  const id = button.getAttribute('aria-describedby');
+  return id === null ? null : (document.getElementById(id)?.textContent ?? null);
+}
+
+/** The folder name inside the Open button's "Open <folder> in VS Code" name. */
+function folderOf(scope: HTMLElement) {
+  return /^Open (.*) in VS Code$/.exec(openButton(scope).getAttribute('aria-label') ?? '')?.[1];
+}
 
 /** The entry's own actions; worktree rows come after it in the card. */
 const entryActions = (card: HTMLElement) => within(card).getAllByTestId('open-actions')[0]!;
 
+// jsdom applies no StyleX CSS, so the size checks look for the atomic classes
+// StyleX names after each property and value.
+const expectedSize = stylex.create({
+  md: { height: 'var(--size-icon-button-md)', width: 'var(--size-icon-button-md)' },
+  sm: { height: 'var(--size-icon-button-sm)', width: 'var(--size-icon-button-sm)' },
+});
+
+const sizeClasses = (size: 'md' | 'sm') => (stylex.props(expectedSize[size]).className ?? '').split(' ').filter(Boolean);
+const hasClasses = (element: Element, classes: string[]) => classes.every((name) => element.classList.contains(name));
+
+function expectSize(button: HTMLElement, size: 'md' | 'sm') {
+  const other = size === 'md' ? 'sm' : 'md';
+  expect(hasClasses(button, sizeClasses(size))).toBe(true);
+  expect(hasClasses(button, sizeClasses(other))).toBe(false);
+}
+
 describe('OpenActions on a repo card', () => {
-  it.each(ACTIONS)('the entry $button button sends the entry path to $method only', async ({ button, method }) => {
+  it.each(ACTIONS)('the entry $button button sends the entry path to $method only', async ({ find, method }) => {
     const { openers, card } = renderCard(fx.withWorktrees);
-    fireEvent.click(within(entryActions(card)).getByText(button));
+    fireEvent.click(find(entryActions(card)));
     await settle();
 
     expect(openers[method]).toHaveBeenCalledTimes(1);
@@ -61,11 +114,29 @@ describe('OpenActions on a repo card', () => {
     }
   });
 
-  it('labels the buttons with the folder for screen readers', () => {
+  it('names the Open button with the folder and the icon buttons with their action', () => {
     const { card } = renderCard(fx.cleanWithUpstream);
     expect(within(card).getByRole('button', { name: 'Open clean in VS Code' })).toBeTruthy();
-    expect(within(card).getByRole('button', { name: 'Reveal clean in Finder' })).toBeTruthy();
-    expect(within(card).getByRole('button', { name: 'Open clean in Terminal' })).toBeTruthy();
+    expect(within(card).getByRole('button', { name: 'Reveal in Finder' })).toBeTruthy();
+    expect(within(card).getByRole('button', { name: 'Open Terminal' })).toBeTruthy();
+  });
+
+  it.each(ICON_ACTIONS)('the entry $button button is a 32px icon button drawing its own icon', ({ find, icon }) => {
+    const { card } = renderCard(fx.withWorktrees);
+    const button = find(entryActions(card));
+    expectSize(button, 'md');
+    expectIcon(button, icon);
+  });
+
+  it.each(ICON_ACTIONS)('describes each $button button with its own folder', ({ button, find }) => {
+    const { card } = renderCard(fx.withWorktrees);
+    const scopes = [entryActions(card), ...within(card).getAllByTestId('worktree')];
+    const descriptions = scopes.map((scope) => descriptionOf(find(scope)));
+
+    expect(descriptions[0]).toBe(fx.withWorktrees.name);
+    expect(descriptions).toEqual(scopes.map(folderOf));
+    expect(new Set(descriptions).size).toBe(scopes.length);
+    for (const scope of scopes) expect(find(scope).getAttribute('aria-label')).toBe(button);
   });
 
   it.each([fx.loading, fx.failed])('shows the entry actions before or without details: $status', async (entry) => {
@@ -75,18 +146,42 @@ describe('OpenActions on a repo card', () => {
     expect(openers.openInVSCode).toHaveBeenCalledWith(entry.path);
   });
 
-  it.each(ACTIONS)("each worktree row's $button button sends { repoId, index }, never a path", async ({ button, method }) => {
+  it.each(ACTIONS)("each worktree row's $button button sends { repoId, index }, never a path", async ({ find, method }) => {
     const { openers, card } = renderCard(fx.withWorktrees);
     const rows = within(card).getAllByTestId('worktree');
     const worktrees = fx.withWorktrees.details!.worktrees;
     expect(rows).toHaveLength(worktrees.length);
 
-    for (const row of rows) fireEvent.click(within(row).getByText(button));
+    for (const row of rows) fireEvent.click(find(row));
     await settle();
 
     // Prunable and missing rows keep their actions too (ADR-0020 clause 5).
     expect(openers[method].mock.calls).toEqual(worktrees.map((_, index) => [{ repoId: fx.withWorktrees.id, index }]));
     for (const [target] of openers[method].mock.calls) expect(Object.keys(target as object)).toEqual(['repoId', 'index']);
+  });
+
+  it.each(ICON_ACTIONS)("each worktree row's $button button is a 28px icon button drawing its own icon", ({ find, icon }) => {
+    const { card } = renderCard(fx.withWorktrees);
+    for (const row of within(card).getAllByTestId('worktree')) {
+      const button = find(row);
+      expectSize(button, 'sm');
+      expectIcon(button, icon);
+    }
+  });
+
+  it.each(ICON_ACTIONS)('shows "$button" as text only in its tooltip', ({ button, find }) => {
+    const { card } = renderCard(fx.withWorktrees);
+    expect(within(card).queryAllByText(button)).toEqual([]);
+    for (const target of [entryActions(card), ...within(card).getAllByTestId('worktree')]) {
+      const icon = find(target);
+      expect(icon.textContent).toBe('');
+      expect(icon.hasAttribute('title')).toBe(false);
+    }
+
+    fireEvent.mouseEnter(find(entryActions(card)));
+    const shown = within(card).getAllByText(button);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]!.getAttribute('role')).toBe('tooltip');
   });
 });
 
@@ -94,10 +189,13 @@ describe('OpenActions results', () => {
   function renderActions(openers: OpenersApi) {
     render(
       <OpenersProvider value={openers}>
-        <OpenActions target="/code/app" label="app" />
+        <OpenActions target="/code/app" label="app" size="md" />
       </OpenersProvider>,
     );
   }
+
+  const finder = () => screen.getByRole('button', { name: 'Reveal in Finder' });
+  const terminal = () => screen.getByRole('button', { name: 'Open Terminal' });
 
   it('explains how to install the code command when VS Code returns ENOENT', async () => {
     renderActions(fakeOpeners(async () => ({ ok: false, code: 'ENOENT' })));
@@ -111,7 +209,7 @@ describe('OpenActions results', () => {
 
   it('tells the user to refresh when main rejects the path', async () => {
     renderActions(fakeOpeners(async () => ({ ok: false, code: 'UNKNOWN_PATH' })));
-    fireEvent.click(screen.getByText('Terminal'));
+    fireEvent.click(terminal());
     await settle();
     expect(screen.getByRole('alert').textContent).toContain('not in the current scan');
   });
@@ -121,7 +219,7 @@ describe('OpenActions results', () => {
     ['a rejected call', async (): Promise<OpenResult> => Promise.reject(new Error('ipc closed'))],
   ])('shows a plain failure for %s', async (_name, result) => {
     renderActions(fakeOpeners(result));
-    fireEvent.click(screen.getByText('Finder'));
+    fireEvent.click(finder());
     await settle();
     expect(screen.getByRole('alert').textContent).toBe('Could not open this folder.');
   });
@@ -133,7 +231,7 @@ describe('OpenActions results', () => {
     await settle();
     expect(screen.queryByRole('alert')).not.toBeNull();
 
-    fireEvent.click(screen.getByText('Finder'));
+    fireEvent.click(finder());
     await settle();
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -149,7 +247,7 @@ describe('OpenActions results', () => {
     renderActions(fakeOpeners(() => results.shift()!));
 
     fireEvent.click(screen.getByText('Open'));
-    fireEvent.click(screen.getByText('Finder'));
+    fireEvent.click(finder());
     await settle();
     releaseStale();
     await settle();
@@ -159,7 +257,7 @@ describe('OpenActions results', () => {
 
   it('fails loudly without a provider rather than rendering dead buttons', () => {
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(() => render(<OpenActions target="/code/app" label="app" />)).toThrow('OpenersProvider');
+    expect(() => render(<OpenActions target="/code/app" label="app" size="md" />)).toThrow('OpenersProvider');
     errorLog.mockRestore();
   });
 });

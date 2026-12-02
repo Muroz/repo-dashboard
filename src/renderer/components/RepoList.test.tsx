@@ -377,7 +377,7 @@ describe('App', () => {
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('/missing');
     expect(alert.textContent).toContain('no such folder');
-    expect(within(screen.getByRole('list', { name: 'Repositories' })).queryByText('a')).not.toBeNull();
+    expect(within(screen.getByRole('list', { name: 'Repositories' })).getByTestId('repo-name').textContent).toBe('a');
   });
 
   it('shows a missing git once for the scan, not on each card', () => {

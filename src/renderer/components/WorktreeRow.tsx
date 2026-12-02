@@ -160,7 +160,7 @@ export function WorktreeRow({ repoId, index, worktree, shownPath, summary, stale
       )}
 
       <span {...stylex.props(worktreeGrid.cell, worktreeGrid.actions)}>
-        <OpenActions target={{ repoId, index }} label={`worktree ${shownPath}`} disabled={stale} />
+        <OpenActions target={{ repoId, index }} label={`worktree ${shownPath}`} size="sm" disabled={stale} />
       </span>
     </li>
   );

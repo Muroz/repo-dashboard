@@ -105,6 +105,14 @@ const rows = () => within(section()).getAllByTestId('worktree');
 const rowFor = (shown: string) => rows().find((row) => within(row).getByTestId('worktree-path').textContent === shown)!;
 const toggleFor = (shown: string) => within(rowFor(shown)).getByRole('button', { name: `Details for worktree ${shown}` });
 
+const ROW_ACTIONS = ['Open', 'Reveal in Finder', 'Open Terminal'] as const;
+/** A row's Open, Reveal in Finder and Open Terminal buttons, in that order. */
+const rowActionButtons = (row: HTMLElement) => [
+  within(row).getByText('Open') as HTMLButtonElement,
+  within(row).getByRole('button', { name: 'Reveal in Finder' }) as HTMLButtonElement,
+  within(row).getByRole('button', { name: 'Open Terminal' }) as HTMLButtonElement,
+];
+
 function withList(worktrees: WorktreeInfo[], summaries: [string, WorktreeSummaryResult][] = []): RepoEntry {
   return {
     ...fx.withWorktrees,
@@ -300,8 +308,7 @@ describe('prunable and missing rows (ADR-0020 clause 5)', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(getWorktreeDetails).not.toHaveBeenCalled();
 
-    for (const name of ['Open', 'Finder', 'Terminal']) {
-      const button = within(row).getByText(name) as HTMLButtonElement;
+    for (const button of rowActionButtons(row)) {
       expect(button.disabled).toBe(false);
       fireEvent.click(button);
     }
@@ -495,11 +502,11 @@ describe('hostile worktree fields (ADR-0020 clause 8)', () => {
 describe('open actions (ADR-0020 clause 8)', () => {
   it.each([
     { button: 'Open', method: 'openInVSCode' },
-    { button: 'Finder', method: 'revealInFinder' },
-    { button: 'Terminal', method: 'openTerminal' },
+    { button: 'Reveal in Finder', method: 'revealInFinder' },
+    { button: 'Open Terminal', method: 'openTerminal' },
   ] as const)('$button sends exactly { repoId, index } for the row', async ({ button, method }) => {
     renderCard(fx.withWorktrees);
-    fireEvent.click(within(rowFor('~/Coding/with-worktrees-detached')).getByText(button));
+    fireEvent.click(rowActionButtons(rowFor('~/Coding/with-worktrees-detached'))[ROW_ACTIONS.indexOf(button)]!);
     await act(async () => {});
     expect(openers[method].mock.calls).toEqual([[{ repoId: fx.withWorktrees.id, index: 1 }]]);
     expect(openers[method].mock.calls.flat()).not.toContain(DETACHED);
@@ -511,9 +518,7 @@ describe('open actions (ADR-0020 clause 8)', () => {
     { name: 'current', entry: fx.withWorktrees, disabled: false },
   ])('with $name details, every row action is disabled: $disabled', async ({ entry, disabled }) => {
     const { card } = renderCard(entry);
-    const rowButtons = rows().flatMap((row) =>
-      ['Open', 'Finder', 'Terminal'].map((name) => within(row).getByText(name) as HTMLButtonElement),
-    );
+    const rowButtons = rows().flatMap(rowActionButtons);
     expect(rowButtons).toHaveLength(12);
     for (const button of rowButtons) {
       expect(button.disabled).toBe(disabled);

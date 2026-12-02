@@ -2,6 +2,8 @@ import * as stylex from '@stylexjs/stylex';
 import { createContext, useContext, useRef, useState } from 'react';
 import type { OpenResult, OpenTarget, OpenersApi } from '../../shared/types';
 import { controlStyles } from './controlStyles';
+import { IconButton } from './IconButton';
+import { FolderOpenIcon, TerminalIcon } from './icons';
 
 const styles = stylex.create({
   actions: {
@@ -37,13 +39,18 @@ export interface OpenActionsProps {
    * the path itself (ADR-0020 clause 8).
    */
   target: OpenTarget;
-  /** Names the folder in the button labels, for screen readers. */
+  /**
+   * Names the folder for screen readers: in the Open in VS Code name, and as
+   * the Finder and Terminal buttons' description.
+   */
   label: string;
+  /** The Finder and Terminal icon buttons: `md` (32px) on a repo card, `sm` (28px) on a worktree row. */
+  size: 'md' | 'sm';
   disabled?: boolean | undefined;
 }
 
 /** Shows the Open in VS Code, Reveal in Finder and Open Terminal buttons for one folder. */
-export function OpenActions({ target, label, disabled }: OpenActionsProps) {
+export function OpenActions({ target, label, size, disabled }: OpenActionsProps) {
   const openers = useContext(OpenersContext);
   if (openers === null) throw new Error('OpenActions needs an OpenersProvider');
   const [message, setMessage] = useState<string | null>(null);
@@ -73,24 +80,22 @@ export function OpenActions({ target, label, disabled }: OpenActionsProps) {
       >
         Open
       </button>
-      <button
-        type="button"
-        aria-label={`Reveal ${label} in Finder`}
-        disabled={disabled}
-        {...stylex.props(controlStyles.button, controlStyles.focusRing)}
+      <IconButton
+        icon={FolderOpenIcon}
+        size={size}
+        label="Reveal in Finder"
+        description={label}
+        disabled={disabled ?? false}
         onClick={() => run((t) => openers.revealInFinder(t))}
-      >
-        Finder
-      </button>
-      <button
-        type="button"
-        aria-label={`Open ${label} in Terminal`}
-        disabled={disabled}
-        {...stylex.props(controlStyles.button, controlStyles.focusRing)}
+      />
+      <IconButton
+        icon={TerminalIcon}
+        size={size}
+        label="Open Terminal"
+        description={label}
+        disabled={disabled ?? false}
         onClick={() => run((t) => openers.openTerminal(t))}
-      >
-        Terminal
-      </button>
+      />
       {message !== null && (
         <span role="alert" {...stylex.props(styles.message)}>
           {message}
