@@ -10,6 +10,7 @@ Accepted
 - Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 10: adds a filter from the user's own config, such as git-lfs, that reads the repo's config during the fast-forward's checkout.
 - Amends [ADR-0009](0009-a-branch-that-is-only-behind-its-upstream-may-be-f.md) clause 5: the app also refuses a repo that sets an update key or names another work tree.
 - Amended by [ADR-0032](0032-the-fast-forward-is-refused-when-the-work-tree-is-.md) clause 3
+- Amended by [ADR-0033](0033-a-refused-fetch-still-runs-rev-parse-and-the-fast-forward-tests-name-their-rows.md) clause 4: ADR-0033 clause 2 names the filter, work-tree and subfolder rows, and its Consequences list every kind of update key that blocks a fast-forward.
 
 ## Context
 ADR-0009 clause 5 refuses a repo whose own config defines a filter driver. A filter the user's global config defines still runs on every file the fast-forward checks out. git-lfs is the common one: `git lfs install` adds `filter.lfs.process` to the user's global config, and an upstream commit only needs a `.gitattributes` line to send files through it.

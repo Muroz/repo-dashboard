@@ -6,9 +6,9 @@ import { spawn } from 'node:child_process';
 import type { OpenResult } from '../shared/types';
 import { isExecutableFile, realFs, resolveProgram, type ProgramFs } from './programPath';
 
-// VS Code's own copy of `code`. It is there even when the user never ran
-// "Install 'code' command in PATH", which is the step that puts `code` on the
-// search path.
+// VS Code's own copy of `code`. When the app looks for the VS Code binary and
+// finds no `code` on the search path, it tries this copy. The copy is there
+// even when the user never ran "Install 'code' command in PATH".
 export const VSCODE_BUNDLED_CODE = '/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code';
 
 export interface ResolveCodeOptions {

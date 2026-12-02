@@ -27,7 +27,8 @@ beforeEach(() => {
 describe('preload list prefs bridge', () => {
   const saved: ListPrefs = { sort: 'lastCommit', filter: 'changes', typeFilter: ['rust'] };
 
-  // The channel names are written out so a renamed constant on one side only fails here.
+  // These rows spell out each channel name instead of importing it, so a
+  // channel renamed in main or in the preload alone fails here.
   it.each([
     { method: 'getListPrefs', call: () => api.getListPrefs(), args: ['settings:get'] },
     {

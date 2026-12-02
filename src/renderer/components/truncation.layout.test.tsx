@@ -164,8 +164,9 @@ describe('closed Disclosure rows (ADR-0019 clauses 2 and 5)', () => {
   const diverged: RepoEntry = { ...entry, details: { ...details, upstream: { name: upstreamName, ahead: 3, behind: 2 } } };
   const upstreamText = (card: HTMLElement) => within(within(card).getByTestId('upstream')).getByText(upstreamName);
 
-  // Each row holds its Disclosure triggers next to long text. Closed, it stays
-  // exactly one row high, and the long text cuts rather than wraps.
+  // The upstream row holds its Disclosure triggers next to long text, and the
+  // note bar holds only long text. Closed, each stays exactly one row high, and
+  // the long text cuts rather than wraps.
   it.each<[string, RepoEntry, string, string[], ((card: HTMLElement) => HTMLElement)[]]>([
     [
       'upstream row, ahead and behind',

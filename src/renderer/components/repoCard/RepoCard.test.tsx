@@ -59,9 +59,10 @@ function openWorktrees(card: HTMLElement) {
 const text = (card: HTMLElement, testId: string) => within(card).getByTestId(testId).textContent;
 
 /**
- * The colours an element paints with. StyleX puts dynamic values in inline
- * CSS variables, so read those rather than computed styles, which jsdom
- * cannot resolve from StyleX classes.
+ * The values of the element's inline style properties, trimmed, lower-cased
+ * and sorted. StyleX puts dynamic colours in inline CSS variables, so these
+ * are the colours the element paints with; jsdom can't resolve computed
+ * styles from StyleX classes. An element with no dynamic colour returns `[]`.
  */
 function paintedColors(element: HTMLElement): string[] {
   const values: string[] = [];

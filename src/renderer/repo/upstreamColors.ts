@@ -11,7 +11,10 @@ import type { UpstreamState } from './upstreamState';
 export interface UpstreamColor {
   bg: string;
   fg: string;
-  /** The card's left edge. Set only for states that need the user's attention. */
+  /**
+   * The colour of the card's left edge (its inline-start border). Only states
+   * that need the user's attention set it; `null` means the card has no edge.
+   */
   edge: string | null;
 }
 
@@ -46,7 +49,10 @@ export function upstreamPillStyle(state: UpstreamState) {
   return styles.pill(bg, fg);
 }
 
-/** The edge colour style for `state`, or `null` when the card keeps no edge. */
+/**
+ * The style that colours the card's left edge for `state`. `null` means the
+ * state gets no edge, so `RepoCard` draws none.
+ */
 export function upstreamEdgeStyle(state: UpstreamState) {
   const { edge } = UPSTREAM_COLORS[state];
   return edge === null ? null : styles.edge(edge);

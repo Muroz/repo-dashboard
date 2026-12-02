@@ -1,7 +1,13 @@
-// A fetch through runGit against real git, real transports and repos whose
-// config names a program (ADR-0008 clause 6, ADR-0013). Each row first runs
-// plain git in the same repo to prove the planted program really runs, then
-// runs the fetch through runGit and checks that it did not.
+// A fetch through runGit against real git, real transports and hostile repos.
+//
+// - Program rows (ADR-0008 clause 6, ADR-0013): the repo's config names a
+//   program. Each row first runs plain git in the same repo to prove the
+//   planted program really runs, then runs the fetch through runGit and checks
+//   that it did not.
+// - Connection rows (ADR-0014): the repo's config sets `cookieFile` with
+//   `saveCookies`, `sslVerify`, `sslCAInfo`, `http.proxy`, `remote.<name>.proxy`
+//   or `curloptResolve`. Each row first shows that plain git uses the repo's
+//   setting, then checks that runGit refuses the fetch before git can use it.
 
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

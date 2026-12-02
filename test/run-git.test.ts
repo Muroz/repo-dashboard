@@ -684,7 +684,7 @@ describe('runGit errors', () => {
       stderr: 'xcrun: error: invalid active developer path (/x)\n',
       kind: 'exit',
     },
-  ])('returns $kind when /usr/bin/git stops with $name', async ({ git, stderr, kind }) => {
+  ])('returns $kind when $git stops with $name', async ({ git, stderr, kind }) => {
     // For `status`, the failing call is the git-dir lookup that runs first.
     for (const args of [['remote', '-v'], ['status', '--porcelain=v2', '--branch']]) {
       const result = await runGit(repoPath, args, alwaysFails(stderr), () => git);

@@ -41,7 +41,11 @@ export interface ParsedConfig {
 // A key line: the key name, up to whitespace, `=` or a comment.
 const KEY = /^\s*([^\s=#;]+)/;
 const PROXY_KEYS = new Set(['proxy', 'proxyauthmethod']);
-// git-lfs passes these on to `ssh` and to `git credential`, which run them.
+// Keys outside the `lfs` and `credential` sections that git-lfs reads from the
+// repo. It passes `core.sshCommand` and `core.askPass` on to `ssh` and to
+// `git credential`, which run them, and `remote.<name>.lfsurl` and
+// `lfspushurl` pick the server it sends the user's credentials to (ADR-0016
+// clause 1).
 const PROGRAM_KEYS: Readonly<Record<string, ReadonlySet<string>>> = {
   core: new Set(['sshcommand', 'askpass']),
   remote: new Set(['lfsurl', 'lfspushurl']),

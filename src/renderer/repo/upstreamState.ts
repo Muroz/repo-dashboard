@@ -1,6 +1,8 @@
 // How a branch stands against its upstream, from the counts the scan already
-// read from `git status --porcelain=v2 --branch`. The app fetches only with
-// Fetch on refresh on (ADR-0008), so the state is only as fresh as the last fetch.
+// read from `git status --porcelain=v2 --branch`. Under ADR-0008 clause 2,
+// every scan fetches when Fetch on refresh is on and never fetches when it is
+// off. A repo whose config sets an http or proxy key gets no fetch (ADR-0014).
+// So the state is only as fresh as that repo's last fetch.
 
 import type { RepoDetails } from '../../shared/types';
 

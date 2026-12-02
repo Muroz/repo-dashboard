@@ -2293,7 +2293,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-050
-    status: todo
+    status: done
     title: Docs, comment and test-title cleanup from review follow-ups
     description: "Applies the wording follow-ups the reviews of T-011 to T-034 left
       open: code comments, doc comments, test titles and two ADR files. It changes

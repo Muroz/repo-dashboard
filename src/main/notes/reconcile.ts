@@ -57,8 +57,8 @@ const remoteFields = (remoteUrl: string | null): Pick<NoteRecord, 'normalizedOri
  * - Otherwise, the note moves to the one repo whose normalized origin URL
  *   equals its own. It does not move when another note already has that
  *   repo's realpath, or when a second unmatched note would also move to it.
- *   It also waits until the scan reads every repo's remote, since an unread
- *   remote could be a second match.
+ *   It also does not move if the scan left any repo's remote unread, since
+ *   an unread remote could be a second match.
  * - Otherwise, it gets `orphaned: true` and keeps its realpath and paths.
  *
  * A scan that could not read part of the disk must not look as if the repos

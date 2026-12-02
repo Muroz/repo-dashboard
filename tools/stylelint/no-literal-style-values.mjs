@@ -3,8 +3,10 @@
 // - `0`, `100%`, `auto`, `inherit`, `currentColor` or `none`;
 // - unitless numbers inside `calc()`, `min()`, `max()` or `clamp()`;
 // - bare names in `transition` and `animation`, such as `opacity` or `linear`;
-// - lengths and width or line-style keywords in `border`, `outline`,
-//   `text-decoration` and `column-rule`, whose colour must still be a token.
+// - in `border`, `outline`, `text-decoration` and `column-rule`, whose colour
+//   must still be a token: lengths, numbers, width and line-style keywords,
+//   the `text-decoration-line` keywords `underline`, `overline` and
+//   `line-through`, and `wavy` and `from-font`.
 // The rule skips every descriptor inside `@font-face`.
 // literalValues.mjs holds the property list and the value check.
 

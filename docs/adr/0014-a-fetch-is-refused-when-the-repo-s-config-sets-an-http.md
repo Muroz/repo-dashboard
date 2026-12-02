@@ -10,6 +10,7 @@ Accepted
 - Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 10: adds the https connection settings a repo's config names to the list.
 - Amends [ADR-0008](0008-git-fetch-runs-only-when-the-user-turns-on-fetch-o.md) clause 2: a repo whose config sets one of these keys gets no fetch.
 - Related to [ADR-0013](0013-a-fetch-sets-git-allow-protocol-and-git-proxy-comma.md), whose Consequences leave the cookie file path open. This ADR closes it.
+- Amended by [ADR-0033](0033-a-refused-fetch-still-runs-rev-parse-and-the-fast-forward-tests-name-their-rows.md) clause 2: `rev-parse` still runs before a refused fetch, as ADR-0033 clause 1 records.
 
 ## Context
 A fetch over https passes the user's own credential helpers (ADR-0008 clause 6). A scanned repo's config can still change the connection those credentials travel over:

@@ -1,8 +1,9 @@
 // Edits the roots, ignore patterns, skip list, Fetch on refresh, Allow
 // fast-forward and Theme in `settings.json`. Main
 // checks and saves every change and returns the saved list, which this view
-// then shows. Changes apply from the next scan, automatic or Refresh. Adding a
-// root through the folder picker starts that scan.
+// then shows. Theme applies at once. The other changes apply from the next
+// scan, automatic or Refresh. Adding a root through the folder picker starts
+// that scan.
 
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useState, type FormEvent } from 'react';

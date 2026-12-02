@@ -215,7 +215,8 @@ describe('EntryNote', () => {
 
   it.each([
     { result: { ok: false, code: 'UNKNOWN_REPO' } as const, message: /not in the current scan/ },
-    // The handler accepts exactly `MAX_NOTE_LENGTH` characters, so the limit is "at most".
+    // The limit is at most `MAX_NOTE_LENGTH` (20,000) characters, a note of
+    // that length included, so the message says "or fewer".
     {
       result: { ok: false, code: 'TOO_LONG' } as const,
       message: new RegExp(`too long.*Keep it to ${MAX_NOTE_LENGTH} characters or fewer\\.`),

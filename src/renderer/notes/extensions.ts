@@ -34,9 +34,11 @@ const ImagesAsLinks = Extension.create({
 
 /**
  * Notes written before Markdown support are plain text, one thought per line.
- * With `breaks: true` each newline parses as a hard break, and this writes it
- * back as a bare newline instead of tiptap-markdown's `\` plus newline, so an
- * edited plain-text note keeps its lines as they were.
+ * With `breaks: true` each newline parses as a hard break. This writes a break
+ * that follows text as a bare newline, so an edited plain-text note keeps its
+ * lines as they were. A break with no text before it is written as `\` plus
+ * newline, a break inside a heading as a space, and a break at the end of a
+ * block as nothing.
  */
 const LineBreak = HardBreak.extend({
   addStorage() {
