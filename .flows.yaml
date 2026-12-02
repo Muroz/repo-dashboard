@@ -44,6 +44,11 @@ delivery:
     - Bash(pnpm test:*)
     - Bash(pnpm exec:*)
 
+standards:
+  # The git layer drew most of the review blockers: these are the hostile-repo paths found so far.
+  - path: docs/standards/git-hostile-repos.md
+    reviewers: [security, correctness]
+
 conventions:
   - TypeScript everywhere, strict mode.
   - Styling with StyleX and unstyled Radix primitives. No Tailwind or Tailwind-based kits.
