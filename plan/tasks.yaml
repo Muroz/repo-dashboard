@@ -3590,7 +3590,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-072
-    status: todo
+    status: done
     title: remoteUrl.ts builds a credential-free https web page URL and the
       github.com or gitlab.com repo identity with issue and pull request list URLs
     description: Adds pure functions in src/main/git/remoteUrl.ts that turn a
