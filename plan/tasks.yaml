@@ -2815,7 +2815,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-058
-    status: todo
+    status: done
     title: Bundle the README's Fetch on refresh help section into the renderer at
       build time
     description: Adds a build-time step that extracts the README.md section headed
