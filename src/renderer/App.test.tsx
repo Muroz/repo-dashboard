@@ -105,9 +105,41 @@ describe('App worktree rows', () => {
 });
 
 describe('App header', () => {
-  it('opens the Legend from the header', () => {
+  it('opens the Settings view from the gear button', () => {
     render(<App api={api} />);
-    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'Legend' }));
+    const settingsView = () => screen.getByText('Loading settings…').closest('[hidden]');
+    expect(settingsView()).not.toBeNull();
+    const button = within(screen.getByRole('banner')).getByRole('button', { name: 'Settings' });
+    expect(button.getAttribute('aria-current')).toBeNull();
+
+    fireEvent.click(button);
+    expect(settingsView()).toBeNull();
+    expect(button.getAttribute('aria-current')).toBe('page');
+    expect(button.querySelector('svg')).not.toBeNull();
+  });
+
+  it('opens the Legend dialog from the info button', () => {
+    render(<App api={api} />);
+    const button = within(screen.getByRole('banner')).getByRole('button', { name: 'Legend' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(button);
     expect(screen.getByRole('dialog', { name: 'Legend' })).toBeTruthy();
+    expect(button.querySelector('svg')).not.toBeNull();
+  });
+
+  it('shows Settings and Legend only in their tooltips', () => {
+    render(<App api={api} />);
+    const header = within(screen.getByRole('banner'));
+    expect(header.queryByText('Settings')).toBeNull();
+    expect(header.queryByText('Legend')).toBeNull();
+    expect(screen.getByRole('banner').textContent).not.toMatch(/Settings|Legend/);
+
+    for (const name of ['Settings', 'Legend']) {
+      const button = header.getByRole('button', { name });
+      fireEvent.mouseEnter(button);
+      expect(header.getByRole('tooltip').textContent).toBe(name);
+      fireEvent.mouseLeave(button);
+      expect(header.queryByRole('tooltip')).toBeNull();
+    }
   });
 });

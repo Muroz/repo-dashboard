@@ -7,6 +7,7 @@
 
 import * as stylex from '@stylexjs/stylex';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { controlStyles } from '../../src/renderer/components/controlStyles';
 import { IconButton, type IconButtonProps } from '../../src/renderer/components/IconButton';
@@ -87,6 +88,36 @@ describe('IconButton', () => {
       expect(screen.queryByRole('tooltip')).toBeNull();
     },
   );
+
+  it.each(Object.entries(openBy))('opens the tooltip by %s again once the button is enabled again', (_how, open) => {
+    const props = { label: LABEL, icon: GearIcon, size: 'md', onClick: vi.fn() } as const;
+    const { rerender } = render(<IconButton {...props} disabled />);
+    rerender(<IconButton {...props} />);
+    const button = screen.getByRole('button');
+    act(() => button.blur());
+    fireEvent.mouseLeave(button);
+    open(button);
+    expect(screen.getByRole('tooltip').textContent).toBe(LABEL);
+  });
+
+  it('marks the button current only when asked, with the current-view look', () => {
+    const current = stylex.create({ look: { backgroundColor: 'var(--color-accent-subtle)', color: 'var(--color-text)' } });
+    const { rerender } = render(<IconButton label={LABEL} icon={GearIcon} size="md" onClick={vi.fn()} />);
+    const button = screen.getByRole('button');
+    expect(button.hasAttribute('aria-current')).toBe(false);
+    expect(hasClasses(button, classesOf(stylex.props(current.look)))).toBe(false);
+
+    rerender(<IconButton label={LABEL} icon={GearIcon} size="md" onClick={vi.fn()} current />);
+    expect(button.getAttribute('aria-current')).toBe('page');
+    expect(hasClasses(button, classesOf(stylex.props(current.look)))).toBe(true);
+    expect(hasClasses(button, classesOf(stylex.props(expected.colour)))).toBe(false);
+  });
+
+  it('passes ref to the button element', () => {
+    const ref = createRef<HTMLButtonElement>();
+    render(<IconButton ref={ref} label={LABEL} icon={GearIcon} size="md" onClick={vi.fn()} />);
+    expect(ref.current).toBe(screen.getByRole('button'));
+  });
 
   it('shows no tooltip on hover while disabled', () => {
     render(<IconButton label={LABEL} icon={GearIcon} size="md" onClick={vi.fn()} disabled />);

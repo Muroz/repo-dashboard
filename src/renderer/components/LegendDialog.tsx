@@ -1,10 +1,11 @@
-// The Legend button and the dialog it opens, which lists every glossary term
+// The Legend icon button and the dialog it opens, which lists every glossary term
 // with a sample of its label and its explanation, then a swatch for each
 // project type and upstream state in the card's own badge colours (ADR-0017
 // clause 5). Radix Dialog closes it on Escape and returns focus to the button.
 
 import * as Dialog from '@radix-ui/react-dialog';
 import * as stylex from '@stylexjs/stylex';
+import { useRef, useState } from 'react';
 import { PROJECT_TYPES } from '../../shared/types';
 import { glossary, TERMS } from '../glossary';
 import { upstreamPillStyle, upstreamTone } from '../repo/upstreamColors';
@@ -13,14 +14,11 @@ import { PROJECT_TYPE_LABELS, typeColorStyle } from '../theme/projectTypeColors'
 import { badgeStyles } from './badgeStyles';
 import { controlStyles } from './controlStyles';
 import { dialogStyles } from './dialogStyles';
+import { IconButton } from './IconButton';
+import { InfoCircleIcon } from './icons';
 import { termLookStyle } from './termLook';
 
 const styles = stylex.create({
-  trigger: {
-    fontSize: 'var(--font-size-md)',
-    paddingBlock: 'var(--space-2)',
-    paddingInline: 'var(--space-5)',
-  },
   body: {
     display: 'flex',
     flexDirection: 'column',
@@ -70,18 +68,23 @@ const SAMPLE_UPSTREAM: UpstreamInput = {
 };
 
 export function LegendDialog() {
+  const [open, setOpen] = useState(false);
+  // IconButton takes no extra props, so it can't be a Radix `Dialog.Trigger`.
+  // Without a trigger Radix has nowhere to send focus on close, so the dialog
+  // sends it back to the button itself.
+  const buttonRef = useRef<HTMLButtonElement>(null);
   return (
-    <Dialog.Root>
-      <Dialog.Trigger asChild>
-        <button type="button" {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.trigger)}>
-          Legend
-        </button>
-      </Dialog.Trigger>
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <IconButton ref={buttonRef} icon={InfoCircleIcon} size="md" label="Legend" onClick={() => setOpen(true)} />
       <Dialog.Portal>
         <Dialog.Overlay {...stylex.props(dialogStyles.overlay)} />
         <Dialog.Content
           aria-modal="true"
           aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            buttonRef.current?.focus();
+          }}
           {...stylex.props(dialogStyles.panel, dialogStyles.wide)}
         >
           <Dialog.Title {...stylex.props(dialogStyles.title)}>Legend</Dialog.Title>

@@ -4,7 +4,7 @@
 // can't give the button a second name or a native tooltip.
 
 import * as stylex from '@stylexjs/stylex';
-import { useId, type ComponentType } from 'react';
+import { useId, type ComponentType, type Ref } from 'react';
 import { controlStyles } from './controlStyles';
 import { Tooltip } from './Tooltip';
 
@@ -44,6 +44,14 @@ const styles = stylex.create({
     height: 'var(--size-icon-button-sm)',
     width: 'var(--size-icon-button-sm)',
   },
+  // Matches the header's current view tab.
+  current: {
+    backgroundColor: {
+      default: 'var(--color-accent-subtle)',
+      ':hover': 'var(--color-accent-subtle)',
+    },
+    color: 'var(--color-text)',
+  },
   // Read by screen readers but not drawn.
   visuallyHidden: {
     borderWidth: 0,
@@ -70,24 +78,39 @@ export interface IconButtonProps {
    * action applies to. Use it when several buttons on screen share a label.
    */
   description?: string;
+  /** Marks the button as the link to the view on screen, as a nav tab does. */
+  current?: boolean;
+  /** Lets a dialog move focus back to the button when it closes. */
+  ref?: Ref<HTMLButtonElement>;
 }
 
-export function IconButton({ label, icon: Icon, size, onClick, disabled = false, description }: IconButtonProps) {
+export function IconButton({
+  label,
+  icon: Icon,
+  size,
+  onClick,
+  disabled = false,
+  description,
+  current = false,
+  ref,
+}: IconButtonProps) {
   const descriptionId = useId();
   return (
     <Tooltip text={label} disabled={disabled}>
       {(trigger) => (
         <>
           <button
+            ref={ref}
             type="button"
             aria-label={label}
+            aria-current={current ? 'page' : undefined}
             disabled={disabled}
             onClick={onClick}
             {...trigger}
             // Never the tooltip: it repeats the accessible name, so linking it
             // would make a screen reader say the label twice.
             aria-describedby={description === undefined ? undefined : descriptionId}
-            {...stylex.props(styles.button, styles[size], controlStyles.focusRing)}
+            {...stylex.props(styles.button, styles[size], controlStyles.focusRing, current && styles.current)}
           >
             <Icon />
           </button>

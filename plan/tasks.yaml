@@ -2564,7 +2564,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-054
-    status: todo
+    status: done
     title: Header Settings and Legend as gear and info-circle icon buttons, with an
       offline icon e2e check
     description: Replaces the header's Settings and Legend text buttons with

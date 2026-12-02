@@ -4,6 +4,8 @@ import type { RepoDashboardApi, RepoDetails } from '../shared/types';
 import { CommitsProvider } from './components/CommitListDisclosure';
 import { controlStyles } from './components/controlStyles';
 import { NotesProvider } from './components/EntryNote';
+import { IconButton } from './components/IconButton';
+import { GearIcon } from './components/icons';
 import { LegendDialog } from './components/LegendDialog';
 import { OpenersProvider } from './components/OpenActions';
 import { RefreshButton } from './components/RefreshButton';
@@ -42,6 +44,7 @@ const styles = stylex.create({
     margin: 0,
   },
   nav: {
+    alignItems: 'center',
     display: 'flex',
     gap: 'var(--space-2)',
     marginInlineStart: 'auto',
@@ -75,10 +78,10 @@ const styles = stylex.create({
 
 type View = 'repos' | 'orphans' | 'settings';
 
-const VIEWS: readonly { id: View; label: string }[] = [
+/** The views with a text tab. Settings has a gear icon button instead (ADR-0034 clause 8). */
+const TEXT_VIEWS: readonly { id: View; label: string }[] = [
   { id: 'repos', label: 'Repos' },
   { id: 'orphans', label: 'Orphaned notes' },
-  { id: 'settings', label: 'Settings' },
 ];
 
 export interface AppProps {
@@ -170,7 +173,7 @@ export function App({ api, store: givenStore }: AppProps) {
       <header {...stylex.props(styles.header)}>
         <h1 {...stylex.props(styles.title)}>Repo Dashboard</h1>
         <nav aria-label="Views" {...stylex.props(styles.nav)}>
-          {VIEWS.map(({ id, label }) => (
+          {TEXT_VIEWS.map(({ id, label }) => (
             <button
               key={id}
               type="button"
@@ -181,6 +184,13 @@ export function App({ api, store: givenStore }: AppProps) {
               {label}
             </button>
           ))}
+          <IconButton
+            icon={GearIcon}
+            size="md"
+            label="Settings"
+            current={view === 'settings'}
+            onClick={openSettings}
+          />
         </nav>
         <LegendDialog />
         <RefreshButton scanning={state.scanning} onRefresh={() => api.startScan()} />

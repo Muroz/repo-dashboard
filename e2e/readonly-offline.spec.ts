@@ -1,6 +1,7 @@
 // Launches the built app against scratch repos and checks that it leaves them
-// untouched and makes no network requests (ADR-0001, ADR-0002), and that the
-// bundled Inter font loads from the app itself (ADR-0018). The app writes
+// untouched and makes no network requests (ADR-0001, ADR-0002), that the
+// bundled Inter font loads from the app itself (ADR-0018), and that the icon
+// buttons draw their icons without the network (ADR-0034). The app writes
 // two spy logs for this test, named by `E2E_GIT_LOG` and `E2E_NET_LOG` (see
 // `src/main/e2eLog.ts`).
 
@@ -46,6 +47,26 @@ async function launch(ws: Workspace, root: string): Promise<ElectronApplication>
     cwd: APP_DIR,
     env: { ...process.env, E2E_GIT_LOG: ws.gitLog, E2E_NET_LOG: ws.netLog },
   });
+}
+
+const isNetworkUrl = (url: string) => /^(?:https?|wss?):/i.test(url);
+
+/**
+ * Collects every URL the app's pages ask for, and apart from those the http,
+ * https and WebSocket ones. Attach it right after launch, before
+ * `firstWindow`, so it sees the page load.
+ */
+function watchNetworkUrls(app: ElectronApplication): { all: string[]; network: string[] } {
+  const urls = { all: [] as string[], network: [] as string[] };
+  const collect = (url: string) => {
+    urls.all.push(url);
+    if (isNetworkUrl(url)) urls.network.push(url);
+  };
+  app.context().on('request', (request) => collect(request.url()));
+  const watchSockets = (page: Page) => page.on('websocket', (socket) => collect(socket.url()));
+  app.windows().forEach(watchSockets);
+  app.on('window', watchSockets);
+  return urls;
 }
 
 function readJsonLines<T>(file: string): T[] {
@@ -186,10 +207,30 @@ test.describe('read-only and offline', () => {
     expect(statusBefore.get(FIXTURE_REPOS.dirty)).toMatch(/^\?\? untracked\.txt$/m);
 
     const app = await launch(ws, root);
+    const requested = watchNetworkUrls(app);
     let closed = false;
     try {
       const page = await app.firstWindow();
       await waitForListing(page, Object.values(FIXTURE_REPOS));
+
+      // ADR-0034 clause 9: the icons are inline SVG, so they draw with the
+      // network blocked and fetch nothing.
+      const firstCard = page.getByTestId('repo-card').first();
+      const iconButtons = {
+        Settings: page.getByRole('button', { name: 'Settings', exact: true }),
+        Legend: page.getByRole('button', { name: 'Legend', exact: true }),
+        'Reveal in Finder': firstCard.getByRole('button', { name: 'Reveal in Finder', exact: true }).first(),
+        'Open Terminal': firstCard.getByRole('button', { name: 'Open Terminal', exact: true }).first(),
+      };
+      for (const [name, button] of Object.entries(iconButtons)) {
+        const box = await button.locator('svg').boundingBox();
+        expect(box, `${name} icon`).not.toBeNull();
+        expect(box!.width, `${name} icon width`).toBeGreaterThan(0);
+        expect(box!.height, `${name} icon height`).toBeGreaterThan(0);
+      }
+      // The listener saw the app's own loads, so an empty network list means something.
+      expect(requested.all.length).toBeGreaterThan(0);
+      expect(requested.network).toEqual([]);
 
       // ADR-0018 clause 5. `check` also returns true when no face named Inter
       // exists, so the test lists the faces too. It asks for each weight,
@@ -247,6 +288,7 @@ test.describe('read-only and offline', () => {
     expect([...commands].sort()).toEqual(['log', 'remote', 'rev-parse', 'status', 'worktree']);
 
     expect(readJsonLines(ws.netLog)).toEqual([]);
+    expect(requested.network).toEqual([]);
   });
 
   test('the request log records a blocked request', async () => {
