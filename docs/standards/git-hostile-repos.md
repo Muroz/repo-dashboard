@@ -23,6 +23,14 @@ Every repo the app scans may have been written by an attacker: its `.git/config`
 - **Credentials from the user only.** Helpers, `username` and `useHttpPath` come from `git config --system|--global --get-urlmatch credential <url>`, run outside any repo, after `-c credential.helper=` clears the list. Never `--local`, `--worktree`, `--file` or `--includes` against the repo (ADR-0036). The remote URL goes in as one argv element, and only when it starts with `https://`.
 - **Never cached.** Resolve the helpers again on every fetch (ADR-0036 clause 7).
 
+## A credential fill
+
+- **One shape, one caller.** Only `credential fill`, never `approve`, `reject` or `store`, and only `src/main/hosts/hostCounts.ts` imports `src/main/git/credentialFill.ts` (ADR-0044 clause 1, enforced by `pnpm run lint:git`).
+- **No repo in reach.** git runs in a new empty folder from `fs.mkdtemp`, with `GIT_CEILING_DIRECTORIES` set to its parent. `runGit` refuses a folder that is not empty (ADR-0044 clause 2).
+- **The user's keys only.** `-c credential.helper=` and then the helpers, username and useHttpPath that the ADR-0036 lookup resolves for `https://<host>/<path>`.
+- **No prompt.** `GIT_TERMINAL_PROMPT=0`, an empty `GIT_ASKPASS` and `core.askPass`, and `SSH_ASKPASS_REQUIRE=never` (ADR-0044 clause 3).
+- **The password stays in memory.** Never log it, cache it or send it to the renderer (ADR-0044 clause 5).
+
 ## A fast-forward
 
 - **One shape.** Only `merge --ff-only --quiet @{upstream}`, with `merge.verifySignatures=false`, `merge.autoStash=false` and `submodule.recurse=false` (ADR-0015).

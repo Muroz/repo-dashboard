@@ -71,6 +71,41 @@
   --palette-red-800: #991b1b;
   --palette-red-950: #450a0a;
 
+  --palette-pink-100: #fce7f3;
+  --palette-pink-300: #f9a8d4;
+  --palette-pink-800: #9d174d;
+  --palette-pink-950: #500724;
+
+  --palette-yellow-100: #fef9c3;
+  --palette-yellow-300: #fde047;
+  --palette-yellow-800: #854d0e;
+  --palette-yellow-950: #422006;
+
+  --palette-violet-100: #ede9fe;
+  --palette-violet-300: #c4b5fd;
+  --palette-violet-800: #5b21b6;
+  --palette-violet-950: #2e1065;
+
+  --palette-rose-100: #ffe4e6;
+  --palette-rose-300: #fda4af;
+  --palette-rose-800: #9f1239;
+  --palette-rose-950: #4c0519;
+
+  --palette-blue-100: #dbeafe;
+  --palette-blue-300: #93c5fd;
+  --palette-blue-800: #1e40af;
+  --palette-blue-950: #172554;
+
+  --palette-purple-100: #f3e8ff;
+  --palette-purple-300: #d8b4fe;
+  --palette-purple-800: #6b21a8;
+  --palette-purple-950: #3b0764;
+
+  --palette-teal-100: #ccfbf1;
+  --palette-teal-300: #5eead4;
+  --palette-teal-800: #115e59;
+  --palette-teal-950: #042f2e;
+
   /* Light theme: semantic colours. Mirror every one in the dark block. */
   --color-surface: var(--palette-slate-50);
   --color-surface-hover: var(--palette-slate-100);
@@ -120,6 +155,20 @@
   --color-badge-python-bg: var(--palette-indigo-100);
   --color-badge-go-fg: var(--palette-cyan-800);
   --color-badge-go-bg: var(--palette-cyan-100);
+  --color-badge-swift-fg: var(--palette-pink-800);
+  --color-badge-swift-bg: var(--palette-pink-100);
+  --color-badge-java-fg: var(--palette-yellow-800);
+  --color-badge-java-bg: var(--palette-yellow-100);
+  --color-badge-kotlin-fg: var(--palette-violet-800);
+  --color-badge-kotlin-bg: var(--palette-violet-100);
+  --color-badge-ruby-fg: var(--palette-rose-800);
+  --color-badge-ruby-bg: var(--palette-rose-100);
+  --color-badge-php-fg: var(--palette-blue-800);
+  --color-badge-php-bg: var(--palette-blue-100);
+  --color-badge-dotnet-fg: var(--palette-purple-800);
+  --color-badge-dotnet-bg: var(--palette-purple-100);
+  --color-badge-elixir-fg: var(--palette-teal-800);
+  --color-badge-elixir-bg: var(--palette-teal-100);
 
   /*
    * Theme picker swatches (ADR-0035). Each holds what `--color-<name>` is in
@@ -253,6 +302,20 @@
     --color-badge-python-bg: var(--palette-indigo-950);
     --color-badge-go-fg: var(--palette-cyan-300);
     --color-badge-go-bg: var(--palette-cyan-950);
+    --color-badge-swift-fg: var(--palette-pink-300);
+    --color-badge-swift-bg: var(--palette-pink-950);
+    --color-badge-java-fg: var(--palette-yellow-300);
+    --color-badge-java-bg: var(--palette-yellow-950);
+    --color-badge-kotlin-fg: var(--palette-violet-300);
+    --color-badge-kotlin-bg: var(--palette-violet-950);
+    --color-badge-ruby-fg: var(--palette-rose-300);
+    --color-badge-ruby-bg: var(--palette-rose-950);
+    --color-badge-php-fg: var(--palette-blue-300);
+    --color-badge-php-bg: var(--palette-blue-950);
+    --color-badge-dotnet-fg: var(--palette-purple-300);
+    --color-badge-dotnet-bg: var(--palette-purple-950);
+    --color-badge-elixir-fg: var(--palette-teal-300);
+    --color-badge-elixir-bg: var(--palette-teal-950);
   }
 }
 

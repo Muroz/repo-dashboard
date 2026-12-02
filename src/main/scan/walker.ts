@@ -18,6 +18,11 @@ export interface FoundRepo {
   realpath: string;
   /** `file` for a submodule or linked worktree, whose `.git` is a file. */
   gitKind: 'dir' | 'file';
+  /**
+   * The entry names the walker's `readdir` returned for the repo's top
+   * folder. Project type detection compares only these (ADR-0041 clause 8).
+   */
+  entryNames: string[];
 }
 
 export type WalkError =
@@ -222,6 +227,7 @@ export async function walkRoots(
           path: dir,
           realpath: dirReal,
           gitKind: git.isDirectory() ? 'dir' : 'file',
+          entryNames: entries.map((entry) => entry.name),
         });
       }
 

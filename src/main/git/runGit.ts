@@ -1,16 +1,17 @@
 // The app's only way to run git (ADR-0001). It spawns the system `git` binary
 // with no shell, and only for the argument lists in `allowlist.ts`: read-only
-// commands, plus the opt-in fetch that ADR-0008 allows and the fast-forward
-// that ADR-0009 allows.
+// commands, plus the opt-in fetch that ADR-0008 allows, the fast-forward
+// that ADR-0009 allows and the `credential fill` that ADR-0044 allows.
 // `scripts/check-git-boundaries.mts` fails the build if any other module in
 // the repo, outside a short list of tests, imports `child_process`.
 
 import { execFile, type ExecFileException } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { E2E_GIT_LOG, e2eLogger } from '../e2eLog';
 import { buildSearchPath, realFs, resolveProgram, type ProgramFs } from '../programPath';
-import { isAllowedFetch, isCredentialLookup, isFastForward, validateGitArgs } from './allowlist';
+import { isAllowedFetch, isCredentialFill, isCredentialLookup, isFastForward, validateGitArgs } from './allowlist';
 import { collectConnectionKeys, collectFilterNames, collectUpdateKeys } from './repoFilters';
 
 export const GIT_NOT_FOUND_MESSAGE =
@@ -163,13 +164,26 @@ export const NO_USER_CREDENTIALS: UserCredentialKeys = { helpers: [] };
  */
 export function credentialConfig(keys: UserCredentialKeys): string[] {
   return [
-    '-c',
-    'credential.helper=',
-    ...keys.helpers.flatMap((helper) => ['-c', `credential.helper=${helper}`]),
+    ...helperConfig(keys),
     '-c',
     `credential.useHttpPath=${keys.useHttpPath ?? 'false'}`,
     ...(keys.username === undefined ? [] : ['-c', `credential.username=${keys.username}`]),
   ];
+}
+
+function helperConfig(keys: UserCredentialKeys): string[] {
+  return ['-c', 'credential.helper=', ...keys.helpers.flatMap((helper) => ['-c', `credential.helper=${helper}`])];
+}
+
+/**
+ * The `-c` options for `credential fill` (ADR-0044 clauses 2 and 3): the
+ * user's helpers after the reset, the username when the user's config sets
+ * one, useHttpPath always, and an empty `core.askPass`. The working directory
+ * holds no repo. Setting useHttpPath even when the user sets none means no
+ * repo's config can supply it if that ever fails.
+ */
+export function credentialFillConfig(keys: UserCredentialKeys): string[] {
+  return [...FORCED_CONFIG, '-c', 'core.askPass=', ...credentialConfig(keys)];
 }
 
 /**
@@ -224,16 +238,38 @@ export function fetchEnv(base: NodeJS.ProcessEnv = process.env, fs: ProgramFs = 
   };
 }
 
+/**
+ * The environment for `credential fill` (ADR-0044 clause 3): `gitEnv`, plus
+ * settings that stop git and ssh from starting any askpass program. An empty
+ * `GIT_ASKPASS` also stops git falling back to `SSH_ASKPASS`. With
+ * `GIT_CEILING_DIRECTORIES` set to the parent of `cwd`, git never looks above
+ * `cwd` for a repo, even when the temp folder sits inside one.
+ */
+export function credentialFillEnv(
+  cwd: string,
+  base: NodeJS.ProcessEnv = process.env,
+  fs: ProgramFs = realFs,
+): NodeJS.ProcessEnv {
+  return {
+    ...gitEnv(base, fs),
+    GIT_ASKPASS: '',
+    SSH_ASKPASS_REQUIRE: 'never',
+    GIT_CEILING_DIRECTORIES: path.dirname(cwd),
+  };
+}
+
 /** The folder a credential lookup runs in, outside any scanned repo (ADR-0036 clause 5). */
 export const CREDENTIAL_LOOKUP_CWD = '/';
 
 export interface RunGitOptions {
   /**
-   * Looks up the user's credential keys for a fetch. runGit calls it only
-   * after the repo's config passes the ADR-0014 check. Without it, the fetch
-   * passes on no user credential keys.
+   * Looks up the user's credential keys for a fetch or a `credential fill`.
+   * For a fetch, runGit calls it only after the repo's config passes the
+   * ADR-0014 check. Without it, git gets no user credential keys.
    */
   userCredentials?: UserCredentialReader;
+  /** Written to git's stdin. Only `credential fill` takes stdin. */
+  stdin?: string;
   /** Aborting it stops the git process and resolves the call as `aborted`. */
   signal?: AbortSignal;
 }
@@ -446,6 +482,27 @@ function redactCredential(arg: string): string {
   return key === undefined || arg === 'credential.helper=' ? arg : `${key}<redacted>`;
 }
 
+interface ChildStdin {
+  end(text: string): unknown;
+  on(event: 'error', listener: () => void): unknown;
+}
+
+/**
+ * Writes `text` and closes stdin, so git never waits for more input. Throws
+ * when the child has no stdin, which ends the call as a `spawn` failure.
+ */
+function writeStdin(child: unknown, text: string): void {
+  const stdin = (child as { stdin?: Partial<ChildStdin> | null } | null | undefined)?.stdin;
+  if (typeof stdin?.end !== 'function' || typeof stdin.on !== 'function') {
+    stopChild(child);
+    throw new Error('could not write to git');
+  }
+  // git may exit before it reads stdin. The exit code reports that, so an
+  // EPIPE here must not crash the app.
+  stdin.on('error', () => {});
+  stdin.end(text);
+}
+
 function stopChild(child: unknown): void {
   const kill = (child as { kill?: unknown } | null | undefined)?.kill;
   // SIGTERM, not SIGKILL: git removes its lock files on SIGTERM, so a stopped
@@ -457,6 +514,7 @@ function stopChild(child: unknown): void {
  * Runs one allowlisted git command in `repoPath`. It never rejects. `locate`
  * finds the git binary; tests pass a fake. A credential lookup ignores
  * `repoPath` and runs in `CREDENTIAL_LOOKUP_CWD`, outside any scanned repo.
+ * `credential fill` takes an empty folder as `repoPath`.
  */
 export async function runGit(
   repoPath: string,
@@ -485,6 +543,17 @@ export async function runGit(
   if (git === null) return fail('not_found', GIT_NOT_FOUND_MESSAGE);
 
   const isFetch = isAllowedFetch(args);
+  const isFill = isCredentialFill(args);
+  if (runOptions.stdin !== undefined && !isFill) return fail('rejected', 'only credential fill takes stdin');
+
+  const userCredentials = async (): Promise<UserCredentialKeys | GitResult> => {
+    try {
+      return (await runOptions.userCredentials?.()) ?? NO_USER_CREDENTIALS;
+    } catch (error) {
+      return fail('spawn', `could not look up your credential settings: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
   let forcedConfig: readonly string[] = FORCED_CONFIG;
   let filterOptions: string[] = [];
   let gitArgs = args;
@@ -498,13 +567,20 @@ export async function runGit(
     if (keys.length > 0) {
       return fail('rejected', `the repo's config sets ${keys[0]}, which can change how git connects`);
     }
-    let credentials = NO_USER_CREDENTIALS;
-    try {
-      credentials = (await runOptions.userCredentials?.()) ?? NO_USER_CREDENTIALS;
-    } catch (error) {
-      return fail('spawn', `could not look up your credential settings: ${error instanceof Error ? error.message : String(error)}`);
-    }
+    const credentials = await userCredentials();
+    if ('ok' in credentials) return credentials;
     forcedConfig = fetchConfig(args[args.length - 1]!, credentials);
+  } else if (isFill) {
+    // git reads the config of any repo it finds from its working directory,
+    // and that config could name a helper. An empty folder holds no repo, and
+    // `credentialFillEnv` stops git looking above it (ADR-0044 clause 2).
+    const entries = await readdir(repoPath).catch(() => null);
+    if (entries === null || entries.length > 0) {
+      return fail('rejected', `credential fill must run in an empty folder: ${repoPath}`);
+    }
+    const credentials = await userCredentials();
+    if ('ok' in credentials) return credentials;
+    forcedConfig = credentialFillConfig(credentials);
   } else if (isFastForward(args)) {
     // Switching a repo's filter off would check files out in a form the repo
     // doesn't expect, so a repo with its own filter gets no merge at all
@@ -536,7 +612,7 @@ export async function runGit(
   const cwd = isCredentialLookup(args) ? CREDENTIAL_LOOKUP_CWD : repoPath;
   const options: SpawnOptions = {
     cwd,
-    env: isFetch ? fetchEnv() : gitEnv(),
+    env: isFetch ? fetchEnv() : isFill ? credentialFillEnv(cwd) : gitEnv(),
     shell: false,
     encoding: 'utf8',
     maxBuffer: MAX_BUFFER,
@@ -603,6 +679,7 @@ export async function runGit(
           settle(fail('spawn', error.message, stderr));
         }
       });
+      if (isFill) writeStdin(child, runOptions.stdin ?? '');
     } catch (error) {
       settle(fail('spawn', error instanceof Error ? error.message : String(error)));
     }

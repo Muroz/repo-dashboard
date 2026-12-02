@@ -14,7 +14,7 @@ import { getRemote } from '../git/remote';
 import { getRepoDetails, getStatusFacts, unwrapGit as unwrap } from '../git/repoDetails';
 import { GitNotFoundError, findFilterNames, locateGit, runGit } from '../git/runGit';
 import { checkWorktreePath, getWorktrees, isLinkedWorktree } from '../git/worktrees';
-import { detectProjectTypes, type ProjectType as DetectedType } from '../project/detectProjectTypes';
+import { detectProjectTypes } from '../project/detectProjectTypes';
 import { createPool, DEFAULT_CONCURRENCY } from './pool';
 import { walkRoots, type FoundRepo, type WalkOptions } from './walker';
 
@@ -60,13 +60,6 @@ export interface ScanResult {
   dirErrors: string[];
 }
 
-const PROJECT_TYPES: Record<DetectedType, ProjectType> = {
-  Node: 'node',
-  Rust: 'rust',
-  Python: 'python',
-  Go: 'go',
-};
-
 export function toDisplayPath(p: string, homeDir: string): string {
   if (p === homeDir) return '~';
   const prefix = homeDir.endsWith(path.sep) ? homeDir : homeDir + path.sep;
@@ -91,9 +84,13 @@ async function fetchFirst(
   return { fetchError: result.message };
 }
 
-/** Reads one repo's details again, with no fetch, for example after an update (ADR-0009 clause 7). */
-export function readRepoDetails(repoPath: string): Promise<RepoDetails> {
-  return readDetails(repoPath, false);
+/**
+ * Reads one repo's details again, with no fetch, for example after an update
+ * (ADR-0009 clause 7). Only a scan's walk lists the top folder, so the caller
+ * passes the project types that scan detected.
+ */
+export function readRepoDetails(repoPath: string, projectTypes: readonly ProjectType[]): Promise<RepoDetails> {
+  return readDetails(repoPath, false, projectTypes);
 }
 
 /**
@@ -101,7 +98,11 @@ export function readRepoDetails(repoPath: string): Promise<RepoDetails> {
  * `git status` (ADR-0008 clause 2). The git calls run one after another, so
  * each pool slot holds at most one git process.
  */
-async function readDetails(repoPath: string, fetch: boolean): Promise<RepoDetails> {
+async function readDetails(
+  repoPath: string,
+  fetch: boolean,
+  projectTypes: readonly ProjectType[],
+): Promise<RepoDetails> {
   // The fetch needs the remote's name, so read it first and reuse it below.
   let fetched: { url: string | null } | null = null;
   let fetchFailure: Pick<RepoDetails, 'fetchError' | 'fetchSshKeyFailure'> = {};
@@ -113,7 +114,6 @@ async function readDetails(repoPath: string, fetch: boolean): Promise<RepoDetail
   const { lastCommit, ...facts } = await getRepoDetails(repoPath);
   const { url } = fetched ?? unwrap(await getRemote(repoPath));
   const { worktrees } = unwrap(await getWorktrees(repoPath));
-  const types = await detectProjectTypes(repoPath);
   // Only a branch that could be fast-forwarded needs the filter check, so
   // most repos cost no extra git call. A failed check leaves it unknown rather
   // than failing the card: the update handler checks again and refuses then.
@@ -129,7 +129,7 @@ async function readDetails(repoPath: string, fetch: boolean): Promise<RepoDetail
     lastCommit,
     remoteUrl: url,
     worktrees: worktrees.map(({ path: p, branch, prunable, missing }) => ({ path: p, branch, prunable, missing })),
-    projectTypes: types.map((type) => PROJECT_TYPES[type]),
+    projectTypes: [...projectTypes],
   };
 }
 
@@ -210,9 +210,14 @@ export async function runScan(
 
   // A linked worktree shares its main repo's remote-tracking refs, so it is
   // never fetched on its own.
-  const fillDetails = async (id: string, repoPath: string, fetch = true): Promise<boolean> => {
+  const fillDetails = async (
+    id: string,
+    repoPath: string,
+    projectTypes: readonly ProjectType[],
+    fetch = true,
+  ): Promise<boolean> => {
     try {
-      const details = await runJob(() => readDetails(repoPath, fetch && fetchOnRefresh));
+      const details = await runJob(() => readDetails(repoPath, fetch && fetchOnRefresh, projectTypes));
       const entry = entries.get(id);
       if (entry) entry.remoteUrl = details.remoteUrl;
       emit({ type: 'repoDetails', id, details });
@@ -232,11 +237,13 @@ export async function runScan(
   // `discoveryFinished` waits on them.
   const groupings: Promise<unknown>[] = [];
 
-  const groupOrFill = (id: string, repoPath: string): Promise<boolean> => {
+  const groupOrFill = (id: string, repoPath: string, projectTypes: readonly ProjectType[]): Promise<boolean> => {
     const grouping = decideGrouping(id, repoPath);
     groupings.push(grouping);
     return grouping.then((outcome) =>
-      outcome === 'grouped' || outcome === 'failed' ? false : fillDetails(id, repoPath, outcome === 'repo'),
+      outcome === 'grouped' || outcome === 'failed'
+        ? false
+        : fillDetails(id, repoPath, projectTypes, outcome === 'repo'),
     );
   };
 
@@ -294,7 +301,11 @@ export async function runScan(
     });
     // Queue only after `repoFound`, so no git command runs before the UI
     // knows the repo (ADR-0003 clause 5).
-    jobs.set(id, repo.gitKind === 'file' ? groupOrFill(id, repo.path) : fillDetails(id, repo.path));
+    const projectTypes = detectProjectTypes(repo.entryNames);
+    jobs.set(
+      id,
+      repo.gitKind === 'file' ? groupOrFill(id, repo.path, projectTypes) : fillDetails(id, repo.path, projectTypes),
+    );
   };
 
   try {

@@ -216,7 +216,8 @@ test('every control in Settings and in each dialog shows the focus ring', async 
       'input[checkbox]',
       'input[radio]',
     ]) {
-      expect(names.some((name) => name.startsWith(expected)), `${expected} in ${names.join(' | ')}`).toBe(true);
+      // The missing name goes last, so a log that cuts the head of a long message still shows it.
+      expect(names.some((name) => name.startsWith(expected)), `${names.join(' | ')} lacks ${expected}`).toBe(true);
     }
     expect(stops.filter((stop) => stop.outline.startsWith('none'))).toEqual([]);
     expect(stops.filter((stop) => stop.outline !== ring).map((stop) => `${stop.name}: ${stop.outline}`)).toEqual([]);

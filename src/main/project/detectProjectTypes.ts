@@ -1,36 +1,53 @@
-import { lstat } from 'node:fs/promises';
-import path from 'node:path';
+// The marker table for project types (ADR-0041 clause 1). Scanned repos are
+// hostile (ADR-0006 clause 1), so detection only compares the names the
+// scanner's `readdir` of the repo's top folder already returned. It never
+// reads, stats or follows an entry, which is why this file imports no fs.
 
-export type ProjectType = 'Node' | 'Rust' | 'Python' | 'Go';
+import { ALL_PROJECT_TYPES, type ProjectType } from '../../shared/types';
 
-// In the order the entry card shows them.
-const MARKERS: readonly (readonly [ProjectType, readonly string[]])[] = [
-  ['Node', ['package.json']],
-  ['Rust', ['Cargo.toml']],
-  ['Python', ['pyproject.toml', 'setup.py', 'requirements.txt']],
-  ['Go', ['go.mod']],
+/** Exact, case-sensitive entry names. */
+const EXACT_MARKERS: ReadonlyMap<string, ProjectType> = new Map([
+  ['package.json', 'node'],
+  ['Cargo.toml', 'rust'],
+  ['pyproject.toml', 'python'],
+  ['setup.py', 'python'],
+  ['requirements.txt', 'python'],
+  ['go.mod', 'go'],
+  ['Package.swift', 'swift'],
+  ['pom.xml', 'java'],
+  ['build.gradle', 'java'],
+  ['build.gradle.kts', 'kotlin'],
+  ['Gemfile', 'ruby'],
+  ['composer.json', 'php'],
+  ['mix.exs', 'elixir'],
+]);
+
+/**
+ * `*.<suffix>` markers. A name needs at least one character before the
+ * suffix, so a bare `.sln` matches nothing.
+ */
+const SUFFIX_MARKERS: readonly (readonly [suffix: string, type: ProjectType])[] = [
+  ['.xcodeproj', 'swift'],
+  ['.csproj', 'dotnet'],
+  ['.fsproj', 'dotnet'],
+  ['.sln', 'dotnet'],
 ];
 
-// lstat, so a marker symlink the scanned repo planted is never followed
-// (ADR-0006 clause 1). Only a regular file counts.
-async function isRegularFile(file: string): Promise<boolean> {
-  try {
-    return (await lstat(file)).isFile();
-  } catch {
-    return false;
-  }
+function markerType(name: string): ProjectType | undefined {
+  const exact = EXACT_MARKERS.get(name);
+  if (exact !== undefined) return exact;
+  return SUFFIX_MARKERS.find(([suffix]) => name.length > suffix.length && name.endsWith(suffix))?.[1];
 }
 
 /**
- * Returns the project types whose marker files sit at the repo root. It only
- * stats the markers, so it never opens a scanned repo's files or changes them.
+ * Returns every type with a marker among `entryNames`, the names in a repo's
+ * top folder, once each and in `ALL_PROJECT_TYPES` order. No marker gives `[]`.
  */
-export async function detectProjectTypes(repoPath: string): Promise<ProjectType[]> {
-  const found = await Promise.all(
-    MARKERS.map(async ([type, files]) => {
-      const hits = await Promise.all(files.map((file) => isRegularFile(path.join(repoPath, file))));
-      return hits.includes(true) ? type : null;
-    }),
-  );
-  return found.filter((type): type is ProjectType => type !== null);
+export function detectProjectTypes(entryNames: string[]): ProjectType[] {
+  const found = new Set<ProjectType>();
+  for (const name of entryNames) {
+    const type = markerType(name);
+    if (type !== undefined) found.add(type);
+  }
+  return ALL_PROJECT_TYPES.filter((type) => found.has(type));
 }

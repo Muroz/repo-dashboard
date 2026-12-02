@@ -16,16 +16,23 @@
 //   fetch still passes `BatchMode=yes` and `SSH_ASKPASS_REQUIRE=never`, gives
 //   `SSH_KEY`, and nothing runs `ssh-add`.
 //
-// Every row fetches through `fetchRemote`, the code the scan runs.
+// Every row above fetches through `fetchRemote`, the code the scan runs.
+//
+// - Credential fill rows (ADR-0044): `fillCredential` returns null with no
+//   prompt when no helper answers, returns the password a helper in the
+//   user's global config gives, never runs a helper that the config of the
+//   app's own working directory names, and never finds a repo that holds
+//   the temp folder.
 
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { fillCredential } from '../../src/main/git/credentialFill';
 import { fetchRemote } from '../../src/main/git/fetch';
 import { gitEnv, type Spawner } from '../../src/main/git/runGit';
 
@@ -576,6 +583,152 @@ describe.skipIf(MISSING.length > 0)('a fetch through runGit runs no program the 
     }, 30_000);
   });
 });
+
+// `credential fill` through `fillCredential` (ADR-0044). A planned feature,
+// issue and pull request counts from github.com and gitlab.com, will use it to
+// get a password from your own credential helpers. The app doesn't call it
+// yet. Each row gives git its own temporary HOME and
+// XDG_CONFIG_HOME as the user's global config, and no system config.
+describe.skipIf(process.platform === 'win32' || !canRun('git', ['--version']))(
+  "credential fill uses only the user's helpers and never prompts",
+  () => {
+    let root = '';
+    let markers = '';
+    let askpass = '';
+
+    const userEnv = (home: string): NodeJS.ProcessEnv => ({
+      HOME: home,
+      XDG_CONFIG_HOME: path.join(home, '.config'),
+      GIT_CONFIG_NOSYSTEM: '1',
+      // An askpass program the user's desktop may set. git falls back to it
+      // when nothing else names one, even with terminal prompts off.
+      SSH_ASKPASS: askpass,
+      DISPLAY: ':0',
+    });
+    const homeWith = (name: string, gitconfig?: string): string => {
+      const home = path.join(root, name);
+      mkdirSync(path.join(home, '.config'), { recursive: true });
+      if (gitconfig !== undefined) writeFileSync(path.join(home, '.gitconfig'), gitconfig);
+      return home;
+    };
+    const spawnerFor =
+      (home: string): Spawner =>
+      (file, args, options, callback) =>
+        execFile(file, args, { ...options, env: { ...options.env, ...userEnv(home) } }, callback);
+    const ran = (name: string) => existsSync(path.join(markers, name));
+    const plantMarker = (name: string): string => {
+      const script = path.join(root, `${name}.sh`);
+      writeFileSync(script, `#!/bin/sh\ntouch '${path.join(markers, name)}'\nexit 1\n`, { mode: 0o755 });
+      return script;
+    };
+    // Plain git, with the same user config but without the app's options.
+    const plainFill = (cwd: string, home: string) => {
+      try {
+        execFileSync('git', ['credential', 'fill'], {
+          cwd,
+          env: { ...gitEnv(), ...userEnv(home) },
+          input: 'protocol=https\nhost=github.com\n\n',
+          stdio: ['pipe', 'ignore', 'ignore'],
+          timeout: 10_000,
+        });
+      } catch {
+        // git fails when no helper answers; the marker is what counts.
+      }
+    };
+
+    beforeAll(() => {
+      root = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-credential-fill-'));
+      markers = path.join(root, 'markers');
+      mkdirSync(markers);
+      askpass = plantMarker('askpass');
+    });
+
+    afterAll(() => {
+      if (root) rmSync(root, { recursive: true, force: true });
+    });
+
+    it('returns null within 5 seconds, with no prompt, when no helper is set', async () => {
+      const home = homeWith('home-empty');
+      const scratch = mkdtempSync(path.join(root, 'scratch-'));
+      plainFill(scratch, home);
+      expect(ran('askpass'), 'plain git runs the askpass program').toBe(true);
+      rmSync(path.join(markers, 'askpass'));
+
+      const started = Date.now();
+      const result = await fillCredential('github.com', 'owner/repo', { spawner: spawnerFor(home) });
+
+      expect(result).toBeNull();
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(ran('askpass')).toBe(false);
+    }, 15_000);
+
+    it("returns the password from a helper in the user's global config", async () => {
+      const helper = path.join(root, 'user-helper.sh');
+      writeFileSync(helper, "#!/bin/sh\ncat > /dev/null\nprintf 'username=helper-user\\npassword=helper-pass\\n'\n", {
+        mode: 0o755,
+      });
+      const home = homeWith('home-helper', `[credential]\n\thelper = ${helper}\n`);
+
+      const result = await fillCredential('github.com', 'owner/repo', { spawner: spawnerFor(home) });
+
+      expect(result).toEqual({ username: 'helper-user', password: 'helper-pass' });
+    }, 15_000);
+
+    it("never runs a helper from the config of the repo the app runs in", async () => {
+      const home = homeWith('home-repo');
+      const repo = path.join(root, 'hostile-repo');
+      mkdirSync(repo);
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env: { ...gitEnv(), ...userEnv(home) } });
+      git('init', '-q');
+      git('config', 'credential.helper', plantMarker('repo-helper'));
+      plainFill(repo, home);
+      expect(ran('repo-helper'), 'plain git runs the repo helper').toBe(true);
+      rmSync(path.join(markers, 'repo-helper'));
+
+      const before = process.cwd();
+      process.chdir(repo);
+      try {
+        const result = await fillCredential('github.com', 'owner/repo', { spawner: spawnerFor(home) });
+        expect(result).toBeNull();
+      } finally {
+        process.chdir(before);
+      }
+      expect(ran('repo-helper')).toBe(false);
+    }, 15_000);
+
+    it('never finds a repo that holds the temp folder', async () => {
+      const helper = path.join(root, 'ceiling-user-helper.sh');
+      writeFileSync(helper, "#!/bin/sh\ncat > /dev/null\nprintf 'username=u\\npassword=ceiling-pass\\n'\n", { mode: 0o755 });
+      const home = homeWith('home-ceiling');
+      const repo = path.join(root, 'tmp-repo');
+      const tmp = path.join(repo, 'tmp');
+      mkdirSync(tmp, { recursive: true });
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env: { ...gitEnv(), ...userEnv(home) } });
+      git('init', '-q');
+      git('config', 'credential.helper', plantMarker('ceiling-helper'));
+      const scratch = mkdtempSync(path.join(tmp, 'scratch-'));
+      plainFill(scratch, home);
+      expect(ran('ceiling-helper'), 'plain git in a temp folder runs the helper of the repo above it').toBe(true);
+      rmSync(path.join(markers, 'ceiling-helper'));
+      // `-c credential.helper=` already drops the repo's helper. A config git
+      // can't parse shows the ceiling itself: git fails if it finds the repo.
+      appendFileSync(path.join(repo, '.git', 'config'), 'not a config line\n');
+      writeFileSync(path.join(home, '.gitconfig'), `[credential]\n\thelper = ${helper}\n`);
+
+      const before = process.env.TMPDIR;
+      process.env.TMPDIR = tmp;
+      try {
+        expect(os.tmpdir()).toBe(tmp);
+        const result = await fillCredential('github.com', 'owner/repo', { spawner: spawnerFor(home) });
+        expect(result).toEqual({ username: 'u', password: 'ceiling-pass' });
+      } finally {
+        if (before === undefined) delete process.env.TMPDIR;
+        else process.env.TMPDIR = before;
+      }
+      expect(ran('ceiling-helper')).toBe(false);
+    }, 15_000);
+  },
+);
 
 it('has no ssh-add in the git allowlist (ADR-0037 clause 4)', () => {
   const allowlist = readFileSync(new URL('../../src/main/git/allowlist.ts', import.meta.url), 'utf8');

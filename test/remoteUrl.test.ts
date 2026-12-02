@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeRemoteUrl, stripCredentials } from '../src/main/git/remoteUrl';
+import {
+  normalizeRemoteUrl,
+  stripCredentials,
+  toHostedRepo,
+  toIssuesListUrl,
+  toPullRequestsListUrl,
+  toWebPageUrl,
+  type HostedRepo,
+} from '../src/main/git/remoteUrl';
 
 // Every secret in the rows below contains one of these.
 const SECRET = /hunter2|hunt|ghp_|deploy|user:/;
@@ -122,5 +130,132 @@ describe('normalizeRemoteUrl', () => {
 
   it('returns null when stripCredentials does', () => {
     expect(normalizeRemoteUrl('https://user:hunt/er2@github.com/acme/x')).toBeNull();
+  });
+});
+
+const webPageRows: [string, string, string][] = [
+  ['https with .git', 'https://github.com/o/r.git', 'https://github.com/o/r'],
+  ['http', 'http://example.org/o/r', 'https://example.org/o/r'],
+  ['ssh:// with a user and port', 'ssh://git@github.com:22/o/r.git', 'https://github.com/o/r'],
+  ['scp-style with a nested path', 'git@gitlab.com:g/sub/r.git', 'https://gitlab.com/g/sub/r'],
+  ['https with a user and token', 'https://user:tok@github.com/o/r', 'https://github.com/o/r'],
+  ['https with a password holding an @', 'https://user:hunt@er2@github.com/o/r', 'https://github.com/o/r'],
+  ['https with a port', 'https://github.com:443/o/r', 'https://github.com/o/r'],
+  ['https with an empty port', 'https://github.com:/o/r', 'https://github.com/o/r'],
+  ['an upper-case scheme and host', 'HTTPS://GitHub.COM/Acme/App', 'https://github.com/Acme/App'],
+  ['scp-style with an upper-case host', 'git@GITLAB.com:g/r', 'https://gitlab.com/g/r'],
+  ['scp-style with no user', 'github.com:o/r.git', 'https://github.com/o/r'],
+  ['scp-style with an absolute path', 'git@git.example.org:/srv/r.git', 'https://git.example.org/srv/r'],
+  ['ssh:// with no user', 'ssh://example.org/o/r', 'https://example.org/o/r'],
+  ['a host with digits and hyphens', 'https://git-1.a2.example/o/r', 'https://git-1.a2.example/o/r'],
+  ['a 63-character label', `https://${'a'.repeat(63)}.com/o/r`, `https://${'a'.repeat(63)}.com/o/r`],
+  ['a path ending in .git twice', 'https://github.com/o/r.git.git', 'https://github.com/o/r'],
+  ['a .git that does not end the path', 'https://github.com/o.git/r.github', 'https://github.com/o.git/r.github'],
+];
+
+const noWebPageRows: [string, string][] = [
+  ['a file URL', 'file:///tmp/r'],
+  ['an ext:: remote', 'ext::sh -c x'],
+  ['an ext:: remote with no space', 'ext::sh'],
+  ['an absolute local path', '/Users/me/r'],
+  ['a relative local path', '../r'],
+  ['a local path with a colon after a slash', 'dir/sub:r'],
+  ['a git:// URL with no host', 'git:///r'],
+  ['a git:// URL with a host', 'git://github.com/o/r'],
+  ['a .. segment', 'https://github.com/o/../r'],
+  ['a . segment', 'https://github.com/o/./r'],
+  ['an empty segment', 'https://github.com/o//r'],
+  ['a trailing slash', 'https://github.com/o/r/'],
+  ['a path that is only .git', 'https://github.com/o/.git'],
+  ['no path', 'https://github.com'],
+  ['only a slash for a path', 'https://github.com/'],
+  ['an scp-style remote with an empty path', 'git@github.com:'],
+  ['localhost', 'https://localhost/o/r'],
+  ['an IPv4 host', 'https://127.0.0.1/o/r'],
+  ['a hex IPv4 host', 'https://0x7f.1/o/r'],
+  ['an IPv6 host', 'https://[::1]/o/r'],
+  ['an scp-style IPv6 host', 'git@[::1]:o/r'],
+  ['a single-label scp-style host', 'git@server:o/r'],
+  ['a label starting with -', 'https://-a.com/o/r'],
+  ['a label ending with -', 'https://a-.com/o/r'],
+  ['a 64-character label', `https://${'a'.repeat(64)}.com/o/r`],
+  ['an empty label', 'https://github..com/o/r'],
+  ['a trailing dot on the host', 'https://github.com./o/r'],
+  ['an underscore in the host', 'https://git_hub.com/o/r'],
+  ['a non-ASCII host', 'https://gіthub.com/o/r'],
+  ['a non-numeric port', 'https://github.com:x/o/r'],
+  ['userinfo holding a /', 'https://user:pa/ss@github.com/o/r'],
+  ['an @ in the path', 'https://a.example.com:1/ss@github.com/o/r'],
+  ['a backslash in the path', 'https://github.com/o\\..\\r'],
+  ['a query', 'https://github.com/o/r?token=x'],
+  ['a fragment', 'https://github.com/o/r#x'],
+  ['a space', 'https://github.com/o/r x'],
+  ['a tab', 'https://github.com/o/\tr'],
+  ['a newline', 'git@github.com:o/r\n'],
+  ['a \\x01 control character', 'https://github.com/o/\x01r'],
+  ['a DEL control character', 'https://github.com/o/\x7fr'],
+  ['a % escape', 'https://github.com/o/%2e%2e/r'],
+  ['a bare %', 'git@github.com:o/r%'],
+  ['an empty string', ''],
+];
+
+describe('toWebPageUrl', () => {
+  it.each(webPageRows)('maps %s', (_shape, input, expected) => {
+    expect(toWebPageUrl(input)).toBe(expected);
+  });
+
+  it.each(noWebPageRows)('returns null for %s', (_shape, input) => {
+    expect(toWebPageUrl(input)).toBeNull();
+  });
+
+  it.each(webPageRows)('returns a credential-free https URL for %s', (_shape, input) => {
+    const url = toWebPageUrl(input)!;
+    expect(url.startsWith('https://')).toBe(true);
+    const rest = url.slice('https://'.length);
+    const host = rest.slice(0, rest.indexOf('/'));
+    expect(host).toBe(host.toLowerCase());
+    expect(url).not.toMatch(/[@?#%\s]/);
+    expect(host).not.toContain(':');
+    expect(url).not.toMatch(/\.git$/);
+    expect(url).not.toMatch(/tok|hunt|user/);
+  });
+});
+
+describe('toHostedRepo', () => {
+  it.each<[string, string, HostedRepo]>([
+    ['a github.com scp remote', 'git@github.com:acme/app.git', { host: 'github.com', path: 'acme/app' }],
+    ['a github.com https remote with a token', 'https://x:tok@GitHub.com/acme/app', { host: 'github.com', path: 'acme/app' }],
+    ['a gitlab.com two-segment path', 'https://gitlab.com/g/r.git', { host: 'gitlab.com', path: 'g/r' }],
+    ['a gitlab.com nested path', 'git@gitlab.com:g/sub/r.git', { host: 'gitlab.com', path: 'g/sub/r' }],
+    ['segments with . _ and -', 'https://github.com/a.b_c-d/r.e_f-g', { host: 'github.com', path: 'a.b_c-d/r.e_f-g' }],
+  ])('returns %s', (_shape, input, expected) => {
+    expect(toHostedRepo(input)).toEqual(expected);
+  });
+
+  it.each([
+    ['a three-segment github.com path', 'https://github.com/o/r/x'],
+    ['a one-segment github.com path', 'https://github.com/o'],
+    ['a one-segment gitlab.com path', 'https://gitlab.com/g'],
+    ['a self-hosted host', 'git@gitlab.example.com:g/r.git'],
+    ['a subdomain of github.com', 'https://www.github.com/o/r'],
+    ['a segment holding +', 'https://github.com/o/r+x'],
+    ['a non-ASCII segment', 'https://gitlab.com/g/ré'],
+    ['a remote with no web page', 'https://github.com/o/../r'],
+  ])('returns null for %s', (_shape, input) => {
+    expect(toHostedRepo(input)).toBeNull();
+  });
+});
+
+describe('list URLs', () => {
+  it.each<[HostedRepo, string, string]>([
+    [{ host: 'github.com', path: 'o/r' }, 'https://github.com/o/r/issues', 'https://github.com/o/r/pulls'],
+    [
+      { host: 'gitlab.com', path: 'g/sub/r' },
+      'https://gitlab.com/g/sub/r/-/issues',
+      'https://gitlab.com/g/sub/r/-/merge_requests',
+    ],
+  ])('builds the issue and pull request lists for %o', (repo, issues, pulls) => {
+    expect(toIssuesListUrl(repo)).toBe(issues);
+    expect(toPullRequestsListUrl(repo)).toBe(pulls);
   });
 });

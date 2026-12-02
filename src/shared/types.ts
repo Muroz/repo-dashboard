@@ -1,9 +1,51 @@
 // Types shared by the main process, the preload and the renderer.
 
-export type ProjectType = 'node' | 'rust' | 'python' | 'go';
+/**
+ * The one definition of the project types (ADR-0041 clause 1). The marker
+ * files for each live in `src/main/project/detectProjectTypes.ts`.
+ */
+export type ProjectType =
+  | 'node'
+  | 'rust'
+  | 'python'
+  | 'go'
+  | 'swift'
+  | 'java'
+  | 'kotlin'
+  | 'ruby'
+  | 'php'
+  | 'dotnet'
+  | 'elixir';
 
 /** Every project type, in the order the card badges and the type filter show them. */
-export const PROJECT_TYPES: readonly ProjectType[] = ['node', 'rust', 'python', 'go'];
+export const ALL_PROJECT_TYPES: readonly ProjectType[] = [
+  'node',
+  'rust',
+  'python',
+  'go',
+  'swift',
+  'java',
+  'kotlin',
+  'ruby',
+  'php',
+  'dotnet',
+  'elixir',
+];
+
+/** The text a badge or filter toggle shows for each type. */
+export const PROJECT_TYPE_LABELS: Readonly<Record<ProjectType, string>> = {
+  node: 'Node',
+  rust: 'Rust',
+  python: 'Python',
+  go: 'Go',
+  swift: 'Swift',
+  java: 'Java',
+  kotlin: 'Kotlin',
+  ruby: 'Ruby',
+  php: 'PHP',
+  dotnet: '.NET',
+  elixir: 'Elixir',
+};
 
 export type RepoHead =
   | { kind: 'branch'; name: string }

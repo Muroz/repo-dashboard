@@ -72,6 +72,8 @@ export const noTypes = entry('no-types', { projectTypes: [] }, '/srv/code/no-typ
 
 export const severalTypes = entry('several-types', { projectTypes: ['node', 'rust', 'python', 'go'] });
 
+export const dotnetAndKotlin = entry('dotnet-kotlin', { projectTypes: ['dotnet', 'kotlin'] });
+
 /**
  * Two readable worktrees with their summaries from the scan, then a prunable
  * one that is also missing and a prunable one.

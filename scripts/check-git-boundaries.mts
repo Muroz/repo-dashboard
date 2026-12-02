@@ -6,6 +6,9 @@
 // Fails on `new URL(` or `url.parse(` in a file under src/ that is not on
 // URL_PARSE_ALLOWLIST, and on an scp-style `user@host:path` regex in any file
 // under src/, allowlisted or not.
+//
+// Also enforces ADR-0044 clause 1: only src/main/hosts/hostCounts.ts, and
+// tests, may import src/main/git/credentialFill.ts.
 
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -219,6 +222,82 @@ export function findRemoteUrlViolations(sources: Source[], allowlist: AllowlistE
   return problems;
 }
 
+/** Runs `git credential fill` with the user's helpers (ADR-0044). */
+export const CREDENTIAL_FILL_MODULE = 'src/main/git/credentialFill.ts';
+/** The one non-test file that may import `CREDENTIAL_FILL_MODULE` (ADR-0044 clause 1). */
+export const CREDENTIAL_FILL_IMPORTER = 'src/main/hosts/hostCounts.ts';
+
+function isTestFile(file: string): boolean {
+  return (
+    /\.test\.(?:[cm]?[jt]s|[jt]sx)$/.test(file) ||
+    file.split('/').includes('__tests__') ||
+    file.startsWith('test/') ||
+    file.startsWith('e2e/')
+  );
+}
+
+/** Every module specifier in `text` that names a module, with its line. */
+function moduleSpecifiers(file: string, text: string): { line: number; specifier: string }[] {
+  const kind = /\.[jt]sx$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+  const found: { line: number; specifier: string }[] = [];
+  const add = (node: ts.Node, specifier: ts.Node | undefined): void => {
+    if (specifier === undefined || !ts.isStringLiteralLike(specifier)) return;
+    const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+    found.push({ line: line + 1, specifier: specifier.text });
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      add(node, node.moduleSpecifier);
+    } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      add(node, node.moduleReference.expression);
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+      add(node, node.argument.literal);
+    } else if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+    ) {
+      add(node, node.arguments[0]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return found;
+}
+
+// Only relative specifiers can reach the module: the project has no path
+// aliases. The comparison ignores case, as macOS file systems do.
+function resolvesTo(importer: string, specifier: string, target: string): boolean {
+  if (!specifier.startsWith('./') && !specifier.startsWith('../')) return false;
+  const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(importer), specifier));
+  const base = target.replace(CODE_FILE, '').toLowerCase();
+  const candidate = resolved.replace(CODE_FILE, '').toLowerCase();
+  return candidate === base || candidate === `${base}/index`;
+}
+
+/**
+ * Returns one message per import of `src/main/git/credentialFill.ts` from a
+ * non-test file other than `src/main/hosts/hostCounts.ts` (ADR-0044 clause 1).
+ * Static, dynamic, `require` and type imports and re-exports all count.
+ */
+export function findCredentialFillImportViolations(sources: Source[]): string[] {
+  const problems: string[] = [];
+  for (const { file, text } of sources) {
+    if (file === CREDENTIAL_FILL_IMPORTER || file === CREDENTIAL_FILL_MODULE || isTestFile(file)) continue;
+    // Every file is parsed: a text search before the parse would miss a
+    // specifier that names the module only through string escapes.
+    for (const { line, specifier } of moduleSpecifiers(file, text)) {
+      if (resolvesTo(file, specifier, CREDENTIAL_FILL_MODULE)) {
+        problems.push(
+          `${file}:${line}: imports ${CREDENTIAL_FILL_MODULE}; only ${CREDENTIAL_FILL_IMPORTER} may run git credential fill (ADR-0044)`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
 /** Reads an allowlist from JSON, for tests that need entries other than the real ones. */
 export function parseAllowlist(json: string): AllowlistEntry[] {
   const value: unknown = JSON.parse(json);
@@ -274,14 +353,16 @@ async function main(): Promise<void> {
   const problems = [
     ...findGitBoundaryViolations(packageJson, sources),
     ...findRemoteUrlViolations(sources, allowlist),
+    ...findCredentialFillImportViolations(sources),
   ];
   if (problems.length > 0) {
-    console.error('Git boundary violations found (see ADR-0001 and ADR-0026):');
+    console.error('Git boundary violations found (see ADR-0001, ADR-0026 and ADR-0044):');
     for (const problem of problems) console.error(`  ${problem}`);
     process.exit(1);
   }
   console.log(
-    'lint:git: git runs only through src/main/git/runGit.ts, and only src/main/git/remoteUrl.ts parses remote URLs.',
+    'lint:git: git runs only through src/main/git/runGit.ts, only src/main/git/remoteUrl.ts parses remote URLs, ' +
+      `and only ${CREDENTIAL_FILL_IMPORTER} imports ${CREDENTIAL_FILL_MODULE}.`,
   );
 }
 

@@ -16,13 +16,13 @@ export const PROJECT_TYPE_COLORS: Readonly<Record<ProjectType, TypeColor>> = {
   rust: { bg: 'var(--color-badge-rust-bg)', fg: 'var(--color-badge-rust-fg)' },
   python: { bg: 'var(--color-badge-python-bg)', fg: 'var(--color-badge-python-fg)' },
   go: { bg: 'var(--color-badge-go-bg)', fg: 'var(--color-badge-go-fg)' },
-};
-
-export const PROJECT_TYPE_LABELS: Readonly<Record<ProjectType, string>> = {
-  node: 'Node',
-  rust: 'Rust',
-  python: 'Python',
-  go: 'Go',
+  swift: { bg: 'var(--color-badge-swift-bg)', fg: 'var(--color-badge-swift-fg)' },
+  java: { bg: 'var(--color-badge-java-bg)', fg: 'var(--color-badge-java-fg)' },
+  kotlin: { bg: 'var(--color-badge-kotlin-bg)', fg: 'var(--color-badge-kotlin-fg)' },
+  ruby: { bg: 'var(--color-badge-ruby-bg)', fg: 'var(--color-badge-ruby-fg)' },
+  php: { bg: 'var(--color-badge-php-bg)', fg: 'var(--color-badge-php-fg)' },
+  dotnet: { bg: 'var(--color-badge-dotnet-bg)', fg: 'var(--color-badge-dotnet-fg)' },
+  elixir: { bg: 'var(--color-badge-elixir-bg)', fg: 'var(--color-badge-elixir-fg)' },
 };
 
 const styles = stylex.create({

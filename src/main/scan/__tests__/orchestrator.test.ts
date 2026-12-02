@@ -91,6 +91,27 @@ describe('runScan', () => {
     ]);
   });
 
+  it("reports the project types whose markers the walk found in each repo's top folder", async () => {
+    const app = await fx.repo('app');
+    await writeFile(`${app}/build.gradle.kts`, '');
+    await writeFile(`${app}/Gemfile`, '');
+    await fx.dir('app/web');
+    await writeFile(`${app}/web/package.json`, '');
+    // A `.git` file takes the path that first asks git whether it is a worktree.
+    const sub = await fx.repo('sub', 'file');
+    await writeFile(`${sub}/Service.csproj`, '');
+
+    const { events } = await scan([fx.base]);
+
+    const types = new Map(eventsOfType(events, 'repoDetails').map((event) => [event.id, event.details.projectTypes]));
+    expect(types).toEqual(
+      new Map([
+        [app, ['kotlin', 'ruby']],
+        [sub, ['dotnet']],
+      ]),
+    );
+  });
+
   it('lists 3 worktrees with the one worktree list call, and runs no git call per worktree', async () => {
     await fx.repo('app');
     const main = fx.abs('app');

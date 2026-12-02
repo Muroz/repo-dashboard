@@ -13,9 +13,9 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import {
+  ALL_PROJECT_TYPES,
   MAX_GROUPS,
   MAX_GROUP_NAME_LENGTH,
-  PROJECT_TYPES,
   THEMES,
   type GroupMember,
   type GroupResult,
@@ -40,7 +40,7 @@ const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
 
 export const isProjectTypeList = (value: unknown): value is ProjectType[] =>
-  Array.isArray(value) && value.every((item) => PROJECT_TYPES.includes(item as ProjectType));
+  Array.isArray(value) && value.every((item) => ALL_PROJECT_TYPES.includes(item as ProjectType));
 
 export const isTheme = (value: unknown): value is Theme => THEMES.includes(value as Theme);
 

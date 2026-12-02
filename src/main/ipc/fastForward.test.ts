@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IPC_CHANNELS, type RepoDetails, type ScanEvent } from '../../shared/types';
+import { IPC_CHANNELS, type ProjectType, type RepoDetails, type ScanEvent } from '../../shared/types';
 import type { GitResult } from '../git/runGit';
 import { createScannedRepos } from '../scannedRepos';
 import { FAST_FORWARD_MESSAGES, handleFastForward, registerFastForwardIpc, type FastForwardDeps } from './fastForward';
@@ -51,13 +51,18 @@ interface Setup {
   answers?: Partial<Record<'toplevel' | 'status' | 'rev-parse' | 'merge', GitResult>>;
   /** The path the scan recorded for the repo. Defaults to `repo`. */
   scanned?: string;
+  /** When set, the scan sends `repoDetails` with these project types. */
+  projectTypes?: ProjectType[];
 }
 
-function setup({ allow = true, status = ONLY_BEHIND, answers = {}, scanned = repo }: Setup = {}) {
+function setup({ allow = true, status = ONLY_BEHIND, answers = {}, scanned = repo, projectTypes }: Setup = {}) {
   const scannedRepos = createScannedRepos();
   const events: ScanEvent[] = [
     { type: 'scanStarted', roots: [path.dirname(scanned)] },
     { type: 'repoFound', id: scanned, name: 'app', path: scanned, realpath: scanned, displayPath: scanned, maybeWorktree: false },
+    ...(projectTypes === undefined
+      ? []
+      : [{ type: 'repoDetails' as const, id: scanned, details: { ...FRESH, projectTypes } }]),
     { type: 'scanFinished' },
   ];
   for (const event of events) scannedRepos.observe(event);
@@ -71,7 +76,7 @@ function setup({ allow = true, status = ONLY_BEHIND, answers = {}, scanned = rep
     if (args[0] === 'merge') return ok('');
     throw new Error(`unexpected git ${args.join(' ')}`);
   });
-  const readDetails = vi.fn(async (_repoPath: string) => FRESH);
+  const readDetails = vi.fn(async (_repoPath: string, _projectTypes: readonly ProjectType[]) => FRESH);
   const deps: FastForwardDeps = { scannedRepos, getSettings: () => ({ allowFastForward: allow }), runGit, readDetails };
   const commands = () => runGit.mock.calls.map(([, args]) => [...args]);
   return { deps, runGit, readDetails, scannedRepos, commands };
@@ -83,7 +88,13 @@ describe('handleFastForward', () => {
     await expect(handleFastForward(t.deps, { realpath: repo })).resolves.toEqual({ ok: true, details: FRESH });
     expect(t.commands()).toEqual([TOPLEVEL, STATUS, GIT_DIRS, MERGE]);
     expect(t.runGit.mock.calls.every(([repoPath]) => repoPath === repo)).toBe(true);
-    expect(t.readDetails).toHaveBeenCalledWith(repo);
+    expect(t.readDetails).toHaveBeenCalledWith(repo, []);
+  });
+
+  it('reloads the details with the project types the scan detected, since only the walk lists the top folder', async () => {
+    const t = setup({ projectTypes: ['ruby', 'dotnet'] });
+    await expect(handleFastForward(t.deps, { realpath: repo })).resolves.toMatchObject({ ok: true });
+    expect(t.readDetails).toHaveBeenCalledWith(repo, ['ruby', 'dotnet']);
   });
 
   it('merges when git prints the work tree through a symlink to the scanned folder', async () => {
