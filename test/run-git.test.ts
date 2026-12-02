@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 import type { ExecFileException } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -718,6 +718,146 @@ describe('runGit errors', () => {
     const result = await runGit(repoPath, ['fetch'], fakeSpawner(), locateSpy);
     expect(result.ok || result.error.kind).toBe('rejected');
     expect(locateSpy).not.toHaveBeenCalled();
+  });
+});
+
+// Real child processes stand in for git: a shell script that counts its runs,
+// prints the given stderr and exits with the given code. Fake `xcodebuild` and
+// `sudo` on the child's PATH leave a marker if anything starts them.
+describe.skipIf(process.platform === 'win32')('runGit with the Xcode licence not accepted (ADR-0031)', () => {
+  const LICENCE_STDERR =
+    "You have not agreed to the Xcode license agreements, please run 'sudo xcodebuild -license' from within a Terminal window to review and agree to the Xcode license agreements.\n";
+  const ARGS = ['remote', '-v'];
+  let root = '';
+  let bin = '';
+  let counter = '';
+  let markers: string[] = [];
+
+  beforeAll(() => {
+    root = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-licence-'));
+    bin = path.join(root, 'bin');
+    mkdirSync(bin);
+    counter = path.join(root, 'git-runs');
+    markers = ['xcodebuild', 'sudo'].map((name) => {
+      const marker = path.join(root, `${name}-ran`);
+      writeFileSync(path.join(bin, name), `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
+      return marker;
+    });
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  function fakeGit(stderr: string, exitCode = 1): string {
+    const git = path.join(bin, 'git');
+    const stderrFile = path.join(root, 'stderr.txt');
+    writeFileSync(stderrFile, stderr);
+    writeFileSync(counter, '');
+    writeFileSync(git, `#!/bin/sh\necho run >> '${counter}'\ncat '${stderrFile}' >&2\nexit ${exitCode}\n`, {
+      mode: 0o755,
+    });
+    return git;
+  }
+
+  // Runs the real execFile with the fake programs first on the child's PATH,
+  // so a licence-accepting command started by name would find them.
+  function recordingSpawner() {
+    return vi.fn<Spawner>((file, args, options, callback) =>
+      execFile(file, args, { ...options, env: { ...options.env, PATH: `${bin}${path.delimiter}${options.env.PATH ?? ''}` } }, callback),
+    );
+  }
+
+  const gitRuns = () => readFileSync(counter, 'utf8').split('\n').filter(Boolean).length;
+
+  async function enoentResult(): Promise<GitResult> {
+    const result = await runGit(repoPath, ARGS, recordingSpawner(), () => path.join(root, 'no-such-git'));
+    expect(result.ok || result.error.kind).toBe('not_found');
+    return result;
+  }
+
+  it.each([
+    { name: 'the older licence message', stderr: LICENCE_STDERR },
+    {
+      name: 'the newer licence message',
+      stderr:
+        'You have not agreed to the Xcode and Apple SDKs license. You must agree to the license below in order to use Xcode.\n',
+    },
+    { name: 'the licence message after leading whitespace', stderr: `\n  ${LICENCE_STDERR}` },
+  ])(
+    'returns, for $name from the fake git at <temp dir>/bin/git, the result of a git at <temp dir>/no-such-git that fails with ENOENT',
+    async ({ stderr }) => {
+      const git = fakeGit(stderr);
+      const result = await runGit(repoPath, ARGS, recordingSpawner(), () => git);
+      expect(result).toEqual(await enoentResult());
+    },
+  );
+
+  it.each([
+    { name: 'a remote line', stderr: `remote: ${LICENCE_STDERR}` },
+    { name: 'a hook line before it', stderr: `hook output\n${LICENCE_STDERR}` },
+    { name: 'a fatal error before it', stderr: `fatal: bad config\n${LICENCE_STDERR}` },
+  ])(
+    'keeps the per-repo exit result when the fake git at <temp dir>/bin/git prints the licence text inside $name',
+    async ({ stderr }) => {
+      const git = fakeGit(stderr);
+      const result = await runGit(repoPath, ARGS, recordingSpawner(), () => git);
+      expect(result).toEqual({
+        ok: false,
+        error: { kind: 'exit', message: 'git exited with code 1', args: ARGS, stderr, exitCode: 1 },
+      });
+    },
+  );
+
+  it.each([
+    { name: 'the licence message', stderr: LICENCE_STDERR },
+    {
+      name: 'the licence message followed by a missing-tools message',
+      stderr: `${LICENCE_STDERR}xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)\n`,
+    },
+  ])('returns the ENOENT result when /usr/bin/git in a fake spawner prints $name', async ({ stderr }) => {
+    const shim = () => '/usr/bin/git';
+    const result = await runGit(repoPath, ARGS, fakeSpawner({ code: 1, message: 'Command failed' }, '', stderr), shim);
+    const enoent = await runGit(repoPath, ARGS, fakeSpawner({ code: 'ENOENT', message: 'spawn git ENOENT' }), shim);
+    expect(enoent.ok || enoent.error.kind).toBe('not_found');
+    expect(result).toEqual(enoent);
+  });
+
+  it('returns the missing-git result for the licence message from a fake git at <temp dir>/bin/git, not /usr/bin/git', async () => {
+    const git = fakeGit(LICENCE_STDERR);
+    expect(git).toBe(path.join(root, 'bin', 'git'));
+    const result = await runGit(repoPath, ARGS, recordingSpawner(), () => git);
+    expect(result).toEqual({
+      ok: false,
+      error: { kind: 'not_found', message: GIT_NOT_FOUND_MESSAGE, args: ARGS, stderr: '', exitCode: null },
+    });
+  });
+
+  it('runs the fake git at <temp dir>/bin/git once and starts no licence-accepting command after the licence failure', async () => {
+    const git = fakeGit(LICENCE_STDERR);
+    const spawner = recordingSpawner();
+    await runGit(repoPath, ARGS, spawner, () => git);
+    expect(gitRuns()).toBe(1);
+    expect(spawner.mock.calls.map(([file]) => file)).toEqual([git]);
+    expect(markers.filter(existsSync)).toEqual([]);
+  });
+
+  it('keeps the per-repo exit result for other stderr from the fake git at <temp dir>/bin/git', async () => {
+    const stderr = 'fatal: not a git repository\n';
+    const git = fakeGit(stderr, 128);
+    const result = await runGit(repoPath, ARGS, recordingSpawner(), () => git);
+    expect(result).toEqual({
+      ok: false,
+      error: { kind: 'exit', message: 'git exited with code 128', args: ARGS, stderr, exitCode: 128 },
+    });
+  });
+
+  it('keeps a successful run when the fake git at <temp dir>/bin/git exits 0 with the licence text on stderr', async () => {
+    const git = fakeGit(LICENCE_STDERR, 0);
+    await expect(runGit(repoPath, ARGS, recordingSpawner(), () => git)).resolves.toEqual({ ok: true, stdout: '' });
+  });
+
+  it('keeps the signal result when /opt/homebrew/bin/git, stopped by SIGKILL in a fake spawner, printed the licence text', async () => {
+    const spawner = fakeSpawner({ killed: true, signal: 'SIGKILL', message: 'killed' }, '', LICENCE_STDERR);
+    const result = await runGit(repoPath, ARGS, spawner, locate);
+    expect(result).toMatchObject({ ok: false, error: { kind: 'exit', message: 'git was stopped by SIGKILL' } });
   });
 });
 

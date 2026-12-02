@@ -2212,7 +2212,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-048
-    status: todo
+    status: done
     title: Report git as missing when the Xcode shim fails on an unaccepted licence
     description: Makes `src/main/git/runGit.ts` return the missing-git result when
       git fails with the Xcode licence-agreement message, the same as when

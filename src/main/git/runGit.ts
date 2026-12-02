@@ -351,6 +351,28 @@ function isShimWithoutTools(git: string, stderr: string): boolean {
   return git === SHIM_GIT && SHIM_MISSING_TOOLS.some((text) => stderr.includes(text));
 }
 
+// Until the user accepts the Xcode licence, the shim and the git it runs stop
+// with one of these messages before reading any repo, so the scan reports a
+// missing git (ADR-0031). Older Xcode prints the first, newer Xcode the second.
+// Only the message counts, not the path: a git symlinked elsewhere prints the
+// same text. The app never accepts the licence for the user and never retries.
+const XCODE_LICENCE_MESSAGES = [
+  'You have not agreed to the Xcode license agreements',
+  'You have not agreed to the Xcode and Apple SDKs license',
+] as const;
+
+// xcrun prints the message before git starts, so it opens stderr. Text later
+// in stderr may come from a remote or a hook, which a repo controls.
+function isXcodeLicenceFailure(stderr: string): boolean {
+  const text = stderr.trimStart();
+  return XCODE_LICENCE_MESSAGES.some((message) => text.startsWith(message));
+}
+
+/** The result when spawning git fails with ENOENT or the Xcode licence is not accepted. */
+function missingGitResult(args: readonly string[]): GitResult {
+  return failure('not_found', GIT_NOT_FOUND_MESSAGE, args);
+}
+
 /** Finds the repo's own config files: `config`, and `config.worktree`. */
 async function repoConfigFiles(
   repoPath: string,
@@ -562,6 +584,8 @@ export async function runGit(
       child = spawner(git, argv, options, (error, stdout, stderr) => {
         if (!error) {
           settle({ ok: true, stdout });
+        } else if (typeof error.code === 'number' && isXcodeLicenceFailure(stderr)) {
+          settle(missingGitResult(args));
         } else if (typeof error.code === 'number' && isShimWithoutTools(git, stderr)) {
           settle(fail('not_found', GIT_NOT_FOUND_MESSAGE, stderr, error.code));
         } else if (typeof error.code === 'number') {
@@ -574,7 +598,7 @@ export async function runGit(
           // Node also reports ENOENT when the cwd is missing, not just git.
           settle(
             existsSync(cwd)
-              ? fail('not_found', GIT_NOT_FOUND_MESSAGE, stderr)
+              ? missingGitResult(args)
               : fail('spawn', `repo path does not exist: ${cwd}`, stderr),
           );
         } else {
