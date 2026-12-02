@@ -13,10 +13,11 @@
     "typecheck": "tsc --noEmit",
     "lint:deps": "tsx scripts/check-forbidden-deps.mts",
     "lint:git": "tsx scripts/check-git-boundaries.mts",
+    "lint:net": "tsx scripts/check-network-boundaries.mts",
     "lint:renderer": "tsx scripts/check-renderer-boundaries.mts",
     "lint:styles": "stylelint --allow-empty-input \"src/renderer/**/*.css\"",
     "lint:vars": "tsx scripts/check-css-vars.mts",
-    "test": "vitest run && pnpm run lint:deps && pnpm run lint:git && pnpm run lint:renderer && pnpm run lint:vars && pnpm run lint:styles",
+    "test": "vitest run && pnpm run lint:deps && pnpm run lint:git && pnpm run lint:net && pnpm run lint:renderer && pnpm run lint:vars && pnpm run lint:styles",
     "test:e2e": "pnpm run build && playwright test -c e2e/playwright.config.ts"
   },
   "pnpm": {

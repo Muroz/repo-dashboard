@@ -3528,7 +3528,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-071
-    status: todo
+    status: done
     title: "Boundary checks: only hostCounts.ts makes network requests, and the
       renderer never opens URLs itself"
     description: Adds the deterministic checks that ADR-0043 clause 2 and ADR-0042

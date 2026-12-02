@@ -1,10 +1,9 @@
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { BrowserWindow, app, dialog, ipcMain, net, protocol, session, type IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, app, dialog, ipcMain, protocol, session, type IpcMainInvokeEvent } from 'electron';
 import { APP_NAME, configureAppIdentity } from './appIdentity';
 import { registerAppIpc } from './appIpc';
-import { RENDERER_URL, installWindowGuards, resolveBundlePath } from './bundle';
+import { RENDERER_URL, bundleHandler, installWindowGuards } from './bundle';
 import { E2E_NET_LOG, e2eLogger } from './e2eLog';
 import { createFolderPicker } from './ipc/folderPicker';
 import { APP_SCHEME } from './network';
@@ -22,14 +21,6 @@ configureAppIdentity(app);
 protocol.registerSchemesAsPrivileged([
   { scheme: APP_SCHEME, privileges: { standard: true, secure: true } },
 ]);
-
-function serveRendererBundle(): void {
-  protocol.handle(APP_SCHEME, (request) => {
-    const filePath = resolveBundlePath(request.url, RENDERER_DIR);
-    if (filePath === null) return new Response('Not found', { status: 404 });
-    return net.fetch(pathToFileURL(filePath).toString());
-  });
-}
 
 function createWindow(): void {
   const window = new BrowserWindow({
@@ -57,7 +48,7 @@ app.whenReady().then(async () => {
   // Install before any window exists so the first page load is covered too.
   const netLog = e2eLogger(process.env[E2E_NET_LOG]);
   lockDownSession(session.defaultSession, netLog && ((url) => netLog({ url })));
-  serveRendererBundle();
+  protocol.handle(APP_SCHEME, bundleHandler(RENDERER_DIR));
   registerAppIpc({
     ipcMain,
     getSettingsStore,
