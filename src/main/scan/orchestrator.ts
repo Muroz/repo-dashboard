@@ -75,15 +75,20 @@ export function toDisplayPath(p: string, homeDir: string): string {
 
 /**
  * Fetches the remote the card shows, when the repo has one. Resolves to the
- * error to show on the card, or `undefined`. A failed fetch never stops the
- * details read (ADR-0008 clause 5), except a missing git, which stops the scan.
+ * failure fields to put on the card, empty when there is nothing to show. A
+ * failed fetch never stops the details read (ADR-0008 clause 5), except a
+ * missing git, which stops the scan.
  */
-async function fetchFirst(repoPath: string, remote: string | null): Promise<string | undefined> {
-  if (remote === null) return undefined;
+async function fetchFirst(
+  repoPath: string,
+  remote: string | null,
+): Promise<Pick<RepoDetails, 'fetchError' | 'fetchSshKeyFailure'>> {
+  if (remote === null) return {};
   const result = await fetchRemote(repoPath, remote);
-  if (result.ok) return undefined;
+  if (result.ok) return {};
   if (result.error?.kind === 'not_found') throw new GitNotFoundError();
-  return result.message;
+  if (result.kind === 'SSH_KEY') return { fetchSshKeyFailure: { kind: 'SSH_KEY', stderrLines: result.stderrLines } };
+  return { fetchError: result.message };
 }
 
 /** Reads one repo's details again, with no fetch, for example after an update (ADR-0009 clause 7). */
@@ -99,11 +104,11 @@ export function readRepoDetails(repoPath: string): Promise<RepoDetails> {
 async function readDetails(repoPath: string, fetch: boolean): Promise<RepoDetails> {
   // The fetch needs the remote's name, so read it first and reuse it below.
   let fetched: { url: string | null } | null = null;
-  let fetchError: string | undefined;
+  let fetchFailure: Pick<RepoDetails, 'fetchError' | 'fetchSshKeyFailure'> = {};
   if (fetch) {
     const remote = unwrap(await getRemote(repoPath));
     fetched = remote;
-    fetchError = await fetchFirst(repoPath, remote.name);
+    fetchFailure = await fetchFirst(repoPath, remote.name);
   }
   const { lastCommit, ...facts } = await getRepoDetails(repoPath);
   const { url } = fetched ?? unwrap(await getRemote(repoPath));
@@ -118,7 +123,7 @@ async function readDetails(repoPath: string, fetch: boolean): Promise<RepoDetail
   const definesFilters = filters?.ok ? filters.names.length > 0 : undefined;
 
   return {
-    ...(fetchError === undefined ? {} : { fetchError }),
+    ...fetchFailure,
     ...(definesFilters === undefined ? {} : { definesFilters }),
     ...facts,
     lastCommit,

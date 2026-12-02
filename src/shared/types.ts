@@ -69,6 +69,27 @@ export interface WorktreeRef {
   index: number;
 }
 
+/**
+ * A fetch that failed because ssh could not use the user's key. `stderrLines`
+ * are git's stderr lines as git printed them. They come from git, ssh and the
+ * remote server, so the renderer shows them only as plain text (ADR-0037
+ * clause 5).
+ */
+export interface SshKeyFetchFailure {
+  kind: 'SSH_KEY';
+  stderrLines: string[];
+}
+
+/**
+ * How a fetch ended. `SSH_KEY` is the one failure with its own message
+ * (ADR-0037 clause 3). Every other failure has no `kind` and carries the line
+ * the card shows.
+ */
+export type FetchResult =
+  | { ok: true }
+  | { ok: false; kind?: never; message: string }
+  | ({ ok: false } & SshKeyFetchFailure);
+
 export interface RepoDetails {
   head: RepoHead;
   changes: WorkingTreeChanges;
@@ -86,6 +107,12 @@ export interface RepoDetails {
    * when the scan did not fetch or the fetch worked.
    */
   fetchError?: string;
+  /**
+   * Set instead of `fetchError` when ssh could not use the user's key
+   * (ADR-0037). The card shows a fixed message and keeps git's lines under a
+   * disclosure.
+   */
+  fetchSshKeyFailure?: SshKeyFetchFailure;
   /**
    * True when the repo's own config defines a filter driver, so the app
    * refuses to fast-forward it (ADR-0009 clause 5). The scan reads the config

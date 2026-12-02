@@ -2759,7 +2759,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-057
-    status: todo
+    status: done
     title: Friendly message for an SSH publickey fetch failure, with git's raw lines
       under a disclosure
     description: "Classifies a failed fetch as `SSH_KEY` when a stderr line that

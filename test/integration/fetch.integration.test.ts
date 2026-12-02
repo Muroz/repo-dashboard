@@ -12,6 +12,9 @@
 //   from the user's global config, never one from the repo's config, and a
 //   repo that sets `credential.username` gets no fetch. The credential lookups
 //   run in `/` and read only the user's system and global config.
+// - SSH key row (ADR-0037): a stand-in `ssh` on PATH denies the key. The
+//   fetch still passes `BatchMode=yes` and `SSH_ASKPASS_REQUIRE=never`, gives
+//   `SSH_KEY`, and nothing runs `ssh-add`.
 //
 // Every row fetches through `fetchRemote`, the code the scan runs.
 
@@ -108,9 +111,9 @@ describe.skipIf(MISSING.length > 0)('a fetch through runGit runs no program the 
   });
 
   // Every git call runGit makes, so a row can check the credential lookups.
-  let spawned: { args: readonly string[]; cwd: string }[] = [];
+  let spawned: { file: string; args: readonly string[]; cwd: string; env: NodeJS.ProcessEnv }[] = [];
   const spawner: Spawner = (file, args, options, callback) => {
-    spawned.push({ args, cwd: options.cwd });
+    spawned.push({ file, args, cwd: options.cwd, env: options.env });
     return execFile(file, args, { ...options, env: hermetic(options.env) }, callback);
   };
   const lookups = () => spawned.filter(({ args }) => args.includes('config'));
@@ -235,6 +238,19 @@ describe.skipIf(MISSING.length > 0)('a fetch through runGit runs no program the 
     );
     // A remote helper on PATH, for a repo that names it.
     writeFileSync(path.join(bin, 'git-remote-evil'), `#!/bin/sh\ntouch '${path.join(markers, 'remote-helper')}'\nexit 1\n`, {
+      mode: 0o755,
+    });
+    // A stand-in for ssh that records its arguments and SSH_ASKPASS_REQUIRE,
+    // then fails the way ssh does when no key works. A stand-in for ssh-add
+    // records that anything ran it.
+    writeFileSync(
+      path.join(bin, 'ssh'),
+      `#!/bin/sh\nprintf '%s\\n' "$@" > '${path.join(markers, 'ssh-args')}'\n` +
+        `printf '%s' "$SSH_ASKPASS_REQUIRE" > '${path.join(markers, 'ssh-askpass-require')}'\n` +
+        `echo 'git@127.0.0.1: Permission denied (publickey).' >&2\nexit 255\n`,
+      { mode: 0o755 },
+    );
+    writeFileSync(path.join(bin, 'ssh-add'), `#!/bin/sh\ntouch '${path.join(markers, 'ssh-add')}'\nexit 1\n`, {
       mode: 0o755,
     });
   }, 30_000);
@@ -527,10 +543,41 @@ describe.skipIf(MISSING.length > 0)('a fetch through runGit runs no program the 
       const result = await fetchRemote(repo, 'origin', { spawner });
 
       expect(result).toMatchObject({ ok: false, error: { kind: 'rejected' } });
-      expect(result.ok ? '' : result.message).toMatch(/^git fetch skipped: the repo's config sets credential\.username/);
+      expect('message' in result ? result.message : '').toMatch(/^git fetch skipped: the repo's config sets credential\.username/);
       expect(lookups()).toEqual([]);
       expect(spawned.some(({ args }) => args.includes('fetch'))).toBe(false);
       expect(ran('user-site-helper')).toBe(false);
     }, 30_000);
   });
+
+  describe('an ssh key failure (ADR-0037)', () => {
+    it('keeps BatchMode=yes and SSH_ASKPASS_REQUIRE=never, runs no ssh-add and gives SSH_KEY', async () => {
+      const repo = newRepo('ssh-key', [['remote.origin.url', 'ssh://git@127.0.0.1/remote.git']]);
+      for (const name of ['ssh-args', 'ssh-askpass-require', 'ssh-add']) rmSync(path.join(markers, name), { force: true });
+      spawned = [];
+
+      const result = await fetchRemote(repo, 'origin', { spawner });
+
+      expect(result).toMatchObject({ ok: false, kind: 'SSH_KEY' });
+      expect('stderrLines' in result ? result.stderrLines : []).toContain('git@127.0.0.1: Permission denied (publickey).');
+
+      const fetch = spawned.find(({ args }) => args.includes('fetch'))!;
+      expect(fetch.args).toContain('core.sshCommand=ssh -o BatchMode=yes');
+      expect(fetch.env.SSH_ASKPASS_REQUIRE).toBe('never');
+      // What ssh itself received, through git.
+      expect(readFileSync(path.join(markers, 'ssh-args'), 'utf8').split('\n').slice(0, 2)).toEqual(['-o', 'BatchMode=yes']);
+      expect(readFileSync(path.join(markers, 'ssh-askpass-require'), 'utf8')).toBe('never');
+
+      for (const { file, args } of spawned) {
+        expect(path.basename(file)).not.toBe('ssh-add');
+        expect(args.some((arg) => arg.includes('ssh-add'))).toBe(false);
+      }
+      expect(ran('ssh-add'), 'nothing ran ssh-add').toBe(false);
+    }, 30_000);
+  });
+});
+
+it('has no ssh-add in the git allowlist (ADR-0037 clause 4)', () => {
+  const allowlist = readFileSync(new URL('../../src/main/git/allowlist.ts', import.meta.url), 'utf8');
+  expect(allowlist).not.toContain('ssh-add');
 });

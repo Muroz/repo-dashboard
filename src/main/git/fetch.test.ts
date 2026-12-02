@@ -51,7 +51,7 @@ describe('fetchRemote', () => {
       ok: false,
       message: "git fetch failed: fatal: unable to access 'https://example.com/x.git/': 403",
     });
-    expect(JSON.stringify(result.ok ? null : result.message)).not.toContain('s3cret');
+    expect(JSON.stringify('message' in result ? result.message : null)).not.toContain('s3cret');
   });
 
   it("falls back to runGit's message when git printed nothing", async () => {
@@ -76,6 +76,62 @@ describe('fetchRemote', () => {
     await expect(fetchRemote('/repos/a', 'origin')).resolves.toMatchObject({
       ok: false,
       message: "git fetch skipped: the repo's config sets http.sslverify, which can change how git connects",
+    });
+  });
+
+  describe('ssh key failures (ADR-0037)', () => {
+    it("gives SSH_KEY with every raw line when ssh's own line says publickey was denied", async () => {
+      failure({
+        stderr: 'git@github.com: Permission denied (publickey).\r\nfatal: Could not read from remote repository.\n\n',
+      });
+      await expect(fetchRemote('/repos/a', 'origin')).resolves.toEqual({
+        ok: false,
+        kind: 'SSH_KEY',
+        stderrLines: ['git@github.com: Permission denied (publickey).', 'fatal: Could not read from remote repository.'],
+        error: expect.objectContaining({ kind: 'exit' }),
+      });
+    });
+
+    it.each([
+      {
+        name: 'the denial comes from the server',
+        stderr: 'remote: Permission denied (publickey)\n',
+        shown: 'git fetch failed: remote: Permission denied (publickey)',
+      },
+      {
+        name: 'the server line is indented',
+        stderr: '  remote: Permission denied (publickey)\nfatal: Could not read from remote repository.\n',
+        shown: 'git fetch failed: fatal: Could not read from remote repository.',
+      },
+      {
+        name: "ssh can't verify the host key",
+        stderr: 'Host key verification failed.\nfatal: Could not read from remote repository.\n',
+        shown: 'git fetch failed: fatal: Could not read from remote repository.',
+      },
+      {
+        name: 'https authentication fails',
+        stderr: "remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/a/b.git/'\n",
+        shown: "git fetch failed: fatal: Authentication failed for 'https://github.com/a/b.git/'",
+      },
+    ])('keeps the error result when $name', async ({ stderr, shown }) => {
+      failure({ stderr });
+      const result = await fetchRemote('/repos/a', 'origin');
+      expect(result).toMatchObject({ ok: false, message: shown });
+      expect(result).not.toHaveProperty('kind');
+    });
+
+    it('keeps the time limit message even when stderr has the denial', async () => {
+      failure({ message: FETCH_TIMEOUT_MESSAGE, exitCode: null, stderr: 'git@h: Permission denied (publickey).\n' });
+      const result = await fetchRemote('/repos/a', 'origin');
+      expect(result).toMatchObject({ ok: false, message: FETCH_TIMEOUT_MESSAGE });
+      expect(result).not.toHaveProperty('kind');
+    });
+
+    it('keeps the error result for a failure git did not exit with', async () => {
+      failure({ kind: 'spawn', message: 'spawn failed', exitCode: null, stderr: 'git@h: Permission denied (publickey).\n' });
+      const result = await fetchRemote('/repos/a', 'origin');
+      expect(result).toMatchObject({ ok: false, message: 'git fetch failed: git@h: Permission denied (publickey).' });
+      expect(result).not.toHaveProperty('kind');
     });
   });
 

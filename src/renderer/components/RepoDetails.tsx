@@ -13,6 +13,7 @@ import type {
   WorktreeDetails,
 } from '../../shared/types';
 import { CommitListDisclosure } from './CommitListDisclosure';
+import { Disclosure } from './Disclosure';
 import { formatRelative } from './repoCard/format';
 import { rowStyles } from './rowLayout';
 import { TermLabel } from './TermLabel';
@@ -30,7 +31,34 @@ const styles = stylex.create({
     color: 'var(--color-status-error-fg)',
     fontSize: 'var(--font-size-md)',
   },
+  // Reads as a link in the row text around it, like the commit list triggers.
+  detailsTrigger: {
+    backgroundColor: {
+      default: 'var(--color-transparent)',
+      ':hover': 'var(--color-surface-hover)',
+    },
+    borderRadius: 'var(--radius-sm)',
+    borderStyle: 'none',
+    color: {
+      default: 'var(--color-link)',
+      ':hover': 'var(--color-link-hover)',
+    },
+    fontFamily: 'inherit',
+    fontSize: 'inherit',
+    padding: 0,
+    textDecorationLine: 'underline',
+    textDecorationStyle: 'dotted',
+  },
+  // git's lines can be long and hold no spaces, such as a URL.
+  rawLines: {
+    fontSize: 'var(--font-size-md)',
+    overflowWrap: 'anywhere',
+    whiteSpace: 'pre-wrap',
+  },
 });
+
+/** The fixed message for an `SSH_KEY` fetch failure (ADR-0037 clause 2). */
+export const SSH_KEY_MESSAGE = "SSH couldn't use your key for this remote. Adding the key to ssh-agent fixes this.";
 
 /** The repo the Update button acts on. Only the repo card has one. */
 export interface UpdateTarget {
@@ -59,6 +87,7 @@ export function RepoDetails(props: RepoDetailsProps) {
   const { details, now } = props;
   const { head, changes, upstream, lastCommit } = details;
   const fetchError = props.showUpdate ? props.update.details.fetchError : undefined;
+  const sshKeyFailure = props.showUpdate ? props.update.details.fetchSshKeyFailure : undefined;
 
   return (
     <div data-testid="repo-details" {...stylex.props(rowStyles.stack)}>
@@ -92,7 +121,35 @@ export function RepoDetails(props: RepoDetailsProps) {
                 {fetchError}
               </span>
             )}
+            {sshKeyFailure !== undefined && (
+              <span
+                data-testid="fetch-error"
+                title={SSH_KEY_MESSAGE}
+                {...stylex.props(styles.error, rowStyles.truncate)}
+              >
+                {SSH_KEY_MESSAGE}
+              </span>
+            )}
           </div>
+        )}
+        {sshKeyFailure !== undefined && (
+          <Disclosure
+            label="Details"
+            ariaLabel="Details from git"
+            triggerTestId="fetch-error-details-button"
+            regionTestId="fetch-error-details"
+            triggerStyle={styles.detailsTrigger}
+            regionStyle={rowStyles.below}
+          >
+            {/* The lines come from git, ssh and the remote server: text children only (ADR-0037 clause 5). */}
+            <div {...stylex.props(styles.rawLines, mono)}>
+              {sshKeyFailure.stderrLines.map((line, index) => (
+                <div key={index} data-testid="fetch-error-line">
+                  {line}
+                </div>
+              ))}
+            </div>
+          </Disclosure>
         )}
         {props.showUpdate &&
           upstream !== null &&

@@ -92,6 +92,61 @@ describe('RepoCard', () => {
     expect(text(card, 'behind')).toBe('1 behind');
   });
 
+  describe('an ssh key fetch failure (ADR-0037)', () => {
+    const MESSAGE = "SSH couldn't use your key for this remote. Adding the key to ssh-agent fixes this.";
+
+    it("shows the fixed message, with git's lines only in a closed Details disclosure", () => {
+      const card = renderCard(fx.fetchSshKey);
+      expect(text(card, 'fetch-error')).toBe(MESSAGE);
+      expect(text(card, 'branch')).toBe('main');
+
+      const trigger = within(card).getByTestId('fetch-error-details-button');
+      const region = within(card).getByTestId('fetch-error-details');
+      expect(trigger.textContent).toBe('Details');
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(region.hasAttribute('data-open')).toBe(false);
+      expect(region.hasAttribute('inert')).toBe(true);
+
+      // git's lines sit only inside the closed region.
+      const outside = card.cloneNode(true) as HTMLElement;
+      outside.querySelector('[data-testid="fetch-error-details"]')!.remove();
+      expect(outside.textContent).not.toContain('fatal: Could not read from remote repository');
+      expect(outside.textContent).not.toContain('Permission denied');
+    });
+
+    it('shows each line as one text node when opened', () => {
+      const card = renderCard(fx.fetchSshKey);
+      fireEvent.click(within(card).getByTestId('fetch-error-details-button'));
+
+      const region = within(card).getByTestId('fetch-error-details');
+      expect(region.hasAttribute('data-open')).toBe(true);
+      expect(within(region).getAllByTestId('fetch-error-line').map((line) => line.textContent)).toEqual(
+        fx.fetchSshKey.details!.fetchSshKeyFailure!.stderrLines,
+      );
+    });
+
+    it('shows markup and Markdown in a line as literal text', () => {
+      const line = 'git@host: Permission denied (publickey). <b>x</b> **y**';
+      const card = renderCard({
+        ...fx.fetchSshKey,
+        details: { ...fx.fetchSshKey.details!, fetchSshKeyFailure: { kind: 'SSH_KEY', stderrLines: [line] } },
+      });
+      fireEvent.click(within(card).getByTestId('fetch-error-details-button'));
+
+      const shown = within(card).getByTestId('fetch-error-line');
+      expect(shown.textContent).toBe(line);
+      expect([...shown.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+      expect(card.querySelector('b')).toBeNull();
+      expect(card.querySelector('strong')).toBeNull();
+    });
+
+    it('shows no Details disclosure for any other fetch failure', () => {
+      const card = renderCard(fx.fetchFailed);
+      expect(within(card).queryByTestId('fetch-error-details-button')).toBeNull();
+      expect(within(card).queryByTestId('fetch-error-details')).toBeNull();
+    });
+  });
+
   it('shows no fetch error when the scan did not fetch or the fetch worked', () => {
     const card = renderCard(fx.cleanWithUpstream);
     expect(within(card).queryByTestId('fetch-error')).toBeNull();

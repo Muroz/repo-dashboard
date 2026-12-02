@@ -16,8 +16,10 @@ import {
   type Spawner,
   type UserCredentialKeys,
 } from './runGit';
+import type { FetchResult as SharedFetchResult } from '../../shared/types';
 
-export type FetchResult = { ok: true } | { ok: false; message: string; error?: GitError };
+/** A shared `FetchResult`, plus runGit's error for a failure. */
+export type FetchResult = SharedFetchResult & { error?: GitError };
 
 /** Test seams passed to every `runGit` call a fetch makes. */
 export interface FetchDeps {
@@ -47,7 +49,20 @@ export function fetchFailureLine(stderr: string): string | null {
   return clean.length > MAX_MESSAGE_LENGTH ? `${clean.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : clean;
 }
 
-type ConfigEntry = { key: string; value: string | null };
+const SSH_PUBLICKEY_DENIED = 'Permission denied (publickey)';
+
+/**
+ * Returns stderr's lines when ssh itself says it could not use the user's
+ * key, else `null` (ADR-0037 clause 1). git prefixes the server's own output
+ * with `remote:`, so a server can't make a line that matches.
+ */
+export function sshKeyFailureLines(stderr: string): string[] | null {
+  const lines = stderr.split(/\r?\n/).filter((line) => line.trim() !== '');
+  const fromSsh = lines.some((line) => !line.trimStart().startsWith('remote:') && line.includes(SSH_PUBLICKEY_DENIED));
+  return fromSsh ? lines : null;
+}
+
+type ConfigEntry ={ key: string; value: string | null };
 
 /**
  * Parses `git config -z` output: records end in NUL, and a newline splits the
@@ -123,5 +138,9 @@ export async function fetchRemote(repoPath: string, remote: string, deps: FetchD
   if (error.message === FETCH_TIMEOUT_MESSAGE) return { ok: false, message: FETCH_TIMEOUT_MESSAGE, error };
   // runGit refused to start git, for example over the repo's http config.
   if (error.kind === 'rejected') return { ok: false, message: `git fetch skipped: ${error.message}`, error };
+  if (error.kind === 'exit') {
+    const stderrLines = sshKeyFailureLines(error.stderr);
+    if (stderrLines !== null) return { ok: false, kind: 'SSH_KEY', stderrLines, error };
+  }
   return { ok: false, message: `git fetch failed: ${fetchFailureLine(error.stderr) ?? error.message}`, error };
 }

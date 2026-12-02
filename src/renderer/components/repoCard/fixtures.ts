@@ -44,6 +44,14 @@ export const fetchFailed = entry('fetch-failed', {
   fetchError: "git fetch failed: fatal: Authentication failed for 'https://github.com/bob/app.git/'",
 });
 
+export const fetchSshKey = entry('fetch-ssh-key', {
+  remoteUrl: 'git@github.com:bob/app.git',
+  fetchSshKeyFailure: {
+    kind: 'SSH_KEY',
+    stderrLines: ['git@github.com: Permission denied (publickey).', 'fatal: Could not read from remote repository.'],
+  },
+});
+
 export const dirty =entry('dirty', { changes: { staged: 3, modified: 0, untracked: 5 } });
 
 export const stagedOnly = entry('staged-only', { changes: { staged: 1, modified: 0, untracked: 0 } });

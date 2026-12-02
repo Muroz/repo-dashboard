@@ -613,6 +613,30 @@ describe('runScan', () => {
       expect(callsFor(bad).slice(1, 3)).toEqual([FETCH.join(' '), 'status --porcelain=v2 --branch']);
     });
 
+    it("puts an ssh key failure's raw lines on the card instead of a fetch error (ADR-0037)", async () => {
+      const bad = await fx.repo('bad');
+      const stderr = 'git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n';
+      runGitMock.mockImplementation(
+        fakeGit({
+          failFetch: new Map([
+            [bad, { ok: false, error: { kind: 'exit', message: 'git exited with code 128', args: FETCH, stderr, exitCode: 128 } }],
+          ]),
+        }),
+      );
+
+      const { events } = await fetchScan(true);
+
+      const [event] = eventsOfType(events, 'repoDetails');
+      expect(event!.details).toMatchObject({
+        fetchSshKeyFailure: {
+          kind: 'SSH_KEY',
+          stderrLines: ['git@github.com: Permission denied (publickey).', 'fatal: Could not read from remote repository.'],
+        },
+        head: { kind: 'branch', name: 'main' },
+      });
+      expect(event!.details).not.toHaveProperty('fetchError');
+    });
+
     it('reports a scan error when the fetch finds git missing', async () => {
       const repo = await fx.repo('a');
       runGitMock.mockImplementation(
