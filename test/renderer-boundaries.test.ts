@@ -3,8 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import os from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { findViolations } from '../scripts/check-renderer-boundaries.mts';
+import { SCRIPT_TEST_TIMEOUT_MS } from './scriptTimeout';
+
+vi.setConfig({ testTimeout: SCRIPT_TEST_TIMEOUT_MS });
 
 const root = path.resolve(__dirname, '..');
 const SCRIPT = path.join(root, 'scripts/check-renderer-boundaries.mts');

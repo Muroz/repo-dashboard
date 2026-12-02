@@ -3120,7 +3120,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-063
-    status: todo
+    status: done
     title: Reconcile group membership after each scan the way notes follow a moved repo
     description: After a scan finishes, membership records are reconciled with the
       same rule notes use in src/main/notes/reconcile.ts. A record whose realpath

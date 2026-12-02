@@ -334,6 +334,28 @@ describe('the group channels (ADR-0040)', () => {
     // settings:get sends the settings only, never stored realpaths or URLs.
     expect(app.getSettings()).not.toHaveProperty('groupMembers');
   });
+
+  it('move a membership to the repo a later scan finds at a new realpath with the same remote', async () => {
+    const remote = 'git@github.com:acme/app.git';
+    const oldPath = path.join(base, 'app');
+    const newPath = path.join(base, 'moved');
+    let found = oldPath;
+    const runScan = vi.fn(async (request: ScanRequest, emit: (event: ScanEvent) => void) => {
+      emit({ type: 'scanStarted', roots: [...request.roots] });
+      emit({ type: 'repoFound', id: found, name: 'app', path: found, realpath: found, displayPath: found, maybeWorktree: false });
+      emit({ type: 'scanFinished' });
+      return { ...emptyResult(request.roots), repos: [{ id: found, name: 'app', path: found, realpath: found, remoteUrl: remote }] };
+    });
+    const app = await launch(runScan);
+    await app.settings.createGroup('Work');
+    const id = app.settings.listGroups().groups[0]!.id;
+    await app.settings.moveRepo(oldPath, remote, id);
+
+    found = newPath;
+    app.startScan();
+    await app.scan.idle();
+    expect(app.settings.listGroups().groupMembers).toEqual([{ realpath: newPath, originUrl: remote, groupId: id }]);
+  });
 });
 
 /** A fake scan that finds `repo` with these linked worktrees. */

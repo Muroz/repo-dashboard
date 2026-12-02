@@ -214,6 +214,8 @@ A scan that could not read part of the disk does not orphan the notes there:
 
 The store saves the result with the same atomic write, and only when a note changed. `src/main/notes/reconcile.test.ts` and `src/main/notes/reconcileAfterScan.test.ts` cover these rules.
 
+Repo group memberships, stored in `settings.json`, follow a moved repo in the same step (ADR-0040 clause 6). `placeRecords` in `src/main/notes/reconcile.ts` holds the matching rule both use. A membership whose realpath is gone moves to the one matching repo and keeps its group. Any other membership stays stored as it is, so its repo shows as Ungrouped until a later scan finds it. The settings store writes the result once, in its write queue, before the main process sends `scanFinished`.
+
 ## Project layout
 
 | Folder | Runs in | Contents |

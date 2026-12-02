@@ -23,8 +23,8 @@ export interface ScanIpcDeps {
   onScanEvent?(event: ScanEvent): void;
   /**
    * Runs after every scan that returns a result, before `scanFinished` goes
-   * out. Main passes the notes handlers' `reconcileAfterScan`, so a renderer
-   * that reloads notes on `scanFinished` sees the reconciled notes.
+   * out. Main passes a step that reconciles notes and group membership, so a
+   * renderer that reloads them on `scanFinished` sees the reconciled records.
    */
   onScanResult(result: ScanResult): Promise<void>;
 }
