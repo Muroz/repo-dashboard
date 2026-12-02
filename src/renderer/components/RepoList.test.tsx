@@ -86,6 +86,11 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
     ),
     getWorktreeDetails: vi.fn(async () => ({ ok: false as const, code: 'FAILED' as const, message: 'not stubbed' })),
     cancelWorktreeDetails: vi.fn(async () => {}),
+    listGroups: vi.fn(async () => ({ groups: [], members: [] })),
+    createGroup: vi.fn(async () => ({ ok: true as const })),
+    renameGroup: vi.fn(async () => ({ ok: true as const })),
+    deleteGroup: vi.fn(async () => ({ ok: true as const })),
+    moveRepoToGroup: vi.fn(async () => ({ ok: true as const })),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {

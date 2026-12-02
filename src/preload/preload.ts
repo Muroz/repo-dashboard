@@ -130,6 +130,21 @@ const api: RepoDashboardApi = {
   async cancelWorktreeDetails({ repoId, index }) {
     await ipcRenderer.invoke(IPC_CHANNELS.worktreeCancelDetails, { repoId, index });
   },
+  listGroups() {
+    return ipcRenderer.invoke(IPC_CHANNELS.groupsList);
+  },
+  createGroup(name) {
+    return ipcRenderer.invoke(IPC_CHANNELS.groupsCreate, name);
+  },
+  renameGroup(id, name) {
+    return ipcRenderer.invoke(IPC_CHANNELS.groupsRename, id, name);
+  },
+  deleteGroup(id) {
+    return ipcRenderer.invoke(IPC_CHANNELS.groupsDelete, id);
+  },
+  moveRepoToGroup(realpath, groupId) {
+    return ipcRenderer.invoke(IPC_CHANNELS.groupsMove, realpath, groupId);
+  },
 };
 
 contextBridge.exposeInMainWorld('repoDashboard', api);

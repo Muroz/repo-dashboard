@@ -64,6 +64,7 @@ async function setup() {
     getStore: () => store,
     showOpenDialog,
     startScan: (event) => ipc.start((event as { sender: ScanEventTarget }).sender),
+    scannedRepos: { get: () => undefined },
   });
   const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!({ sender }, ...args) as Promise<unknown>;
 

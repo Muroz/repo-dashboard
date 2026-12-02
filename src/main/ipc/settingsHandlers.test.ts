@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +10,7 @@ import {
   type SettingsStore,
 } from '../persistence/settingsStore';
 import { MAX_ITEM_LENGTH, checkIgnorePattern } from '../scan/ignorePatterns';
+import type { ScannedRepo } from '../scannedRepos';
 import { checkSkipEntry, registerSettingsHandlers, type FolderPickResult } from './settingsHandlers';
 
 let base: string;
@@ -43,15 +44,18 @@ async function setup() {
   const startScan = vi.fn((scanEvent: unknown) => {
     scansStarted.push({ event: scanEvent, savedRoots: onDisk().roots });
   });
+  // The repos the scan found, by realpath. Tests add to it.
+  const repos = new Map<string, ScannedRepo>();
   registerSettingsHandlers({
     ipcMain: { handle: (channel, listener) => handlers.set(channel, listener) },
     getStore: () => store,
     showOpenDialog,
     startScan,
+    scannedRepos: { get: (realpath) => (typeof realpath === 'string' ? repos.get(realpath) : undefined) },
   });
   const event = { sender: 'window-1' };
   const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!(event, ...args) as Promise<unknown>;
-  return { store, handlers, showOpenDialog, invoke, event, startScan, scansStarted };
+  return { store, handlers, showOpenDialog, invoke, event, startScan, scansStarted, repos };
 }
 
 const onDisk = () => JSON.parse(readFileSync(path.join(userDataDir, 'settings.json'), 'utf8'));
@@ -72,6 +76,11 @@ describe('settings handlers', () => {
       'settings:setFetchOnRefresh',
       'settings:setAllowFastForward',
       'settings:setShowHostCounts',
+      'groups:list',
+      'groups:create',
+      'groups:rename',
+      'groups:delete',
+      'groups:move',
     ]);
   });
 
@@ -346,6 +355,121 @@ describe('settings handlers', () => {
       const { invoke, store } = await setup();
       vi.spyOn(store, 'addIgnorePattern').mockRejectedValueOnce(new Error('disk full'));
       await expect(invoke(IPC_CHANNELS.settingsAddIgnorePattern, 'a/*')).rejects.toThrow('disk full');
+    });
+  });
+});
+
+describe('group handlers (ADR-0040)', () => {
+  const settingsText = () => readFileSync(path.join(userDataDir, 'settings.json'), 'utf8');
+
+  async function setupWithGroup(name = 'Work') {
+    const t = await setup();
+    await expect(t.invoke('groups:create', name)).resolves.toEqual({ ok: true });
+    const id = t.store.listGroups().groups[0]!.id;
+    return { ...t, id };
+  }
+
+  it('groups:create, groups:rename and groups:delete reach the store and return its result', async () => {
+    const { invoke, id } = await setupWithGroup();
+    await expect(invoke('groups:create', 'work')).resolves.toEqual({ ok: false, error: 'duplicate-name' });
+    await expect(invoke('groups:rename', id, 'Office')).resolves.toEqual({ ok: true });
+    expect(onDisk().groups).toEqual([{ id, name: 'Office' }]);
+    await expect(invoke('groups:delete', id)).resolves.toEqual({ ok: true });
+    expect(onDisk().groups).toEqual([]);
+  });
+
+  it.each([
+    { channel: 'groups:create', args: [42], error: 'invalid-name' },
+    { channel: 'groups:create', args: [null], error: 'invalid-name' },
+    { channel: 'groups:rename', args: [{ id: 'x' }, 'New'], error: 'unknown-group' },
+    { channel: 'groups:rename', args: ['ID', ['New']], error: 'invalid-name' },
+    { channel: 'groups:delete', args: [7], error: 'unknown-group' },
+    { channel: 'groups:move', args: ['/r/known', 7], error: 'unknown-group' },
+    { channel: 'groups:move', args: ['/r/known', undefined], error: 'unknown-group' },
+  ])('$channel answers $error for the payload $args and writes nothing', async ({ channel, args, error }) => {
+    const { invoke, id, repos } = await setupWithGroup();
+    repos.set('/r/known', { path: '/r/known', remoteUrl: null });
+    const before = settingsText();
+    const resolved = args.map((arg) => (arg === 'ID' ? id : arg));
+    await expect(invoke(channel, ...resolved)).resolves.toEqual({ ok: false, error });
+    expect(settingsText()).toBe(before);
+  });
+
+  describe('groups:move', () => {
+    it.each([
+      { realpath: '/r/unknown' },
+      { realpath: 42 },
+      { realpath: { realpath: '/r/known' } },
+    ])('returns unknown-repo for $realpath, a repo the scan did not find, and writes nothing', async ({ realpath }) => {
+      const { invoke, id, repos, store } = await setupWithGroup();
+      repos.set('/r/known', { path: '/r/known', remoteUrl: null });
+      const before = settingsText();
+      const moveRepo = vi.spyOn(store, 'moveRepo');
+      await expect(invoke('groups:move', realpath, id)).resolves.toEqual({ ok: false, error: 'unknown-repo' });
+      expect(moveRepo).not.toHaveBeenCalled();
+      expect(settingsText()).toBe(before);
+    });
+
+    it('stores the scan remote URL with credentials stripped and ignores anything else the renderer sends', async () => {
+      const { invoke, id, repos } = await setupWithGroup();
+      repos.set('/r/app', { path: '/link/app', remoteUrl: 'https://user:secret@github.com/acme/app.git' });
+      await expect(
+        invoke('groups:move', '/r/app', id, { originUrl: 'https://evil.example/x.git', realpath: '/etc' }),
+      ).resolves.toEqual({ ok: true });
+      expect(onDisk().groupMembers).toEqual([
+        { realpath: '/r/app', originUrl: 'https://github.com/acme/app.git', groupId: id },
+      ]);
+      expect(settingsText()).not.toContain('secret');
+    });
+
+    it('stores a null URL when the repo has no remote or its details have not arrived', async () => {
+      const { invoke, id, repos } = await setupWithGroup();
+      repos.set('/r/none', { path: '/r/none', remoteUrl: null });
+      repos.set('/r/pending', { path: '/r/pending', remoteUrl: undefined });
+      await invoke('groups:move', '/r/none', id);
+      await invoke('groups:move', '/r/pending', id);
+      expect(onDisk().groupMembers).toEqual([
+        { realpath: '/r/none', originUrl: null, groupId: id },
+        { realpath: '/r/pending', originUrl: null, groupId: id },
+      ]);
+    });
+
+    it('keeps the stored URL when the repo is moved again before its details arrive', async () => {
+      const { invoke, id, repos, store } = await setupWithGroup();
+      expect(await store.createGroup('Side')).toEqual({ ok: true });
+      const side = store.listGroups().groups.find((group) => group.name === 'Side')!.id;
+      repos.set('/r/app', { path: '/r/app', remoteUrl: 'https://github.com/acme/app.git' });
+      await invoke('groups:move', '/r/app', id);
+      // A new scan has found the repo again but not yet read its remote.
+      repos.set('/r/app', { path: '/r/app', remoteUrl: undefined });
+      await expect(invoke('groups:move', '/r/app', side)).resolves.toEqual({ ok: true });
+      expect(onDisk().groupMembers).toEqual([
+        { realpath: '/r/app', originUrl: 'https://github.com/acme/app.git', groupId: side },
+      ]);
+    });
+
+    it('moves a known repo to Ungrouped with null', async () => {
+      const { invoke, id, repos } = await setupWithGroup();
+      repos.set('/r/app', { path: '/r/app', remoteUrl: null });
+      await invoke('groups:move', '/r/app', id);
+      await expect(invoke('groups:move', '/r/app', null)).resolves.toEqual({ ok: true });
+      expect(onDisk().groupMembers).toEqual([]);
+    });
+  });
+
+  it('groups:list returns the groups and only members whose group exists, without their URLs', async () => {
+    const { invoke, id, store } = await setupWithGroup();
+    await store.moveRepo('/r/a', 'https://github.com/acme/a.git', id);
+    // A record left from a group that no longer exists, as a hand edit or an
+    // older version could leave it.
+    const file = onDisk();
+    file.groupMembers.push({ realpath: '/r/b', originUrl: null, groupId: 'gone' });
+    writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify(file));
+    await store.load();
+
+    expect(await invoke('groups:list')).toEqual({
+      groups: [{ id, name: 'Work' }],
+      members: [{ realpath: '/r/a', groupId: id }],
     });
   });
 });

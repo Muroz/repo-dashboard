@@ -335,6 +335,59 @@ export type UpdatableSettings = Pick<Settings, 'sort' | 'filter' | 'typeFilter' 
  */
 export type ListEditResult = { ok: true; list: string[] } | { ok: false; error: string };
 
+/**
+ * A repo group the user made (ADR-0040). Main creates the `id`; a rename
+ * changes only `name`. Show `name` only as plain text (ADR-0040 clause 10).
+ */
+export interface RepoGroup {
+  id: string;
+  name: string;
+}
+
+/** The longest group name main saves, after trimming. */
+export const MAX_GROUP_NAME_LENGTH = 60;
+
+/** The most groups main saves. */
+export const MAX_GROUPS = 100;
+
+/**
+ * One repo's place in a group, stored in `settings.json` (ADR-0040 clause 3).
+ * A repo has at most one. `realpath` and `originUrl` come from the scan, so
+ * treat them as hostile text.
+ */
+export interface GroupMember {
+  realpath: string;
+  /**
+   * The scan's remote URL with credentials stripped. `null` when the repo had
+   * no remote, `stripCredentials` refused it, or the scan had not read the
+   * remote yet when the repo was first moved into a group.
+   */
+  originUrl: string | null;
+  groupId: string;
+}
+
+/**
+ * The result of a group change. Main saves nothing when `ok` is `false`:
+ * - `invalid-name`: the trimmed name is empty, longer than
+ *   `MAX_GROUP_NAME_LENGTH` or not a string.
+ * - `duplicate-name`: another group has the same name, ignoring case.
+ * - `unknown-group`: no group has that id.
+ * - `unknown-repo`: the realpath is not a repo from the current or last scan.
+ * - `limit`: there are already `MAX_GROUPS` groups.
+ */
+export type GroupResult =
+  | { ok: true }
+  | { ok: false; error: 'invalid-name' | 'duplicate-name' | 'unknown-group' | 'unknown-repo' | 'limit' };
+
+/**
+ * What `groups:list` returns. `members` holds only records whose group
+ * exists; any other repo is Ungrouped (ADR-0040 clause 7).
+ */
+export interface GroupList {
+  groups: RepoGroup[];
+  members: { realpath: string; groupId: string }[];
+}
+
 /** One entry in `notes.json` in userData (ADR-0004 clause 4). */
 export interface NoteRecord {
   id: string;
@@ -503,6 +556,20 @@ export const IPC_CHANNELS = {
    * running details read, which then resolves to `{ cancelled: true }`.
    */
   worktreeCancelDetails: 'worktree:cancelDetails',
+  /** Renderer to main, invoke. Resolves to a `GroupList`. */
+  groupsList: 'groups:list',
+  /** Renderer to main, invoke. Takes a name; resolves to a `GroupResult`. */
+  groupsCreate: 'groups:create',
+  /** Renderer to main, invoke. Takes a group id and a name; resolves to a `GroupResult`. */
+  groupsRename: 'groups:rename',
+  /** Renderer to main, invoke. Takes a group id; resolves to a `GroupResult`. */
+  groupsDelete: 'groups:delete',
+  /**
+   * Renderer to main, invoke. Takes a repo's realpath and a group id, or
+   * `null` for Ungrouped; resolves to a `GroupResult`. Main reads the repo's
+   * remote from its own scan results.
+   */
+  groupsMove: 'groups:move',
 } as const;
 
 /**
@@ -670,6 +737,13 @@ export interface RepoDashboardApi {
   getWorktreeDetails(ref: WorktreeRef): Promise<WorktreeDetailsResult>;
   /** Stops a running `getWorktreeDetails` for the same worktree. */
   cancelWorktreeDetails(ref: WorktreeRef): Promise<void>;
+  listGroups(): Promise<GroupList>;
+  createGroup(name: string): Promise<GroupResult>;
+  renameGroup(id: string, name: string): Promise<GroupResult>;
+  /** Deletes the group; its repos become Ungrouped. */
+  deleteGroup(id: string): Promise<GroupResult>;
+  /** Moves a repo, named by its entry `id`, into a group, or to Ungrouped with `null`. */
+  moveRepoToGroup(realpath: string, groupId: string | null): Promise<GroupResult>;
 }
 
 /** The part of `RepoDashboardApi` the worktree rows use. */

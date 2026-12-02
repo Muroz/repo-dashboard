@@ -3,7 +3,20 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultJsonFs, type JsonFs } from './atomicJson';
-import { DEFAULT_SKIP_LIST, SETTINGS_LIST_CAP, SettingsListCapError, createSettingsStore } from './settingsStore';
+import {
+  DEFAULT_SKIP_LIST,
+  SETTINGS_LIST_CAP,
+  SettingsListCapError,
+  createSettingsStore,
+  type SettingsStore,
+} from './settingsStore';
+
+const crypto = vi.hoisted(() => ({ randomUUID: vi.fn<() => string>() }));
+vi.mock('node:crypto', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:crypto')>();
+  crypto.randomUUID.mockImplementation(() => actual.randomUUID());
+  return { ...actual, randomUUID: crypto.randomUUID };
+});
 
 let base: string;
 let userDataDir: string;
@@ -265,7 +278,7 @@ describe('first launch', () => {
 
     expect(source).toBe('defaults');
     expect(settings.roots).toEqual([path.join(homeDir, 'Coding')]);
-    expect(onDisk()).toEqual(settings);
+    expect(onDisk()).toEqual({ ...settings, groups: [], groupMembers: [] });
     expect(readdirSync(userDataDir)).toEqual(['settings.json']);
     // Only userData exists under the temp folder: no home, no Coding.
     expect(readdirSync(base)).toEqual(['userData']);
@@ -515,5 +528,340 @@ describe('the theme setting (ADR-0017 clause 8)', () => {
     expect(readdirSync(userDataDir)).toEqual(['settings.json']);
     expect(readdirSync(base)).toEqual(['userData']);
     expect(onDisk().theme).toBe('dark');
+  });
+});
+
+describe('repo groups (ADR-0040)', () => {
+  const writeFile = (contents: Record<string, unknown>) => {
+    mkdirSync(userDataDir, { recursive: true });
+    writeFileSync(settingsFile(), JSON.stringify(contents));
+  };
+
+  // Counts writes after load: each atomic write opens exactly one temp file.
+  // A first launch writes the defaults during load, which is not counted.
+  async function countingStore() {
+    const opened: string[] = [];
+    const fs: JsonFs = {
+      ...defaultJsonFs,
+      open: (async (file: string, ...rest: unknown[]) => {
+        opened.push(file);
+        return (defaultJsonFs.open as (...args: unknown[]) => unknown)(file, ...rest);
+      }) as JsonFs['open'],
+    };
+    const store = await loadedStore(fs);
+    const atLoad = opened.length;
+    return { store, writes: () => opened.length - atLoad };
+  }
+
+  const fileText = () => readFileSync(settingsFile(), 'utf8');
+
+  async function storeWithGroups(names: string[]) {
+    const counted = await countingStore();
+    for (const name of names) expect(await counted.store.createGroup(name)).toEqual({ ok: true });
+    const ids = counted.store.listGroups().groups.map((group) => group.id);
+    return { ...counted, ids };
+  }
+
+  describe('loading', () => {
+    it('loads a settings file without group keys as empty lists, keeping the other fields', async () => {
+      writeFile({ roots: ['/a'], theme: 'dark' });
+      const store = createSettingsStore({ userDataDir, homeDir });
+      const { settings, source } = await store.load();
+      expect(source).toBe('file');
+      expect(settings).toMatchObject({ roots: ['/a'], theme: 'dark' });
+      expect(store.listGroups()).toEqual({ groups: [], groupMembers: [] });
+    });
+
+    it('loads group keys that are not lists as empty lists', async () => {
+      writeFile({ roots: ['/a'], groups: { id: 'g' }, groupMembers: 'x' });
+      const store = createSettingsStore({ userDataDir, homeDir });
+      expect((await store.load()).source).toBe('file');
+      expect(store.listGroups()).toEqual({ groups: [], groupMembers: [] });
+    });
+
+    it('drops entries with missing or wrong-typed fields and keeps the good ones', async () => {
+      writeFile({
+        groups: [
+          { id: 'g1', name: 'Work' },
+          { id: 'g2' },
+          { name: 'No id' },
+          { id: 3, name: 'Number id' },
+          { id: 'g4', name: null },
+          'g5',
+          null,
+          { id: 'g1', name: 'Repeated id' },
+          { id: 'g6', name: 'Side', extra: true },
+        ],
+        groupMembers: [
+          { realpath: '/r/a', originUrl: 'https://example.com/a.git', groupId: 'g1' },
+          { realpath: '/r/b', originUrl: null, groupId: 'g6' },
+          { realpath: '/r/c', groupId: 'g1' },
+          { realpath: '/r/d', originUrl: 7, groupId: 'g1' },
+          { realpath: '/r/e', originUrl: null },
+          { originUrl: null, groupId: 'g1' },
+          { realpath: 9, originUrl: null, groupId: 'g1' },
+          { realpath: '/r/f', originUrl: null, groupId: 4 },
+          { realpath: '/r/a', originUrl: null, groupId: 'g6' },
+          [],
+        ],
+      });
+      const store = createSettingsStore({ userDataDir, homeDir });
+      expect((await store.load()).source).toBe('file');
+      expect(store.listGroups()).toEqual({
+        groups: [
+          { id: 'g1', name: 'Work' },
+          { id: 'g6', name: 'Side' },
+        ],
+        groupMembers: [
+          { realpath: '/r/a', originUrl: 'https://example.com/a.git', groupId: 'g1' },
+          { realpath: '/r/b', originUrl: null, groupId: 'g6' },
+        ],
+      });
+    });
+
+    it('starts with no groups when the settings file is unusable', async () => {
+      writeFile({ roots: 'bad', groups: [{ id: 'g1', name: 'Work' }] });
+      const store = createSettingsStore({ userDataDir, homeDir });
+      expect((await store.load()).source).toBe('recovered');
+      expect(store.listGroups()).toEqual({ groups: [], groupMembers: [] });
+    });
+
+    it('round-trips groups and members through a new store instance', async () => {
+      const { store, ids } = await storeWithGroups(['Work']);
+      await store.moveRepo('/r/a', 'https://example.com/a.git', ids[0]!);
+      const second = createSettingsStore({ userDataDir, homeDir });
+      await second.load();
+      expect(second.listGroups()).toEqual(store.listGroups());
+      expect(readdirSync(userDataDir)).toEqual(['settings.json']);
+    });
+  });
+
+  describe('createGroup', () => {
+    it('trims the name and gives the group an id from crypto.randomUUID', async () => {
+      const { store, writes } = await countingStore();
+      crypto.randomUUID.mockReturnValueOnce('00000000-0000-4000-8000-000000000001');
+      expect(await store.createGroup('  Work  ')).toEqual({ ok: true });
+      expect(store.listGroups().groups).toEqual([{ id: '00000000-0000-4000-8000-000000000001', name: 'Work' }]);
+      expect(onDisk().groups).toEqual([{ id: '00000000-0000-4000-8000-000000000001', name: 'Work' }]);
+      expect(writes()).toBe(1);
+    });
+
+    it('gives each group its own id', async () => {
+      const { ids } = await storeWithGroups(['A', 'B']);
+      expect(new Set(ids).size).toBe(2);
+    });
+
+    it.each(['', '   ', 'x'.repeat(61), ` ${'x'.repeat(61)} `])('rejects the name %j as invalid-name and writes nothing', async (name) => {
+      const { store, writes } = await countingStore();
+      const before = fileText();
+      expect(await store.createGroup(name)).toEqual({ ok: false, error: 'invalid-name' });
+      expect(fileText()).toBe(before);
+      expect(writes()).toBe(0);
+    });
+
+    it('accepts a name of exactly 60 characters after trimming', async () => {
+      const { store } = await countingStore();
+      expect(await store.createGroup(` ${'x'.repeat(60)} `)).toEqual({ ok: true });
+      expect(store.listGroups().groups[0]?.name).toBe('x'.repeat(60));
+    });
+
+    it('rejects a name equal to an existing one ignoring case as duplicate-name', async () => {
+      const { store, writes } = await storeWithGroups(['Work']);
+      const before = fileText();
+      expect(await store.createGroup(' wORK ')).toEqual({ ok: false, error: 'duplicate-name' });
+      expect(fileText()).toBe(before);
+      expect(writes()).toBe(1);
+    });
+
+    it('allows 100 groups and rejects the 101st as limit', async () => {
+      const groups = Array.from({ length: 100 }, (_, i) => ({ id: `g${i}`, name: `Group ${i}` }));
+      // Seed the file directly so the test does not make 100 writes.
+      writeFile({ roots: ['/a'], groups: groups.slice(1) });
+      const almostFull = await loadedStore();
+      expect(await almostFull.createGroup('Last')).toEqual({ ok: true });
+      expect(almostFull.listGroups().groups).toHaveLength(100);
+
+      writeFile({ roots: ['/a'], groups });
+      const { store, writes } = await countingStore();
+      expect(store.listGroups().groups).toHaveLength(100);
+      const before = fileText();
+      expect(await store.createGroup('One more')).toEqual({ ok: false, error: 'limit' });
+      expect(fileText()).toBe(before);
+      expect(writes()).toBe(0);
+    });
+
+    it('lets only one of two creates of the same name that arrive together succeed', async () => {
+      const { store } = await countingStore();
+      const results = await Promise.all([store.createGroup('Work'), store.createGroup('work')]);
+      expect(results).toEqual([{ ok: true }, { ok: false, error: 'duplicate-name' }]);
+      expect(onDisk().groups).toHaveLength(1);
+    });
+  });
+
+  describe('renameGroup', () => {
+    it('changes only that group name and leaves the members byte-identical', async () => {
+      const { store, ids, writes } = await storeWithGroups(['Work', 'Side']);
+      await store.moveRepo('/r/a', 'https://example.com/a.git', ids[0]!);
+      await store.moveRepo('/r/b', null, ids[1]!);
+      const membersBefore = JSON.stringify(onDisk().groupMembers);
+      const writesBefore = writes();
+
+      expect(await store.renameGroup(ids[0]!, '  Office ')).toEqual({ ok: true });
+
+      expect(writes()).toBe(writesBefore + 1);
+      expect(onDisk().groups).toEqual([
+        { id: ids[0], name: 'Office' },
+        { id: ids[1], name: 'Side' },
+      ]);
+      expect(JSON.stringify(onDisk().groupMembers)).toBe(membersBefore);
+    });
+
+    it('allows changing only the case of the group own name', async () => {
+      const { store, ids } = await storeWithGroups(['work']);
+      expect(await store.renameGroup(ids[0]!, 'Work')).toEqual({ ok: true });
+      expect(onDisk().groups).toEqual([{ id: ids[0], name: 'Work' }]);
+    });
+
+    it.each([
+      { name: '', error: 'invalid-name' },
+      { name: ' ', error: 'invalid-name' },
+      { name: 'y'.repeat(61), error: 'invalid-name' },
+      { name: 'SIDE', error: 'duplicate-name' },
+    ])('rejects $name.length characters "$name" as $error and writes nothing', async ({ name, error }) => {
+      const { store, ids, writes } = await storeWithGroups(['Work', 'Side']);
+      const before = fileText();
+      const writesBefore = writes();
+      expect(await store.renameGroup(ids[0]!, name)).toEqual({ ok: false, error });
+      expect(fileText()).toBe(before);
+      expect(writes()).toBe(writesBefore);
+    });
+  });
+
+  describe('deleteGroup', () => {
+    it('removes the group and every member record in it in one write', async () => {
+      const { store, ids, writes } = await storeWithGroups(['Work', 'Side']);
+      await store.moveRepo('/r/a', null, ids[0]!);
+      await store.moveRepo('/r/b', null, ids[1]!);
+      await store.moveRepo('/r/c', 'https://example.com/c.git', ids[0]!);
+      const writesBefore = writes();
+
+      expect(await store.deleteGroup(ids[0]!)).toEqual({ ok: true });
+
+      expect(writes()).toBe(writesBefore + 1);
+      expect(onDisk().groups).toEqual([{ id: ids[1], name: 'Side' }]);
+      expect(onDisk().groupMembers).toEqual([{ realpath: '/r/b', originUrl: null, groupId: ids[1] }]);
+    });
+  });
+
+  describe('moveRepo', () => {
+    it('stores the realpath, origin URL and group id', async () => {
+      const { store, ids } = await storeWithGroups(['Work']);
+      expect(await store.moveRepo('/r/a', 'https://example.com/a.git', ids[0]!)).toEqual({ ok: true });
+      expect(onDisk().groupMembers).toEqual([
+        { realpath: '/r/a', originUrl: 'https://example.com/a.git', groupId: ids[0] },
+      ]);
+    });
+
+    it('replaces the existing record for the realpath in one write', async () => {
+      const { store, ids, writes } = await storeWithGroups(['Work', 'Side']);
+      await store.moveRepo('/r/a', 'https://example.com/a.git', ids[0]!);
+      await store.moveRepo('/r/b', null, ids[0]!);
+      const writesBefore = writes();
+
+      expect(await store.moveRepo('/r/a', 'https://example.com/a.git', ids[1]!)).toEqual({ ok: true });
+
+      expect(writes()).toBe(writesBefore + 1);
+      expect(onDisk().groupMembers).toEqual([
+        { realpath: '/r/b', originUrl: null, groupId: ids[0] },
+        { realpath: '/r/a', originUrl: 'https://example.com/a.git', groupId: ids[1] },
+      ]);
+    });
+
+    it('removes the record when the group is null, and writes nothing when there is none', async () => {
+      const { store, ids, writes } = await storeWithGroups(['Work']);
+      await store.moveRepo('/r/a', null, ids[0]!);
+      await store.moveRepo('/r/b', null, ids[0]!);
+
+      expect(await store.moveRepo('/r/a', null, null)).toEqual({ ok: true });
+      expect(onDisk().groupMembers).toEqual([{ realpath: '/r/b', originUrl: null, groupId: ids[0] }]);
+
+      const writesBefore = writes();
+      expect(await store.moveRepo('/r/none', null, null)).toEqual({ ok: true });
+      expect(writes()).toBe(writesBefore);
+    });
+
+    it.each([
+      { name: 'an unknown URL to another group keeps the stored URL', url: undefined, to: 1, stored: 'https://example.com/a.git' },
+      { name: 'an unknown URL to the same group keeps the stored URL', url: undefined, to: 0, stored: 'https://example.com/a.git' },
+      { name: 'an unknown URL for a repo with no record stores null', url: undefined, to: 1, stored: null, fresh: true },
+      { name: 'a new URL replaces the stored URL', url: 'https://example.com/new.git', to: 1, stored: 'https://example.com/new.git' },
+      { name: 'a known missing remote replaces the stored URL', url: null, to: 1, stored: null },
+    ])('$name', async ({ url, to, stored, fresh }) => {
+      const { store, ids } = await storeWithGroups(['Work', 'Side']);
+      if (!fresh) await store.moveRepo('/r/a', 'https://example.com/a.git', ids[0]!);
+      expect(await store.moveRepo('/r/a', url, ids[to]!)).toEqual({ ok: true });
+      expect(onDisk().groupMembers).toEqual([{ realpath: '/r/a', originUrl: stored, groupId: ids[to] }]);
+    });
+
+    it('keeps at most one record per realpath when two moves arrive together', async () => {
+      const { store, ids } = await storeWithGroups(['Work', 'Side']);
+      await Promise.all([store.moveRepo('/r/a', null, ids[0]!), store.moveRepo('/r/a', null, ids[1]!)]);
+      expect(onDisk().groupMembers).toEqual([{ realpath: '/r/a', originUrl: null, groupId: ids[1] }]);
+    });
+  });
+
+  describe('a group id that does not exist (ADR-0040 clause 7)', () => {
+    it.each([
+      { method: 'renameGroup', call: (s: SettingsStore) => s.renameGroup('missing', 'New') },
+      { method: 'deleteGroup', call: (s: SettingsStore) => s.deleteGroup('missing') },
+      { method: 'moveRepo', call: (s: SettingsStore) => s.moveRepo('/r/a', null, 'missing') },
+    ])('$method returns unknown-group and writes nothing', async ({ call }) => {
+      const { store, ids, writes } = await storeWithGroups(['Work']);
+      await store.moveRepo('/r/a', null, ids[0]!);
+      const before = fileText();
+      const writesBefore = writes();
+      expect(await call(store)).toEqual({ ok: false, error: 'unknown-group' });
+      expect(fileText()).toBe(before);
+      expect(writes()).toBe(writesBefore);
+    });
+
+    it('fails a move queued just after the delete of its group', async () => {
+      const { store, ids } = await storeWithGroups(['Work']);
+      const [deleted, moved] = await Promise.all([store.deleteGroup(ids[0]!), store.moveRepo('/r/a', null, ids[0]!)]);
+      expect(deleted).toEqual({ ok: true });
+      expect(moved).toEqual({ ok: false, error: 'unknown-group' });
+      expect(onDisk().groupMembers).toEqual([]);
+    });
+
+    it('lists a stored member whose group is gone as having no group', async () => {
+      writeFile({
+        groups: [{ id: 'g1', name: 'Work' }],
+        groupMembers: [
+          { realpath: '/r/a', originUrl: null, groupId: 'g1' },
+          { realpath: '/r/b', originUrl: null, groupId: 'gone' },
+        ],
+      });
+      const store = await loadedStore();
+      expect(store.listGroups()).toEqual({
+        groups: [{ id: 'g1', name: 'Work' }],
+        groupMembers: [{ realpath: '/r/a', originUrl: null, groupId: 'g1' }],
+      });
+    });
+  });
+
+  it('keeps settings edits and group edits that arrive together, since both run in the write queue', async () => {
+    const { store } = await countingStore();
+    await Promise.all([store.addRoot('/work'), store.createGroup('Work'), store.setShowHostCounts(true)]);
+    expect(onDisk()).toMatchObject({
+      roots: [path.join(homeDir, 'Coding'), '/work'],
+      showHostCounts: true,
+      groups: [{ name: 'Work' }],
+    });
+  });
+
+  it('keeps groups out of the settings that get() returns', async () => {
+    const { store } = await storeWithGroups(['Work']);
+    expect(store.get()).not.toHaveProperty('groups');
+    expect(store.get()).not.toHaveProperty('groupMembers');
   });
 });

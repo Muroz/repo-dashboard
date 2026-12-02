@@ -4,13 +4,24 @@
 // defaults to it. A saved field is used as written, apart from dropping
 // repeated list items, so a user who removes every root gets no roots after
 // relaunch, not ~/Coding.
+//
+// The same file holds repo groups and their members (ADR-0040 clause 1). They
+// stay out of `Settings`, so `settings:get` never sends stored realpaths and
+// URLs to the renderer. Every group change runs in the same write queue as
+// the settings edits and writes the whole file once.
 
+import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import {
   ALL_PROJECT_TYPES,
+  MAX_GROUPS,
+  MAX_GROUP_NAME_LENGTH,
   THEMES,
+  type GroupMember,
+  type GroupResult,
   type ListFilter,
   type ProjectType,
+  type RepoGroup,
   type Settings,
   type SortOrder,
   type Theme,
@@ -83,6 +94,64 @@ export function settingsFromFile(value: unknown, defaults: Settings): Settings |
   return merged as unknown as Settings;
 }
 
+/** The groups and members `settings.json` holds next to the settings. */
+export interface GroupState {
+  groups: RepoGroup[];
+  groupMembers: GroupMember[];
+}
+
+const emptyGroupState = (): GroupState => ({ groups: [], groupMembers: [] });
+
+const listField = (file: Record<string, unknown>, key: string): unknown[] => {
+  const value = file[key];
+  return Array.isArray(value) ? value : [];
+};
+
+/**
+ * Reads groups and members from parsed file contents. A missing or non-list
+ * key loads as `[]`. An entry with a missing or wrong-typed field is dropped,
+ * as is a repeated group id or a second record for the same realpath, so a
+ * hand-edited file can't give a repo two groups (ADR-0040 clause 4).
+ */
+export function groupStateFromFile(value: unknown): GroupState {
+  if (!isPlainObject(value)) return emptyGroupState();
+  const groups: RepoGroup[] = [];
+  const ids = new Set<string>();
+  for (const entry of listField(value, 'groups')) {
+    if (!isPlainObject(entry)) continue;
+    const { id, name } = entry;
+    if (typeof id !== 'string' || typeof name !== 'string' || ids.has(id)) continue;
+    ids.add(id);
+    groups.push({ id, name });
+  }
+  const groupMembers: GroupMember[] = [];
+  const realpaths = new Set<string>();
+  for (const entry of listField(value, 'groupMembers')) {
+    if (!isPlainObject(entry)) continue;
+    const { realpath, originUrl, groupId } = entry;
+    if (typeof realpath !== 'string' || typeof groupId !== 'string' || realpaths.has(realpath)) continue;
+    if (typeof originUrl !== 'string' && originUrl !== null) continue;
+    realpaths.add(realpath);
+    groupMembers.push({ realpath, originUrl, groupId });
+  }
+  return { groups, groupMembers };
+}
+
+type NameCheck = { ok: true; name: string } | { ok: false; error: 'invalid-name' | 'duplicate-name' };
+
+/** Trims `input` and checks it against every group except `exceptId`. */
+function checkGroupName(input: string, groups: readonly RepoGroup[], exceptId?: string): NameCheck {
+  const name = input.trim();
+  if (name.length === 0 || name.length > MAX_GROUP_NAME_LENGTH) return { ok: false, error: 'invalid-name' };
+  const lower = name.toLowerCase();
+  if (groups.some((group) => group.id !== exceptId && group.name.toLowerCase() === lower)) {
+    return { ok: false, error: 'duplicate-name' };
+  }
+  return { ok: true, name };
+}
+
+const UNKNOWN_GROUP: GroupResult = { ok: false, error: 'unknown-group' };
+
 /** How `load()` found the file. */
 export type LoadSource = 'file' | 'defaults' | 'recovered';
 
@@ -141,12 +210,32 @@ export interface SettingsStore {
   setFetchOnRefresh(on: boolean): Promise<Settings>;
   setAllowFastForward(on: boolean): Promise<Settings>;
   setShowHostCounts(on: boolean): Promise<Settings>;
+  /**
+   * Every group, and the members whose group exists. A member that names a
+   * missing group is left out, so its repo shows as Ungrouped (ADR-0040
+   * clause 7).
+   */
+  listGroups(): GroupState;
+  /** Adds a group with a new id. The name rules are in `GroupResult`. */
+  createGroup(name: string): Promise<GroupResult>;
+  /** Changes only the group's name, with the same rules as `createGroup`. */
+  renameGroup(id: string, name: string): Promise<GroupResult>;
+  /** Removes the group and all its members in one write. */
+  deleteGroup(id: string): Promise<GroupResult>;
+  /**
+   * Replaces any record for `realpath` with one in `groupId`, or only removes
+   * it when `groupId` is `null`. The caller passes `originUrl` from its own
+   * scan results, already stripped of credentials. `undefined` means the scan
+   * has not read the remote yet, so the record keeps the URL it already has.
+   */
+  moveRepo(realpath: string, originUrl: string | null | undefined, groupId: string | null): Promise<GroupResult>;
 }
 
 export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs): SettingsStore {
   const { userDataDir, settingsFile } = resolveStorePaths(dirs);
   const enqueue = createWriteQueue();
   let current: Settings | null = null;
+  let groupState: GroupState = emptyGroupState();
 
   const copy = (settings: Settings): Settings => structuredClone(settings);
 
@@ -155,12 +244,27 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
     return current;
   };
 
-  const write = async (next: Settings): Promise<void> => {
+  const write = async (next: Settings, nextGroups: GroupState = groupState): Promise<void> => {
     assertInsideUserData(settingsFile, userDataDir);
     await mkdir(userDataDir, { recursive: true });
-    await writeJsonAtomic(settingsFile, next, fs);
+    await writeJsonAtomic(settingsFile, { ...next, ...nextGroups }, fs);
     current = next;
+    groupState = nextGroups;
   };
+
+  // Each check runs inside the queue, against the groups as the write will
+  // see them, so a delete queued just before a move makes the move fail.
+  const editGroups = (change: (state: GroupState) => { result: GroupResult; next?: GroupState }) =>
+    enqueue(async (): Promise<GroupResult> => {
+      const settings = loaded();
+      const { result, next } = change(structuredClone(groupState));
+      if (next !== undefined && JSON.stringify(next) !== JSON.stringify(groupState)) {
+        await write(copy(settings), next);
+      }
+      return result;
+    });
+
+  const hasGroup = (state: GroupState, id: string): boolean => state.groups.some((group) => group.id === id);
 
   const update: SettingsStore['update'] = (change) =>
     enqueue(async () => {
@@ -178,11 +282,13 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
       const defaults = defaultSettings(dirs.homeDir);
       const result = await readJson(settingsFile, fs);
       const fromFile = result.kind === 'ok' ? settingsFromFile(result.value, defaults) : null;
-      if (fromFile !== null) {
+      if (result.kind === 'ok' && fromFile !== null) {
         current = fromFile;
+        groupState = groupStateFromFile(result.value);
         return { settings: copy(current), source: 'file' };
       }
       current = defaults;
+      groupState = emptyGroupState();
       if (result.kind === 'missing') {
         // First launch: save the defaults, so the default root stays put even
         // if the home folder changes later (requirement R-8 in `docs/prd.md`).
@@ -225,5 +331,55 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
     setFetchOnRefresh: (on) => update((s) => ({ ...s, fetchOnRefresh: on })),
     setAllowFastForward: (on) => update((s) => ({ ...s, allowFastForward: on })),
     setShowHostCounts: (on) => update((s) => ({ ...s, showHostCounts: on })),
+
+    listGroups() {
+      loaded();
+      const { groups, groupMembers } = structuredClone(groupState);
+      const ids = new Set(groups.map((group) => group.id));
+      return { groups, groupMembers: groupMembers.filter((member) => ids.has(member.groupId)) };
+    },
+
+    createGroup: (input) =>
+      editGroups((state) => {
+        const check = checkGroupName(input, state.groups);
+        if (!check.ok) return { result: check };
+        if (state.groups.length >= MAX_GROUPS) return { result: { ok: false, error: 'limit' } };
+        state.groups.push({ id: randomUUID(), name: check.name });
+        return { result: { ok: true }, next: state };
+      }),
+
+    renameGroup: (id, input) =>
+      editGroups((state) => {
+        const group = state.groups.find((candidate) => candidate.id === id);
+        if (group === undefined) return { result: UNKNOWN_GROUP };
+        const check = checkGroupName(input, state.groups, id);
+        if (!check.ok) return { result: check };
+        group.name = check.name;
+        return { result: { ok: true }, next: state };
+      }),
+
+    deleteGroup: (id) =>
+      editGroups((state) => {
+        if (!hasGroup(state, id)) return { result: UNKNOWN_GROUP };
+        return {
+          result: { ok: true },
+          next: {
+            groups: state.groups.filter((group) => group.id !== id),
+            groupMembers: state.groupMembers.filter((member) => member.groupId !== id),
+          },
+        };
+      }),
+
+    moveRepo: (realpath, originUrl, groupId) =>
+      editGroups((state) => {
+        if (groupId !== null && !hasGroup(state, groupId)) return { result: UNKNOWN_GROUP };
+        // The stored URL is what lets the record follow the repo if its
+        // realpath changes (ADR-0040 clause 6), so an unknown URL never erases it.
+        const stored = state.groupMembers.find((member) => member.realpath === realpath)?.originUrl ?? null;
+        const url = originUrl === undefined ? stored : originUrl;
+        const others = state.groupMembers.filter((member) => member.realpath !== realpath);
+        const groupMembers = groupId === null ? others : [...others, { realpath, originUrl: url, groupId }];
+        return { result: { ok: true }, next: { groups: state.groups, groupMembers } };
+      }),
   };
 }
