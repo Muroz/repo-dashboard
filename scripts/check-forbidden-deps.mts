@@ -1,11 +1,12 @@
 // Fails when package.json or src/ references an auto-updater, crash reporter,
-// telemetry or analytics package. ADR-0002 bars all of them.
+// telemetry or analytics package, which ADR-0002 bars, or an icon package,
+// which ADR-0034 clause 3 bars because the icons are vendored inline SVG.
 
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const FORBIDDEN_PACKAGE = /^(?:electron-updater|@sentry\/.+)$/;
+const FORBIDDEN_PACKAGE = /^(?:electron-updater|@sentry\/.+|lucide-react|react-icons|@fortawesome\/.+)$/;
 
 // No fixed list can name every analytics package, so also match the words
 // such packages put in their names. A false positive costs an entry in
@@ -42,7 +43,12 @@ const ANALYTICS_VENDORS = new Set([
   'umami',
 ]);
 
-// Packages that match the patterns above but send nothing.
+// Icon sets put these words in their names, for example `@tabler/icons-react`
+// or `react-feather`. Only package.json names are checked against it: source
+// strings such as `'refresh-icon'` would match too.
+const ICON_FAMILY = /(?:^|[/@-])(?:icons?|lucide|heroicons|octicons|fontawesome|font-awesome|feather|iconify)(?:$|[/-])/;
+
+// Packages that match the patterns above but send nothing or draw no icons.
 const ALLOWED_PACKAGES = new Set<string>();
 
 const DEPENDENCY_FIELDS = [
@@ -83,6 +89,10 @@ export function isForbiddenPackage(name: string): boolean {
   );
 }
 
+export function isForbiddenDependency(name: string): boolean {
+  return isForbiddenPackage(name) || (!ALLOWED_PACKAGES.has(name) && ICON_FAMILY.test(name.toLowerCase()));
+}
+
 /** Returns one message per violation. */
 export function findForbidden(packageJson: Record<string, unknown>, sources: Source[]): string[] {
   const problems: string[] = [];
@@ -91,7 +101,7 @@ export function findForbidden(packageJson: Record<string, unknown>, sources: Sou
     const deps = packageJson[field];
     const names = Array.isArray(deps) ? deps : Object.keys(deps ?? {});
     for (const name of names) {
-      if (isForbiddenPackage(String(name))) {
+      if (isForbiddenDependency(String(name))) {
         problems.push(`package.json ${field}: ${name}`);
       }
     }
@@ -131,7 +141,7 @@ async function main(): Promise<void> {
   >;
   const problems = findForbidden(packageJson, await readSources('src'));
   if (problems.length > 0) {
-    console.error('Forbidden dependencies or APIs found (see ADR-0002):');
+    console.error('Forbidden dependencies or APIs found (see ADR-0002 and ADR-0034):');
     for (const problem of problems) console.error(`  ${problem}`);
     process.exit(1);
   }

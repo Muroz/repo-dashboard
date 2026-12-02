@@ -1,14 +1,22 @@
-// Fails when renderer code does work that belongs to the main process, or
-// declares a font face outside the fonts folder. The rules are in ADR-0025,
-// docs/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md, and
-// ADR-0024 clause 2,
-// docs/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md.
+// Fails when renderer code does work that belongs to the main process,
+// declares a font face outside the fonts folder, loads an icon any way but
+// inline SVG drawn in currentColor, or uses a `--theme-preview-*` CSS variable
+// outside `views/Settings.tsx`, `components/ThemePicker.tsx`,
+// `styles/tokens.css` and tests. Those variables hold each theme's colours for
+// the theme picker's swatches. The rules are in:
+// - ADR-0025, docs/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md
+// - ADR-0024 clause 2, docs/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md
+// - ADR-0034 clauses 1, 2 and 4, docs/adr/0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md
+// - ADR-0035 clause 3, docs/adr/0035-theme-preview-swatches-read-fixed-theme-preview-to.md
 //
 // Usage: tsx scripts/check-renderer-boundaries.mts [folder]   (default: src/renderer)
 //
-// It reads every file under the folder, whatever the extension, as plain text.
-// The rules match raw text and don't skip comments or strings, so a comment
-// that names a banned API fails too.
+// The theme and font rules match the raw text of every file, whatever the
+// extension, so a comment that names a banned API fails too. The icon rules
+// reject any file in `components/icons/` except .ts/.tsx components and
+// LICENSE.txt, and parse those components with TypeScript. The preview-token
+// rule parses only .ts/.tsx files (not tests) and .css files. Neither reads
+// comments.
 //
 // The main process picks the theme by setting `nativeTheme.themeSource`, and
 // Chromium then applies `@media (prefers-color-scheme: dark)` in `tokens.css`
@@ -18,6 +26,8 @@
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import postcss, { CssSyntaxError, type Root } from 'postcss';
+import ts from 'typescript';
 
 export interface Source {
   file: string;
@@ -40,6 +50,119 @@ interface Rule {
 
 /** The one subfolder of the scanned folder that may declare `@font-face`. */
 const FONTS_FOLDER = 'assets/fonts/';
+
+/** The subfolder of the scanned folder that holds the vendored icons. */
+const ICONS_FOLDER = 'components/icons/';
+
+/** The icon set's licence, the one icons file that isn't a component. */
+const ICONS_LICENCE = `${ICONS_FOLDER}LICENSE.txt`;
+
+const PREVIEW_TOKEN = '--theme-preview-';
+
+/** Files, relative to the scanned folder, that may name a preview token. */
+const PREVIEW_TOKEN_FILES = new Set(['views/Settings.tsx', 'components/ThemePicker.tsx', 'styles/tokens.css']);
+
+const SCRIPT_FILE = /\.tsx?$/;
+const TEST_FILE = /\.test\.tsx?$/;
+
+interface Hit {
+  offset: number;
+  message: string;
+}
+
+/**
+ * Each piece of literal text in a .ts/.tsx file: string literals, template
+ * text and JSX text. Comments are trivia, so the walk never reaches them.
+ */
+function literalTexts(source: ts.SourceFile): { offset: number; text: string }[] {
+  const found: { offset: number; text: string }[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node) ||
+      ts.isJsxText(node)
+    ) {
+      found.push({ offset: node.getStart(source), text: node.text });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+function parseScript(text: string, file: string): ts.SourceFile {
+  const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  return ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+}
+
+const PAINT_ATTRIBUTES = new Set(['fill', 'stroke']);
+const PAINT_VALUES = new Set(['currentColor', 'none']);
+
+/** ADR-0034 clauses 2 and 4, for one .ts/.tsx file in the icons folder. */
+function iconHits(text: string, file: string): Hit[] {
+  const source = parseScript(text, file);
+  const hits: Hit[] = literalTexts(source).flatMap(({ offset, text: literal }) =>
+    ['<img', 'url(', '@font-face']
+      .filter((banned) => literal.includes(banned))
+      .map((banned) => ({ offset, message: `${banned} in an icon component; icons are inline <svg> (ADR-0034)` })),
+  );
+  const visit = (node: ts.Node): void => {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(source) === 'img') {
+      hits.push({ offset: node.getStart(source), message: '<img> in an icon component; icons are inline <svg> (ADR-0034)' });
+    }
+    if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && PAINT_ATTRIBUTES.has(node.name.text)) {
+      const value = node.initializer;
+      if (!(value && ts.isStringLiteral(value) && PAINT_VALUES.has(value.text))) {
+        hits.push({
+          offset: node.getStart(source),
+          message: `${node.name.text} in an icon component must be "currentColor" or "none" (ADR-0034)`,
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return hits;
+}
+
+const previewTokenMessage = `${PREVIEW_TOKEN}* token outside the theme picker (ADR-0035)`;
+
+/** ADR-0035 clause 3, for one .css file. */
+function cssPreviewTokenHits(text: string, file: string): Hit[] {
+  let root: Root;
+  try {
+    root = postcss.parse(text, { from: file });
+  } catch (error) {
+    // A file the check can't read must not pass as clean.
+    if (!(error instanceof CssSyntaxError)) throw error;
+    return [{ offset: lineOffset(text, error.line ?? 1), message: `CSS parse error: ${error.reason}` }];
+  }
+  const hits: Hit[] = [];
+  // A selector never uses a custom property, so only declarations and at-rule
+  // parameters such as `@container style(--theme-preview-…)` count.
+  root.walk((node) => {
+    const text =
+      node.type === 'decl' ? `${node.prop}:${node.value}` : node.type === 'atrule' ? node.params : '';
+    if (text.includes(PREVIEW_TOKEN)) {
+      hits.push({ offset: node.source?.start?.offset ?? 0, message: previewTokenMessage });
+    }
+  });
+  return hits;
+}
+
+/** Offset of the first character of 1-based `line` in `text`. */
+function lineOffset(text: string, line: number): number {
+  let offset = 0;
+  for (let current = 1; current < line; current++) {
+    const next = text.indexOf('\n', offset);
+    if (next === -1) break;
+    offset = next + 1;
+  }
+  return offset;
+}
 
 // Matches the start of a `matchMedia` call up to its opening `(`, in the forms
 // `matchMedia(`, `matchMedia?.(` and `window['matchMedia'](`.
@@ -95,6 +218,28 @@ export const RULES: readonly Rule[] = [
             message: `@font-face belongs in ${FONTS_FOLDER} (ADR-0024)`,
           })),
   },
+  {
+    // ADR-0034 clauses 1 and 2: no sprite, font, stylesheet or image files.
+    find: (_text, file) =>
+      file.startsWith(ICONS_FOLDER) && file !== ICONS_LICENCE && !SCRIPT_FILE.test(file)
+        ? [{ offset: 0, message: `only .ts/.tsx components and LICENSE.txt belong in ${ICONS_FOLDER} (ADR-0034)` }]
+        : [],
+  },
+  {
+    // ADR-0034 clauses 2 and 4.
+    find: (text, file) => (file.startsWith(ICONS_FOLDER) && SCRIPT_FILE.test(file) ? iconHits(text, file) : []),
+  },
+  {
+    // ADR-0035 clause 3. Tests may name the tokens to check the picker.
+    find: (text, file) => {
+      if (PREVIEW_TOKEN_FILES.has(file)) return [];
+      if (file.endsWith('.css')) return cssPreviewTokenHits(text, file);
+      if (!SCRIPT_FILE.test(file) || TEST_FILE.test(file)) return [];
+      return literalTexts(parseScript(text, file))
+        .filter(({ text: literal }) => literal.includes(PREVIEW_TOKEN))
+        .map(({ offset }) => ({ offset, message: previewTokenMessage }));
+    },
+  },
 ];
 
 function lineAt(text: string, offset: number): number {
@@ -141,12 +286,14 @@ function main(): void {
   const folder = process.argv[2] ?? 'src/renderer';
   const violations = findViolations(readSources(folder), folder);
   if (violations.length > 0) {
-    console.error(`Renderer boundary violations under ${folder} (see ADR-0024 and ADR-0025):`);
+    console.error(`Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034 and ADR-0035):`);
     for (const { file, line, message } of violations) console.error(`${file}:${line}: ${message}`);
     process.exitCode = 1;
     return;
   }
-  console.log(`lint:renderer: no theme detection, and @font-face only in ${FONTS_FOLDER}, under ${folder}.`);
+  console.log(
+    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons and preview tokens only in the theme picker, under ${folder}.`,
+  );
 }
 
 // Node resolves symlinks in the entry module's URL but not in `process.argv[1]`,

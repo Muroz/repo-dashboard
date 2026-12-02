@@ -59,6 +59,40 @@ describe('findForbidden', () => {
     },
   );
 
+  // ADR-0034 clause 3: icons are vendored, never installed.
+  it.each(['lucide-react', 'react-icons', '@fortawesome/fontawesome-svg-core', '@fortawesome/free-solid-svg-icons'])(
+    'flags the icon package %s in every dependency field',
+    (name) => {
+      for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+        expect(findForbidden({ [field]: { [name]: '1.0.0' } }, [])).toEqual([`package.json ${field}: ${name}`]);
+      }
+    },
+  );
+
+  it.each([
+    ['@tabler/icons-react', true],
+    ['@mui/icons-material', true],
+    ['@radix-ui/react-icons', true],
+    ['@heroicons/react', true],
+    ['@primer/octicons-react', true],
+    ['react-feather', true],
+    ['feather-icons', true],
+    ['@iconify/react', true],
+    ['font-awesome', true],
+    ['icon', true],
+    ['@stylexjs/stylex', false],
+    ['iconv-lite', false],
+    ['lexicon', false],
+    ['@fontsource/inter', false],
+  ])('treats the dependency %s as an icon package: %s', (name, forbidden) => {
+    expect(findForbidden({ dependencies: { [name]: '1' } }, [])).toHaveLength(forbidden ? 1 : 0);
+  });
+
+  it('does not read source strings such as test ids as icon packages', () => {
+    const text = `<span data-testid="refresh-icon" />; const h = 'var(--size-icon-sm)'; const f = 'icons/Gear';`;
+    expect(findForbidden({}, [{ file: 'src/x.tsx', text }])).toEqual([]);
+  });
+
   it('passes clean inputs', () => {
     const problems = findForbidden(
       { dependencies: { electron: '1', picomatch: '1' } },

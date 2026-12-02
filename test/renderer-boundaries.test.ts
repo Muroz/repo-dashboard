@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import ts from 'typescript';
 import { afterEach, describe, expect, it } from 'vitest';
 import { findViolations } from '../scripts/check-renderer-boundaries.mts';
 
@@ -123,6 +124,104 @@ describe('check-renderer-boundaries script', () => {
   });
 });
 
+// ADR-0034 clauses 2 and 4, and ADR-0035 clause 3. Paths are relative to the
+// scanned folder, which stands in for src/renderer.
+describe('check-renderer-boundaries script: icons and theme preview tokens', () => {
+  it('fails on <img> and a url( string in an icon component, naming file and line', () => {
+    const dir = fixture({
+      'components/icons/Bad.tsx': [
+        'export function Bad() {',
+        '  return (',
+        '    <span>',
+        '      <img src="x.png" alt="" />',
+        "      <svg style={{ background: 'url(x.png)' }} />",
+        '    </span>',
+        '  );',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    const { status, output } = check(dir);
+    expect(status).not.toBe(0);
+    expect(output).toMatch(/components\/icons\/Bad\.tsx:4: <img>/);
+    expect(output).toMatch(/components\/icons\/Bad\.tsx:5: url\(/);
+  });
+
+  it.each([
+    'components/icons/sprite.svg',
+    'components/icons/icons.css',
+    'components/icons/Icons.woff2',
+    'components/icons/nested/logo.png',
+    'components/icons/README.md',
+  ])('fails on %s, which is not a .ts/.tsx component or LICENSE.txt', (file) => {
+    const dir = fixture({ [file]: 'x\n' });
+    const { status, output } = check(dir);
+    expect(status).not.toBe(0);
+    expect(output).toContain(`${file}:1: only .ts/.tsx components`);
+  });
+
+  it('fails on fill={color} and stroke="red" in an icon component, naming file and line', () => {
+    const dir = fixture({
+      'components/icons/Dot.tsx': [
+        'export function Dot({ color }: { color: string }) {',
+        '  return (',
+        '    <svg>',
+        '      <circle fill={color}',
+        '        stroke="red" />',
+        '    </svg>',
+        '  );',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    const { status, output } = check(dir);
+    expect(status).not.toBe(0);
+    expect(output).toMatch(/components\/icons\/Dot\.tsx:4: fill in an icon component/);
+    expect(output).toMatch(/components\/icons\/Dot\.tsx:5: stroke in an icon component/);
+  });
+
+  it('fails on a --theme-preview- token in a .tsx file and a .css declaration outside the picker', () => {
+    const dir = fixture({
+      'views/Other.tsx': "export const x = 1;\nexport const swatch = 'var(--theme-preview-light-surface)';\n",
+      'styles/card.css': '.card {\n  color: red;\n  background: var(--theme-preview-dark-surface);\n}\n',
+    });
+    const { status, output } = check(dir);
+    expect(status).not.toBe(0);
+    expect(output).toMatch(/views\/Other\.tsx:2: --theme-preview-\* token/);
+    expect(output).toMatch(/styles\/card\.css:3: --theme-preview-\* token/);
+  });
+
+  it('passes inline currentColor icons, the licence, the picker files and comments that name banned text', () => {
+    const dir = fixture({
+      'components/icons/LICENSE.txt': 'ISC License\n',
+      'components/icons/Gear.tsx': [
+        '// Drawn inline, never as <img src="gear.svg" /> or url(gear.svg).',
+        '// Never fill="red"; never var(--theme-preview-light-surface).',
+        'export function Gear() {',
+        '  return (',
+        '    <svg viewBox="0 0 24 24" stroke="currentColor" fill="none">',
+        '      {/* <img src="gear.png" /> */}',
+        '      <path d="M12 2v4" />',
+        '    </svg>',
+        '  );',
+        '}',
+        '',
+      ].join('\n'),
+      'components/icons/index.ts': "export { Gear } from './Gear';\n",
+      'views/Settings.tsx': "export const light = 'var(--theme-preview-light-surface)';\n",
+      'views/Settings.test.tsx': "const token = '--theme-preview-light-surface';\n",
+      'components/ThemePicker.tsx': 'export const dark = `var(--theme-preview-dark-surface)`;\n',
+      'components/ThemePicker.test.ts': "const token = '--theme-preview-dark-surface';\n",
+      'styles/tokens.css': ':root {\n  --theme-preview-light-surface: #fff;\n  --x: var(--theme-preview-light-surface);\n}\n',
+      'styles/card.css': '/* not var(--theme-preview-light-surface) */\n.card { color: red; }\n',
+      'App.tsx': '// var(--theme-preview-light-surface)\n/* <img> */\nexport const App = () => <img src="logo.png" alt="" />;\n',
+    });
+    const { status, output } = check(dir);
+    expect(output).toContain('lint:renderer');
+    expect(status).toBe(0);
+  });
+});
+
 describe('findViolations', () => {
   const lines = (text: string, file = 'a.ts'): number[] => findViolations([{ file, text }]).map((v) => v.line);
 
@@ -191,9 +290,135 @@ describe('findViolations', () => {
   });
 });
 
+describe('findViolations: icons', () => {
+  const report = (text: string, file = 'components/icons/Icon.tsx'): string[] =>
+    findViolations([{ file, text }]).map((v) => `${v.line}: ${v.message.split(' ')[0]}`);
+
+  it.each([
+    ['a string literal', "const s = 'url(x.svg)';", ['1: url(']],
+    ['a template literal', 'const s = `url(x.svg)`;', ['1: url(']],
+    ['template text around a substitution', 'const s = `a ${x} url(${y}) b`;', ['1: url(']],
+    ['template text after the last substitution', 'const s = `${x}url(`;', ['1: url(']],
+    ['JSX text', 'const e = <p>url(x)</p>;', ['1: url(']],
+    ['a JSX attribute string', '<svg data-x="url(x)" />;', ['1: url(']],
+    ['an opening img element', '<img src="x.png"></img>;', ['1: <img>']],
+    ['an HTML string', "const s = '<img src=\"x.png\">';", ['1: <img']],
+    ['an HTML template', 'const s = `<span><img src="${x}"></span>`;', ['1: <img']],
+  ])('reports url( or <img in %s', (_name, text, expected) => {
+    expect(report(text)).toEqual(expected);
+  });
+
+  it('reports @font-face in an icon string from both the font and icon rules', () => {
+    expect(findViolations([{ file: 'components/icons/I.ts', text: 'const s = "@font-face";' }]).map((v) => v.message)).toEqual([
+      '@font-face in an icon component; icons are inline <svg> (ADR-0034)',
+      '@font-face belongs in assets/fonts/ (ADR-0024)',
+    ]);
+  });
+
+  it.each([
+    ['fill="red"', ['1: fill']],
+    ['stroke={color}', ['1: stroke']],
+    ["fill={'none'}", ['1: fill']],
+    ['fill', ['1: fill']],
+    ['fill="currentColor" stroke="none"', []],
+    ['stroke="currentColor" fill="none" strokeWidth={2}', []],
+  ])('checks the paint attributes in <path %s />', (attributes, expected) => {
+    expect(report(`<path ${attributes} />;`)).toEqual(expected);
+  });
+
+  it('parses .ts icon files as TypeScript, so a type assertion is not read as JSX', () => {
+    expect(report("const s = <string>'url(x)';", 'components/icons/style.ts')).toEqual(['1: url(']);
+  });
+
+  it('applies icon rules only inside the scanned folder’s components/icons/', () => {
+    const text = '<img src="x" fill="red" />;';
+    expect(report(text, 'components/Other.tsx')).toEqual([]);
+    expect(report(text, 'lib/components/icons/I.tsx')).toEqual([]);
+    expect(report(text, 'components/icons/nested/I.tsx')).toEqual(['1: <img>', '1: fill']);
+  });
+
+  it('accepts LICENSE.txt only at the top of components/icons/', () => {
+    expect(report('MIT', 'components/icons/LICENSE.txt')).toEqual([]);
+    expect(report('MIT', 'components/icons/nested/LICENSE.txt')).toEqual(['1: only']);
+  });
+});
+
+describe('findViolations: theme preview tokens', () => {
+  const lines = (text: string, file: string): number[] => findViolations([{ file, text }]).map((v) => v.line);
+  const token = "'var(--theme-preview-light-surface)'";
+
+  it.each(['views/Settings.tsx', 'components/ThemePicker.tsx', 'a.test.ts', 'views/Settings.test.tsx'])(
+    'allows a token in %s',
+    (file) => {
+      expect(lines(`const s = ${token};`, file)).toEqual([]);
+    },
+  );
+
+  it.each(['views/Other.tsx', 'components/ThemePickerCard.tsx', 'lib/views/Settings.tsx', 'a.ts', 'a.testing.ts'])(
+    'reports a token in %s',
+    (file) => {
+      expect(lines(`x;\nconst s = ${token};`, file)).toEqual([2]);
+    },
+  );
+
+  it('reports a token in template text and JSX text', () => {
+    expect(lines('const s = `${a}--theme-preview-x`;\nconst e = <p>--theme-preview-x</p>;', 'a.tsx')).toEqual([1, 2]);
+  });
+
+  it('reports a .css declaration value by its line, but not a selector, comment or tokens.css', () => {
+    const css = '/* --theme-preview-x */\n.--theme-preview-x {}\n.a {\n  color: red;\n  background: var(--theme-preview-x);\n}\n';
+    expect(lines(css, 'styles/card.css')).toEqual([5]);
+    expect(lines(css, 'styles/tokens.css')).toEqual([]);
+    expect(lines(css, 'lib/styles/tokens.css')).toEqual([5]);
+  });
+
+  it.each([
+    ['a declaration value', '.a {\n  color: var(--theme-preview-x);\n}\n'],
+    ['a custom property name', ':root {\n  --theme-preview-x: #fff;\n}\n'],
+    ['an at-rule parameter', '.a {}\n@container style(--theme-preview-x: 1) {}\n'],
+  ])('reports a token in %s outside tokens.css, at its line', (_name, css) => {
+    expect(lines(css, 'styles/card.css')).toEqual([2]);
+    expect(lines(css, 'styles/tokens.css')).toEqual([]);
+  });
+
+  it('reports a .css file it cannot parse, at the line of the error', () => {
+    const found = findViolations([{ file: 'styles/bad.css', text: '.a {}\n.b { color: red;\n' }]);
+    expect(found.map((v) => [v.line, v.message.split(':')[0]])).toEqual([[2, 'CSS parse error']]);
+  });
+
+  it('ignores files that are neither .ts/.tsx nor .css', () => {
+    expect(lines('--theme-preview-x', 'index.html')).toEqual([]);
+  });
+});
+
 describe('package.json wiring', () => {
-  const scripts = (JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> })
-    .scripts;
+  const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+    scripts: Record<string, string>;
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  const scripts = pkg.scripts;
+
+  // A package the checks import must not reach them only through another
+  // package's dependencies, or a lockfile change can drop it.
+  it.each(['scripts/check-renderer-boundaries.mts', 'scripts/check-forbidden-deps.mts'])(
+    'lists every package %s imports as a direct dependency',
+    (script) => {
+      const { importedFiles } = ts.preProcessFile(readFileSync(path.join(root, script), 'utf8'));
+      const packages = importedFiles
+        .map((f) => f.fileName)
+        .filter((name) => !name.startsWith('.') && !name.startsWith('node:'));
+      const direct = { ...pkg.dependencies, ...pkg.devDependencies };
+      expect(packages.filter((name) => !(name in direct))).toEqual([]);
+    },
+  );
+
+  it('finds postcss and typescript among the boundary check imports', () => {
+    const { importedFiles } = ts.preProcessFile(
+      readFileSync(path.join(root, 'scripts/check-renderer-boundaries.mts'), 'utf8'),
+    );
+    expect(importedFiles.map((f) => f.fileName)).toEqual(expect.arrayContaining(['postcss', 'typescript']));
+  });
 
   it('runs the script as lint:renderer', () => {
     expect(scripts['lint:renderer']).toBe('tsx scripts/check-renderer-boundaries.mts');

@@ -2362,7 +2362,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-051
-    status: todo
+    status: done
     title: Boundary and dependency checks for vendored icons and theme preview tokens
     description: Extends `scripts/check-renderer-boundaries.mts` and
       `scripts/check-forbidden-deps.mts` with the rules that ADR-0034 clauses 2, 3
