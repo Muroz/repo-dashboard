@@ -45,6 +45,14 @@ describe('tokens.css groups', () => {
   it.each(['--focus-ring-color', '--focus-ring-width', '--focus-ring-offset'])('defines %s', (name) => {
     expect(root.has(name)).toBe(true);
   });
+
+  it.each([
+    ['--size-icon-button-md', '32px'],
+    ['--size-icon-button-sm', '28px'],
+    ['--size-icon-glyph', '16px'],
+  ])('sets the icon size %s to %s', (name, value) => {
+    expect(root.get(name)).toBe(value);
+  });
 });
 
 describe('loading tokens.css', () => {

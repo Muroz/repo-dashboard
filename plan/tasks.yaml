@@ -2428,7 +2428,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-052
-    status: todo
+    status: done
     title: Vendored Lucide icon components and a shared IconButton with required
       label and R-41 tooltip
     description: "Adds the four icons the redesign needs as inline SVG React
