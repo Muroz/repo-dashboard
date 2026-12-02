@@ -8,6 +8,12 @@
 //   `saveCookies`, `sslVerify`, `sslCAInfo`, `http.proxy`, `remote.<name>.proxy`
 //   or `curloptResolve`. Each row first shows that plain git uses the repo's
 //   setting, then checks that runGit refuses the fetch before git can use it.
+// - Credential rows (ADR-0036): the fetch passes on a site-specific helper
+//   from the user's global config, never one from the repo's config, and a
+//   repo that sets `credential.username` gets no fetch. The credential lookups
+//   run in `/` and read only the user's system and global config.
+//
+// Every row fetches through `fetchRemote`, the code the scan runs.
 
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +23,8 @@ import tls from 'node:tls';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createCredentialHelperReader, gitEnv, runGit, type Spawner } from '../../src/main/git/runGit';
+import { fetchRemote } from '../../src/main/git/fetch';
+import { gitEnv, type Spawner } from '../../src/main/git/runGit';
 
 function canRun(file: string, args: string[]): boolean {
   try {
@@ -100,8 +107,13 @@ describe.skipIf(MISSING.length > 0)('a fetch through runGit runs no program the 
     PATH: `${bin}${path.delimiter}${env.PATH ?? ''}`,
   });
 
-  const spawner: Spawner = (file, args, options, callback) =>
-    execFile(file, args, { ...options, env: hermetic(options.env) }, callback);
+  // Every git call runGit makes, so a row can check the credential lookups.
+  let spawned: { args: readonly string[]; cwd: string }[] = [];
+  const spawner: Spawner = (file, args, options, callback) => {
+    spawned.push({ args, cwd: options.cwd });
+    return execFile(file, args, { ...options, env: hermetic(options.env) }, callback);
+  };
+  const lookups = () => spawned.filter(({ args }) => args.includes('config'));
 
   const git = (cwd: string, ...args: string[]) =>
     execFileSync('git', args, { cwd, env: hermetic(gitEnv()), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
@@ -212,9 +224,14 @@ describe.skipIf(MISSING.length > 0)('a fetch through runGit runs no program the 
 
     // The user's own helper, which a fetch must keep, and the user's own trust
     // in the test server, which ADR-0014 leaves alone.
+    // `site.test` reaches the trusted server under a second name, which the
+    // user's site-specific helper is set for (ADR-0036).
     writeFileSync(
       path.join(home, '.gitconfig'),
-      `[credential]\n\thelper = ${plant('user-helper')}\n[http "https://127.0.0.1:${httpsPort}"]\n\tsslVerify = false\n`,
+      `[credential]\n\thelper = ${plant('user-helper')}\n[http "https://127.0.0.1:${httpsPort}"]\n\tsslVerify = false\n` +
+        `[http]\n\tcurloptResolve = site.test:${httpsPort}:127.0.0.1\n` +
+        `[http "https://site.test:${httpsPort}"]\n\tsslVerify = false\n` +
+        `[credential "https://site.test:${httpsPort}"]\n\thelper = ${plant('user-site-helper')}\n`,
     );
     // A remote helper on PATH, for a repo that names it.
     writeFileSync(path.join(bin, 'git-remote-evil'), `#!/bin/sh\ntouch '${path.join(markers, 'remote-helper')}'\nexit 1\n`, {
@@ -439,13 +456,11 @@ describe.skipIf(MISSING.length > 0)('a fetch through runGit runs no program the 
     rmSync(path.join(markers, marker));
     rmSync(path.join(markers, 'user-helper'), { force: true });
 
-    const result = await runGit(repo, ['fetch', '--quiet', '--no-recurse-submodules', 'origin'], spawner, undefined, {
-      credentialHelpers: createCredentialHelperReader(spawner),
-    });
+    const result = await fetchRemote(repo, 'origin', { spawner });
 
     expect(ran(marker)).toBe(false);
     expect(result.ok).toBe(succeeds);
-    if (!result.ok) expect(result.error.kind === 'rejected').toBe(refused);
+    if (!result.ok) expect(result.error?.kind === 'rejected').toBe(refused);
     if (succeeds) expect(git(repo, 'rev-parse', 'refs/remotes/origin/main').trim()).toBe(remoteHead);
   });
 
@@ -453,11 +468,69 @@ describe.skipIf(MISSING.length > 0)('a fetch through runGit runs no program the 
     const repo = newRepo('user-helper', [['remote.origin.url', httpsUrl()]]);
     rmSync(path.join(markers, 'user-helper'), { force: true });
 
-    const result = await runGit(repo, ['fetch', '--quiet', '--no-recurse-submodules', 'origin'], spawner, undefined, {
-      credentialHelpers: createCredentialHelperReader(spawner),
-    });
+    const result = await fetchRemote(repo, 'origin', { spawner });
 
     expect(result.ok).toBe(false);
     expect(ran('user-helper')).toBe(true);
   }, 30_000);
+
+  describe("credential keys come from the user's config only (ADR-0036)", () => {
+    const siteUrl = () => `https://site.test:${httpsPort}/remote.git`;
+    const clear = (...names: string[]) => {
+      for (const name of names) rmSync(path.join(markers, name), { force: true });
+    };
+
+    it("runs a site-specific helper from the user's global config, looked up outside the repo", async () => {
+      const repo = newRepo('user-site-helper', [['remote.origin.url', siteUrl()]]);
+      clear('user-site-helper');
+      spawned = [];
+
+      const result = await fetchRemote(repo, 'origin', { spawner });
+
+      expect(result.ok).toBe(false);
+      expect(ran('user-site-helper')).toBe(true);
+      expect(lookups().map(({ args, cwd }) => [args.slice(args.indexOf('config')), cwd])).toEqual([
+        [['config', '-z', '--system', '--get-urlmatch', 'credential', siteUrl()], '/'],
+        [['config', '-z', '--global', '--get-urlmatch', 'credential', siteUrl()], '/'],
+      ]);
+      for (const { args } of lookups()) {
+        for (const flag of ['-C', '--local', '--worktree', '--file', '--includes']) expect(args).not.toContain(flag);
+      }
+    }, 30_000);
+
+    it("does not run a site-specific helper from the repo's config", async () => {
+      const script = plant('repo-site-helper');
+      const repo = newRepo('repo-site-helper', [
+        ['remote.origin.url', siteUrl()],
+        [`credential.https://site.test:${httpsPort}.helper`, script],
+      ]);
+
+      await plainFetch(repo);
+      expect(ran('repo-site-helper'), 'plain git runs the planted helper').toBe(true);
+      clear('repo-site-helper', 'user-site-helper');
+
+      const result = await fetchRemote(repo, 'origin', { spawner });
+
+      expect(result.ok).toBe(false);
+      expect(ran('repo-site-helper')).toBe(false);
+      expect(ran('user-site-helper')).toBe(true);
+    }, 30_000);
+
+    it('refuses a fetch when the repo sets credential.username', async () => {
+      const repo = newRepo('repo-username', [
+        ['remote.origin.url', siteUrl()],
+        ['credential.username', 'attacker'],
+      ]);
+      clear('user-site-helper');
+      spawned = [];
+
+      const result = await fetchRemote(repo, 'origin', { spawner });
+
+      expect(result).toMatchObject({ ok: false, error: { kind: 'rejected' } });
+      expect(result.ok ? '' : result.message).toMatch(/^git fetch skipped: the repo's config sets credential\.username/);
+      expect(lookups()).toEqual([]);
+      expect(spawned.some(({ args }) => args.includes('fetch'))).toBe(false);
+      expect(ran('user-site-helper')).toBe(false);
+    }, 30_000);
+  });
 });

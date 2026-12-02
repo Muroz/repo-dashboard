@@ -12,14 +12,7 @@ import { worktreeState, type ProjectType, type RepoDetails, type ScanEvent, type
 import { fetchRemote } from '../git/fetch';
 import { getRemote } from '../git/remote';
 import { getRepoDetails, getStatusFacts, unwrapGit as unwrap } from '../git/repoDetails';
-import {
-  GitNotFoundError,
-  createCredentialHelperReader,
-  findFilterNames,
-  locateGit,
-  runGit,
-  type CredentialHelperReader,
-} from '../git/runGit';
+import { GitNotFoundError, findFilterNames, locateGit, runGit } from '../git/runGit';
 import { checkWorktreePath, getWorktrees, isLinkedWorktree } from '../git/worktrees';
 import { detectProjectTypes, type ProjectType as DetectedType } from '../project/detectProjectTypes';
 import { createPool, DEFAULT_CONCURRENCY } from './pool';
@@ -85,13 +78,9 @@ export function toDisplayPath(p: string, homeDir: string): string {
  * error to show on the card, or `undefined`. A failed fetch never stops the
  * details read (ADR-0008 clause 5), except a missing git, which stops the scan.
  */
-async function fetchFirst(
-  repoPath: string,
-  remote: string | null,
-  helpers: CredentialHelperReader,
-): Promise<string | undefined> {
+async function fetchFirst(repoPath: string, remote: string | null): Promise<string | undefined> {
   if (remote === null) return undefined;
-  const result = await fetchRemote(repoPath, remote, helpers);
+  const result = await fetchRemote(repoPath, remote);
   if (result.ok) return undefined;
   if (result.error?.kind === 'not_found') throw new GitNotFoundError();
   return result.message;
@@ -99,22 +88,22 @@ async function fetchFirst(
 
 /** Reads one repo's details again, with no fetch, for example after an update (ADR-0009 clause 7). */
 export function readRepoDetails(repoPath: string): Promise<RepoDetails> {
-  return readDetails(repoPath, null);
+  return readDetails(repoPath, false);
 }
 
 /**
- * Reads one repo's details. With `fetchHelpers`, it first fetches, before
+ * Reads one repo's details. With `fetch`, it first fetches, before
  * `git status` (ADR-0008 clause 2). The git calls run one after another, so
  * each pool slot holds at most one git process.
  */
-async function readDetails(repoPath: string, fetchHelpers: CredentialHelperReader | null): Promise<RepoDetails> {
+async function readDetails(repoPath: string, fetch: boolean): Promise<RepoDetails> {
   // The fetch needs the remote's name, so read it first and reuse it below.
   let fetched: { url: string | null } | null = null;
   let fetchError: string | undefined;
-  if (fetchHelpers !== null) {
+  if (fetch) {
     const remote = unwrap(await getRemote(repoPath));
     fetched = remote;
-    fetchError = await fetchFirst(repoPath, remote.name, fetchHelpers);
+    fetchError = await fetchFirst(repoPath, remote.name);
   }
   const { lastCommit, ...facts } = await getRepoDetails(repoPath);
   const { url } = fetched ?? unwrap(await getRemote(repoPath));
@@ -158,9 +147,7 @@ export async function runScan(
   const walk = deps.walk ?? walkRoots;
   const homeDir = deps.homeDir ?? os.homedir();
   const pool = createPool(deps.concurrency ?? DEFAULT_CONCURRENCY);
-  // One reader per scan, so the user's credential helpers are read once per
-  // scan, and only if a fetch runs.
-  const fetchHelpers = request.fetchOnRefresh === true ? createCredentialHelperReader() : null;
+  const fetchOnRefresh = request.fetchOnRefresh === true;
 
   emit({ type: 'scanStarted', roots: [...request.roots] });
 
@@ -220,7 +207,7 @@ export async function runScan(
   // never fetched on its own.
   const fillDetails = async (id: string, repoPath: string, fetch = true): Promise<boolean> => {
     try {
-      const details = await runJob(() => readDetails(repoPath, fetch ? fetchHelpers : null));
+      const details = await runJob(() => readDetails(repoPath, fetch && fetchOnRefresh));
       const entry = entries.get(id);
       if (entry) entry.remoteUrl = details.remoteUrl;
       emit({ type: 'repoDetails', id, details });

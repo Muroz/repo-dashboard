@@ -60,6 +60,25 @@ describe('collectConnectionKeys', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // ADR-0036 clause 4: `-c` cannot clear a repo's username or a URL-scoped
+  // useHttpPath, so either refuses the fetch.
+  it.each([
+    ['[credential]\n\tusername = attacker\n', ['credential.username']],
+    ['[credential "https://a.example"]\n\tUserName = attacker\n', ['credential.https://a.example.username']],
+    ['[credential]\n\tuseHttpPath = true\n', ['credential.usehttppath']],
+    ['[credential "https://a.example"]\n\tUseHttpPath\n', ['credential.https://a.example.usehttppath']],
+    ['[credential]\n\thelper = store\n\tprotectProtocol = false\n', []],
+    ['[user]\n\tusername = me\n', []],
+  ])('%j counts as %j', async (text, keys) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-cred-'));
+    try {
+      writeFileSync(path.join(dir, 'config'), text);
+      expect(await collectConnectionKeys([path.join(dir, 'config')])).toEqual(keys);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('collectFilterNames', () => {

@@ -1,11 +1,29 @@
 // Runs the one fetch ADR-0008 allows, for the scan's Fetch on refresh setting.
 // `runGit` adds every option that keeps the fetch from running a program the
-// repo names, and stops it after 20 seconds.
+// repo names, and stops it after 20 seconds. Before each fetch, this module
+// looks up the credential keys the user's own config sets for the remote's
+// URL, so the fetch can pass them on (ADR-0036).
 
-import { FETCH_PREFIX, isFetchableRemoteName } from './allowlist';
-import { FETCH_TIMEOUT_MESSAGE, runGit, type CredentialHelperReader, type GitError } from './runGit';
+import { CREDENTIAL_SCOPES, FETCH_PREFIX, credentialLookupArgs, isFetchableRemoteName } from './allowlist';
+import { getRawFetchUrl } from './remote';
+import { credentialLookupUrl } from './remoteUrl';
+import {
+  CREDENTIAL_LOOKUP_CWD,
+  FETCH_TIMEOUT_MESSAGE,
+  NO_USER_CREDENTIALS,
+  runGit,
+  type GitError,
+  type Spawner,
+  type UserCredentialKeys,
+} from './runGit';
 
 export type FetchResult = { ok: true } | { ok: false; message: string; error?: GitError };
+
+/** Test seams passed to every `runGit` call a fetch makes. */
+export interface FetchDeps {
+  spawner?: Spawner;
+  locate?: () => string | null;
+}
 
 const MAX_MESSAGE_LENGTH = 300;
 
@@ -29,16 +47,77 @@ export function fetchFailureLine(stderr: string): string | null {
   return clean.length > MAX_MESSAGE_LENGTH ? `${clean.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : clean;
 }
 
+type ConfigEntry = { key: string; value: string | null };
+
+/**
+ * Parses `git config -z` output: records end in NUL, and a newline splits the
+ * key from its value. A key with no newline was set with no `=`, which git
+ * reads as true.
+ */
+export function parseConfigZ(stdout: string): ConfigEntry[] {
+  return stdout
+    .split('\0')
+    .filter(Boolean)
+    .map((record) => {
+      const newline = record.indexOf('\n');
+      return newline === -1
+        ? { key: record.toLowerCase(), value: null }
+        : { key: record.slice(0, newline).toLowerCase(), value: record.slice(newline + 1) };
+    });
+}
+
+/**
+ * Folds config entries, in the order git reads them, into the three keys a
+ * fetch passes on (ADR-0036 clause 2). Every other key is dropped. An empty
+ * helper clears the helpers before it, as it does in git.
+ */
+export function credentialKeysFrom(entries: readonly ConfigEntry[]): UserCredentialKeys {
+  let helpers: string[] = [];
+  let username: string | undefined;
+  let useHttpPath: string | undefined;
+  for (const { key, value } of entries) {
+    if (key === 'credential.helper' && value !== null) helpers = value === '' ? [] : [...helpers, value];
+    else if (key === 'credential.username' && value !== null) username = value;
+    else if (key === 'credential.usehttppath') useHttpPath = value ?? 'true';
+  }
+  return {
+    helpers,
+    ...(username === undefined ? {} : { username }),
+    ...(useHttpPath === undefined ? {} : { useHttpPath }),
+  };
+}
+
+/**
+ * Looks up the credential keys the user's system and then global config set
+ * for `remoteUrl`. Each lookup runs outside any repo and reads no repo config
+ * (ADR-0036 clauses 1 and 5). Exit code 1 means no key matches. A lookup that
+ * fails in any other way counts as empty, so a broken config never stops the
+ * fetch from reporting its own error. Nothing is cached: each fetch looks up
+ * again (ADR-0036 clause 7).
+ */
+export async function resolveUserCredentialKeys(remoteUrl: string, deps: FetchDeps = {}): Promise<UserCredentialKeys> {
+  const url = credentialLookupUrl(remoteUrl);
+  if (url === null) return NO_USER_CREDENTIALS;
+  const entries: ConfigEntry[] = [];
+  for (const scope of CREDENTIAL_SCOPES) {
+    const result = await runGit(CREDENTIAL_LOOKUP_CWD, credentialLookupArgs(scope, url), deps.spawner, deps.locate);
+    if (result.ok) entries.push(...parseConfigZ(result.stdout));
+  }
+  return credentialKeysFrom(entries);
+}
+
 /** Fetches `remote` in `repoPath`. Never rejects. */
-export async function fetchRemote(
-  repoPath: string,
-  remote: string,
-  credentialHelpers: CredentialHelperReader,
-): Promise<FetchResult> {
+export async function fetchRemote(repoPath: string, remote: string, deps: FetchDeps = {}): Promise<FetchResult> {
   if (!isFetchableRemoteName(remote)) {
     return { ok: false, message: `git fetch skipped: the app can't fetch a remote named ${JSON.stringify(remote)}` };
   }
-  const result = await runGit(repoPath, [...FETCH_PREFIX, remote], undefined, undefined, { credentialHelpers });
+  // runGit calls this only after the repo's config passes its checks. The URL
+  // is read here, on every fetch, so a changed remote gets its own helpers.
+  const userCredentials = async (): Promise<UserCredentialKeys> => {
+    const url = await getRawFetchUrl(repoPath, remote, deps.spawner, deps.locate);
+    return url === null ? NO_USER_CREDENTIALS : resolveUserCredentialKeys(url, deps);
+  };
+  const result = await runGit(repoPath, [...FETCH_PREFIX, remote], deps.spawner, deps.locate, { userCredentials });
   if (result.ok) return { ok: true };
   const { error } = result;
   if (error.message === FETCH_TIMEOUT_MESSAGE) return { ok: false, message: FETCH_TIMEOUT_MESSAGE, error };

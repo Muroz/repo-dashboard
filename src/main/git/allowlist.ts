@@ -1,6 +1,7 @@
 // The only git argument lists `runGit` will run. ADR-0001 limits the app to
-// these read-only commands, plus the one fetch shape and the credential helper
-// reads that ADR-0008 allows, and the one fast-forward that ADR-0009 allows. Each shape matches the whole argument list, so a
+// these read-only commands, plus the one fetch shape that ADR-0008 allows, the
+// user's credential lookups that ADR-0036 allows and the one fast-forward that
+// ADR-0009 allows. Each shape matches the whole argument list, so a
 // leading global option such as `-c` or `--exec-path`, or any extra argument,
 // fails the check.
 
@@ -81,14 +82,38 @@ export function isFastForward(args: readonly string[]): boolean {
   return sameArgs(args, FAST_FORWARD_ARGS);
 }
 
-/** Reads the user's credential helpers, outside any repo (ADR-0008 clause 6). */
-export const CREDENTIAL_HELPER_READS: readonly (readonly string[])[] = [
-  ['config', '--global', '--get-all', 'credential.helper'],
-  ['config', '--system', '--get-all', 'credential.helper'],
-];
+/** The config scopes a credential lookup may read, in the order git reads them. */
+export const CREDENTIAL_SCOPES = ['--system', '--global'] as const;
 
-export function isCredentialHelperRead(args: readonly string[]): boolean {
-  return CREDENTIAL_HELPER_READS.some((allowed) => sameArgs(args, allowed));
+/**
+ * True for a URL a credential lookup may take: an `https://` URL, which can't
+ * start with `-` and so can't read as an option (ADR-0036 clause 6).
+ */
+export function isCredentialLookupUrl(url: string): boolean {
+  return url.startsWith('https://');
+}
+
+/**
+ * The lookup of the user's own credential keys for `url` in one scope
+ * (ADR-0036 clause 1). It never names `--local`, `--worktree`, `--file` or
+ * `--includes`, so it reads no repo's config.
+ */
+export function credentialLookupArgs(scope: (typeof CREDENTIAL_SCOPES)[number], url: string): string[] {
+  return ['config', '-z', scope, '--get-urlmatch', 'credential', url];
+}
+
+/** True for `config -z --system|--global --get-urlmatch credential <https url>`. */
+export function isCredentialLookup(args: readonly string[]): boolean {
+  const [command, nul, scope, mode, section, url] = args;
+  return (
+    args.length === 6 &&
+    command === 'config' &&
+    nul === '-z' &&
+    (CREDENTIAL_SCOPES as readonly (string | undefined)[]).includes(scope) &&
+    mode === '--get-urlmatch' &&
+    section === 'credential' &&
+    isCredentialLookupUrl(url!)
+  );
 }
 
 /** True for `fetch --quiet --no-recurse-submodules <remote>` with an allowed remote name. */
@@ -159,9 +184,12 @@ export function validateGitArgs(args: readonly string[]): ValidationResult {
   }
 
   if (command === 'config') {
-    return isCredentialHelperRead(args)
+    return isCredentialLookup(args)
       ? { ok: true }
-      : { ok: false, reason: 'config must be exactly: config --global|--system --get-all credential.helper' };
+      : {
+          ok: false,
+          reason: 'config must be exactly: config -z --system|--global --get-urlmatch credential <https url>',
+        };
   }
 
   if (command === 'log') {

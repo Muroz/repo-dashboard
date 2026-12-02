@@ -2682,7 +2682,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-056
-    status: todo
+    status: done
     title: Fetch passes on URL-matched credential helper, username and useHttpPath
       from the user's config only
     description: Before each fetch, `src/main/git/fetch.ts` runs `git config -z

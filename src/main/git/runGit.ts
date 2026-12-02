@@ -7,17 +7,10 @@
 
 import { execFile, type ExecFileException } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { E2E_GIT_LOG, e2eLogger } from '../e2eLog';
 import { buildSearchPath, realFs, resolveProgram, type ProgramFs } from '../programPath';
-import {
-  CREDENTIAL_HELPER_READS,
-  isAllowedFetch,
-  isCredentialHelperRead,
-  isFastForward,
-  validateGitArgs,
-} from './allowlist';
+import { isAllowedFetch, isCredentialLookup, isFastForward, validateGitArgs } from './allowlist';
 import { collectConnectionKeys, collectFilterNames, collectUpdateKeys } from './repoFilters';
 
 export const GIT_NOT_FOUND_MESSAGE =
@@ -144,13 +137,47 @@ export const FETCH_TIMEOUT_MS = 20_000;
 export const FETCH_PROTOCOLS = ['https', 'ssh', 'git'] as const;
 
 /**
+ * The credential keys the user's own system and global config resolve for a
+ * fetch's remote URL (ADR-0036 clause 2). `src/main/git/fetch.ts` looks them
+ * up.
+ */
+export interface UserCredentialKeys {
+  /** In the order git runs them: system first, then global. */
+  helpers: readonly string[];
+  username?: string;
+  useHttpPath?: string;
+}
+
+/** Looks up the user's credential keys for one fetch. Never rejects. */
+export type UserCredentialReader = () => Promise<UserCredentialKeys>;
+
+export const NO_USER_CREDENTIALS: UserCredentialKeys = { helpers: [] };
+
+/**
+ * The credential `-c` options for a fetch (ADR-0036 clause 3).
+ * `credential.helper=` empties the helper list, which drops every helper the
+ * repo's config adds, so only the user's helpers that follow it run.
+ * `useHttpPath` is always set. A repo's URL-scoped `useHttpPath` would still
+ * win over it, so the ADR-0014 check refuses any repo that sets one (ADR-0036
+ * clause 4).
+ */
+export function credentialConfig(keys: UserCredentialKeys): string[] {
+  return [
+    '-c',
+    'credential.helper=',
+    ...keys.helpers.flatMap((helper) => ['-c', `credential.helper=${helper}`]),
+    '-c',
+    `credential.useHttpPath=${keys.useHttpPath ?? 'false'}`,
+    ...(keys.username === undefined ? [] : ['-c', `credential.username=${keys.username}`]),
+  ];
+}
+
+/**
  * The `-c` options for a fetch from `remote`, which replace the all-transports
  * block above (ADR-0011 clause 2). Each one closes a path through which fetch
  * could start a program the repo's config names (ADR-0008 clause 6).
- * `credential.helper=` empties the helper list, so only the user's own helpers
- * that follow it run.
  */
-export function fetchConfig(remote: string, credentialHelpers: readonly string[]): string[] {
+export function fetchConfig(remote: string, credentials: UserCredentialKeys): string[] {
   return [
     ...SIGNATURE_AND_FSMONITOR,
     '-c',
@@ -174,9 +201,7 @@ export function fetchConfig(remote: string, credentialHelpers: readonly string[]
     // `objects/info/alternates`. Empty, git fails to start it and goes on.
     '-c',
     'core.alternateRefsCommand=',
-    '-c',
-    'credential.helper=',
-    ...credentialHelpers.flatMap((helper) => ['-c', `credential.helper=${helper}`]),
+    ...credentialConfig(credentials),
   ];
 }
 
@@ -199,46 +224,16 @@ export function fetchEnv(base: NodeJS.ProcessEnv = process.env, fs: ProgramFs = 
   };
 }
 
-export type CredentialHelpersResult = { ok: true; helpers: string[] } | { ok: false; error: GitError };
-
-/** Resolves to the credential helpers the user's own git config names. */
-export type CredentialHelperReader = () => Promise<CredentialHelpersResult>;
-
-// `git config --get-all` prints one value per line. An empty line is an empty
-// value, which resets the helper list, so keep it.
-function configValues(stdout: string): string[] {
-  const lines = stdout.split('\n');
-  if (lines.at(-1) === '') lines.pop();
-  return lines;
-}
-
-/**
- * Builds a reader that runs the two `git config` calls in
- * `CREDENTIAL_HELPER_READS` on its first use and reuses the result after, so
- * a scan reads the helpers once rather than once per repo. System helpers come
- * first, the order git itself reads them in.
- */
-export function createCredentialHelperReader(
-  spawner: Spawner = defaultSpawner,
-  locate: () => string | null = locateGit,
-): CredentialHelperReader {
-  let pending: Promise<CredentialHelpersResult> | null = null;
-  const read = async (): Promise<CredentialHelpersResult> => {
-    const helpers: string[] = [];
-    for (const args of [...CREDENTIAL_HELPER_READS].reverse()) {
-      const result = await runGit(os.tmpdir(), args, spawner, locate);
-      if (result.ok) helpers.push(...configValues(result.stdout));
-      // Exit code 1 means the key is not set, or the config file is missing.
-      else if (result.error.exitCode !== 1) return { ok: false, error: result.error };
-    }
-    return { ok: true, helpers };
-  };
-  return () => (pending ??= read());
-}
+/** The folder a credential lookup runs in, outside any scanned repo (ADR-0036 clause 5). */
+export const CREDENTIAL_LOOKUP_CWD = '/';
 
 export interface RunGitOptions {
-  /** Supplies the helpers a fetch passes on. Defaults to a fresh read. */
-  credentialHelpers?: CredentialHelperReader;
+  /**
+   * Looks up the user's credential keys for a fetch. runGit calls it only
+   * after the repo's config passes the ADR-0014 check. Without it, the fetch
+   * passes on no user credential keys.
+   */
+  userCredentials?: UserCredentialReader;
   /** Aborting it stops the git process and resolves the call as `aborted`. */
   signal?: AbortSignal;
 }
@@ -444,10 +439,11 @@ function isTimeoutKill(error: ExecFileException): boolean {
   return error.killed === true && error.signal === 'SIGTERM' && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
 }
 
-// The user's credential helper strings can hold a token or a path, so the
-// end-to-end log keeps only the empty reset.
-function redactHelper(arg: string): string {
-  return arg.startsWith('credential.helper=') && arg !== 'credential.helper=' ? 'credential.helper=<redacted>' : arg;
+// The user's credential helper strings can hold a token or a path, and the
+// username names an account, so the end-to-end log keeps only the empty reset.
+function redactCredential(arg: string): string {
+  const key = /^credential\.(?:helper|username)=/.exec(arg)?.[0];
+  return key === undefined || arg === 'credential.helper=' ? arg : `${key}<redacted>`;
 }
 
 function stopChild(child: unknown): void {
@@ -459,8 +455,8 @@ function stopChild(child: unknown): void {
 
 /**
  * Runs one allowlisted git command in `repoPath`. It never rejects. `locate`
- * finds the git binary; tests pass a fake. The credential helper reads ignore
- * `repoPath` and run in the temp folder, outside any scanned repo.
+ * finds the git binary; tests pass a fake. A credential lookup ignores
+ * `repoPath` and runs in `CREDENTIAL_LOOKUP_CWD`, outside any scanned repo.
  */
 export async function runGit(
   repoPath: string,
@@ -502,11 +498,13 @@ export async function runGit(
     if (keys.length > 0) {
       return fail('rejected', `the repo's config sets ${keys[0]}, which can change how git connects`);
     }
-    const helpers = await (runOptions.credentialHelpers ?? createCredentialHelperReader(spawner, () => git))();
-    if (!helpers.ok) {
-      return fail('spawn', `could not read your credential helpers: ${helpers.error.message}`);
+    let credentials = NO_USER_CREDENTIALS;
+    try {
+      credentials = (await runOptions.userCredentials?.()) ?? NO_USER_CREDENTIALS;
+    } catch (error) {
+      return fail('spawn', `could not look up your credential settings: ${error instanceof Error ? error.message : String(error)}`);
     }
-    forcedConfig = fetchConfig(args[args.length - 1]!, helpers.helpers);
+    forcedConfig = fetchConfig(args[args.length - 1]!, credentials);
   } else if (isFastForward(args)) {
     // Switching a repo's filter off would check files out in a form the repo
     // doesn't expect, so a repo with its own filter gets no merge at all
@@ -535,7 +533,7 @@ export async function runGit(
     gitArgs = ['status', '--ignore-submodules=dirty', ...args.slice(1)];
   }
 
-  const cwd = isCredentialHelperRead(args) ? os.tmpdir() : repoPath;
+  const cwd = isCredentialLookup(args) ? CREDENTIAL_LOOKUP_CWD : repoPath;
   const options: SpawnOptions = {
     cwd,
     env: isFetch ? fetchEnv() : gitEnv(),
@@ -550,7 +548,7 @@ export async function runGit(
   // Logged after the allowlist check and with the forced options, so the
   // end-to-end test sees exactly what reaches the binary.
   e2eLogger(process.env[E2E_GIT_LOG])?.({
-    argv: argv.map(redactHelper),
+    argv: argv.map(redactCredential),
     GIT_OPTIONAL_LOCKS: options.env.GIT_OPTIONAL_LOCKS ?? null,
   });
 

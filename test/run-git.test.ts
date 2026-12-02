@@ -10,13 +10,13 @@ import {
   FETCH_TIMEOUT_MESSAGE,
   FETCH_TIMEOUT_MS,
   GIT_NOT_FOUND_MESSAGE,
-  createCredentialHelperReader,
   gitEnv,
   locateGit,
   runGit,
-  type CredentialHelperReader,
   type GitResult,
   type Spawner,
+  type UserCredentialKeys,
+  type UserCredentialReader,
 } from '../src/main/git/runGit';
 import { RANGED_LOG_REJECTS } from './rangedLogRejects';
 
@@ -152,8 +152,8 @@ describe('runGit with an allowed command', () => {
 describe('runGit with the fetch (ADR-0008, ADR-0013)', () => {
   const FETCH = ['fetch', '--quiet', '--no-recurse-submodules', 'origin'];
   const helpers =
-    (list: string[]): CredentialHelperReader =>
-    async () => ({ ok: true, helpers: list });
+    (list: string[], extra: Omit<UserCredentialKeys, 'helpers'> = {}): UserCredentialReader =>
+    async () => ({ helpers: list, ...extra });
 
   afterEach(() => {
     vi.useRealTimers();
@@ -172,7 +172,7 @@ describe('runGit with the fetch (ADR-0008, ADR-0013)', () => {
   it('passes exactly the fetch options, the 20-second limit and the fetch environment', async () => {
     const spawner = fakeSpawner();
     const result = await runGit(repoPath, FETCH, spawner, locate, {
-      credentialHelpers: helpers(['osxkeychain', '!f() { echo x; }; f']),
+      userCredentials: helpers(['osxkeychain', '!f() { echo x; }; f'], { username: 'me', useHttpPath: 'true' }),
     });
 
     expect(result).toEqual({ ok: true, stdout: '' });
@@ -199,6 +199,8 @@ describe('runGit with the fetch (ADR-0008, ADR-0013)', () => {
       '-c', 'credential.helper=',
       '-c', 'credential.helper=osxkeychain',
       '-c', 'credential.helper=!f() { echo x; }; f',
+      '-c', 'credential.useHttpPath=true',
+      '-c', 'credential.username=me',
       ...FETCH,
     ]);
     expect(options).toMatchObject({ cwd: repoPath, shell: false, timeout: FETCH_TIMEOUT_MS });
@@ -216,7 +218,7 @@ describe('runGit with the fetch (ADR-0008, ADR-0013)', () => {
   it('names the fetched remote in the uploadpack option', async () => {
     const spawner = fakeSpawner();
     await runGit(repoPath, ['fetch', '--quiet', '--no-recurse-submodules', 'my.fork'], spawner, locate, {
-      credentialHelpers: helpers([]),
+      userCredentials: helpers([]),
     });
     expect(spawner.mock.calls[1]![1]).toContain('remote.my.fork.uploadpack=git-upload-pack');
   });
@@ -231,75 +233,53 @@ describe('runGit with the fetch (ADR-0008, ADR-0013)', () => {
     expect(options.env.SSH_ASKPASS_REQUIRE).toBeUndefined();
   });
 
-  it('reads the user helpers with the two config calls in the temp folder, system first, once per reader', async () => {
+  it('looks up the user credential keys after rev-parse and before the fetch', async () => {
+    const order: string[] = [];
     const spawner = vi.fn<Spawner>((_file, args, _options, callback) => {
-      if (args.includes('rev-parse')) return callback(null, GIT_DIRS_OUT, '');
-      // No trailing line break: the last value must still count.
-      if (args.includes('--system')) return callback(null, 'osxkeychain', '');
-      // An empty value resets the list, so it must survive.
-      if (args.includes('--global')) return callback(null, '\nstore\n', '');
-      callback(null, '', '');
+      order.push(args.includes('fetch') ? 'fetch' : 'rev-parse');
+      callback(null, args.includes('rev-parse') ? GIT_DIRS_OUT : '', '');
     });
-    const reader = createCredentialHelperReader(spawner, locate);
-
-    await runGit('/repos/a', FETCH, spawner, locate, { credentialHelpers: reader });
-    await runGit('/repos/b', FETCH, spawner, locate, { credentialHelpers: reader });
-
-    const configCalls = spawner.mock.calls.filter(([, args]) => args.includes('config'));
-    expect(configCalls.map(([, args, options]) => [args.slice(FORCED.length), options.cwd])).toEqual([
-      [['config', '--system', '--get-all', 'credential.helper'], os.tmpdir()],
-      [['config', '--global', '--get-all', 'credential.helper'], os.tmpdir()],
-    ]);
-    const fetchArgv = spawner.mock.calls.find(([, args]) => args.includes('fetch'))![1];
-    const helperOptions = fetchArgv.filter((arg) => arg.startsWith('credential.helper='));
-    expect(helperOptions).toEqual([
-      'credential.helper=',
-      'credential.helper=osxkeychain',
-      'credential.helper=',
-      'credential.helper=store',
-    ]);
+    const reader = vi.fn<UserCredentialReader>(async () => {
+      order.push('lookup');
+      return { helpers: ['store'] };
+    });
+    await runGit(repoPath, FETCH, spawner, locate, { userCredentials: reader });
+    expect(order).toEqual(['rev-parse', 'lookup', 'fetch']);
+    expect(spawner.mock.calls[1]![1]).toContain('credential.helper=store');
   });
 
-  it('builds its own helper reader when the caller passes none', async () => {
-    const spawner = vi.fn<Spawner>((_file, args, _options, callback) => {
-      if (args.includes('rev-parse')) return callback(null, GIT_DIRS_OUT, '');
-      if (args.includes('--global')) return callback(null, 'store\n', '');
-      if (args.includes('--system')) return callback(Object.assign(new Error('failed'), { code: 1 }), '', '');
-      callback(null, '', '');
-    });
+  it('passes only the helper reset and useHttpPath=false when the caller gives no lookup', async () => {
+    const spawner = fakeSpawner();
     await expect(runGit(repoPath, FETCH, spawner, locate)).resolves.toEqual({ ok: true, stdout: '' });
-    expect(spawner).toHaveBeenCalledTimes(4);
-    expect(spawner.mock.calls[3]![1]).toContain('credential.helper=store');
+    expect(spawner).toHaveBeenCalledTimes(2);
+    const argv = spawner.mock.calls[1]![1];
+    expect(argv.filter((arg) => arg.startsWith('credential.'))).toEqual([
+      'credential.helper=',
+      'credential.useHttpPath=false',
+    ]);
   });
 
-  it('runs a credential helper read in the temp folder whatever repo path it gets', async () => {
-    const spawner = fakeSpawner(null, 'osxkeychain\n');
-    const args = ['config', '--global', '--get-all', 'credential.helper'];
-    await expect(runGit('/repos/hostile', args, spawner, locate)).resolves.toEqual({ ok: true, stdout: 'osxkeychain\n' });
-    expect(spawner.mock.calls[0]![2].cwd).toBe(os.tmpdir());
+  it('runs a credential lookup in / whatever repo path it gets, with no -C', async () => {
+    const spawner = fakeSpawner(null, 'credential.helper\nosxkeychain\0');
+    const args = ['config', '-z', '--global', '--get-urlmatch', 'credential', 'https://github.com/a/b.git'];
+    await expect(runGit('/repos/hostile', args, spawner, locate)).resolves.toEqual({
+      ok: true,
+      stdout: 'credential.helper\nosxkeychain\0',
+    });
+    expect(spawner.mock.calls[0]![2].cwd).toBe('/');
+    expect(spawner.mock.calls[0]![1]).toEqual([...FORCED, ...args]);
   });
 
-  it('treats exit code 1 from a helper read as no helpers', async () => {
-    const spawner = vi.fn<Spawner>((_file, args, _options, callback) =>
-      args.includes('config')
-        ? callback(Object.assign(new Error('Command failed'), { code: 1 }), '', '')
-        : callback(null, '', ''),
-    );
-    await expect(createCredentialHelperReader(spawner, locate)()).resolves.toEqual({ ok: true, helpers: [] });
-  });
-
-  it('fails the fetch without running it when a helper read fails for another reason', async () => {
-    const spawner = vi.fn<Spawner>((_file, args, _options, callback) =>
-      args.includes('config')
-        ? callback(Object.assign(new Error('Command failed'), { code: 128 }), '', 'fatal: bad config\n')
-        : callback(null, args.includes('rev-parse') ? GIT_DIRS_OUT : '', ''),
-    );
+  it('fails the fetch without running it when the lookup throws', async () => {
+    const spawner = fakeSpawner();
     const result = await runGit(repoPath, FETCH, spawner, locate, {
-      credentialHelpers: createCredentialHelperReader(spawner, locate),
+      userCredentials: async () => {
+        throw new Error('boom');
+      },
     });
     expect(result).toMatchObject({
       ok: false,
-      error: { kind: 'spawn', message: 'could not read your credential helpers: git exited with code 128', args: FETCH },
+      error: { kind: 'spawn', message: 'could not look up your credential settings: boom', args: FETCH },
     });
     expect(spawner.mock.calls.some(([, args]) => args.includes('fetch'))).toBe(false);
   });
@@ -315,7 +295,7 @@ describe('runGit with the fetch (ADR-0008, ADR-0013)', () => {
       return { kill };
     });
     let settled: GitResult | undefined;
-    void runGit(repoPath, FETCH, spawner, locate, { credentialHelpers: helpers([]) }).then((result) => {
+    void runGit(repoPath, FETCH, spawner, locate, { userCredentials: helpers([]) }).then((result) => {
       settled = result;
     });
     await fetchStarted(spawner);
@@ -341,7 +321,7 @@ describe('runGit with the fetch (ADR-0008, ADR-0013)', () => {
     const spawner = vi.fn<Spawner>((_file, args, _options, callback) =>
       args.includes('rev-parse') ? callback(null, GIT_DIRS_OUT, '') : undefined,
     );
-    const pending = runGit(repoPath, FETCH, spawner, locate, { credentialHelpers: helpers([]) });
+    const pending = runGit(repoPath, FETCH, spawner, locate, { userCredentials: helpers([]) });
     await fetchStarted(spawner);
     await vi.advanceTimersByTimeAsync(FETCH_TIMEOUT_MS);
     await expect(pending).resolves.toMatchObject({ ok: false, error: { message: FETCH_TIMEOUT_MESSAGE } });
@@ -371,7 +351,7 @@ describe('runGit with the fetch (ADR-0008, ADR-0013)', () => {
     },
   ])('reports a fetch stopped by $name as "$message"', async ({ error, message }) => {
     const spawner = fakeSpawner({ ...error, message: 'killed' });
-    const result = await runGit(repoPath, FETCH, spawner, locate, { credentialHelpers: helpers([]) });
+    const result = await runGit(repoPath, FETCH, spawner, locate, { userCredentials: helpers([]) });
     expect(result).toMatchObject({ ok: false, error: { kind: 'exit', message } });
   });
 
@@ -404,10 +384,10 @@ describe('runGit with the fetch (ADR-0008, ADR-0013)', () => {
       rmSync(path.join(dir, '.git', 'config.worktree'), { force: true });
       if (include) writeFileSync(path.join(dir, '.git', 'more.cfg'), include);
       if (worktree) writeFileSync(path.join(dir, '.git', 'config.worktree'), worktree);
-      const reader = vi.fn<CredentialHelperReader>(async () => ({ ok: true, helpers: [] }));
+      const reader = vi.fn<UserCredentialReader>(async () => ({ helpers: [] }));
       const spawner = fakeSpawner();
 
-      const result = await runGit(dir, FETCH, spawner, locate, { credentialHelpers: reader });
+      const result = await runGit(dir, FETCH, spawner, locate, { userCredentials: reader });
 
       expect(result).toEqual({
         ok: false,
@@ -430,7 +410,7 @@ describe('runGit with the fetch (ADR-0008, ADR-0013)', () => {
         '[core]\n\t# http.sslVerify = false\n\tgitProxy = x\n[remote "origin"]\n\turl = https://example.com/r.git\n',
       );
       const spawner = fakeSpawner();
-      await expect(runGit(dir, FETCH, spawner, locate, { credentialHelpers: helpers([]) })).resolves.toEqual({
+      await expect(runGit(dir, FETCH, spawner, locate, { userCredentials: helpers([]) })).resolves.toEqual({
         ok: true,
         stdout: '',
       });
@@ -442,7 +422,7 @@ describe('runGit with the fetch (ADR-0008, ADR-0013)', () => {
     const spawner = vi.fn<Spawner>((_file, _args, _options, callback) =>
       callback(Object.assign(new Error('Command failed'), { code: 128 }), '', 'fatal: not a git repository\n'),
     );
-    const result = await runGit(repoPath, FETCH, spawner, locate, { credentialHelpers: helpers([]) });
+    const result = await runGit(repoPath, FETCH, spawner, locate, { userCredentials: helpers([]) });
     expect(result).toMatchObject({ ok: false, error: { kind: 'exit', args: FETCH, exitCode: 128 } });
     expect(spawner).toHaveBeenCalledOnce();
   });

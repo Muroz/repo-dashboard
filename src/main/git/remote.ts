@@ -1,5 +1,5 @@
 import { stripCredentials } from './remoteUrl';
-import { runGit, type GitError } from './runGit';
+import { runGit, type GitError, type Spawner } from './runGit';
 
 export type RemoteResult =
   /**
@@ -17,6 +17,22 @@ function parseFetchUrls(stdout: string): Map<string, string> {
     if (match) urls.set(match[1]!, match[2]!);
   }
   return urls;
+}
+
+/**
+ * Returns the raw fetch URL of the remote `name`, after any `insteadOf`
+ * rewrite, or `null` when git fails or the repo has no such remote. The URL
+ * comes from the repo's config, so it may hold a token: never show, store or
+ * log it.
+ */
+export async function getRawFetchUrl(
+  repoPath: string,
+  name: string,
+  spawner?: Spawner,
+  locate?: () => string | null,
+): Promise<string | null> {
+  const result = await runGit(repoPath, ['remote', '-v'], spawner, locate);
+  return result.ok ? (parseFetchUrls(result.stdout).get(name) ?? null) : null;
 }
 
 /**

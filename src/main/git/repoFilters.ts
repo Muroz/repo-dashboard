@@ -24,7 +24,8 @@ export interface ParsedConfig {
   /**
    * Keys that change how a fetch connects: every key in an `http` section,
    * with or without a URL, and every `proxy` or `proxyAuthMethod` key, such
-   * as `remote.<name>.proxy` (ADR-0014).
+   * as `remote.<name>.proxy` (ADR-0014), and a `username` or `useHttpPath`
+   * key in any `credential` section, with or without a URL (ADR-0036).
    */
   connectionKeys: string[];
   /**
@@ -41,6 +42,11 @@ export interface ParsedConfig {
 // A key line: the key name, up to whitespace, `=` or a comment.
 const KEY = /^\s*([^\s=#;]+)/;
 const PROXY_KEYS = new Set(['proxy', 'proxyauthmethod']);
+// A fetch passes the user's own values for these with `-c`, which is not
+// enough: `-c` cannot unset a repo's username when the user sets none, and a
+// repo's URL-scoped `useHttpPath` outranks the plain key that `-c` sets. So a
+// repo that sets either key gets no fetch (ADR-0036 clause 4).
+const CREDENTIAL_KEYS = new Set(['username', 'usehttppath']);
 // Keys outside the `lfs` and `credential` sections that git-lfs reads from the
 // repo. It passes `core.sshCommand` and `core.askPass` on to `ssh` and to
 // `git credential`, which run them, and `remote.<name>.lfsurl` and
@@ -103,7 +109,8 @@ export function parseConfig(text: string): ParsedConfig {
     const key = KEY.exec(body)?.[1]?.toLowerCase();
     if (key !== undefined) {
       const fullKey = [section, subsection, key].filter((part) => part !== undefined).join('.');
-      const connects = section === 'http' || PROXY_KEYS.has(key);
+      const connects =
+        section === 'http' || PROXY_KEYS.has(key) || (section === 'credential' && CREDENTIAL_KEYS.has(key));
       if (connects) connectionKeys.push(fullKey);
       if (connects || isUpdateKey(section, key)) updateKeys.push(fullKey);
     }

@@ -64,7 +64,7 @@ describe('validateGitArgs', () => {
   });
 });
 
-describe('the fetch and credential helper reads (ADR-0008 clauses 3 and 6)', () => {
+describe('the fetch (ADR-0008 clause 3) and credential lookups (ADR-0036)', () => {
   const FETCH = ['fetch', '--quiet', '--no-recurse-submodules'];
 
   it.each(['origin', 'upstream', 'my-fork', 'Fork_2', 'a.b', 'x'])('accepts a fetch of the remote %s', (remote) => {
@@ -98,24 +98,36 @@ describe('the fetch and credential helper reads (ADR-0008 clauses 3 and 6)', () 
     expect(validateGitArgs(args).ok).toBe(false);
   });
 
+  const URL = 'https://github.com/a/b.git';
+
   it.each([
-    [['config', '--global', '--get-all', 'credential.helper']],
-    [['config', '--system', '--get-all', 'credential.helper']],
+    [['config', '-z', '--system', '--get-urlmatch', 'credential', URL]],
+    [['config', '-z', '--global', '--get-urlmatch', 'credential', URL]],
   ])('accepts %j', (args) => {
     expect(validateGitArgs(args)).toEqual({ ok: true });
   });
 
   it.each([
-    [['config', '--local', '--get-all', 'credential.helper']],
-    [['config', '--get-all', 'credential.helper']],
-    [['config', '--global', '--get', 'credential.helper']],
-    [['config', '--global', '--get-all', 'core.sshCommand']],
-    [['config', '--global', '--get-all', 'credential.helper', 'extra']],
-    [['config', '--global', 'credential.helper', 'evil']],
-    [['config', '--global', '--add', 'credential.helper', 'evil']],
-    [['config', '--file', '/x', '--get-all', 'credential.helper']],
-    [['config', '--list']],
-  ])('rejects %j', (args) => {
+    { name: '--local', args: ['config', '-z', '--local', '--get-urlmatch', 'credential', URL] },
+    { name: '--worktree', args: ['config', '-z', '--worktree', '--get-urlmatch', 'credential', URL] },
+    { name: '--file', args: ['config', '-z', '--file', '/x', '--get-urlmatch', 'credential', URL] },
+    { name: '--includes', args: ['config', '-z', '--global', '--includes', '--get-urlmatch', 'credential', URL] },
+    { name: '--get', args: ['config', '-z', '--global', '--get', 'credential.helper'] },
+    { name: '--add', args: ['config', '--global', '--add', 'credential.helper', 'evil'] },
+    { name: '--get-all', args: ['config', '--global', '--get-all', 'credential.helper'] },
+    { name: 'no scope', args: ['config', '-z', '--get-urlmatch', 'credential', URL] },
+    { name: 'no -z', args: ['config', '--global', '--get-urlmatch', 'credential', URL] },
+    { name: 'reordered flags', args: ['config', '--global', '-z', '--get-urlmatch', 'credential', URL] },
+    { name: 'another section', args: ['config', '-z', '--global', '--get-urlmatch', 'http', URL] },
+    { name: 'a full key', args: ['config', '-z', '--global', '--get-urlmatch', 'credential.helper', URL] },
+    { name: 'an extra argument', args: ['config', '-z', '--global', '--get-urlmatch', 'credential', URL, 'x'] },
+    { name: 'no URL', args: ['config', '-z', '--global', '--get-urlmatch', 'credential'] },
+    { name: 'an ssh URL', args: ['config', '-z', '--global', '--get-urlmatch', 'credential', 'ssh://h/r'] },
+    { name: 'an http URL', args: ['config', '-z', '--global', '--get-urlmatch', 'credential', 'http://h/r'] },
+    { name: 'a -prefixed URL', args: ['config', '-z', '--global', '--get-urlmatch', 'credential', '-https://x'] },
+    { name: 'a set', args: ['config', '--global', 'credential.helper', 'evil'] },
+    { name: '--list', args: ['config', '--list'] },
+  ])('rejects a config with $name', ({ args }) => {
     expect(validateGitArgs(args).ok).toBe(false);
   });
 });

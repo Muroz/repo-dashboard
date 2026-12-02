@@ -537,10 +537,10 @@ describe('runScan', () => {
       }
       expect(callsFor(local)).not.toContain(FETCH.join(' '));
       expect(fetchCalls()).toHaveLength(20);
-      // One credential helper reader for the whole scan.
-      const readers = new Set(fetchCalls().map((call) => (call[4] as { credentialHelpers: unknown }).credentialHelpers));
-      expect(readers.size).toBe(1);
-      expect([...readers][0]).toEqual(expect.any(Function));
+      // Each fetch gets its own lookup of the user's credential keys (ADR-0036 clause 7).
+      const lookups = new Set(fetchCalls().map((call) => (call[4] as { userCredentials: unknown }).userCredentials));
+      expect(lookups.size).toBe(20);
+      for (const lookup of lookups) expect(lookup).toEqual(expect.any(Function));
       expect(eventsOfType(events, 'repoDetails')).toHaveLength(21);
     });
 
