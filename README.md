@@ -60,6 +60,41 @@ xcode-select --install   # Apple's Command Line Tools
 brew install git         # Homebrew
 ```
 
+### Set up git access before Fetch on refresh
+
+Fetch on refresh is off by default. When you turn it on, the app fetches each repo with your own git credentials, but it never asks you for a password or a key's passphrase. Set your credentials up so git can use them without asking:
+
+- **SSH remotes** (`git@github.com:owner/repo.git`): load your key into ssh-agent and keep its passphrase in the macOS Keychain. Run this once; it asks for the passphrase:
+
+  ```sh
+  ssh-add --apple-use-keychain ~/.ssh/id_ed25519
+  ```
+
+  Then add this block to `~/.ssh/config`, so ssh finds the passphrase in the Keychain after a restart:
+
+  ```
+  Host github.com
+    AddKeysToAgent yes
+    UseKeychain yes
+    IdentityFile ~/.ssh/id_ed25519
+  ```
+
+  Use your own key's file name and host. Check it the way the app runs ssh:
+
+  ```sh
+  ssh -o BatchMode=yes -T git@github.com
+  ```
+
+  It should greet you by your GitHub user name.
+
+- **HTTPS remotes** (`https://github.com/owner/repo.git`): store a token in a credential helper in your own git config, such as `osxkeychain`. The app uses the helpers your config sets for the remote's URL, including site-specific ones such as `credential.https://github.com.helper`. Check which helpers apply:
+
+  ```sh
+  git config --get-urlmatch credential https://github.com/owner/repo
+  ```
+
+If a card still shows a fetch error, see [Fetch troubleshooting](#fetch-troubleshooting).
+
 ## Checks
 
 Every change must pass these three commands:
@@ -84,7 +119,7 @@ pnpm exec playwright install --only-shell chromium
 
 The app reads git state by running the system `git` binary, and only through `runGit` in `src/main/git/runGit.ts`. [ADR-0001](docs/adr/0001-read-git-state-only-through-allowlisted-read-only-.md) records this decision.
 
-- **Allowlist:** `src/main/git/allowlist.ts` lists the exact argument lists `runGit` accepts: `status --porcelain=v2 --branch`, `log -1 --format=…`, `remote -v`, `worktree list --porcelain` and a few `rev-parse` flags. It also accepts one capped ranged log, `log --no-show-signature --format=<COMMIT_LOG_FORMAT> --max-count=<1 to 100> <range>`, where the range is `@{upstream}..HEAD` or `HEAD..@{upstream}` ([ADR-0010](docs/adr/0010-the-read-only-allowlist-accepts-a-capped-log-of-th.md)). Only the commit list that opens from a card's ahead or behind count runs it; a scan never does. For [Network access](#network-access), it accepts `fetch --quiet --no-recurse-submodules <remote>`, where the remote name matches `^[A-Za-z0-9._-]+$`, does not start with `-` and is not `.` or `..`, plus `config --global --get-all credential.helper` and the same with `--system`, which `runGit` always runs in the temp folder ([ADR-0008](docs/adr/0008-git-fetch-runs-only-when-the-user-turns-on-fetch-o.md) clauses 3 and 6). `runGit` refuses anything else, including global options such as `-c`, before it spawns a process.
+- **Allowlist:** `src/main/git/allowlist.ts` lists the exact argument lists `runGit` accepts: `status --porcelain=v2 --branch`, `log -1 --format=…`, `remote -v`, `worktree list --porcelain` and a few `rev-parse` flags. It also accepts one capped ranged log, `log --no-show-signature --format=<COMMIT_LOG_FORMAT> --max-count=<1 to 100> <range>`, where the range is `@{upstream}..HEAD` or `HEAD..@{upstream}` ([ADR-0010](docs/adr/0010-the-read-only-allowlist-accepts-a-capped-log-of-th.md)). Only the commit list that opens from a card's ahead or behind count runs it; a scan never does. For [Network access](#network-access), it accepts `fetch --quiet --no-recurse-submodules <remote>`, where the remote name matches `^[A-Za-z0-9._-]+$`, does not start with `-` and is not `.` or `..`, plus `config -z --system --get-urlmatch credential <url>` and the same with `--global` for an `https://` remote URL, which `runGit` runs outside any repo ([ADR-0008](docs/adr/0008-git-fetch-runs-only-when-the-user-turns-on-fetch-o.md) clause 3 and [ADR-0036](docs/adr/0036-a-fetch-passes-on-the-credential-helpers-username-.md)). `runGit` refuses anything else, including global options such as `-c`, before it spawns a process.
 - **Binary:** `runGit` spawns git by the absolute path `locateGit` returns, searching the folders listed in [How the app finds git](#how-the-app-finds-git).
 - **Environment:** `runGit` drops inherited `GIT_*` variables and sets `GIT_OPTIONAL_LOCKS=0`, so `git status` never writes to `.git`. It also sets `GIT_TERMINAL_PROMPT=0`, so git fails instead of waiting for a password the app can't type. It sets `GIT_NO_LAZY_FETCH=1`, so from git 2.45 git never fetches a missing object on its own, whatever the transport ([ADR-0012](docs/adr/0012-rungit-sets-git-no-lazy-fetch-so-a-remote-helper-c.md)). It sets `PATH` to the same search path, so git finds its helper programs.
 - **No repo commands:** the app treats every scanned repo as hostile, and a repo's own config can name commands that read-only git commands then run. [ADR-0006](docs/adr/0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) keeps the full list of these paths. `runGit` adds options that a repo's config cannot override:
@@ -93,7 +128,7 @@ The app reads git state by running the system `git` binary, and only through `ru
   - `-c protocol.allow=never` and `-c protocol.<name>.allow=never` for each built-in transport, on every call. A repo can mark a remote as a promisor, so git fetches any object it lacks from that remote, through a transport that can run `core.sshCommand` or another program the repo names. With every transport off, that fetch fails before it connects ([ADR-0011](docs/adr/0011-rungit-blocks-every-transport-so-a-promisor-remote-c.md)).
   - For `git status`, `-c filter.<name>.clean=` plus the matching `smudge`, `process` and `required=false` overrides for each filter driver the repo defines. A filter driver is a `[filter "<name>"]` config section that names a command.
   - For `git status`, `--ignore-submodules=dirty`, so git never scans a submodule's work tree and never runs filters from the submodule's own config. Status still shows a submodule whose HEAD differs from the commit the superproject records.
-  - For `git fetch`, `runGit` swaps the all-transports block for `-c protocol.allow=never` plus `always` for `https`, `ssh` and `git`. It also sets `core.sshCommand=ssh -o BatchMode=yes`, empties `core.gitProxy`, `core.askPass` and `core.alternateRefsCommand`, pins `remote.<remote>.uploadpack` to `git-upload-pack`, points `core.hooksPath` at `/dev/null`, turns off `gc.auto` and `maintenance.auto`, and replaces the helper list with `credential.helper=` followed by your own global and system helpers. A scan reads those helpers once. The environment adds `SSH_ASKPASS_REQUIRE=never`, `GIT_ALLOW_PROTOCOL=https:ssh:git` and an empty `GIT_PROXY_COMMAND`. The two variables beat repo config where a `-c` option does not ([ADR-0013](docs/adr/0013-a-fetch-sets-git-allow-protocol-and-git-proxy-comma.md)). `test/integration/fetch.integration.test.ts` plants a program behind each of these settings in a real repo and checks that a fetch runs none of them.
+  - For `git fetch`, `runGit` swaps the all-transports block for `-c protocol.allow=never` plus `always` for `https`, `ssh` and `git`. It also sets `core.sshCommand=ssh -o BatchMode=yes`, empties `core.gitProxy`, `core.askPass` and `core.alternateRefsCommand`, pins `remote.<remote>.uploadpack` to `git-upload-pack`, points `core.hooksPath` at `/dev/null`, turns off `gc.auto` and `maintenance.auto`, and replaces the helper list with `credential.helper=` followed by the helpers your own system and global config set for the remote's URL. It also passes your `credential.useHttpPath`, or `false`, and your `credential.username` when you set one. The app looks these up again for every fetch ([ADR-0036](docs/adr/0036-a-fetch-passes-on-the-credential-helpers-username-.md)). The environment adds `SSH_ASKPASS_REQUIRE=never`, `GIT_ALLOW_PROTOCOL=https:ssh:git` and an empty `GIT_PROXY_COMMAND`. The two variables beat repo config where a `-c` option does not ([ADR-0013](docs/adr/0013-a-fetch-sets-git-allow-protocol-and-git-proxy-comma.md)). `test/integration/fetch.integration.test.ts` plants a program behind each of these settings in a real repo and checks that a fetch runs none of them.
 - **Config reads:** to find filter driver names, `src/main/git/repoFilters.ts` reads the repo's `config` and `config.worktree` files and their includes with `fs.readFile`. This is the one place the app reads git files without the `git` binary. ADR-0006 clause 7 allows it, as an amendment to ADR-0001 clause 6.
 - **Errors:** `runGit` never rejects. It resolves to `{ ok: false, error }`, where `error.kind` is `rejected`, `not_found`, `exit` or `spawn`, and `error.stderr` holds git's output. The scan turns `not_found` into a `GitNotFoundError`, stops its git jobs and sends one `scanError` event.
 - **Boundary check:** `scripts/check-git-boundaries.mts` (`pnpm run lint:git`) fails if `package.json` lists a git library such as `nodegit` or `simple-git`, or if any code file in the repo other than `runGit.ts` imports `child_process`. `CHILD_PROCESS_ALLOWED` in that script lists the exempt files, such as `test/run-git.test.ts`, which builds a fixture repo with real git, and `test/integration/fetch.integration.test.ts`, which serves hostile repos over `git://` with `git daemon`.
@@ -109,8 +144,8 @@ With Fetch on refresh off, the app makes no network requests. With it on, each s
 - **What it contacts:** the remote the card shows, which is `origin`, or else the alphabetically first remote, over `https`, `ssh` or `git` only. A linked worktree shares its main repo's remote-tracking refs, so it gets no fetch of its own.
 - **What it writes:** remote-tracking refs, `FETCH_HEAD` and objects under the repo's `.git` folder. It never changes the work tree, the index or a local branch.
 - **Limits:** the fetch runs inside the scan's pool of 8 jobs and stops after 20 seconds. A failed or stopped fetch shows its error on that card, and the card still shows the repo's details.
-- **Credentials:** ssh runs in batch mode and git never prompts, so a remote that needs a password you haven't stored fails with an error. Only the credential helpers in your global and system git config run, never one a repo adds.
-- **Refused repos:** the app skips the fetch, and says why on the card, when a repo's own config sets any `http.*` key or a `proxy` key such as `remote.origin.proxy`. Such a key could turn off certificate checks, send the fetch through a proxy or write a cookie file outside `.git`. Set these keys in your global config instead. [ADR-0014](docs/adr/0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md) records this rule.
+- **Credentials:** ssh runs in batch mode and git never prompts, so a remote that needs a password or passphrase you haven't stored fails with an error. For an `https://` remote, the app passes on the credential helpers, `username` and `useHttpPath` your own system and global config set for that URL, and never one a repo adds. [Set up git access before Fetch on refresh](#set-up-git-access-before-fetch-on-refresh) shows how to store them.
+- **Refused repos:** the app skips the fetch, and says why on the card, when a repo's own config sets any `http.*` key, a `proxy` key such as `remote.origin.proxy`, or a `credential.username` or `credential.useHttpPath` key. Such a key could turn off certificate checks, send the fetch through a proxy, write a cookie file outside `.git` or pick which account your credentials serve. Set these keys in your global config instead. [ADR-0014](docs/adr/0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md) records this rule.
 
 The fetch runs in a `git` child process, outside the app's window, so the request filter below never sees it. The guards below still block every request the app itself makes.
 
@@ -125,6 +160,22 @@ The app ships its font, Inter, inside the bundle. `src/renderer/assets/fonts/fon
 The main process also turns down every browser permission, such as camera, microphone, notifications and geolocation. `denyAllPermissions` in `src/main/permissions.ts` sets both of the default session's permission handlers to deny, before the first window opens.
 
 Apart from the opt-in fetch, the scanner and git runner never touch the network. See [ADR-0003](docs/adr/0003-main-process-fs-readdir-scanner-streams-repo-names.md) for how the scanner works and [ADR-0001](docs/adr/0001-read-git-state-only-through-allowlisted-read-only-.md) for the git commands the app may run.
+
+## Fetch troubleshooting
+
+With Fetch on refresh on, a card shows an error when its repo's fetch fails. The card still shows the repo's details from your local copy.
+
+| The card says | What it means | What to do |
+|---|---|---|
+| SSH couldn't use your key for this remote. Adding the key to ssh-agent fixes this. | ssh had no key it could use without asking for a passphrase, and the remote answered `Permission denied (publickey)`. The details toggle shows git's own lines. | Load the key into ssh-agent with `ssh-add --apple-use-keychain ~/.ssh/id_ed25519` and add the `~/.ssh/config` block in [Set up git access before Fetch on refresh](#set-up-git-access-before-fetch-on-refresh). If `ssh -o BatchMode=yes -T git@github.com` still says `Permission denied (publickey)`, the host doesn't know this key: add the `.pub` file to your account, for example in GitHub under Settings, then SSH and GPG keys. |
+| `git fetch failed: fatal: Authentication failed for 'https://…'` | git found no stored credential for this HTTPS remote, or the stored token expired. | Check `git config --get-urlmatch credential <the remote's URL>` names a helper. Then run `git fetch` once in a terminal in that repo, so the helper stores a fresh token. |
+| `git fetch failed: fatal: could not read Username for 'https://…'` | No credential helper applies to this URL, and the app won't prompt. | Add a helper to your global config, such as `git config --global credential.https://github.com.helper osxkeychain`, then fetch once in a terminal. |
+| `git fetch failed: … Host key verification failed` | ssh doesn't know the host's key yet, and batch mode won't ask you to accept it. | Run `ssh -T git@<host>` once in a terminal and accept the key. |
+| `git fetch skipped: …` and a config key | The repo's own config sets a key the app won't fetch with, such as `http.sslVerify` or `credential.username`. | Remove the key from the repo's `.git/config` and set it in your global config instead, if you need it. |
+| `git fetch skipped: the app can't fetch a remote named …` | The remote's name has characters the app doesn't pass to git. | Rename the remote with `git remote rename`, using letters, digits, `.`, `_` and `-`. |
+| `git fetch failed: git fetch was stopped after 20 seconds` | The fetch took longer than 20 seconds, so the app stopped it. | Check your network or VPN; the next Refresh tries again. |
+
+The app never runs a program a repo's config names, so a repo that relies on a custom `core.sshCommand`, a proxy or a credential helper set in its own config can't fetch in the app. Set those in your global config instead.
 
 ## Saved settings and notes
 
