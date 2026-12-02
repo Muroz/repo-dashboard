@@ -3801,7 +3801,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-076
-    status: todo
+    status: done
     title: Allowlisted `git credential fill` run outside any repo with only the
       user's own helpers, never prompting
     description: Adds `credential fill` as one more allowlisted git shape. It also

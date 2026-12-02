@@ -1,7 +1,8 @@
 // The only git argument lists `runGit` will run. ADR-0001 limits the app to
 // these read-only commands, plus the one fetch shape that ADR-0008 allows, the
-// user's credential lookups that ADR-0036 allows and the one fast-forward that
-// ADR-0009 allows. Each shape matches the whole argument list, so a
+// user's credential lookups that ADR-0036 allows, the one fast-forward that
+// ADR-0009 allows and the `credential fill` that ADR-0044 allows. Each shape
+// matches the whole argument list, so a
 // leading global option such as `-c` or `--exec-path`, or any extra argument,
 // fails the check.
 
@@ -116,6 +117,17 @@ export function isCredentialLookup(args: readonly string[]): boolean {
   );
 }
 
+/**
+ * The one credential command: it asks the user's own helpers for a password
+ * (ADR-0044 clause 1). `approve`, `reject` and `store` would write to them, so
+ * they never run.
+ */
+export const CREDENTIAL_FILL_ARGS = ['credential', 'fill'] as const;
+
+export function isCredentialFill(args: readonly string[]): boolean {
+  return sameArgs(args, CREDENTIAL_FILL_ARGS);
+}
+
 /** True for `fetch --quiet --no-recurse-submodules <remote>` with an allowed remote name. */
 export function isAllowedFetch(args: readonly string[]): boolean {
   return (
@@ -190,6 +202,12 @@ export function validateGitArgs(args: readonly string[]): ValidationResult {
           ok: false,
           reason: 'config must be exactly: config -z --system|--global --get-urlmatch credential <https url>',
         };
+  }
+
+  if (command === 'credential') {
+    return isCredentialFill(args)
+      ? { ok: true }
+      : { ok: false, reason: 'credential must be exactly: credential fill' };
   }
 
   if (command === 'log') {

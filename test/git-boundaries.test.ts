@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   type AllowlistEntry,
+  findCredentialFillImportViolations,
   findGitBoundaryViolations,
   findRemoteUrlViolations,
   parseAllowlist,
@@ -61,7 +62,8 @@ describe('findGitBoundaryViolations', () => {
       { cwd: root, encoding: 'utf8' },
     );
     expect(output).toContain('lint:git');
-  });
+    // Starting tsx and reading the whole repo takes seconds when the full suite loads the machine.
+  }, 20_000);
 });
 
 describe('findRemoteUrlViolations', () => {
@@ -135,6 +137,112 @@ describe('findRemoteUrlViolations', () => {
       expect(reason).not.toContain('\n');
     }
   });
+});
+
+describe('findCredentialFillImportViolations (ADR-0044 clause 1)', () => {
+  const check = (file: string, text: string) => findCredentialFillImportViolations([{ file, text }]);
+  const ORCHESTRATOR = 'src/main/scan/orchestrator.ts';
+
+  it('reports an import from src/main/scan/orchestrator.ts', () => {
+    const problems = check(ORCHESTRATOR, "// first\nimport { fillCredential } from '../git/credentialFill';\n");
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(`${ORCHESTRATOR}:2: imports src/main/git/credentialFill.ts`);
+  });
+
+  it('does not report an import from src/main/hosts/hostCounts.ts', () => {
+    expect(check('src/main/hosts/hostCounts.ts', "import { fillCredential } from '../git/credentialFill';\n")).toEqual([]);
+  });
+
+  it.each([
+    ['a .ts extension', "import { fillCredential } from '../git/credentialFill.ts';"],
+    ['a .js extension', "import { fillCredential } from '../git/credentialFill.js';"],
+    ['a namespace import', "import * as fill from '../git/credentialFill';"],
+    ['a type-only import', "import type { Credential } from '../git/credentialFill';"],
+    ['a side-effect import', "import '../git/credentialFill';"],
+    ['a re-export', "export { fillCredential } from '../git/credentialFill';"],
+    ['a star re-export', "export * from '../git/credentialFill';"],
+    ['a dynamic import', "const m = await import('../git/credentialFill');"],
+    ['a require', "const m = require('../git/credentialFill');"],
+    ['an import = require', "import m = require('../git/credentialFill');"],
+    ['an import type', "type F = typeof import('../git/credentialFill').fillCredential;"],
+    ['a roundabout path', "import { fillCredential } from '../../main/git/../git/credentialFill';"],
+    ['other letter case', "import { fillCredential } from '../git/CredentialFill';"],
+    ['a unicode escape', "import { fillCredential } from '../git/credential\\u0046ill';"],
+    ['an identity escape', "import { fillCredential } from '../git/\\credentialFill';"],
+    ['a code point escape', "import { fillCredential } from '../git/credential\\u{46}ill';"],
+    ['a hex escape', "import { fillCredential } from '../git/credential\\x46ill';"],
+    ['a line continuation (LF)', "import { fillCredential } from '../git/credential\\\nFill';"],
+    ['a line continuation (CRLF)', "import { fillCredential } from '../git/credential\\\r\nFill';"],
+    ['a line continuation (CR)', "import { fillCredential } from '../git/credential\\\rFill';"],
+    ['a line continuation (U+2028)', "import { fillCredential } from '../git/credential\\ Fill';"],
+    ['a line continuation (U+2029)', "import { fillCredential } from '../git/credential\\ Fill';"],
+    ['a no-substitution template', 'const m = await import(`../git/credentialFill`);'],
+  ])('reports %s', (_, text) => {
+    expect(check(ORCHESTRATOR, text)).toHaveLength(1);
+  });
+
+  it.each([
+    ['src/main/git/credentialFill.test.ts'],
+    ['src/main/__tests__/x.test.ts'],
+    ['test/unit/hostCounts.test.ts'],
+    ['src/main/__tests__/helper.ts'],
+    ['e2e/x.spec.ts'],
+    ['src/main/x.test.tsx'],
+    ['src/main/x.test.jsx'],
+    ['src/main/x.test.mts'],
+    ['src/main/x.test.cts'],
+    ['src/main/x.test.js'],
+    ['src/main/x.test.mjs'],
+    ['src/main/x.test.cjs'],
+  ])('does not report the test file %s', (file) => {
+    const specifier = path.posix.relative(path.posix.dirname(file), 'src/main/git/credentialFill');
+    expect(check(file, `import { fillCredential } from './${specifier}';`)).toEqual([]);
+  });
+
+  it.each([
+    ['src/main/testing/x.ts'],
+    ['src/main/e2eLog.ts'],
+    ['src/main/test/x.ts'],
+    ['src/main/x.spec.ts'],
+    ['src/main/xtest.ts'],
+    ['src/main/x.test.helper.ts'],
+    ['src/test/x.ts'],
+  ])('reports the non-test file %s', (file) => {
+    const specifier = path.posix.relative(path.posix.dirname(file), 'src/main/git/credentialFill');
+    expect(check(file, `import { fillCredential } from './${specifier}';`)).toHaveLength(1);
+  });
+
+  it.each([
+    ['another module', "import { runGit } from '../git/runGit';"],
+    ['a package of the same name', "import x from 'credentialFill';"],
+    ['a similar name', "import x from '../git/credentialFillHelpers';"],
+    ['the name in a string', "const s = '../git/credentialFill';"],
+    ['the name in a comment', "// import { fillCredential } from '../git/credentialFill';"],
+  ])('ignores %s', (_, text) => {
+    expect(check(ORCHESTRATOR, text)).toEqual([]);
+  });
+
+  it('fails the script on a temporary tree with an import from the orchestrator', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-credential-boundary-'));
+    try {
+      const files = {
+        'package.json': '{}',
+        'src/main/git/credentialFill.ts': 'export const fillCredential = 1;\n',
+        'src/main/hosts/hostCounts.ts': "import { fillCredential } from '../git/credentialFill';\n",
+        'src/main/scan/orchestrator.ts': "import { fillCredential } from '../git/credentialFill';\n",
+      };
+      for (const [file, text] of Object.entries(files)) {
+        mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+        writeFileSync(path.join(dir, file), text);
+      }
+      const result = spawnSync(process.execPath, ['--import', 'tsx', SCRIPT, '--root', dir], { cwd: root, encoding: 'utf8' });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('src/main/scan/orchestrator.ts:1: imports src/main/git/credentialFill.ts');
+      expect(result.stderr).not.toContain('src/main/hosts/hostCounts.ts:');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
 });
 
 describe('parseAllowlist', () => {

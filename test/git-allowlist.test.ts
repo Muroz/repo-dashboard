@@ -132,6 +132,24 @@ describe('the fetch (ADR-0008 clause 3) and credential lookups (ADR-0036)', () =
   });
 });
 
+describe('the credential command (ADR-0044 clause 1)', () => {
+  it('accepts credential fill', () => {
+    expect(validateGitArgs(['credential', 'fill'])).toEqual({ ok: true });
+  });
+
+  it.each([
+    { name: 'approve', args: ['credential', 'approve'] },
+    { name: 'reject', args: ['credential', 'reject'] },
+    { name: 'store', args: ['credential', 'store'] },
+    { name: 'no subcommand', args: ['credential'] },
+    { name: 'an extra argument', args: ['credential', 'fill', 'x'] },
+    { name: 'a leading -c', args: ['-c', 'credential.helper=evil', 'credential', 'fill'] },
+    { name: 'credential-store', args: ['credential-store', 'get'] },
+  ])('rejects credential with $name', ({ args }) => {
+    expect(validateGitArgs(args).ok).toBe(false);
+  });
+});
+
 describe('the fast-forward (ADR-0009 clause 2, amended by ADR-0015 clause 1)', () => {
   const MERGE = ['merge', '--ff-only', '--quiet', '@{upstream}'];
 
