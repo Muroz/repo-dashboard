@@ -254,6 +254,30 @@ describe('preload worktree details bridge', () => {
   });
 });
 
+describe('preload groups bridge', () => {
+  it.each([
+    { method: 'listGroups', call: () => api.listGroups(), args: ['groups:list'] },
+    { method: 'createGroup', call: () => api.createGroup('Work'), args: ['groups:create', 'Work'] },
+    { method: 'renameGroup', call: () => api.renameGroup('g1', 'Office'), args: ['groups:rename', 'g1', 'Office'] },
+    { method: 'deleteGroup', call: () => api.deleteGroup('g1'), args: ['groups:delete', 'g1'] },
+    {
+      method: 'moveRepoToGroup into a group',
+      call: () => api.moveRepoToGroup('/code/app', 'g1'),
+      args: ['groups:move', '/code/app', 'g1'],
+    },
+    {
+      method: 'moveRepoToGroup to Ungrouped',
+      call: () => api.moveRepoToGroup('/code/app', null),
+      args: ['groups:move', '/code/app', null],
+    },
+  ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
+    const reply = { ok: true };
+    electron.invoke.mockResolvedValueOnce(reply);
+    await expect(call()).resolves.toBe(reply);
+    expect(electron.invoke.mock.calls).toEqual([args]);
+  });
+});
+
 describe('preload open bridge', () => {
   it.each([
     { method: 'openInVSCode', open: (t: OpenTarget) => api.openInVSCode(t), channel: 'open:vscode' },

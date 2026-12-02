@@ -80,6 +80,7 @@ async function launch(runScan?: (request: ScanRequest, emit: (event: ScanEvent) 
   return {
     scan,
     sent,
+    handlers,
     showOpenDialog,
     settings,
     startScan: () => listeners.get(IPC_CHANNELS.scanStart)!({ sender }),
@@ -309,8 +310,34 @@ describe('the fast-forward channel with a worktree', () => {
   });
 });
 
+describe('the group channels (ADR-0040)', () => {
+  it('move only a repo the scan found, storing the scan remote without credentials', async () => {
+    const repo = path.join(base, 'app');
+    const app = await launch(scanListing(repo, [], 'https://user:secret@github.com/acme/app.git'));
+    const invoke = (channel: string, ...args: unknown[]) => app.handlers.get(channel)!({}, ...args);
+
+    await expect(invoke(IPC_CHANNELS.groupsCreate, 'Work')).resolves.toEqual({ ok: true });
+    const { groups } = (await invoke(IPC_CHANNELS.groupsList)) as { groups: { id: string }[] };
+    const id = groups[0]!.id;
+    await expect(invoke(IPC_CHANNELS.groupsMove, repo, id)).resolves.toEqual({ ok: false, error: 'unknown-repo' });
+
+    app.startScan();
+    await app.scan.idle();
+    await expect(invoke(IPC_CHANNELS.groupsMove, repo, id)).resolves.toEqual({ ok: true });
+    expect(await invoke(IPC_CHANNELS.groupsList)).toEqual({
+      groups: [{ id, name: 'Work' }],
+      members: [{ realpath: repo, groupId: id }],
+    });
+    expect(app.settings.listGroups().groupMembers).toEqual([
+      { realpath: repo, originUrl: 'https://github.com/acme/app.git', groupId: id },
+    ]);
+    // settings:get sends the settings only, never stored realpaths or URLs.
+    expect(app.getSettings()).not.toHaveProperty('groupMembers');
+  });
+});
+
 /** A fake scan that finds `repo` with these linked worktrees. */
-function scanListing(repo: string, worktrees: WorktreeInfo[]) {
+function scanListing(repo: string, worktrees: WorktreeInfo[], remoteUrl: string | null = null) {
   return vi.fn(async (request: ScanRequest, emit: (event: ScanEvent) => void) => {
     emit({ type: 'scanStarted', roots: [...request.roots] });
     emit({ type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false });
@@ -322,7 +349,7 @@ function scanListing(repo: string, worktrees: WorktreeInfo[]) {
         changes: { staged: 0, modified: 0, untracked: 0 },
         upstream: null,
         lastCommit: null,
-        remoteUrl: null,
+        remoteUrl,
         worktrees,
         projectTypes: [],
       },

@@ -4,9 +4,14 @@
 // root show up without a Refresh. It takes its Electron objects as arguments so a test can drive it
 // without Electron.
 
-import { IPC_CHANNELS, type ListEditResult } from '../../shared/types';
+import { IPC_CHANNELS, type GroupList, type GroupResult, type ListEditResult } from '../../shared/types';
+import { stripCredentials } from '../git/remoteUrl';
 import { SETTINGS_LIST_CAP, SettingsListCapError, type SettingsStore } from '../persistence/settingsStore';
 import { MAX_ITEM_LENGTH, checkIgnorePattern } from '../scan/ignorePatterns';
+import type { ScannedRepos } from '../scannedRepos';
+
+const INVALID_NAME: GroupResult = { ok: false, error: 'invalid-name' };
+const UNKNOWN_GROUP: GroupResult = { ok: false, error: 'unknown-group' };
 
 const LIST_FULL_MESSAGE = `The list holds at most ${SETTINGS_LIST_CAP} items.`;
 
@@ -45,6 +50,8 @@ export interface SettingsHandlersDeps {
    * ignores it while a scan runs (ADR-0003 clause 7).
    */
   startScan(event: unknown): void;
+  /** The current and last scan's repos. `groups:move` stores only a repo found here. */
+  scannedRepos: Pick<ScannedRepos, 'get'>;
 }
 
 type SkipCheck = { ok: true; entry: string } | { ok: false; error: string };
@@ -131,4 +138,35 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
   ipcMain.handle(IPC_CHANNELS.settingsSetShowHostCounts, async (_event, on) =>
     typeof on === 'boolean' ? (await store().setShowHostCounts(on)).showHostCounts : store().get().showHostCounts,
   );
+
+  ipcMain.handle(IPC_CHANNELS.groupsList, (): GroupList => {
+    const { groups, groupMembers } = store().listGroups();
+    return { groups, members: groupMembers.map(({ realpath, groupId }) => ({ realpath, groupId })) };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.groupsCreate, async (_event, name): Promise<GroupResult> =>
+    typeof name === 'string' ? store().createGroup(name) : INVALID_NAME,
+  );
+
+  ipcMain.handle(IPC_CHANNELS.groupsRename, async (_event, id, name): Promise<GroupResult> => {
+    if (typeof id !== 'string') return UNKNOWN_GROUP;
+    if (typeof name !== 'string') return INVALID_NAME;
+    return store().renameGroup(id, name);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.groupsDelete, async (_event, id): Promise<GroupResult> =>
+    typeof id === 'string' ? store().deleteGroup(id) : UNKNOWN_GROUP,
+  );
+
+  // The renderer names the repo only by its realpath. The stored URL comes
+  // from main's own scan results (ADR-0040 clauses 3 and 10).
+  ipcMain.handle(IPC_CHANNELS.groupsMove, async (_event, realpath, groupId): Promise<GroupResult> => {
+    const repo = deps.scannedRepos.get(realpath);
+    if (typeof realpath !== 'string' || repo === undefined) return { ok: false, error: 'unknown-repo' };
+    if (typeof groupId !== 'string' && groupId !== null) return UNKNOWN_GROUP;
+    // `undefined` means the repo's details have not arrived yet; the store
+    // then keeps whatever URL it already holds for the repo.
+    const originUrl = typeof repo.remoteUrl === 'string' ? stripCredentials(repo.remoteUrl) : repo.remoteUrl;
+    return store().moveRepo(realpath, originUrl, groupId);
+  });
 }

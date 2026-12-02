@@ -46,6 +46,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     showOpenDialog: deps.showOpenDialog,
     // Electron passes an invoke event whose `sender` is the asking window.
     startScan: (event) => scan.startScan((event as { sender: ScanEventTarget }).sender),
+    scannedRepos: scan.scannedRepos,
   });
   registerOpenIpc({
     ipcMain,

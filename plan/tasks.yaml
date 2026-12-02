@@ -3049,7 +3049,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-062
-    status: todo
+    status: done
     title: Store repo groups and membership in the settings file, with create,
       rename, delete and move over IPC
     description: "Adds groups (a main-generated id and a name) and membership
