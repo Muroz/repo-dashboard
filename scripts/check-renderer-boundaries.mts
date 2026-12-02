@@ -3,11 +3,14 @@
 // inline SVG drawn in currentColor, or uses a `--theme-preview-*` CSS variable
 // outside `views/Settings.tsx`, `components/ThemePicker.tsx`,
 // `styles/tokens.css` and tests. Those variables hold each theme's colours for
-// the theme picker's swatches. The rules are in:
+// the theme picker's swatches. It also fails when renderer code opens a page or
+// file itself, through `window.open`, `globalThis.open` or Electron's `shell`;
+// the main process opens them. The rules are in:
 // - ADR-0025, docs/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md
 // - ADR-0024 clause 2, docs/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md
 // - ADR-0034 clauses 1, 2 and 4, docs/adr/0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md
 // - ADR-0035 clause 3, docs/adr/0035-theme-preview-swatches-read-fixed-theme-preview-to.md
+// - ADR-0042 clause 5
 //
 // Usage: tsx scripts/check-renderer-boundaries.mts [folder]   (default: src/renderer)
 //
@@ -15,8 +18,8 @@
 // extension, so a comment that names a banned API fails too. The icon rules
 // reject any file in `components/icons/` except .ts/.tsx components and
 // LICENSE.txt, and parse those components with TypeScript. The preview-token
-// rule parses only .ts/.tsx files (not tests) and .css files. Neither reads
-// comments.
+// rule parses only .ts/.tsx files (not tests) and .css files, and the opening
+// rule only .ts/.tsx files (not tests). None of these three reads comments.
 //
 // The main process picks the theme by setting `nativeTheme.themeSource`, and
 // Chromium then applies `@media (prefers-color-scheme: dark)` in `tokens.css`
@@ -128,7 +131,65 @@ function iconHits(text: string, file: string): Hit[] {
   return hits;
 }
 
-const previewTokenMessage = `${PREVIEW_TOKEN}* token outside the theme picker (ADR-0035)`;
+const OPEN_GLOBALS = new Set(['window', 'globalThis']);
+const SHELL_METHODS = new Set(['openExternal', 'openPath']);
+const openMessage = (what: string): string =>
+  `${what} in the renderer; ask the main process to open it through IPC (ADR-0042)`;
+
+/** The owner and name of `a.b` or `a['b']`, or null for any other node. */
+function member(node: ts.Node): { owner: ts.Expression; name: string } | null {
+  if (ts.isPropertyAccessExpression(node)) return { owner: node.expression, name: node.name.text };
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+    return { owner: node.expression, name: node.argumentExpression.text };
+  }
+  return null;
+}
+
+/** ADR-0042 clause 5, for one .ts/.tsx file that is not a test. */
+function openHits(text: string, file: string): Hit[] {
+  const source = parseScript(text, file);
+  const hits: Hit[] = [];
+  const add = (node: ts.Node, what: string): void => {
+    hits.push({ offset: node.getStart(source), message: openMessage(what) });
+  };
+  // Imports sit at the top level, so collect them before visiting any use.
+  const electronNames = new Set<string>();
+  for (const statement of source.statements) {
+    if (
+      !ts.isImportDeclaration(statement) ||
+      !ts.isStringLiteral(statement.moduleSpecifier) ||
+      statement.moduleSpecifier.text !== 'electron'
+    ) {
+      continue;
+    }
+    const clause = statement.importClause;
+    if (clause?.name) electronNames.add(clause.name.text);
+    const bindings = clause?.namedBindings;
+    if (bindings && ts.isNamespaceImport(bindings)) electronNames.add(bindings.name.text);
+    if (bindings && ts.isNamedImports(bindings)) {
+      for (const element of bindings.elements) {
+        if ((element.propertyName ?? element.name).text === 'shell') add(element, "shell imported from 'electron'");
+      }
+    }
+  }
+  const visit = (node: ts.Node): void => {
+    const access = member(node);
+    if (ts.isCallExpression(node)) {
+      const callee = member(node.expression);
+      if (callee?.name === 'open' && ts.isIdentifier(callee.owner) && OPEN_GLOBALS.has(callee.owner.text)) {
+        add(node, `${callee.owner.text}.open`);
+      }
+    } else if (access && ts.isIdentifier(access.owner)) {
+      if (access.owner.text === 'shell' && SHELL_METHODS.has(access.name)) add(node, `shell.${access.name}`);
+      if (access.name === 'shell' && electronNames.has(access.owner.text)) add(node, `${access.owner.text}.shell`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return hits;
+}
+
+const previewTokenMessage =`${PREVIEW_TOKEN}* token outside the theme picker (ADR-0035)`;
 
 /** ADR-0035 clause 3, for one .css file. */
 function cssPreviewTokenHits(text: string, file: string): Hit[] {
@@ -240,6 +301,10 @@ export const RULES: readonly Rule[] = [
         .map(({ offset }) => ({ offset, message: previewTokenMessage }));
     },
   },
+  {
+    // ADR-0042 clause 5. Tests may mock `shell` or stub `window.open`.
+    find: (text, file) => (SCRIPT_FILE.test(file) && !TEST_FILE.test(file) ? openHits(text, file) : []),
+  },
 ];
 
 function lineAt(text: string, offset: number): number {
@@ -286,13 +351,13 @@ function main(): void {
   const folder = process.argv[2] ?? 'src/renderer';
   const violations = findViolations(readSources(folder), folder);
   if (violations.length > 0) {
-    console.error(`Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034 and ADR-0035):`);
+    console.error(`Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035 and ADR-0042):`);
     for (const { file, line, message } of violations) console.error(`${file}:${line}: ${message}`);
     process.exitCode = 1;
     return;
   }
   console.log(
-    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons and preview tokens only in the theme picker, under ${folder}.`,
+    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker and no window.open or shell, under ${folder}.`,
   );
 }
 

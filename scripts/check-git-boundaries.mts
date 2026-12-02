@@ -46,6 +46,8 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'test/css-vars.test.ts',
   // Runs scripts/check-renderer-boundaries.mts with node, never git.
   'test/renderer-boundaries.test.ts',
+  // Runs scripts/check-network-boundaries.mts with node, never git.
+  'test/network-boundaries.test.ts',
 ]);
 const CHILD_PROCESS = /['"`](?:node:)?child_process['"`]/;
 

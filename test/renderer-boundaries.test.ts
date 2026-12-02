@@ -391,6 +391,58 @@ describe('findViolations: theme preview tokens', () => {
   });
 });
 
+// ADR-0042 clause 5. Paths are relative to the scanned folder, which stands in
+// for src/renderer.
+describe('findViolations: opening pages and files', () => {
+  const report = (text: string, file = 'components/Card.tsx'): string[] =>
+    findViolations([{ file, text }]).map((v) => `${v.line}: ${v.message.split(' in the renderer')[0]}`);
+
+  it.each([
+    ['window.open', 'window.open(u);', ['1: window.open']],
+    ['globalThis.open', 'globalThis.open(u);', ['1: globalThis.open']],
+    ["window['open']", "window['open'](u);", ['1: window.open']],
+    ['a named shell import', "import { shell } from 'electron';", ["1: shell imported from 'electron'"]],
+    ['an aliased shell import', "import { shell as s } from 'electron';", ["1: shell imported from 'electron'"]],
+    ['shell.openExternal', 'shell.openExternal(u);', ['1: shell.openExternal']],
+    ['shell.openPath', 'shell.openPath(p);', ['1: shell.openPath']],
+    ['.shell on a namespace import', "import * as electron from 'electron';\nelectron.shell;", ['2: electron.shell']],
+    ['.shell on a default import', "import e from 'electron';\ne['shell'];", ['2: e.shell']],
+  ])('reports %s', (_name, text, expected) => {
+    expect(report(text)).toEqual(expected);
+  });
+
+  it('reports a shell import and its use at their own lines, with the ADR', () => {
+    const text = "import { shell } from 'electron';\n\nshell.openExternal(u);\n";
+    expect(report(text)).toEqual(["1: shell imported from 'electron'", '3: shell.openExternal']);
+    expect(findViolations([{ file: 'a.ts', text }])[1]?.message).toBe(
+      'shell.openExternal in the renderer; ask the main process to open it through IPC (ADR-0042)',
+    );
+  });
+
+  it.each([
+    ['window.open in a comment', '// window.open(u)\n/* shell.openExternal(u) */'],
+    ['strings that name the calls', "const s = 'window.open(u)';\nconst t = `shell.openPath(${p})`;"],
+    ['open on another object', 'dialog.open(); doc.open(u);'],
+    ['other properties of window and shell', 'window.close(); shell.beep();'],
+    ['an electron import without shell', "import { ipcRenderer } from 'electron';\nipcRenderer.shell;"],
+    ['shell imported from another module', "import { shell } from './shell';"],
+    ['.shell on an object that is not electron', 'other.shell;'],
+  ])('ignores %s', (_name, text) => {
+    expect(report(text)).toEqual([]);
+  });
+
+  it.each(['Card.test.tsx', 'a.test.ts', 'notes.md', 'index.html'])('does not apply to %s', (file) => {
+    expect(report('window.open(u);', file)).toEqual([]);
+  });
+
+  it('fails the script on window.open in a .tsx file, naming file and line', () => {
+    const dir = fixture({ 'views/Repo.tsx': 'export const x = 1;\nwindow.open(u);\n' });
+    const { status, output } = check(dir);
+    expect(status).not.toBe(0);
+    expect(output).toMatch(/views\/Repo\.tsx:2: window\.open in the renderer/);
+  });
+});
+
 describe('package.json wiring', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
     scripts: Record<string, string>;
@@ -424,7 +476,7 @@ describe('package.json wiring', () => {
     expect(scripts['lint:renderer']).toBe('tsx scripts/check-renderer-boundaries.mts');
   });
 
-  it('runs lint:renderer from test, right after lint:git', () => {
-    expect(scripts.test).toContain('pnpm run lint:git && pnpm run lint:renderer');
+  it('runs lint:renderer from test, after lint:git and lint:net', () => {
+    expect(scripts.test).toContain('pnpm run lint:git && pnpm run lint:net && pnpm run lint:renderer');
   });
 });

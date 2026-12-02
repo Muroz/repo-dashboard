@@ -1,8 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import {
   RENDERER_URL,
+  bundleHandler,
   installWindowGuards,
   isBundleUrl,
   resolveBundlePath,
@@ -52,6 +54,50 @@ describe('resolveBundlePath', () => {
   it('returns null for other hosts and schemes', () => {
     expect(resolveBundlePath('app://other/index.html', RENDERER_DIR)).toBeNull();
     expect(resolveBundlePath('file:///etc/passwd', RENDERER_DIR)).toBeNull();
+  });
+});
+
+describe('bundleHandler', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-bundle-'));
+  const files: Record<string, string> = {
+    'index.html': '<!doctype html>',
+    'renderer.js': 'run()',
+    'renderer.js.map': '{}',
+    'renderer.css': 'a{}',
+    'assets/fonts/Inter.woff2': 'wOF2',
+    'assets/fonts/OFL.txt': 'licence',
+    'extra.bin': 'x',
+  };
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), text);
+  }
+  mkdirSync(path.join(dir, 'folder'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const handle = bundleHandler(dir);
+
+  it.each([
+    ['index.html', 'text/html; charset=utf-8'],
+    ['renderer.js', 'text/javascript; charset=utf-8'],
+    ['renderer.js.map', 'application/json; charset=utf-8'],
+    ['renderer.css', 'text/css; charset=utf-8'],
+    ['assets/fonts/Inter.woff2', 'font/woff2'],
+    ['assets/fonts/OFL.txt', 'text/plain; charset=utf-8'],
+    ['extra.bin', 'application/octet-stream'],
+  ])('serves %s from disk as %s', async (file, type) => {
+    const response = await handle({ url: `app://bundle/${file}` });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Type')).toBe(type);
+    expect(await response.text()).toBe(files[file]);
+  });
+
+  it.each([
+    ['a missing file', 'app://bundle/missing.js'],
+    ['a folder', 'app://bundle/folder'],
+    ['a path that leaves the folder', 'app://bundle/..%2Fescape.js'],
+    ['another host', 'app://other/index.html'],
+  ])('returns 404 for %s', async (_name, url) => {
+    expect((await handle({ url })).status).toBe(404);
   });
 });
 
