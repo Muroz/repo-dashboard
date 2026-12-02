@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import {
   IPC_CHANNELS,
   MAX_NOTE_LENGTH,
@@ -11,8 +11,15 @@ import {
   type NoteSaveResult,
 } from '../../shared/types';
 import { createNotesStore } from '../persistence/notesStore';
+import { createWriteQueue } from '../persistence/writeQueue';
 import type { ScannedRepo } from '../scannedRepos';
 import { registerNotesHandlers, type NotesHandlersDeps } from './notesHandlers';
+
+// The real queue, wrapped so a test can see each task the handlers hand it.
+vi.mock('../persistence/writeQueue', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../persistence/writeQueue')>();
+  return { createWriteQueue: vi.fn(() => vi.fn(actual.createWriteQueue())) };
+});
 
 let userDataDir: string;
 
@@ -196,6 +203,36 @@ describe('notes:save', () => {
     const t = await setup({ '/real/app': app });
     await Promise.all([t.save({ realpath: '/real/app', text: 'a' }), t.save({ realpath: '/real/app', text: 'ab' })]);
     expect(t.getAll()).toEqual([expect.objectContaining({ id: 'note-1', text: 'ab' })]);
+  });
+
+  it('writes two back-to-back saves of one note through the write queue, one after the other in arrival order (ADR-0029)', async () => {
+    const real = createNotesStore({ userDataDir });
+    await real.load();
+    const events: string[] = [];
+    let finishFirstWrite!: () => void;
+    const firstWrite = new Promise<void>((resolve) => (finishFirstWrite = resolve));
+    const slow = {
+      ...real,
+      set: vi.fn(async (record: NoteRecord) => {
+        events.push(`start ${record.text}`);
+        if (record.text === 'first') await firstWrite;
+        await real.set(record);
+        events.push(`end ${record.text}`);
+      }),
+    };
+    const t = await setup({ '/real/app': app }, slow);
+    const queued = vi.mocked(createWriteQueue).mock.results.at(-1)!.value as Mock;
+    queued.mockClear();
+
+    const first = t.save({ realpath: '/real/app', text: 'first' });
+    const second = t.save({ realpath: '/real/app', text: 'second' });
+    expect(queued).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(events).toEqual(['start first']));
+    finishFirstWrite();
+    await Promise.all([first, second]);
+
+    expect(events).toEqual(['start first', 'end first', 'start second', 'end second']);
+    expect(real.list()).toEqual([expect.objectContaining({ realpath: '/real/app', text: 'second' })]);
   });
 
   it('survives a new store instance on the same folder, as after a relaunch', async () => {

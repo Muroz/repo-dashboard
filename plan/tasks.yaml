@@ -2132,7 +2132,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-046
-    status: todo
+    status: done
     title: Apply a note save's result only when no newer edit has been confirmed
     description: Gives each save of a note a sequence number in
       `src/renderer/hooks/useNotes.ts`. `settle` ignores a success or error whose

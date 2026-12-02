@@ -27,13 +27,13 @@ export function useNotes(api: NotesApi, reloadKey: unknown = 0): NotesState {
   const [status, setStatus] = useState<NotesState['status']>('loading');
   const [texts, setTexts] = useState<ReadonlyMap<string, string>>(() => new Map());
   // Per realpath: the text main last confirmed, and the newest save started.
+  // Each realpath numbers its own saves 1, 2, 3 and so on (ADR-0029).
   const confirmed = useRef(new Map<string, { seq: number; text: string }>());
   const newest = useRef(new Map<string, { seq: number; failed: boolean }>());
-  const seq = useRef(0);
 
   useEffect(() => {
     let live = true;
-    const asOf = seq.current;
+    const asOf = new Map([...newest.current].map(([realpath, latest]) => [realpath, latest.seq]));
     api.getNotes().then(
       (records) => {
         if (!live) return;
@@ -42,11 +42,13 @@ export function useNotes(api: NotesApi, reloadKey: unknown = 0): NotesState {
         const keepLocal = new Set<string>();
         for (const [realpath, latest] of newest.current) {
           const inFlight = !latest.failed && latest.seq > (confirmed.current.get(realpath)?.seq ?? 0);
-          if (latest.seq > asOf || inFlight) keepLocal.add(realpath);
+          if (latest.seq > (asOf.get(realpath) ?? 0) || inFlight) keepLocal.add(realpath);
         }
         const loaded = textsByRealpath(records);
         const nextConfirmed = new Map<string, { seq: number; text: string }>();
-        for (const [realpath, text] of loaded) if (!keepLocal.has(realpath)) nextConfirmed.set(realpath, { seq: asOf, text });
+        for (const [realpath, text] of loaded) {
+          if (!keepLocal.has(realpath)) nextConfirmed.set(realpath, { seq: asOf.get(realpath) ?? 0, text });
+        }
         for (const realpath of keepLocal) {
           const last = confirmed.current.get(realpath);
           if (last !== undefined) nextConfirmed.set(realpath, last);
@@ -74,14 +76,17 @@ export function useNotes(api: NotesApi, reloadKey: unknown = 0): NotesState {
 
   const save = useCallback(
     (realpath: string, text: string) => {
-      const mine = ++seq.current;
+      const mine = (newest.current.get(realpath)?.seq ?? 0) + 1;
       newest.current.set(realpath, { seq: mine, failed: false });
       // Update the text before main replies, so a collapsed card previews it at once.
       setTexts((current) => new Map(current).set(realpath, text));
       const settle = (ok: boolean) => {
         const last = confirmed.current.get(realpath);
-        // Main saves in order, but a refused save replies before a queued one.
-        if (ok && (last === undefined || mine > last.seq)) confirmed.current.set(realpath, { seq: mine, text });
+        // Guards against an older save's late result replacing newer confirmed
+        // text (ADR-0029). Main writes in order, but a refused save replies
+        // before a queued one, so results can arrive out of order.
+        if (last !== undefined && mine <= last.seq) return;
+        if (ok) confirmed.current.set(realpath, { seq: mine, text });
         const latest = newest.current.get(realpath)!;
         if (latest.seq === mine) latest.failed = !ok;
         // Restore only once the newest save has failed. While it is in flight,

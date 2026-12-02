@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 
-import { act, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import '../notes/testDom';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import type { Editor } from '@tiptap/core';
+import { createElement } from 'react';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { NoteRecord, NoteSaveResult, NotesApi } from '../../shared/types';
-import { useNotes } from './useNotes';
+import { EntryNote, NotesProvider } from '../components/EntryNote';
+import { useNotes, type NotesState } from './useNotes';
 
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
 });
 
@@ -145,6 +150,97 @@ describe('useNotes', () => {
     expect(result.current.texts.get('/a')).toBe('old');
     await act(async () => older.resolve(OK));
     expect(result.current.texts.get('/a')).toBe('one');
+  });
+
+  describe('results that arrive out of order (ADR-0029)', () => {
+    // The hook keeps the confirmed text private. A save main refuses makes the
+    // hook show it again, so this probe reads it.
+    async function confirmedText(result: { current: NotesState }, saveNote: Mock<NotesApi['saveNote']>, realpath: string) {
+      saveNote.mockResolvedValueOnce({ ok: false, code: 'FAILED' });
+      await act(async () => {
+        await result.current.save(realpath, 'probe');
+      });
+      return result.current.texts.get(realpath);
+    }
+
+    // Saves 'A' then 'B' to `/a`; each reply waits until the test settles it.
+    async function twoSaves() {
+      const replies = [deferred<NoteSaveResult>(), deferred<NoteSaveResult>()] as const;
+      const saveNote = vi.fn<NotesApi['saveNote']>();
+      for (const reply of replies) saveNote.mockReturnValueOnce(reply.promise);
+      const hook = await loaded([record('/a', 'old'), record('/b', 'old b')], saveNote);
+      const saving: Promise<NoteSaveResult>[] = [];
+      act(() => {
+        saving.push(hook.result.current.save('/a', 'A'));
+        saving.push(hook.result.current.save('/a', 'B'));
+      });
+      return { ...hook, saveNote, replies, saving };
+    }
+
+    it('keeps the newer text when the older save succeeds after it', async () => {
+      const t = await twoSaves();
+      await act(async () => t.replies[1].resolve(OK));
+      await act(async () => t.replies[0].resolve(OK));
+      expect(t.result.current.texts.get('/a')).toBe('B');
+      expect(await confirmedText(t.result, t.saveNote, '/a')).toBe('B');
+    });
+
+    it.each([
+      { name: 'is refused', fail: (d: ReturnType<typeof deferred<NoteSaveResult>>) => d.resolve({ ok: false, code: 'FAILED' }) },
+      { name: 'rejects', fail: (d: ReturnType<typeof deferred<NoteSaveResult>>) => d.reject(new Error('ipc down')) },
+    ])('keeps the newer text when the older save $name after it succeeded', async ({ fail }) => {
+      const t = await twoSaves();
+      await act(async () => t.replies[1].resolve(OK));
+      await act(async () => {
+        fail(t.replies[0]);
+        await t.saving[0]!.catch(() => {});
+      });
+      expect(t.result.current.texts.get('/a')).toBe('B');
+      expect(await confirmedText(t.result, t.saveNote, '/a')).toBe('B');
+    });
+
+    it('confirms each note its own latest save when two notes resolve out of order', async () => {
+      const saveNote = vi.fn<NotesApi['saveNote']>();
+      const replies = [0, 1, 2, 3].map(() => deferred<NoteSaveResult>());
+      for (const reply of replies) saveNote.mockReturnValueOnce(reply.promise);
+      const { result } = await loaded([record('/a', 'old'), record('/b', 'old b')], saveNote);
+      act(() => {
+        void result.current.save('/a', 'a1');
+        void result.current.save('/b', 'b1');
+        void result.current.save('/a', 'a2');
+        void result.current.save('/b', 'b2');
+      });
+      for (const index of [3, 2, 1, 0]) await act(async () => replies[index]!.resolve(OK));
+      expect(Object.fromEntries(result.current.texts)).toEqual({ '/a': 'a2', '/b': 'b2' });
+      expect(await confirmedText(result, saveNote, '/a')).toBe('a2');
+      expect(await confirmedText(result, saveNote, '/b')).toBe('b2');
+    });
+
+    it('shows no error on the card when the older save fails after the newer one succeeded', async () => {
+      const replies = [deferred<NoteSaveResult>(), deferred<NoteSaveResult>()] as const;
+      const saveNote = vi.fn<NotesApi['saveNote']>();
+      for (const reply of replies) saveNote.mockReturnValueOnce(reply.promise);
+      const api: NotesApi = { getNotes: async () => [record('/code/app', 'old')], saveNote };
+      function Card() {
+        return createElement(NotesProvider, { value: useNotes(api) }, createElement(EntryNote, { realpath: '/code/app', label: 'app' }));
+      }
+      render(createElement(Card));
+      await act(async () => {});
+      const toggle = () => screen.getByRole('button', { name: /^(Edit|Close) note for app$/ });
+      const editor = () => (screen.getByRole('textbox', { name: 'Note for app' }) as HTMLElement & { editor: Editor }).editor;
+      // Closing the editor saves at once, so each open, edit and close sends one save.
+      for (const text of ['A', 'B']) {
+        fireEvent.click(toggle());
+        act(() => void editor().commands.setContent(text, { emitUpdate: true }));
+        fireEvent.click(toggle());
+      }
+      expect(saveNote.mock.calls.map(([request]) => request.text)).toEqual(['A', 'B']);
+
+      await act(async () => replies[1].resolve(OK));
+      await act(async () => replies[0].resolve({ ok: false, code: 'FAILED' }));
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByTestId('note-preview').textContent).toBe('B');
+    });
   });
 
   describe('reload after a scan', () => {
