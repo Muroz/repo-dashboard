@@ -2247,7 +2247,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-049
-    status: todo
+    status: done
     title: Fast-forward refuses a work tree in any folder other than the repo's own,
       including a subfolder
     description: "Confirms and tests that `src/main/ipc/fastForward.ts` refuses with

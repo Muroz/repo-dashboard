@@ -35,8 +35,9 @@ export const FAST_FORWARD_MESSAGES = {
   NOT_ELIGIBLE: 'The branch can no longer be fast-forwarded. Refresh to see why.',
   FILTERS:
     "Not updated: this repo's own config defines a filter driver, and the app would check files out in a form the repo doesn't expect.",
+  GONE: "The repo's folder is no longer there. Refresh and try again.",
   /** The handler adds the folder git reported. */
-  WORK_TREE: "Not updated: this repo's config puts its work tree outside the scanned folder, at",
+  WORK_TREE: "Not updated: this repo's config puts its work tree in a folder other than the repo's own, at",
   /** The handler adds the first key found. */
   CONFIG_KEY:
     "Not updated: a filter from your own git config, such as git-lfs, would read this key from the repo's config:",
@@ -75,16 +76,27 @@ export async function handleFastForward(deps: FastForwardDeps, request: unknown)
   if (deps.getSettings().allowFastForward !== true) {
     return { ok: false, code: 'DISABLED', message: FAST_FORWARD_MESSAGES.DISABLED };
   }
+  const repoReal = await realpathOrNull(realpath);
+  if (repoReal === null) return { ok: false, code: 'FAILED', message: FAST_FORWARD_MESSAGES.GONE };
   const run = deps.runGit ?? defaultRunGit;
   const git = (args: readonly string[]) => run(realpath, args);
 
   // git writes the checkout into the work tree the repo's `core.worktree`
-  // names, which can be any folder (ADR-0016 clause 3).
+  // names, which can be any folder. Only the repo's own folder is allowed: a
+  // subfolder, a parent or any other folder is refused (ADR-0032). The path
+  // comes from the hostile repo, so it is compared only after realpath, never
+  // by prefix, and leaves main only as text. Only the line break is stripped:
+  // trimming spaces could turn a folder named "repo " into the repo itself.
   const top = await git(SHOW_TOPLEVEL);
   if (!top.ok) return failed(top.error);
   const workTree = top.stdout.replace(/\r?\n$/, '');
-  if ((await realpathOrNull(workTree)) !== realpath) {
-    return { ok: false, code: 'WORK_TREE', message: `${FAST_FORWARD_MESSAGES.WORK_TREE} ${workTree}` };
+  if ((await realpathOrNull(workTree)) !== repoReal) {
+    return {
+      ok: false,
+      code: 'WORK_TREE',
+      message: `${FAST_FORWARD_MESSAGES.WORK_TREE} ${workTree}`,
+      folder: workTree,
+    };
   }
 
   const status = await git(['status', '--porcelain=v2', '--branch']);

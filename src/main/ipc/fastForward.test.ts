@@ -49,13 +49,15 @@ interface Setup {
   allow?: boolean;
   status?: string;
   answers?: Partial<Record<'toplevel' | 'status' | 'rev-parse' | 'merge', GitResult>>;
+  /** The path the scan recorded for the repo. Defaults to `repo`. */
+  scanned?: string;
 }
 
-function setup({ allow = true, status = ONLY_BEHIND, answers = {} }: Setup = {}) {
+function setup({ allow = true, status = ONLY_BEHIND, answers = {}, scanned = repo }: Setup = {}) {
   const scannedRepos = createScannedRepos();
   const events: ScanEvent[] = [
-    { type: 'scanStarted', roots: [path.dirname(repo)] },
-    { type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false },
+    { type: 'scanStarted', roots: [path.dirname(scanned)] },
+    { type: 'repoFound', id: scanned, name: 'app', path: scanned, realpath: scanned, displayPath: scanned, maybeWorktree: false },
     { type: 'scanFinished' },
   ];
   for (const event of events) scannedRepos.observe(event);
@@ -90,6 +92,18 @@ describe('handleFastForward', () => {
     try {
       const t = setup({ answers: { toplevel: ok(`${link}\n`) } });
       await expect(handleFastForward(t.deps, { realpath: repo })).resolves.toMatchObject({ ok: true });
+      expect(t.commands()).toContainEqual(MERGE);
+    } finally {
+      rmSync(link);
+    }
+  });
+
+  it("merges when the scanned path is a symlink to the folder git prints, since both sides go through realpath", async () => {
+    const link = `${repo}-link`;
+    symlinkSync(repo, link);
+    try {
+      const t = setup({ scanned: link });
+      await expect(handleFastForward(t.deps, { realpath: link })).resolves.toMatchObject({ ok: true });
       expect(t.commands()).toContainEqual(MERGE);
     } finally {
       rmSync(link);
@@ -170,18 +184,49 @@ describe('handleFastForward', () => {
     it.each([
       { name: 'another folder', printed: () => os.tmpdir() },
       { name: 'a folder inside the scanned one', printed: () => gitDir },
+      {
+        name: 'a subfolder of the work tree',
+        printed: () => {
+          mkdirSync(path.join(repo, 'src'));
+          return path.join(repo, 'src');
+        },
+      },
       { name: 'the parent folder', printed: () => path.dirname(repo) },
+      {
+        name: 'a folder whose name is the repo plus a trailing space',
+        printed: () => {
+          mkdirSync(`${repo} `);
+          return `${repo} `;
+        },
+      },
       { name: 'a missing folder', printed: () => path.join(repo, 'gone') },
       { name: 'a relative path', printed: () => '.' },
       { name: 'nothing', printed: () => '' },
     ])('git puts the work tree at $name: WORK_TREE, naming it, before reading status', async ({ printed }) => {
-      const t = setup({ answers: { toplevel: ok(`${printed()}\n`) } });
+      const folder = printed();
+      try {
+        const t = setup({ answers: { toplevel: ok(`${folder}\n`) } });
+        await expect(handleFastForward(t.deps, { realpath: repo })).resolves.toEqual({
+          ok: false,
+          code: 'WORK_TREE',
+          message: `${FAST_FORWARD_MESSAGES.WORK_TREE} ${folder}`,
+          folder,
+        });
+        expect(t.commands()).toEqual([TOPLEVEL]);
+      } finally {
+        rmSync(`${repo} `, { recursive: true, force: true });
+      }
+    });
+
+    it('the scanned folder is gone when Update is clicked: FAILED, with no git at all', async () => {
+      const t = setup();
+      rmSync(repo, { recursive: true, force: true });
       await expect(handleFastForward(t.deps, { realpath: repo })).resolves.toEqual({
         ok: false,
-        code: 'WORK_TREE',
-        message: `${FAST_FORWARD_MESSAGES.WORK_TREE} ${printed()}`,
+        code: 'FAILED',
+        message: FAST_FORWARD_MESSAGES.GONE,
       });
-      expect(t.commands()).toEqual([TOPLEVEL]);
+      expect(t.runGit).not.toHaveBeenCalled();
     });
 
     it("the work tree lookup fails: FAILED with git's message", async () => {

@@ -496,27 +496,28 @@ export interface FastForwardRequest {
  * `message` says why, for the card:
  * - `UNKNOWN_REPO`: not a repo from the current or last scan.
  * - `DISABLED`: the `allowFastForward` setting is off.
- * - `WORK_TREE`: the repo's config puts its work tree outside the scanned
- *   folder (ADR-0016 clause 3).
+ * - `WORK_TREE`: the repo's config puts its work tree in any folder other
+ *   than the repo's own, a subfolder included (ADR-0032). `folder` is the
+ *   path git printed, as plain text from the hostile repo, for display only.
  * - `NOT_ELIGIBLE`: the branch no longer qualifies (ADR-0009 clause 3).
  * - `FILTERS`: the repo defines its own filter driver (ADR-0009 clause 5).
  * - `CONFIG_KEY`: the repo's config sets a key that a filter from the user's
  *   own config, such as git-lfs, would read (ADR-0016 clause 1).
  * - `WORKTREE`: the request names a worktree, which the app never updates
  *   (ADR-0020 clause 7).
- * - `FAILED`: a git call failed, or the merge worked but main could not read
- *   the repo again. `message` is git's stderr when it printed one, otherwise
+ * - `FAILED`: the repo's folder is gone, a git call failed, or the merge
+ *   worked but main could not read the repo again. `message` is git's stderr when it printed one, otherwise
  *   the app's own text.
  * Every code but `FAILED` means main ran no `git merge`.
  */
 export type FastForwardResult =
   | { ok: true; details: RepoDetails }
+  | { ok: false; code: 'WORK_TREE'; message: string; folder: string }
   | {
       ok: false;
       code:
         | 'UNKNOWN_REPO'
         | 'DISABLED'
-        | 'WORK_TREE'
         | 'NOT_ELIGIBLE'
         | 'FILTERS'
         | 'CONFIG_KEY'

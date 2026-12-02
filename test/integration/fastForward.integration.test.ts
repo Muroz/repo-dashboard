@@ -329,26 +329,38 @@ describe.skipIf(MISSING.length > 0)('the fast-forward on real repos', () => {
     }
   });
 
-  it('refuses a repo whose core.worktree names another folder, and writes nothing there (ADR-0016)', async () => {
-    const { clone, twin } = behindUpstream('worktree', twoCommits);
-    const [cloneTree, twinTree] = ['clone-tree', 'twin-tree'].map((name) => {
-      // A copy of the checked-out file, so status reads the repo as clean.
-      const dir = path.join(root, 'worktree', name);
-      mkdirSync(dir);
+  it.each([
+    { name: 'a subfolder of the scanned folder', tree: (repo: string) => path.join(repo, 'sub') },
+    { name: 'the parent folder', tree: (repo: string) => path.dirname(repo) },
+    { name: 'an unrelated folder', tree: (repo: string) => path.join(path.dirname(repo), 'elsewhere') },
+  ])('refuses a repo whose core.worktree names $name, and writes nothing there (ADR-0032)', async ({ name, tree }) => {
+    // The clone and its twin each get their own layout, so no folder the
+    // twin's plain merge writes into is one the clone's row checks.
+    const slug = name.replaceAll(' ', '-');
+    const { clone } = behindUpstream(`worktree-${slug}`, twoCommits);
+    const { clone: twin } = behindUpstream(`worktree-${slug}-twin`, twoCommits);
+    const [cloneTree, twinTree] = [clone, twin].map((repo) => {
+      // A copy of the checked-out file, so plain git reads the repo as clean.
+      const dir = tree(repo);
+      mkdirSync(dir, { recursive: true });
       writeFileSync(path.join(dir, 'a.txt'), 'one\n');
+      git(repo, 'config', 'core.worktree', dir);
       return dir;
     }) as [string, string];
-    git(clone, 'config', 'core.worktree', cloneTree);
-    git(twin, 'config', 'core.worktree', twinTree);
-    expect(status(clone)).toBe('');
     plainMerge(twin);
     expect(readFileSync(path.join(twinTree, 'b.txt'), 'utf8'), 'plain git writes into the named folder').toBe('three\n');
-    const before = head(clone);
+    const before = git(clone, 'rev-parse', 'refs/heads/main').trim();
 
     const result = await handleFastForward(deps(clone), { realpath: clone });
 
-    expect(result).toEqual({ ok: false, code: 'WORK_TREE', message: `${FAST_FORWARD_MESSAGES.WORK_TREE} ${cloneTree}` });
-    expect(head(clone)).toBe(before);
+    const folder = realpathSync(cloneTree);
+    expect(result).toEqual({
+      ok: false,
+      code: 'WORK_TREE',
+      message: `${FAST_FORWARD_MESSAGES.WORK_TREE} ${folder}`,
+      folder,
+    });
+    expect(git(clone, 'rev-parse', 'refs/heads/main').trim()).toBe(before);
     expect(existsSync(path.join(cloneTree, 'b.txt'))).toBe(false);
     expect(readFileSync(path.join(cloneTree, 'a.txt'), 'utf8')).toBe('one\n');
   });
