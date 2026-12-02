@@ -2076,7 +2076,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-045
-    status: todo
+    status: done
     title: Forget a repo's worktree section and row state when its last worktree
       goes away
     description: When a scan or refresh reports zero linked worktrees for a repo,

@@ -45,6 +45,7 @@ function fakeApi() {
   const getWorktreeDetails = vi.fn(
     () => new Promise<WorktreeDetailsResult>((resolve) => replies.push(resolve)),
   );
+  const cancelWorktreeDetails = vi.fn(async () => {});
   const api = new Proxy({} as RepoDashboardApi, {
     get: (_target, name) => {
       if (name === 'onScanEvent') {
@@ -55,6 +56,7 @@ function fakeApi() {
       }
       if (name === 'startScan') return () => {};
       if (name === 'getWorktreeDetails') return getWorktreeDetails;
+      if (name === 'cancelWorktreeDetails') return cancelWorktreeDetails;
       return () => new Promise(() => {});
     },
   });
@@ -62,7 +64,7 @@ function fakeApi() {
     act(() => {
       for (const event of events) send(event);
     });
-  return { api, emit, replies, getWorktreeDetails };
+  return { api, emit, replies, getWorktreeDetails, cancelWorktreeDetails };
 }
 
 const card = (name: string) =>
@@ -201,5 +203,44 @@ describe('a Refresh of a card that is already shown', () => {
     expect(changes()).toBe('0 staged0 modified2 untracked');
     emit(summary(0));
     expect(within(card('app')).getByTestId('worktree-changes').textContent).toBe('Clean');
+  });
+});
+
+describe('a Refresh that finds no linked worktrees (ADR-0028)', () => {
+  const withTrees = (trees: boolean): RepoDetails => ({
+    ...details('main', 'Subject'),
+    worktrees: trees ? details('main', 'Subject').worktrees : [],
+  });
+  const summary: ScanEvent = {
+    type: 'worktreeSummary',
+    repoId: REPO,
+    index: 0,
+    summary: { head: { kind: 'branch', name: 'feature' }, changes: { staged: 0, modified: 0, untracked: 0 }, upstream: null },
+  };
+
+  it('cancels the open row read when the scan ends, and shows the section closed when worktrees return', () => {
+    const { api, emit, cancelWorktreeDetails } = fakeApi();
+    render(<App api={api} />);
+    const scan = (trees: boolean, ...more: ScanEvent[]) =>
+      emit(
+        { type: 'scanStarted', roots: ['/code'] },
+        found(REPO),
+        { type: 'repoDetails', id: REPO, details: withTrees(trees) },
+        ...more,
+      );
+    scan(true, summary, { type: 'scanFinished' });
+    fireEvent.click(within(card('app')).getByTestId('worktrees-toggle'));
+    fireEvent.click(within(card('app')).getByTestId('worktree-toggle'));
+
+    // Mid-scan, the store waits for the whole result.
+    scan(false);
+    expect(cancelWorktreeDetails).not.toHaveBeenCalled();
+    emit({ type: 'scanFinished' });
+    expect(cancelWorktreeDetails.mock.calls).toEqual([[{ repoId: REPO, index: 0 }]]);
+
+    scan(true, summary, { type: 'scanFinished' });
+    const toggle = within(card('app')).getByTestId('worktrees-toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(within(card('app')).queryByTestId('worktree')).toBeNull();
   });
 });

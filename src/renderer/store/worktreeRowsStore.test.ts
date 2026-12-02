@@ -1,6 +1,13 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { WorktreeDetails, WorktreeDetailsResult, WorktreeInfo, WorktreeRef } from '../../shared/types';
-import { createWorktreeRowsStore } from './worktreeRowsStore';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  RepoDetails,
+  RepoEntry,
+  WorktreeDetails,
+  WorktreeDetailsResult,
+  WorktreeInfo,
+  WorktreeRef,
+} from '../../shared/types';
+import { createWorktreeRowsStore, worktreeListsFromScan, type WorktreeRowsStore } from './worktreeRowsStore';
 
 const REPO = '/code/app';
 const OTHER_REPO = '/code/lib';
@@ -162,5 +169,189 @@ describe('a scan that drops a read in flight', () => {
     store.sync(REPO, [tree(A), tree(C)]);
 
     expect(api.cancelWorktreeDetails).not.toHaveBeenCalled();
+  });
+});
+
+describe('reconciling with a finished scan (ADR-0028)', () => {
+  // A leaked rejection from a cancel call fails the test that caused it.
+  const leaked: unknown[] = [];
+  const onLeak = (reason: unknown) => leaked.push(reason);
+  beforeEach(() => {
+    leaked.length = 0;
+    process.on('unhandledRejection', onLeak);
+  });
+  afterEach(async () => {
+    await flush();
+    process.off('unhandledRejection', onLeak);
+    expect(leaked).toEqual([]);
+  });
+
+  const lists = (...repos: [string, WorktreeInfo[]][]) => new Map(repos);
+
+  /** REPO with its section open and B expanded, its read still in flight. */
+  function openWithB(api: ReturnType<typeof deferredApi>['api']): WorktreeRowsStore {
+    const store = createWorktreeRowsStore(api);
+    store.reconcile(lists([REPO, LIST], [OTHER_REPO, [tree(A)]]));
+    store.toggleSection(REPO);
+    store.toggle(REPO, B);
+    return store;
+  }
+
+  it('forgets the section and expanded row of a repo with no linked worktrees left, and cancels its read', async () => {
+    const { api, pending } = deferredApi();
+    const store = openWithB(api);
+    store.toggleSection(OTHER_REPO);
+
+    store.reconcile(lists([REPO, []], [OTHER_REPO, [tree(A)]]));
+
+    expect(store.isSectionOpen(REPO)).toBe(false);
+    expect(store.get(REPO, B)).toEqual({ open: false, details: undefined });
+    expect(api.cancelWorktreeDetails.mock.calls).toEqual([[{ repoId: REPO, index: 1 }]]);
+    // A repo that still has worktrees keeps its open section.
+    expect(store.isSectionOpen(OTHER_REPO)).toBe(true);
+
+    pending[0]!.resolve({ ok: true, details });
+    await flush();
+    expect(store.get(REPO, B)).toEqual({ open: false, details: undefined });
+
+    // Worktrees coming back show a closed section until the user opens it.
+    store.reconcile(lists([REPO, LIST], [OTHER_REPO, [tree(A)]]));
+    expect(store.isSectionOpen(REPO)).toBe(false);
+    expect(store.get(REPO, B).open).toBe(false);
+    expect(api.getWorktreeDetails).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { name: 'a repo with rows', setup: (store: WorktreeRowsStore) => store.toggle(REPO, B) },
+    { name: 'a repo whose section alone is open', setup: () => {} },
+  ])('forgets $name that is absent from the scan', ({ setup }) => {
+    const { api } = deferredApi();
+    const store = createWorktreeRowsStore(api);
+    store.reconcile(lists([REPO, LIST]));
+    store.toggleSection(REPO);
+    setup(store);
+
+    store.reconcile(lists([OTHER_REPO, [tree(A)]]));
+
+    expect(store.isSectionOpen(REPO)).toBe(false);
+    expect(store.get(REPO, B)).toEqual({ open: false, details: undefined });
+  });
+
+  it('forgets an open section the store never saw a list for', () => {
+    const store = createWorktreeRowsStore(deferredApi().api);
+    store.toggleSection(REPO);
+
+    store.reconcile(lists([OTHER_REPO, [tree(A)]]));
+
+    expect(store.isSectionOpen(REPO)).toBe(false);
+  });
+
+  it('drops an expanded row whose path left the list, ignores its late reply and never re-applies it', async () => {
+    const { api, pending } = deferredApi();
+    const store = openWithB(api);
+
+    store.reconcile(lists([REPO, [tree(A), tree(C)]], [OTHER_REPO, [tree(A)]]));
+
+    expect(api.cancelWorktreeDetails.mock.calls).toEqual([[{ repoId: REPO, index: 1 }]]);
+    expect(store.get(REPO, B)).toEqual({ open: false, details: undefined });
+    pending[0]!.resolve({ ok: true, details });
+    await flush();
+    expect(store.get(REPO, B)).toEqual({ open: false, details: undefined });
+
+    store.reconcile(lists([REPO, LIST], [OTHER_REPO, [tree(A)]]));
+    expect(store.get(REPO, B)).toEqual({ open: false, details: undefined });
+    expect(api.getWorktreeDetails).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the section open while worktrees remain, and drops only the row that left', () => {
+    const { api } = deferredApi();
+    const store = createWorktreeRowsStore(api);
+    store.reconcile(lists([REPO, [tree(A), tree(B)]]));
+    store.toggleSection(REPO);
+    store.toggle(REPO, A);
+
+    store.reconcile(lists([REPO, [tree(A), tree(B)]]));
+    expect(store.isSectionOpen(REPO)).toBe(true);
+    expect(store.get(REPO, A).open).toBe(true);
+    // The rescan reads A again, cancelling the read it replaces.
+    expect(api.cancelWorktreeDetails.mock.calls).toEqual([[{ repoId: REPO, index: 0 }]]);
+    expect(api.getWorktreeDetails).toHaveBeenCalledTimes(2);
+
+    store.reconcile(lists([REPO, [tree(B)]]));
+    expect(store.isSectionOpen(REPO)).toBe(true);
+    expect(store.get(REPO, A)).toEqual({ open: false, details: undefined });
+    expect(api.cancelWorktreeDetails.mock.calls.at(-1)).toEqual([{ repoId: REPO, index: 0 }]);
+    expect(api.cancelWorktreeDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it('tells subscribers once the scan is applied', () => {
+    const store = openWithB(deferredApi().api);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.reconcile(lists([REPO, []]));
+    expect(listener).toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: 'returns a rejected promise', cancel: () => Promise.reject(new Error('channel closed')) },
+    {
+      name: 'throws',
+      cancel: (): Promise<void> => {
+        throw new Error('bridge gone');
+      },
+    },
+  ])('leaves the same state as a successful cancel when the cancel call $name', async ({ cancel }) => {
+    const run = async (failing: boolean) => {
+      const { api, pending } = deferredApi();
+      if (failing) api.cancelWorktreeDetails.mockImplementation(cancel);
+      const store = openWithB(api);
+      store.reconcile(lists([REPO, []], [OTHER_REPO, [tree(A)]]));
+      pending[0]!.resolve({ ok: true, details });
+      await flush();
+      expect(api.cancelWorktreeDetails).toHaveBeenCalledTimes(1);
+      return {
+        section: store.isSectionOpen(REPO),
+        rows: [A, B, C].map((path) => store.get(REPO, path)),
+      };
+    };
+
+    expect(await run(true)).toEqual(await run(false));
+  });
+});
+
+describe('worktreeListsFromScan', () => {
+  const repoDetails = (worktrees: WorktreeInfo[]): RepoDetails => ({
+    head: { kind: 'branch', name: 'main' },
+    changes: { staged: 0, modified: 0, untracked: 0 },
+    upstream: null,
+    lastCommit: null,
+    remoteUrl: null,
+    worktrees,
+    projectTypes: [],
+  });
+  const entry = (id: string, patch: Partial<RepoEntry>): RepoEntry => ({
+    id,
+    name: id,
+    path: id,
+    displayPath: id,
+    status: 'loaded',
+    ...patch,
+  });
+
+  it('lists loaded repos, including empty lists, and leaves out repos with no details or a failed read', () => {
+    const worktrees = [tree(A)];
+    const result = worktreeListsFromScan([
+      entry('/r/loaded', { details: repoDetails(worktrees) }),
+      entry('/r/none', { details: repoDetails([]) }),
+      entry('/r/loading', { status: 'loading' }),
+      entry('/r/failed', { status: 'error', error: 'git failed', details: repoDetails(worktrees) }),
+    ]);
+    expect(result).toEqual(
+      new Map([
+        ['/r/loaded', worktrees],
+        ['/r/none', []],
+      ]),
+    );
+    expect(result.get('/r/loaded')).toBe(worktrees);
   });
 });

@@ -2,7 +2,7 @@
 // scan state. A Refresh replaces a repo's details, and a filter can unmount
 // its card, but an open row stays open while its worktree is still listed.
 
-import type { WorktreeDetails, WorktreeDetailsApi, WorktreeInfo } from '../../shared/types';
+import type { RepoEntry, WorktreeDetails, WorktreeDetailsApi, WorktreeInfo } from '../../shared/types';
 
 export type WorktreeRowDetails =
   | { status: 'loading' }
@@ -32,6 +32,16 @@ export interface WorktreeRowsStore {
    */
   sync(repoId: string, worktrees: readonly WorktreeInfo[]): void;
   /**
+   * Takes every repo's worktree list from a finished scan or Refresh, built
+   * by `worktreeListsFromScan`. A repo missing from `lists`, or with no linked
+   * worktrees, loses its section-open flag and its rows, and its reads in
+   * flight are cancelled, so returning worktrees show a closed section
+   * (ADR-0028 clause 1). Any other repo goes through `sync`, which keeps the
+   * section-open flag (ADR-0028 clause 3) and drops rows no longer listed
+   * (ADR-0028 clause 4).
+   */
+  reconcile(lists: ReadonlyMap<string, readonly WorktreeInfo[]>): void;
+  /**
    * Whether the repo's worktree section lists its rows. It starts closed, so
    * a scan never adds rows to a card on its own (ADR-0019 clause 5).
    */
@@ -44,6 +54,21 @@ export interface WorktreeRowsStore {
 const CLOSED: WorktreeRow = { open: false, details: undefined };
 
 export const WORKTREE_DETAILS_FAILED = 'Could not read this worktree.';
+
+/**
+ * Each repo's linked worktrees, as the scan state holds them. A repo whose
+ * git read failed has no list, as if it had no worktrees: its card shows no
+ * section then.
+ */
+export function worktreeListsFromScan(
+  entries: Iterable<RepoEntry>,
+): ReadonlyMap<string, readonly WorktreeInfo[]> {
+  const lists = new Map<string, readonly WorktreeInfo[]>();
+  for (const entry of entries) {
+    if (entry.status !== 'error' && entry.details !== undefined) lists.set(entry.id, entry.details.worktrees);
+  }
+  return lists;
+}
 
 export function createWorktreeRowsStore(api: WorktreeDetailsApi | null): WorktreeRowsStore {
   const rows = new Map<string, Map<string, WorktreeRow>>();
@@ -72,8 +97,19 @@ export function createWorktreeRowsStore(api: WorktreeDetailsApi | null): Worktre
   const dropRead = (repoId: string, worktreePath: string, list: readonly WorktreeInfo[] | undefined): void => {
     if (latest.delete(key(repoId, worktreePath)) && api !== null) {
       const index = list?.findIndex((worktree) => worktree.path === worktreePath) ?? -1;
-      if (index !== -1) void api.cancelWorktreeDetails({ repoId, index }).catch(() => {});
+      // The store has already forgotten the read, so a failed cancel changes
+      // nothing here. The executor also turns a synchronous throw into a
+      // rejection, which `catch` swallows.
+      if (index !== -1) void new Promise<void>((resolve) => resolve(api.cancelWorktreeDetails({ repoId, index }))).catch(() => {});
     }
+  };
+
+  const forget = (repoId: string): void => {
+    const list = lists.get(repoId);
+    for (const worktreePath of rows.get(repoId)?.keys() ?? []) dropRead(repoId, worktreePath, list);
+    rows.delete(repoId);
+    lists.delete(repoId);
+    openSections.delete(repoId);
   };
 
   const load = (repoId: string, worktreePath: string): void => {
@@ -110,7 +146,7 @@ export function createWorktreeRowsStore(api: WorktreeDetailsApi | null): Worktre
     );
   };
 
-  return {
+  const store: WorktreeRowsStore = {
     get(repoId, worktreePath) {
       return rows.get(repoId)?.get(worktreePath) ?? CLOSED;
     },
@@ -159,6 +195,17 @@ export function createWorktreeRowsStore(api: WorktreeDetailsApi | null): Worktre
       }
       notify();
     },
+    reconcile(next) {
+      const known = new Set([...rows.keys(), ...lists.keys(), ...openSections]);
+      for (const repoId of known) {
+        const worktrees = next.get(repoId);
+        if (worktrees === undefined || worktrees.length === 0) forget(repoId);
+      }
+      for (const [repoId, worktrees] of next) {
+        if (worktrees.length > 0) store.sync(repoId, worktrees);
+      }
+      notify();
+    },
     isSectionOpen(repoId) {
       return openSections.has(repoId);
     },
@@ -173,4 +220,5 @@ export function createWorktreeRowsStore(api: WorktreeDetailsApi | null): Worktre
       };
     },
   };
+  return store;
 }

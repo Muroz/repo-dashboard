@@ -127,6 +127,32 @@ describe('the section', () => {
   });
 });
 
+describe('after the last worktree goes away (ADR-0028 clause 2)', () => {
+  it('renders closed when worktrees come back, and opens only on a click', () => {
+    const { api } = deferredApi();
+    const store = createWorktreeRowsStore(api);
+    const { card, rerender } = renderCard(fx.withWorktrees, store);
+    expect(within(section()).getByTestId('worktrees-toggle').getAttribute('aria-expanded')).toBe('true');
+
+    // Each step is what App does: reconcile on `scanFinished`, then render.
+    const scanFinds = (entry: RepoEntry) => {
+      act(() => store.reconcile(new Map([[entry.id, entry.details!.worktrees]])));
+      rerender(entry);
+    };
+    scanFinds(withList([]));
+    expect(within(card).queryByTestId('worktrees')).toBeNull();
+    scanFinds(fx.withWorktrees);
+
+    const toggle = within(section()).getByTestId('worktrees-toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(within(section()).queryByTestId('worktree-grid')).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(rows()).toHaveLength(4);
+  });
+});
+
 describe('RepoDetails is the one details component (ADR-0020 clauses 1 and 7)', () => {
   it('renders in the card with showUpdate and in an expanded row without it', async () => {
     const { api, pending } = deferredApi();

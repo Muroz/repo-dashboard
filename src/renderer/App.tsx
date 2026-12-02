@@ -14,7 +14,7 @@ import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';
 import { createScanStore, selectListedEntries, type ScanStore } from './store/scanStore';
-import { createWorktreeRowsStore } from './store/worktreeRowsStore';
+import { createWorktreeRowsStore, worktreeListsFromScan } from './store/worktreeRowsStore';
 import { OrphanedNotesView } from './views/OrphanedNotes';
 import { SettingsView } from './views/Settings';
 
@@ -97,6 +97,8 @@ export function App({ api, store: givenStore }: AppProps) {
   // before the merge, so App drops its result for them.
   const updatedSinceScanStart = useRef(new Set<string>());
 
+  const worktreeRows = useMemo(() => createWorktreeRowsStore(api), [api]);
+
   useEffect(() => {
     const unsubscribe = api.onScanEvent((event) => {
       if (event.type === 'scanStarted') updatedSinceScanStart.current.clear();
@@ -104,12 +106,17 @@ export function App({ api, store: givenStore }: AppProps) {
         return;
       }
       store.dispatch(event);
-      if (event.type === 'scanFinished') setScansFinished((count) => count + 1);
+      if (event.type === 'scanFinished') {
+        // Only a finished scan's lists are whole; one repo's mid-scan result
+        // must not close sections (ADR-0019 clause 5, ADR-0028).
+        worktreeRows.reconcile(worktreeListsFromScan(store.getState().entries.values()));
+        setScansFinished((count) => count + 1);
+      }
     });
     // Subscribe first so no event from the launch scan is missed.
     api.startScan();
     return unsubscribe;
-  }, [api, store]);
+  }, [api, store, worktreeRows]);
 
   // A reattach changes which entry a note shows on, so notes reload then too.
   const [notesChanged, setNotesChanged] = useState(0);
@@ -157,8 +164,6 @@ export function App({ api, store: givenStore }: AppProps) {
     }),
     [api, allowFastForward, store],
   );
-
-  const worktreeRows = useMemo(() => createWorktreeRowsStore(api), [api]);
 
   return (
     <main {...stylex.props(styles.main)}>
