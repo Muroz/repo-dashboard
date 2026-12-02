@@ -5,6 +5,12 @@ models:
     # Found nothing in round 1 from T-005 to T-018, so it runs one effort
     # level below Opus's default (medium).
     architecture: claude-code/opus@low
+  # Minor and nit findings never block a merge, so a cheaper model checks them.
+  verifierMinor: claude-code/sonnet
+
+review:
+  # A quarter of the minor findings also go to the main verifier, to compare the two.
+  verifierShadowRate: 0.25
 
 delivery:
   agent: claude-code
