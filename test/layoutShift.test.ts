@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findLayoutShifts, type Box, type LayoutSample } from '../e2e/layoutShift';
+import { findLayoutShifts, findToggleChanges, type Box, type LayoutSample, type ToggleSample } from '../e2e/layoutShift';
 
 const box = (y: number, height = 100, x = 0, width = 500): Box => ({ x, y, width, height });
 const REFRESH = box(10, 30, 900, 96);
@@ -99,5 +99,42 @@ describe('findLayoutShifts', () => {
       const shifted = { ...still, refresh: box(20, 30, 900, 96) };
       expect(findLayoutShifts([still, shifted, shifted, shifted])).toHaveLength(1);
     });
+  });
+});
+
+describe('findToggleChanges', () => {
+  const toggles = (...types: string[]): ToggleSample => ({
+    busy: true,
+    toggles: types.map((type, i) => ({ type, box: box(10, 24, i * 60, 50) })),
+  });
+  const before = { ...toggles('node', 'rust'), busy: false };
+
+  it('passes when every sample during the scan matches the toggles before it', () => {
+    expect(findToggleChanges(before, [toggles('node', 'rust'), toggles('node', 'rust')])).toEqual([]);
+    expect(findToggleChanges(before, [])).toEqual([]);
+  });
+
+  it.each([
+    ['a toggle added', toggles('node', 'rust', 'python'), 'toggles changed from [node,rust] to [node,rust,python]'],
+    ['a toggle removed', toggles('node'), 'toggles changed from [node,rust] to [node]'],
+    ['toggles reordered', toggles('rust', 'node'), 'toggles changed from [node,rust] to [rust,node]'],
+  ])('reports %s', (_name, changed, message) => {
+    expect(findToggleChanges(before, [toggles('node', 'rust'), changed])).toEqual([`sample 1: ${message}`]);
+  });
+
+  it.each([
+    ['moved', { x: 1, y: 10, width: 50, height: 24 }],
+    ['resized', { x: 0, y: 10, width: 50, height: 25 }],
+  ])('reports a toggle box that %s by more than the tolerance', (_name, moved) => {
+    const shifted: ToggleSample = { busy: true, toggles: [{ type: 'node', box: moved }, before.toggles[1]!] };
+    expect(findToggleChanges(before, [shifted])).toEqual([`sample 0: node moved to ${JSON.stringify(moved)}`]);
+  });
+
+  it('allows a move within the tolerance', () => {
+    const nudged: ToggleSample = {
+      busy: true,
+      toggles: [{ type: 'node', box: { x: 0.4, y: 10, width: 50, height: 24 } }, before.toggles[1]!],
+    };
+    expect(findToggleChanges(before, [nudged])).toEqual([]);
   });
 });

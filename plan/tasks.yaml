@@ -3363,7 +3363,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-068
-    status: todo
+    status: done
     title: Type filter lists only types from the last finished scan and keeps saved
       absent types
     description: "The filter shows toggles only for types found in the repos of the

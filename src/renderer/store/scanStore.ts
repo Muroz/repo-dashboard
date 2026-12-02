@@ -156,6 +156,12 @@ export interface ScanState {
    * re-sorts only when a scan ends (R-22).
    */
   commitTimes: ReadonlyMap<string, number>;
+  /**
+   * The entries as of the last `scanFinished`; empty until one finishes. The
+   * type filter reads only this, so its toggles change only when a scan ends
+   * (ADR-0041 clause 6).
+   */
+  lastFinishedScanRepos: readonly RepoEntry[];
 }
 
 export const initialScanState: ScanState = {
@@ -173,6 +179,7 @@ export const initialScanState: ScanState = {
   discovering: false,
   listed: new Set(),
   commitTimes: new Map(),
+  lastFinishedScanRepos: [],
 };
 
 /** The entries the list shows, in no set order. */
@@ -363,6 +370,7 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
         discovering: false,
         listed: new Set(entries.keys()),
         commitTimes,
+        lastFinishedScanRepos: [...entries.values()],
         entries,
         rootErrors,
         folderErrors,

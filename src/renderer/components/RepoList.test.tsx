@@ -685,6 +685,36 @@ describe('list toolbar', () => {
     expect(listedNames()).toEqual(['alpha', 'beta', 'gamma']);
   });
 
+  it('changes the type toggles only when a scan ends, never while entries stream in', async () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    const toggleNames = () =>
+      within(screen.getByRole('group', { name: 'Project type' }))
+        .queryAllByRole('button')
+        .map((toggle) => toggle.textContent);
+
+    emit(
+      { type: 'scanStarted', roots: ['/code'] },
+      found('/code/alpha'),
+      { type: 'discoveryFinished' },
+      { type: 'repoDetails', id: '/code/alpha', details: details('2025-01-01T00:00:00Z', false, ['rust']) },
+    );
+    expect(listedNames()).toEqual(['alpha']);
+    expect(toggleNames()).toEqual([]);
+    emit({ type: 'scanFinished' });
+    expect(toggleNames()).toEqual(['Rust']);
+
+    emit(
+      { type: 'scanStarted', roots: ['/code'] },
+      found('/code/alpha'),
+      { type: 'repoDetails', id: '/code/alpha', details: details('2025-01-01T00:00:00Z', false, ['go']) },
+    );
+    expect(toggleNames()).toEqual(['Rust']);
+    emit({ type: 'scanFinished' });
+    expect(toggleNames()).toEqual(['Go']);
+  });
+
   it('restores the saved type filter after a remount', async () => {
     const { api, emit, store } = fakeApi();
     const first = render(<App api={api} store={createScanStore()} />);
@@ -716,7 +746,8 @@ describe('list toolbar', () => {
     await act(async () => resolve(saved));
     expect(sortSelect().value).toBe('lastCommit');
     expect(typeToggle('Rust').getAttribute('aria-pressed')).toBe('true');
-    expect(typeToggle('Go').getAttribute('aria-pressed')).toBe('false');
+    // The saved 'go' lost to the early change, and no repo has Go, so it has no toggle.
+    expect(screen.queryByRole('button', { name: 'Go' })).toBeNull();
     expect(listedNames()).toEqual(['beta', 'alpha']);
   });
 

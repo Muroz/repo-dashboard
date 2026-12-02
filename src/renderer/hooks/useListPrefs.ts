@@ -4,8 +4,18 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ListPrefs, RepoDashboardApi } from '../../shared/types';
+import { isProjectType } from '../selectors/repoList';
 
 export const DEFAULT_LIST_PREFS: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [] };
+
+/**
+ * Drops saved type values that are not a `ProjectType`, such as a type an
+ * older or newer build wrote. A valid type stays even when no scanned repo has
+ * it (ADR-0041 clause 7).
+ */
+function knownTypes(saved: unknown): ListPrefs['typeFilter'] {
+  return Array.isArray(saved) ? saved.filter(isProjectType) : [];
+}
 
 export function useListPrefs(
   api: Pick<RepoDashboardApi, 'getListPrefs' | 'updateListPrefs'>,
@@ -19,7 +29,7 @@ export function useListPrefs(
     let mounted = true;
     api.getListPrefs().then(
       (saved) => {
-        if (mounted) setPrefs({ ...saved, ...userPatch.current });
+        if (mounted) setPrefs({ ...saved, typeFilter: knownTypes(saved.typeFilter), ...userPatch.current });
       },
       (error: unknown) => console.error('Could not read the list sort and filter', error),
     );

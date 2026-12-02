@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   type AllowlistEntry,
   findCredentialFillImportViolations,
@@ -12,6 +12,9 @@ import {
   readSources,
   URL_PARSE_ALLOWLIST,
 } from '../scripts/check-git-boundaries.mts';
+import { SCRIPT_TEST_TIMEOUT_MS } from './scriptTimeout';
+
+vi.setConfig({ testTimeout: SCRIPT_TEST_TIMEOUT_MS });
 
 const root = path.resolve(__dirname, '..');
 const SCRIPT = path.join(root, 'scripts/check-git-boundaries.mts');
