@@ -3,7 +3,7 @@
 // pair means a palette step needs to move, not this test.
 
 import { describe, expect, it } from 'vitest';
-import { PROJECT_TYPES } from '../../src/shared/types';
+import { ALL_PROJECT_TYPES } from '../../src/shared/types';
 import { UPSTREAM_TONE } from '../../src/renderer/styles/upstreamTone';
 import { contrastRatio, readTokenBlocks, resolveToken, themeTokens, type Theme } from './helpers/parseTokens';
 
@@ -20,7 +20,7 @@ const statuses = [...new Set([...REQUIRED_STATUSES, ...Object.values(UPSTREAM_TO
 type Pair = readonly [fg: string, bg: string];
 
 const pairs: Pair[] = [
-  ...PROJECT_TYPES.map((type): Pair => [`--color-badge-${type}-fg`, `--color-badge-${type}-bg`]),
+  ...ALL_PROJECT_TYPES.map((type): Pair => [`--color-badge-${type}-fg`, `--color-badge-${type}-bg`]),
   ...statuses.flatMap((tone): Pair[] => [
     [`--color-status-${tone}-fg`, `--color-status-${tone}-bg`],
     [`--color-status-${tone}-fg`, '--color-surface'],
@@ -52,7 +52,7 @@ describe('tokens.css contrast', () => {
   });
 
   it('covers every project type and every upstream tone', () => {
-    for (const type of PROJECT_TYPES) expect(pairs).toContainEqual([`--color-badge-${type}-fg`, `--color-badge-${type}-bg`]);
+    for (const type of ALL_PROJECT_TYPES) expect(pairs).toContainEqual([`--color-badge-${type}-fg`, `--color-badge-${type}-bg`]);
     for (const tone of Object.values(UPSTREAM_TONE)) {
       expect(pairs).toContainEqual([`--color-status-${tone}-fg`, `--color-status-${tone}-bg`]);
     }

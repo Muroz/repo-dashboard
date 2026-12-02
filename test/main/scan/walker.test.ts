@@ -85,8 +85,19 @@ describe('walkRoots', () => {
   it('reports a plain repo with its name, path, realpath and gitKind', async () => {
     const repo = await fx.repo('code/plain');
     const { repos, errors } = await walk([fx.abs('code')]);
-    expect(repos).toEqual([{ name: 'plain', path: repo, realpath: repo, gitKind: 'dir' }]);
+    expect(repos).toEqual([{ name: 'plain', path: repo, realpath: repo, gitKind: 'dir', entryNames: ['.git'] }]);
     expect(errors).toEqual([]);
+  });
+
+  it("passes on the names its readdir found in the repo's top folder, and nothing below it", async () => {
+    const repo = await fx.repo('code/app');
+    await writeFile(path.join(repo, 'Gemfile'), '');
+    await fx.dir('code/app/App.xcodeproj');
+    await fx.dir('code/app/web');
+    await writeFile(path.join(repo, 'web/package.json'), '');
+    await symlink('/nonexistent', path.join(repo, 'mix.exs'));
+    const { repos } = await walk([fx.abs('code')]);
+    expect([...repos[0]!.entryNames].sort()).toEqual(['.git', 'App.xcodeproj', 'Gemfile', 'mix.exs', 'web']);
   });
 
   it('reports a root that is itself a repo', async () => {

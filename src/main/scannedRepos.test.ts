@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RepoDetails, ScanEvent, WorktreeInfo } from '../shared/types';
+import type { ProjectType, RepoDetails, ScanEvent, WorktreeInfo } from '../shared/types';
 import { createScannedRepos } from './scannedRepos';
 
 const found = (realpath: string, p = realpath): ScanEvent => ({
@@ -52,6 +52,7 @@ describe('scannedRepos', () => {
       path: '/link/app',
       remoteUrl: 'https://github.com/acme/app.git',
       worktrees: [],
+      projectTypes: [],
     });
     expect(repos.get('/link/app')).toBeUndefined();
   });
@@ -85,7 +86,30 @@ describe('scannedRepos', () => {
       { type: 'scanStarted', roots: ['/code'] },
       found('/code/app', '/code/moved-link'),
     );
-    expect(repos.get('/code/app')).toEqual({ path: '/code/moved-link', remoteUrl: null, worktrees: [] });
+    expect(repos.get('/code/app')).toEqual({
+      path: '/code/moved-link',
+      remoteUrl: null,
+      worktrees: [],
+      projectTypes: [],
+    });
+  });
+
+  it('stores the detected project types, and takes a rescan list once it arrives', () => {
+    const withTypes = (id: string, projectTypes: ProjectType[]): ScanEvent => {
+      const event = details(id, null) as Extract<ScanEvent, { type: 'repoDetails' }>;
+      return { ...event, details: { ...event.details, projectTypes } };
+    };
+    const repos = scanned(
+      { type: 'scanStarted', roots: ['/code'] },
+      found('/code/app'),
+      withTypes('/code/app', ['kotlin']),
+      { type: 'scanFinished' },
+      { type: 'scanStarted', roots: ['/code'] },
+      found('/code/app'),
+    );
+    expect(repos.get('/code/app')!.projectTypes).toEqual(['kotlin']);
+    repos.observe(withTypes('/code/app', ['java', 'kotlin']));
+    expect(repos.get('/code/app')!.projectTypes).toEqual(['java', 'kotlin']);
   });
 
   it('keeps the last scan repos until the next scan finishes, then forgets missing ones', () => {
