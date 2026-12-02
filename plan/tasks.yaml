@@ -3760,7 +3760,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-075
-    status: todo
+    status: done
     title: Show issue and pull request counts setting, off by default
     description: Adds the boolean setting `showHostCounts`, default false, stored in
       the settings file through settingsStore.ts. It also adds a Settings toggle

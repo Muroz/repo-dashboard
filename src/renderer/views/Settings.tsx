@@ -1,5 +1,5 @@
 // Edits the roots, ignore patterns, skip list, Fetch on refresh, Allow
-// fast-forward and Theme in `settings.json`. Main
+// fast-forward, Show issue and pull request counts and Theme in `settings.json`. Main
 // checks and saves every change and returns the saved list, which this view
 // then shows. Theme applies at once. The other changes apply from the next
 // scan, automatic or Refresh. Adding a root through the folder picker starts
@@ -319,6 +319,7 @@ export function SettingsView({ api, reloadKey = 0, onAllowFastForwardChange }: S
   const [settings, setSettings] = useState<ScanSettings | null>(null);
   const [fetchOnRefresh, setFetchOnRefresh] = useState(false);
   const [allowFastForward, setAllowFastForward] = useState(false);
+  const [showHostCounts, setShowHostCounts] = useState(false);
   const [theme, setTheme] = useState<Theme>('system');
   const [loadError, setLoadError] = useState(false);
   const [rootsError, setRootsError] = useState<string | null>(null);
@@ -327,12 +328,19 @@ export function SettingsView({ api, reloadKey = 0, onAllowFastForwardChange }: S
 
   useEffect(() => {
     let mounted = true;
-    Promise.all([api.getScanSettings(), api.getFetchOnRefresh(), api.getAllowFastForward(), api.getTheme()]).then(
-      ([saved, fetchOn, fastForwardOn, savedTheme]) => {
+    Promise.all([
+      api.getScanSettings(),
+      api.getFetchOnRefresh(),
+      api.getAllowFastForward(),
+      api.getShowHostCounts(),
+      api.getTheme(),
+    ]).then(
+      ([saved, fetchOn, fastForwardOn, hostCountsOn, savedTheme]) => {
         if (!mounted) return;
         setSettings(saved);
         setFetchOnRefresh(fetchOn);
         setAllowFastForward(fastForwardOn);
+        setShowHostCounts(hostCountsOn);
         setTheme(savedTheme);
       },
       (error: unknown) => {
@@ -489,6 +497,16 @@ export function SettingsView({ api, reloadKey = 0, onAllowFastForwardChange }: S
           setAllowFastForward(on);
           onAllowFastForwardChange?.(on);
         }}
+      />
+
+      {/* ADR-0043 clause 1. */}
+      <SettingSwitch
+        id="settings-host-counts"
+        title="Show issue and pull request counts"
+        help="Contacts github.com and gitlab.com for each repo hosted there, using your own git credentials without prompting."
+        on={showHostCounts}
+        save={(on) => api.setShowHostCounts(on)}
+        onSaved={setShowHostCounts}
       />
 
       <ThemeSetting theme={theme} save={(next) => api.setTheme(next)} onSaved={setTheme} />

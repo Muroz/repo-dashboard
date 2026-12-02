@@ -71,7 +71,27 @@ describe('settings handlers', () => {
       'settings:resetSkipList',
       'settings:setFetchOnRefresh',
       'settings:setAllowFastForward',
+      'settings:setShowHostCounts',
     ]);
+  });
+
+  it('settings:setShowHostCounts starts off, saves a boolean and ignores anything else', async () => {
+    const { invoke, store, startScan } = await setup();
+    expect(store.get().showHostCounts).toBe(false);
+    for (const payload of ['true', 1, null, undefined, {}]) {
+      await expect(invoke(IPC_CHANNELS.settingsSetShowHostCounts, payload)).resolves.toBe(false);
+    }
+    expect(onDisk().showHostCounts).toBe(false);
+    await expect(invoke(IPC_CHANNELS.settingsSetShowHostCounts, true)).resolves.toBe(true);
+    expect(onDisk().showHostCounts).toBe(true);
+    for (const payload of ['false', 0, null, undefined, {}]) {
+      await expect(invoke(IPC_CHANNELS.settingsSetShowHostCounts, payload)).resolves.toBe(true);
+    }
+    await expect(invoke(IPC_CHANNELS.settingsSetShowHostCounts, false)).resolves.toBe(false);
+    expect(onDisk().showHostCounts).toBe(false);
+    expect(onDisk().fetchOnRefresh).toBe(false);
+    expect(onDisk().allowFastForward).toBe(false);
+    expect(startScan).not.toHaveBeenCalled();
   });
 
   it('settings:setAllowFastForward saves a boolean and ignores anything else', async () => {

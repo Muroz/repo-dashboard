@@ -42,13 +42,15 @@ const FIELD_CHECKS: { [K in keyof Settings]: (value: unknown) => boolean } = {
   typeFilter: isProjectTypeList,
   fetchOnRefresh: (value) => typeof value === 'boolean',
   allowFastForward: (value) => typeof value === 'boolean',
+  showHostCounts: (value) => typeof value === 'boolean',
   theme: isTheme,
 };
 
 // Fields where a bad value takes the default instead of making the whole file
 // unusable. A wrong theme only changes colours, so it should not cost the user
-// their roots (ADR-0017 clause 8).
-const LENIENT_FIELDS: ReadonlySet<keyof Settings> = new Set(['theme']);
+// their roots (ADR-0017 clause 8). A bad `showHostCounts` takes its default,
+// off, so it can never turn network requests on (ADR-0043 clause 1).
+const LENIENT_FIELDS: ReadonlySet<keyof Settings> = new Set(['theme', 'showHostCounts']);
 
 const FIELDS = Object.keys(FIELD_CHECKS) as (keyof Settings)[];
 
@@ -61,8 +63,8 @@ export function isSettings(value: unknown): value is Settings {
 
 /**
  * Reads settings from parsed file contents. A missing field takes its default,
- * so a file from an older version still loads. A bad `theme` also takes its
- * default. A bad value in any other field makes the whole file unusable and
+ * so a file from an older version still loads. A bad `theme` or
+ * `showHostCounts` also takes its default. A bad value in any other field makes the whole file unusable and
  * returns `null`. Unknown fields are dropped.
  */
 export function settingsFromFile(value: unknown, defaults: Settings): Settings | null {
@@ -138,6 +140,7 @@ export interface SettingsStore {
   resetSkipList(): Promise<Settings>;
   setFetchOnRefresh(on: boolean): Promise<Settings>;
   setAllowFastForward(on: boolean): Promise<Settings>;
+  setShowHostCounts(on: boolean): Promise<Settings>;
 }
 
 export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs): SettingsStore {
@@ -221,5 +224,6 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
     resetSkipList: () => update((s) => ({ ...s, skipList: [...DEFAULT_SKIP_LIST] })),
     setFetchOnRefresh: (on) => update((s) => ({ ...s, fetchOnRefresh: on })),
     setAllowFastForward: (on) => update((s) => ({ ...s, allowFastForward: on })),
+    setShowHostCounts: (on) => update((s) => ({ ...s, showHostCounts: on })),
   };
 }

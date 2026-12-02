@@ -30,6 +30,9 @@ export function defaultSettings(homeDir: string): Settings {
     fetchOnRefresh: false,
     // Off until the user turns it on: an update writes to the repo (ADR-0009 clause 1).
     allowFastForward: false,
+    // Off until the user turns it on: counts contact github.com and gitlab.com
+    // (ADR-0043 clause 1, ADR-0002 clause 3).
+    showHostCounts: false,
     theme: 'system',
   };
 }

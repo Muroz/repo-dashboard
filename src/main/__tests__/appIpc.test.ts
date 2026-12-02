@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IPC_CHANNELS, type ScanEvent, type WorktreeInfo } from '../../shared/types';
+import { IPC_CHANNELS, type ScanEvent, type Settings, type WorktreeInfo } from '../../shared/types';
 import { registerAppIpc } from '../appIpc';
 import { runGit } from '../git/runGit';
 import type { FolderPickResult } from '../ipc/settingsHandlers';
@@ -87,6 +87,8 @@ async function launch(runScan?: (request: ScanRequest, emit: (event: ScanEvent) 
     listCommits: (request: unknown) => handlers.get(IPC_CHANNELS.gitCommitsBetween)!({ sender }, request),
     fastForward: (request: unknown) => handlers.get(IPC_CHANNELS.repoFastForward)!({ sender }, request),
     setAllowFastForward: (on: unknown) => handlers.get(IPC_CHANNELS.settingsSetAllowFastForward)!({ sender }, on),
+    getSettings: () => handlers.get(IPC_CHANNELS.settingsGet)!({ sender }) as Settings,
+    setShowHostCounts: (on: unknown) => handlers.get(IPC_CHANNELS.settingsSetShowHostCounts)!({ sender }, on),
     worktreeDetails: (request: unknown) => handlers.get(IPC_CHANNELS.worktreeDetails)!({ sender }, request),
     cancelWorktreeDetails: (request: unknown) => handlers.get(IPC_CHANNELS.worktreeCancelDetails)!({ sender }, request),
     revealInFinder: (target: unknown) => handlers.get(IPC_CHANNELS.openFinder)!({ sender }, target),
@@ -106,6 +108,16 @@ describe('the settings update channel and the theme', () => {
       expect(app.settings.get().theme).toBe(theme);
     },
   );
+});
+
+describe('the issue and pull request counts setting (ADR-0043 clause 1)', () => {
+  it('reads as off through settings:get and saves only a boolean through its own channel', async () => {
+    const app = await launch();
+    expect(app.getSettings().showHostCounts).toBe(false);
+    await expect(app.setShowHostCounts('true')).resolves.toBe(false);
+    await expect(app.setShowHostCounts(true)).resolves.toBe(true);
+    expect(app.getSettings().showHostCounts).toBe(true);
+  });
 });
 
 describe('the note link channel', () => {

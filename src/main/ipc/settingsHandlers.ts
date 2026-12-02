@@ -126,4 +126,9 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
       ? (await store().setAllowFastForward(on)).allowFastForward
       : store().get().allowFastForward,
   );
+
+  // Likewise, a stray payload can't turn on host counts requests (ADR-0043 clause 1).
+  ipcMain.handle(IPC_CHANNELS.settingsSetShowHostCounts, async (_event, on) =>
+    typeof on === 'boolean' ? (await store().setShowHostCounts(on)).showHostCounts : store().get().showHostCounts,
+  );
 }

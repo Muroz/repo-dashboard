@@ -80,6 +80,32 @@ describe('settings store edits', () => {
     expect((await third.load()).settings.allowFastForward).toBe(false);
   });
 
+  it('defaults issue and pull request counts to off and round-trips them through the queued write (ADR-0043 clause 1)', async () => {
+    const first = await loadedStore();
+    expect(first.get().showHostCounts).toBe(false);
+    expect(onDisk().showHostCounts).toBe(false);
+
+    expect((await first.setShowHostCounts(true)).showHostCounts).toBe(true);
+    expect(onDisk().showHostCounts).toBe(true);
+    // Only the one settings file, written by temp file and rename.
+    expect(readdirSync(userDataDir)).toEqual(['settings.json']);
+    const second = createSettingsStore({ userDataDir, homeDir });
+    const reloaded = (await second.load()).settings;
+    expect(reloaded.showHostCounts).toBe(true);
+    expect(reloaded.fetchOnRefresh).toBe(false);
+    expect(reloaded.allowFastForward).toBe(false);
+
+    await second.setShowHostCounts(false);
+    const third = createSettingsStore({ userDataDir, homeDir });
+    expect((await third.load()).settings.showHostCounts).toBe(false);
+  });
+
+  it('keeps a counts change made alongside another edit, since both run in the write queue', async () => {
+    const store = await loadedStore();
+    await Promise.all([store.setShowHostCounts(true), store.addRoot('/work')]);
+    expect(onDisk()).toMatchObject({ showHostCounts: true, roots: [path.join(homeDir, 'Coding'), '/work'] });
+  });
+
   it('stores a root exactly as given, without resolving it', async () => {
     const store = await loadedStore();
     const { roots } = await store.addRoot('/code/../code/./app/');
@@ -288,6 +314,7 @@ describe('loading a file with missing fields', () => {
       typeFilter: [],
       fetchOnRefresh: false,
       allowFastForward: false,
+      showHostCounts: false,
       theme: 'system',
     });
   });
@@ -311,7 +338,35 @@ describe('loading a file with missing fields', () => {
       typeFilter: [],
       fetchOnRefresh: false,
       allowFastForward: false,
+      showHostCounts: false,
       theme: 'system',
+    });
+  });
+
+  describe('showHostCounts (ADR-0043 clause 1)', () => {
+    const load = async (stored: Record<string, unknown>) => {
+      mkdirSync(userDataDir, { recursive: true });
+      writeFileSync(settingsFile(), JSON.stringify({ roots: ['/a'], ...stored }));
+      return createSettingsStore({ userDataDir, homeDir }).load();
+    };
+
+    it('loads as false when the file has no such key', async () => {
+      const result = await load({});
+      expect(result.source).toBe('file');
+      expect(result.settings.showHostCounts).toBe(false);
+    });
+
+    it.each(['true', 1, null, {}])('loads %j as false and keeps the other saved fields', async (value) => {
+      const result = await load({ showHostCounts: value });
+      expect(result.source).toBe('file');
+      expect(result.settings.showHostCounts).toBe(false);
+      expect(result.settings.roots).toEqual(['/a']);
+    });
+
+    it('loads a stored true as true', async () => {
+      const result = await load({ showHostCounts: true });
+      expect(result.source).toBe('file');
+      expect(result.settings.showHostCounts).toBe(true);
     });
   });
 

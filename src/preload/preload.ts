@@ -114,6 +114,13 @@ const api: RepoDashboardApi = {
   setAllowFastForward(on) {
     return ipcRenderer.invoke(IPC_CHANNELS.settingsSetAllowFastForward, on);
   },
+  async getShowHostCounts() {
+    const { showHostCounts }: Settings = await ipcRenderer.invoke(IPC_CHANNELS.settingsGet);
+    return showHostCounts;
+  },
+  setShowHostCounts(on) {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsSetShowHostCounts, on);
+  },
   fastForward({ realpath }) {
     return ipcRenderer.invoke(IPC_CHANNELS.repoFastForward, { realpath });
   },

@@ -86,6 +86,7 @@ describe('preload settings bridge', () => {
     typeFilter: ['node', 'go'],
     fetchOnRefresh: true,
     allowFastForward: true,
+    showHostCounts: true,
     theme: 'dark',
   };
 
@@ -100,6 +101,14 @@ describe('preload settings bridge', () => {
     await expect(api.getAllowFastForward()).resolves.toBe(false);
     electron.invoke.mockResolvedValue(settings);
     await expect(api.getAllowFastForward()).resolves.toBe(true);
+    expect(electron.invoke.mock.calls).toEqual([['settings:get'], ['settings:get']]);
+  });
+
+  it('getShowHostCounts reads settings:get and returns only that field', async () => {
+    electron.invoke.mockResolvedValue({ ...settings, showHostCounts: false });
+    await expect(api.getShowHostCounts()).resolves.toBe(false);
+    electron.invoke.mockResolvedValue(settings);
+    await expect(api.getShowHostCounts()).resolves.toBe(true);
     expect(electron.invoke.mock.calls).toEqual([['settings:get'], ['settings:get']]);
   });
 
@@ -139,6 +148,11 @@ describe('preload settings bridge', () => {
       method: 'setAllowFastForward',
       call: () => api.setAllowFastForward(true),
       args: ['settings:setAllowFastForward', true],
+    },
+    {
+      method: 'setShowHostCounts',
+      call: () => api.setShowHostCounts(true),
+      args: ['settings:setShowHostCounts', true],
     },
   ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
     const reply = { ok: true, list: ['x'] };

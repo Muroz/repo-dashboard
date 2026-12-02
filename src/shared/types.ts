@@ -270,6 +270,13 @@ export interface Settings {
    * (ADR-0009 clause 1).
    */
   allowFastForward: boolean;
+  /**
+   * When `true`, the app may ask github.com and gitlab.com for each repo's
+   * open issue and pull request counts. Off by default, since it contacts
+   * each repo's host (ADR-0043 clause 1). A file value that is not a boolean
+   * loads as `false`.
+   */
+  showHostCounts: boolean;
   /** Defaults to `system`, also when the file holds an unknown value (ADR-0017 clause 8). */
   theme: Theme;
 }
@@ -407,6 +414,8 @@ export const IPC_CHANNELS = {
   settingsSetFetchOnRefresh: 'settings:setFetchOnRefresh',
   /** Renderer to main, invoke. Takes a boolean; resolves to the saved `allowFastForward`. */
   settingsSetAllowFastForward: 'settings:setAllowFastForward',
+  /** Renderer to main, invoke. Takes a boolean; resolves to the saved `showHostCounts`. */
+  settingsSetShowHostCounts: 'settings:setShowHostCounts',
   /** Renderer to main, invoke. Opens a scanned repo or worktree path in VS Code; resolves to an `OpenResult`. */
   openVSCode: 'open:vscode',
   /** Renderer to main, invoke. Shows a scanned path in Finder; resolves to an `OpenResult`. */
@@ -607,6 +616,9 @@ export interface RepoDashboardApi {
   getAllowFastForward(): Promise<boolean>;
   /** Resolves to the saved value. */
   setAllowFastForward(on: boolean): Promise<boolean>;
+  getShowHostCounts(): Promise<boolean>;
+  /** Resolves to the saved value. */
+  setShowHostCounts(on: boolean): Promise<boolean>;
   getTheme(): Promise<Theme>;
   /** Sends `{ theme }` over `settings:update` and resolves to the saved theme. */
   setTheme(theme: Theme): Promise<Theme>;
@@ -657,6 +669,8 @@ export type SettingsApi = Pick<
   | 'setFetchOnRefresh'
   | 'getAllowFastForward'
   | 'setAllowFastForward'
+  | 'getShowHostCounts'
+  | 'setShowHostCounts'
   | 'getTheme'
   | 'setTheme'
 >;

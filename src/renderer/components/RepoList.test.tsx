@@ -72,6 +72,8 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
     ),
     getAllowFastForward: vi.fn(async () => store.allowFastForward),
     setAllowFastForward: vi.fn(async (on: boolean) => (store.allowFastForward = on)),
+    getShowHostCounts: vi.fn(async () => false),
+    setShowHostCounts: vi.fn(async (on: boolean) => on),
     getTheme: vi.fn(async (): Promise<Theme> => 'system'),
     setTheme: vi.fn(async (theme: Theme) => theme),
     openNoteLink: vi.fn(async () => ({ ok: true as const })),

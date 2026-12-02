@@ -12,6 +12,7 @@ function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [],
     ...structuredClone(initial),
     fetchOnRefresh: false,
     allowFastForward: false,
+    showHostCounts: false,
     theme: 'system' as Theme,
   };
   const api = {
@@ -21,6 +22,8 @@ function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [],
     setFetchOnRefresh: vi.fn(async (on: boolean) => (saved.fetchOnRefresh = on)),
     getAllowFastForward: vi.fn(async () => saved.allowFastForward),
     setAllowFastForward: vi.fn(async (on: boolean) => (saved.allowFastForward = on)),
+    getShowHostCounts: vi.fn(async () => saved.showHostCounts),
+    setShowHostCounts: vi.fn(async (on: boolean) => (saved.showHostCounts = on)),
     getScanSettings: vi.fn(async () => structuredClone(saved)),
     addRootViaPicker: vi.fn(async (): Promise<string[] | null> => null),
     removeRoot: vi.fn(async (root: string) => (saved.roots = saved.roots.filter((r) => r !== root))),
@@ -308,6 +311,67 @@ describe('Settings view', () => {
       expect(fastForwardSwitch().checked).toBe(false);
       expect(onChange).not.toHaveBeenCalled();
       expect(within(section('Allow fast-forward')).getByRole('alert').textContent).toMatch(/Could not save/);
+      error.mockRestore();
+    });
+  });
+
+  describe('Show issue and pull request counts (ADR-0043 clause 1)', () => {
+    const TITLE = 'Show issue and pull request counts';
+    const countsBox = () => screen.getByRole<HTMLInputElement>('switch', { name: TITLE });
+
+    it('shows an unchecked checkbox by default, with the line saying it contacts each host', async () => {
+      await renderView(fakeApi().api);
+      expect(countsBox().type).toBe('checkbox');
+      expect(countsBox().checked).toBe(false);
+      const help = within(section(TITLE)).getByText(
+        'Contacts github.com and gitlab.com for each repo hosted there, using your own git credentials without prompting.',
+      );
+      expect(countsBox().getAttribute('aria-describedby')).toBe(help.id);
+    });
+
+    it('shows a saved true after a reload', async () => {
+      const { api, saved } = fakeApi();
+      saved.showHostCounts = true;
+      await renderView(api);
+      expect(countsBox().checked).toBe(true);
+    });
+
+    it('saves true when checked and shows what main saved', async () => {
+      const { api, saved } = fakeApi();
+      await renderView(api);
+      fireEvent.click(countsBox());
+      await settle();
+      expect(api.setShowHostCounts.mock.calls).toEqual([[true]]);
+      expect(saved.showHostCounts).toBe(true);
+      expect(countsBox().checked).toBe(true);
+      expect(api.setFetchOnRefresh).not.toHaveBeenCalled();
+      expect(api.setAllowFastForward).not.toHaveBeenCalled();
+
+      fireEvent.click(countsBox());
+      await settle();
+      expect(api.setShowHostCounts).toHaveBeenLastCalledWith(false);
+      expect(countsBox().checked).toBe(false);
+    });
+
+    it('stays as saved and says so when the save fails', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = fakeApi();
+      api.setShowHostCounts.mockRejectedValueOnce(new Error('disk full'));
+      await renderView(api);
+      fireEvent.click(countsBox());
+      await settle();
+      expect(countsBox().checked).toBe(false);
+      expect(within(section(TITLE)).getByRole('alert').textContent).toMatch(/Could not save/);
+      error.mockRestore();
+    });
+
+    it('reports a read failure when the saved value cannot be read', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = fakeApi();
+      api.getShowHostCounts.mockRejectedValueOnce(new Error('ipc down'));
+      await renderView(api);
+      expect(screen.getByRole('alert').textContent).toBe('Could not read settings.');
+      expect(screen.queryByRole('switch', { name: TITLE })).toBeNull();
       error.mockRestore();
     });
   });

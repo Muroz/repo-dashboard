@@ -142,6 +142,7 @@ describe('settings store', () => {
       typeFilter: [],
       fetchOnRefresh: false,
       allowFastForward: false,
+      showHostCounts: false,
       theme: 'system',
     });
     expect(settings.roots).toHaveLength(1);
@@ -416,6 +417,7 @@ describe('relaunch', () => {
       typeFilter: ['rust', 'go'],
       fetchOnRefresh: true,
       allowFastForward: true,
+      showHostCounts: true,
       theme: 'dark',
     };
     const notes = [note('a'), note('b', { text: 'multi\nline "quoted" ünïcode' })];

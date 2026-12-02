@@ -73,6 +73,8 @@ function settingsApi(): SettingsApi {
     setFetchOnRefresh: vi.fn(async (on: boolean) => on),
     getAllowFastForward: vi.fn(async () => false),
     setAllowFastForward: vi.fn(async (on: boolean) => on),
+    getShowHostCounts: vi.fn(async () => false),
+    setShowHostCounts: vi.fn(async (on: boolean) => on),
     getScanSettings: vi.fn(async () => ({ roots: ['/code'], ignorePatterns: ['**/archive'], skipList: ['node_modules'] })),
     addRootViaPicker: vi.fn(async () => null),
     removeRoot: vi.fn(async () => []),
@@ -138,9 +140,9 @@ describe('hover and focus ring on every control in Settings, Orphaned notes, the
       'Reset to defaults',
     ]);
     // `expectStyled` checks every control, these unnamed ones included: the
-    // two switches and the three theme radios, named by their labels.
-    expect(controls().filter((control) => control.name === '')).toHaveLength(5);
-    expect(screen.getAllByRole('switch')).toHaveLength(2);
+    // three switches and the three theme radios, named by their labels.
+    expect(controls().filter((control) => control.name === '')).toHaveLength(6);
+    expect(screen.getAllByRole('switch')).toHaveLength(3);
     expect(screen.getAllByRole('radio')).toHaveLength(3);
   });
 
