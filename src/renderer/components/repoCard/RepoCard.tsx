@@ -1,8 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
-import type { RepoDetails as RepoDetailsData, RepoEntry } from '../../../shared/types';
+import { PROJECT_TYPE_LABELS, type RepoDetails as RepoDetailsData, type RepoEntry } from '../../../shared/types';
 import { upstreamEdgeStyle, upstreamPillStyle, upstreamTone } from '../../repo/upstreamColors';
 import { upstreamLabel, upstreamState } from '../../repo/upstreamState';
-import { PROJECT_TYPE_LABELS, typeColorStyle } from '../../theme/projectTypeColors';
+import { typeColorStyle } from '../../theme/projectTypeColors';
 import { badgeStyles } from '../badgeStyles';
 import { EntryNote } from '../EntryNote';
 import { OpenActions } from '../OpenActions';

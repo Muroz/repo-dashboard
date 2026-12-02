@@ -48,7 +48,7 @@ describe('getRepoDetails', () => {
     // The repo card's details come from it, with no signal.
     expect(spy.mock.calls).toEqual([[main]]);
 
-    await readRepoDetails(main);
+    await readRepoDetails(main, []);
     expect(spy.mock.calls.slice(1)).toEqual([[main]]);
 
     const handlers = createWorktreeDetailsHandlers({ scannedRepos: indexes.scannedRepos });

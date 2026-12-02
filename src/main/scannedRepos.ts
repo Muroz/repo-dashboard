@@ -5,7 +5,7 @@
 // scan listed.
 
 import path from 'node:path';
-import type { ScanEvent, WorktreeInfo } from '../shared/types';
+import type { ProjectType, ScanEvent, WorktreeInfo } from '../shared/types';
 
 export interface ScannedRepo {
   /** The path through the configured root, as `repoFound` sent it. */
@@ -14,6 +14,8 @@ export interface ScannedRepo {
   remoteUrl: string | null | undefined;
   /** `undefined` until `repoDetails` arrives. */
   worktrees?: readonly WorktreeInfo[] | undefined;
+  /** `undefined` until `repoDetails` arrives. */
+  projectTypes?: readonly ProjectType[] | undefined;
 }
 
 export interface ScannedRepos {
@@ -51,6 +53,7 @@ export function createScannedRepos(): ScannedRepos {
           if (repo) {
             repo.remoteUrl = event.details.remoteUrl;
             repo.worktrees = event.details.worktrees.map((worktree) => ({ ...worktree }));
+            repo.projectTypes = [...event.details.projectTypes];
           }
           break;
         }
@@ -72,6 +75,7 @@ export function createScannedRepos(): ScannedRepos {
         path: now.path,
         remoteUrl: now.remoteUrl === undefined ? before?.remoteUrl : now.remoteUrl,
         worktrees: now.worktrees ?? before?.worktrees,
+        projectTypes: now.projectTypes ?? before?.projectTypes,
       };
     },
     isListedWorktree(p) {

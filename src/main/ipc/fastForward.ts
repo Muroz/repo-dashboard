@@ -7,7 +7,13 @@
 import { realpath as fsRealpath } from 'node:fs/promises';
 import path from 'node:path';
 import { canFastForward } from '../../shared/canFastForward';
-import { IPC_CHANNELS, type FastForwardResult, type RepoDetails, type Settings } from '../../shared/types';
+import {
+  IPC_CHANNELS,
+  type FastForwardResult,
+  type ProjectType,
+  type RepoDetails,
+  type Settings,
+} from '../../shared/types';
 import { FAST_FORWARD_ARGS } from '../git/allowlist';
 import { parsePorcelainV2 } from '../git/parseStatus';
 import { statusFacts } from '../git/repoDetails';
@@ -24,8 +30,11 @@ export interface FastForwardDeps {
   getSettings(): Pick<Settings, 'allowFastForward'>;
   /** Runs one allowlisted git command. Tests pass a fake. */
   runGit?: (repoPath: string, args: readonly string[]) => Promise<GitResult>;
-  /** Reads the repo's details after the merge. Tests pass a fake. */
-  readDetails?: (repoPath: string) => Promise<RepoDetails>;
+  /**
+   * Reads the repo's details after the merge, keeping the project types the
+   * scan detected. Tests pass a fake.
+   */
+  readDetails?: (repoPath: string, projectTypes: readonly ProjectType[]) => Promise<RepoDetails>;
 }
 
 export const FAST_FORWARD_MESSAGES = {
@@ -70,7 +79,8 @@ export async function handleFastForward(deps: FastForwardDeps, request: unknown)
   if ('repoId' in fields || 'index' in fields || (typeof realpath === 'string' && deps.scannedRepos.isListedWorktree(realpath))) {
     return { ok: false, code: 'WORKTREE', message: FAST_FORWARD_MESSAGES.WORKTREE };
   }
-  if (typeof realpath !== 'string' || deps.scannedRepos.get(realpath) === undefined) {
+  const scanned = typeof realpath === 'string' ? deps.scannedRepos.get(realpath) : undefined;
+  if (typeof realpath !== 'string' || scanned === undefined) {
     return { ok: false, code: 'UNKNOWN_REPO', message: FAST_FORWARD_MESSAGES.UNKNOWN_REPO };
   }
   if (deps.getSettings().allowFastForward !== true) {
@@ -121,7 +131,8 @@ export async function handleFastForward(deps: FastForwardDeps, request: unknown)
   if (!merge.ok) return failed(merge.error);
 
   try {
-    return { ok: true, details: await (deps.readDetails ?? readRepoDetails)(realpath) };
+    const details = await (deps.readDetails ?? readRepoDetails)(realpath, scanned.projectTypes ?? []);
+    return { ok: true, details };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     return { ok: false, code: 'FAILED', message: `Updated, but could not read the repo again: ${reason}` };

@@ -7,7 +7,7 @@
 
 import { mkdir } from 'node:fs/promises';
 import {
-  PROJECT_TYPES,
+  ALL_PROJECT_TYPES,
   THEMES,
   type ListFilter,
   type ProjectType,
@@ -29,7 +29,7 @@ const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
 
 export const isProjectTypeList = (value: unknown): value is ProjectType[] =>
-  Array.isArray(value) && value.every((item) => PROJECT_TYPES.includes(item as ProjectType));
+  Array.isArray(value) && value.every((item) => ALL_PROJECT_TYPES.includes(item as ProjectType));
 
 export const isTheme = (value: unknown): value is Theme => THEMES.includes(value as Theme);
 

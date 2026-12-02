@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
-import { PROJECT_TYPES, type ProjectType } from '../../shared/types';
-import { PROJECT_TYPE_LABELS, typeColorStyle } from '../theme/projectTypeColors';
+import { ALL_PROJECT_TYPES, PROJECT_TYPE_LABELS, type ProjectType } from '../../shared/types';
+import { typeColorStyle } from '../theme/projectTypeColors';
 import { controlStyles } from './controlStyles';
 
 const styles = stylex.create({
@@ -43,12 +43,12 @@ export function TypeFilter({ selected, onChange }: TypeFilterProps) {
   const toggle = (type: ProjectType) => {
     const next = selected.includes(type) ? selected.filter((t) => t !== type) : [...selected, type];
     // Keep a fixed order, so the saved list does not depend on click order.
-    onChange(PROJECT_TYPES.filter((t) => next.includes(t)));
+    onChange(ALL_PROJECT_TYPES.filter((t) => next.includes(t)));
   };
 
   return (
     <div role="group" aria-label="Project type" {...stylex.props(styles.group)}>
-      {PROJECT_TYPES.map((type) => {
+      {ALL_PROJECT_TYPES.map((type) => {
         const pressed = selected.includes(type);
         return (
           <button

@@ -3304,7 +3304,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-067
-    status: todo
+    status: done
     title: Detect Swift, Java, Kotlin, Ruby, PHP, .NET and Elixir from marker file
       names, with badge tokens
     description: "Extends the ProjectType union and the marker table to the eleven
