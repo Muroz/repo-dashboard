@@ -2,11 +2,34 @@
 
 import './notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NoteRecord, RepoDashboardApi, ScanEvent, WorktreeDetailsResult, WorktreeRef } from '../shared/types';
 import { App } from './App';
 
 afterEach(cleanup);
+
+// Marks where App puts the help provider; the real provider renders nothing of its own while closed.
+vi.mock('./components/FetchHelpDialog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./components/FetchHelpDialog')>();
+  return {
+    ...actual,
+    FetchHelpProvider: ({ children }: { children: ReactNode }) => (
+      <div data-testid="fetch-help-provider">
+        <actual.FetchHelpProvider>{children}</actual.FetchHelpProvider>
+      </div>
+    ),
+  };
+});
+
+describe('App help dialog', () => {
+  it('wraps all of its content in one FetchHelpProvider', () => {
+    render(<App api={api} />);
+    const providers = screen.getAllByTestId('fetch-help-provider');
+    expect(providers).toHaveLength(1);
+    expect(providers[0]!.firstElementChild?.tagName).toBe('MAIN');
+  });
+});
 
 // Every async call stays pending, so the test sees only the first render.
 const api = new Proxy({} as RepoDashboardApi, {

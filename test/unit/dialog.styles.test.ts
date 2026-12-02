@@ -91,6 +91,7 @@ describe('dialog stylesheet', () => {
     const dialogs = rendererFiles(['.tsx']).filter((file) => /<(Alert)?Dialog\.Content\b/.test(readFileSync(file, 'utf8')));
     expect(dialogs).toEqual(
       expect.arrayContaining([
+        'src/renderer/components/FetchHelpDialog.tsx',
         'src/renderer/components/LegendDialog.tsx',
         'src/renderer/components/UpdateButton.tsx',
         'src/renderer/notes/NoteDialog.tsx',

@@ -4,6 +4,7 @@ import type { RepoDashboardApi, RepoDetails } from '../shared/types';
 import { CommitsProvider } from './components/CommitListDisclosure';
 import { controlStyles } from './components/controlStyles';
 import { NotesProvider } from './components/EntryNote';
+import { FetchHelpProvider } from './components/FetchHelpDialog';
 import { IconButton } from './components/IconButton';
 import { GearIcon } from './components/icons';
 import { LegendDialog } from './components/LegendDialog';
@@ -168,7 +169,7 @@ export function App({ api, store: givenStore }: AppProps) {
     [api, allowFastForward, store],
   );
 
-  return (
+  const content = (
     <main {...stylex.props(styles.main)}>
       <header {...stylex.props(styles.header)}>
         <h1 {...stylex.props(styles.title)}>Repo Dashboard</h1>
@@ -238,4 +239,7 @@ export function App({ api, store: givenStore }: AppProps) {
       </div>
     </main>
   );
+
+  // One help dialog for the whole app, opened by every FetchHelpLink (ADR-0038 clause 3).
+  return <FetchHelpProvider>{content}</FetchHelpProvider>;
 }

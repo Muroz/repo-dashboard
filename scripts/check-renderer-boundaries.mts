@@ -5,12 +5,14 @@
 // `styles/tokens.css` and tests. Those variables hold each theme's colours for
 // the theme picker's swatches. It also fails when renderer code opens a page or
 // file itself, through `window.open`, `globalThis.open` or Electron's `shell`;
-// the main process opens them. The rules are in:
+// the main process opens them. The Fetch on refresh help's link and dialog may
+// not name `openPath`, `openExternal` or a web address at all. The rules are in:
 // - ADR-0025, docs/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md
 // - ADR-0024 clause 2, docs/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md
 // - ADR-0034 clauses 1, 2 and 4, docs/adr/0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md
 // - ADR-0035 clause 3, docs/adr/0035-theme-preview-swatches-read-fixed-theme-preview-to.md
 // - ADR-0042 clause 5
+// - ADR-0038 clause 4
 //
 // Usage: tsx scripts/check-renderer-boundaries.mts [folder]   (default: src/renderer)
 //
@@ -189,6 +191,34 @@ function openHits(text: string, file: string): Hit[] {
   return hits;
 }
 
+/** The files, relative to the scanned folder, that show the Fetch on refresh help. */
+const FETCH_HELP_FILES = new Set(['components/FetchHelpLink.tsx', 'components/FetchHelpDialog.tsx']);
+const fetchHelpMessage = (what: string): string =>
+  `${what} in the Fetch on refresh help; it shows only the bundled README section (ADR-0038)`;
+
+/**
+ * ADR-0038 clause 4, for the help's link and dialog: any `openPath` or
+ * `openExternal` access, whatever its owner, and any literal web address.
+ */
+function fetchHelpHits(text: string, file: string): Hit[] {
+  const source = parseScript(text, file);
+  const hits: Hit[] = literalTexts(source)
+    .filter(({ text: literal }) => /https?:\/\//.test(literal))
+    .map(({ offset }) => ({ offset, message: fetchHelpMessage('a web address') }));
+  const visit = (node: ts.Node): void => {
+    const access = member(node);
+    if (access && SHELL_METHODS.has(access.name)) {
+      hits.push({ offset: node.getStart(source), message: fetchHelpMessage(access.name) });
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && SHELL_METHODS.has(node.expression.text)) {
+      hits.push({ offset: node.getStart(source), message: fetchHelpMessage(node.expression.text) });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return hits;
+}
+
 const previewTokenMessage =`${PREVIEW_TOKEN}* token outside the theme picker (ADR-0035)`;
 
 /** ADR-0035 clause 3, for one .css file. */
@@ -305,6 +335,10 @@ export const RULES: readonly Rule[] = [
     // ADR-0042 clause 5. Tests may mock `shell` or stub `window.open`.
     find: (text, file) => (SCRIPT_FILE.test(file) && !TEST_FILE.test(file) ? openHits(text, file) : []),
   },
+  {
+    // ADR-0038 clause 4. The rule above already reports `window.open` here.
+    find: (text, file) => (FETCH_HELP_FILES.has(file) ? fetchHelpHits(text, file) : []),
+  },
 ];
 
 function lineAt(text: string, offset: number): number {
@@ -351,7 +385,9 @@ function main(): void {
   const folder = process.argv[2] ?? 'src/renderer';
   const violations = findViolations(readSources(folder), folder);
   if (violations.length > 0) {
-    console.error(`Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035 and ADR-0042):`);
+    console.error(
+      `Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035, ADR-0038 and ADR-0042):`,
+    );
     for (const { file, line, message } of violations) console.error(`${file}:${line}: ${message}`);
     process.exitCode = 1;
     return;

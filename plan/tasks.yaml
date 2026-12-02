@@ -2870,7 +2870,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-059
-    status: todo
+    status: done
     title: "FetchHelpDialog and FetchHelpLink: render the bundled help offline in
       one shared dialog"
     description: Creates the only dialog that shows the Fetch on refresh help and

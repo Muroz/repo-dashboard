@@ -443,6 +443,39 @@ describe('findViolations: opening pages and files', () => {
   });
 });
 
+// ADR-0038 clause 4. Paths are relative to the scanned folder.
+describe('findViolations: Fetch on refresh help', () => {
+  const report = (text: string, file = 'components/FetchHelpDialog.tsx'): string[] =>
+    findViolations([{ file, text }]).map((v) => `${v.line}: ${v.message.split(' in the ')[0]}`);
+
+  it.each([
+    ['openExternal on any object', 'api.openExternal(u);', ['1: openExternal']],
+    ["openPath by element access", "api['openPath'](p);", ['1: openPath']],
+    ['a bare openPath call', 'openPath(p);', ['1: openPath']],
+    ['an https string', "const u = 'https://example.com/README.md';", ['1: a web address']],
+    ['an http template', 'const u = `http://${host}/readme`;', ['1: a web address']],
+    ['a web address in JSX text', 'const x = <p>see https://example.com</p>;', ['1: a web address']],
+  ])('reports %s in the dialog', (_name, text, expected) => {
+    expect(report(text)).toEqual(expected);
+  });
+
+  it('applies to the link too', () => {
+    expect(report("const u = 'https://x';", 'components/FetchHelpLink.tsx')).toEqual(['1: a web address']);
+  });
+
+  it('ignores other files, comments and plain text', () => {
+    expect(report("api.openExternal('https://x');", 'components/Card.tsx')).toEqual([]);
+    expect(report("// https://x and openPath(p)\nconst s = 'http';")).toEqual([]);
+  });
+
+  it('fails the script on a web address in the help dialog, naming file and line', () => {
+    const dir = fixture({ 'components/FetchHelpDialog.tsx': "export const x = 1;\nconst u = 'https://x';\n" });
+    const { status, output } = check(dir);
+    expect(status).not.toBe(0);
+    expect(output).toMatch(/components\/FetchHelpDialog\.tsx:2: a web address in the Fetch on refresh help/);
+  });
+});
+
 describe('package.json wiring', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
     scripts: Record<string, string>;
