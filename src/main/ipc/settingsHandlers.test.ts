@@ -3,8 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC_CHANNELS } from '../../shared/types';
-import { createSettingsStore, DEFAULT_SKIP_LIST, type SettingsStore } from '../persistence/settingsStore';
-import { MAX_ITEM_LENGTH, MAX_LIST_LENGTH, checkIgnorePattern } from '../scan/ignorePatterns';
+import {
+  createSettingsStore,
+  DEFAULT_SKIP_LIST,
+  SETTINGS_LIST_CAP,
+  type SettingsStore,
+} from '../persistence/settingsStore';
+import { MAX_ITEM_LENGTH, checkIgnorePattern } from '../scan/ignorePatterns';
 import { checkSkipEntry, registerSettingsHandlers, type FolderPickResult } from './settingsHandlers';
 
 let base: string;
@@ -50,6 +55,8 @@ async function setup() {
 }
 
 const onDisk = () => JSON.parse(readFileSync(path.join(userDataDir, 'settings.json'), 'utf8'));
+
+const LIST_FULL = { ok: false, error: `The list holds at most ${SETTINGS_LIST_CAP} items.` };
 
 describe('settings handlers', () => {
   it('registers every channel the preload uses', async () => {
@@ -260,13 +267,66 @@ describe('settings handlers', () => {
     { channel: IPC_CHANNELS.settingsAddSkipEntry, field: 'skipList' },
   ] as const)('$channel refuses a new item once the list is full', async ({ channel, field }) => {
     const { invoke, store } = await setup();
-    const full = Array.from({ length: MAX_LIST_LENGTH }, (_, i) => `item${i}`);
+    const full = Array.from({ length: SETTINGS_LIST_CAP }, (_, i) => `item${i}`);
     await store.update((s) => ({ ...s, [field]: full }));
 
-    await expect(invoke(channel, 'one-more')).resolves.toEqual({ ok: false, error: expect.stringMatching(/at most/) });
+    await expect(invoke(channel, 'one-more')).resolves.toEqual(LIST_FULL);
     expect(store.get()[field]).toEqual(full);
     // Adding an item already in the list stays a harmless no-op.
     await expect(invoke(channel, 'item0')).resolves.toEqual({ ok: true, list: full });
+  });
+
+  describe('the cap check inside the store decides (ADR-0030 clause 3)', () => {
+    it.each([
+      { channel: IPC_CHANNELS.settingsAddIgnorePattern, field: 'ignorePatterns' },
+      { channel: IPC_CHANNELS.settingsAddSkipEntry, field: 'skipList' },
+    ] as const)('$channel returns the cap error when its read is older than the list the write sees', async ({
+      channel,
+      field,
+    }) => {
+      const { invoke, store } = await setup();
+      const full = Array.from({ length: SETTINGS_LIST_CAP }, (_, i) => `item${i}`);
+      await store.update((s) => ({ ...s, [field]: full }));
+      // Any read the handler makes outside the queue sees a list with room.
+      const stale = { ...store.get(), [field]: full.slice(1) };
+      vi.spyOn(store, 'get').mockReturnValue(stale);
+
+      await expect(invoke(channel, 'one-more')).resolves.toEqual(LIST_FULL);
+      expect(onDisk()[field]).toEqual(full);
+    });
+
+    it.each([
+      { channel: IPC_CHANNELS.settingsAddIgnorePattern, field: 'ignorePatterns' },
+      { channel: IPC_CHANNELS.settingsAddSkipEntry, field: 'skipList' },
+    ] as const)('$channel lets only one of two adds that arrive together fill the last slot', async ({
+      channel,
+      field,
+    }) => {
+      const { invoke, store } = await setup();
+      const almostFull = Array.from({ length: SETTINGS_LIST_CAP - 1 }, (_, i) => `item${i}`);
+      await store.update((s) => ({ ...s, [field]: almostFull }));
+
+      const results = await Promise.all([invoke(channel, 'first'), invoke(channel, 'second')]);
+      expect(results).toEqual([{ ok: true, list: [...almostFull, 'first'] }, LIST_FULL]);
+      expect(onDisk()[field]).toEqual([...almostFull, 'first']);
+    });
+
+    it('settings:addRootViaPicker rejects with the cap message and starts no scan when the roots are full', async () => {
+      const { invoke, store, showOpenDialog, startScan } = await setup();
+      const full = Array.from({ length: SETTINGS_LIST_CAP }, (_, i) => `/root${i}`);
+      await store.update((s) => ({ ...s, roots: full }));
+      showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/one-more'] });
+
+      await expect(invoke(IPC_CHANNELS.settingsAddRootViaPicker)).rejects.toThrow(LIST_FULL.error);
+      expect(onDisk().roots).toEqual(full);
+      expect(startScan).not.toHaveBeenCalled();
+    });
+
+    it('passes on a save failure that is not the cap error', async () => {
+      const { invoke, store } = await setup();
+      vi.spyOn(store, 'addIgnorePattern').mockRejectedValueOnce(new Error('disk full'));
+      await expect(invoke(IPC_CHANNELS.settingsAddIgnorePattern, 'a/*')).rejects.toThrow('disk full');
+    });
   });
 });
 

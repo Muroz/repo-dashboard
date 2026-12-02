@@ -2172,7 +2172,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-047
-    status: todo
+    status: done
     title: Enforce the settings list cap inside the settings store's write queue
     description: Moves the length check for roots and ignore patterns into the
       update function that `src/main/persistence/settingsStore.ts` runs in the

@@ -9,9 +9,9 @@ import picomatch from 'picomatch';
 const IGNORE_GLOB_OPTIONS = { dot: true } as const;
 
 // The renderer is untrusted, so main caps what it may save. Settings list
-// items are folder names or short paths, far below these limits.
+// items are folder names or short paths, far below this limit. The settings
+// store caps the list length (`SETTINGS_LIST_CAP`).
 export const MAX_ITEM_LENGTH = 256;
-export const MAX_LIST_LENGTH = 200;
 
 export type PatternCheck = { ok: true; pattern: string } | { ok: false; error: string };
 

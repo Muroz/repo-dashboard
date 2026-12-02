@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultJsonFs, type JsonFs } from './atomicJson';
-import { DEFAULT_SKIP_LIST, createSettingsStore } from './settingsStore';
+import { DEFAULT_SKIP_LIST, SETTINGS_LIST_CAP, SettingsListCapError, createSettingsStore } from './settingsStore';
 
 let base: string;
 let userDataDir: string;
@@ -177,6 +177,59 @@ describe('settings store edits', () => {
     const store = createSettingsStore({ userDataDir, homeDir });
     expect(() => store.get()).toThrow(/not loaded/);
     await expect(store.addRoot('/a')).rejects.toThrow(/not loaded/);
+  });
+});
+
+describe('the settings list cap (ADR-0030)', () => {
+  const items = (count: number, prefix: string) => Array.from({ length: count }, (_, i) => `${prefix}${i}`);
+
+  it.each([
+    { field: 'roots', add: 'addRoot' },
+    { field: 'ignorePatterns', add: 'addIgnorePattern' },
+    { field: 'skipList', add: 'addSkipEntry' },
+  ] as const)('lets only one of two $add calls started together fill the last slot', async ({ field, add }) => {
+    const store = await loadedStore();
+    const almostFull = items(SETTINGS_LIST_CAP - 1, 'item');
+    await store.update((s) => ({ ...s, [field]: almostFull }));
+
+    // Neither call awaits the other, so both are queued before either runs.
+    const results = await Promise.allSettled([store[add]('first'), store[add]('second')]);
+
+    expect(results[0]?.status).toBe('fulfilled');
+    expect(results[1]).toEqual({ status: 'rejected', reason: expect.any(SettingsListCapError) });
+    expect(store.get()[field]).toEqual([...almostFull, 'first']);
+    expect(onDisk()[field]).toHaveLength(SETTINGS_LIST_CAP);
+  });
+
+  it.each([
+    { field: 'roots', add: 'addRoot' },
+    { field: 'ignorePatterns', add: 'addIgnorePattern' },
+    { field: 'skipList', add: 'addSkipEntry' },
+  ] as const)('rejects $add on a full list and leaves the file unchanged', async ({ field, add }) => {
+    const store = await loadedStore();
+    const full = items(SETTINGS_LIST_CAP, 'item');
+    await store.update((s) => ({ ...s, [field]: full }));
+    const before = readFileSync(settingsFile(), 'utf8');
+
+    await expect(store[add]('one-more')).rejects.toThrow(SettingsListCapError);
+
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+    expect(store.get()[field]).toEqual(full);
+    // An item already in a full list is still a no-op, not a cap error.
+    await expect(store[add]('item0')).resolves.toMatchObject({ [field]: full });
+  });
+
+  it('runs the check against the list as the queued write sees it, not as it was when the add was called', async () => {
+    const store = await loadedStore();
+    await store.update((s) => ({ ...s, ignorePatterns: items(SETTINGS_LIST_CAP - 1, 'item') }));
+
+    // The list has room when the add is called; an earlier queued write fills it.
+    const fill = store.update((s) => ({ ...s, ignorePatterns: items(SETTINGS_LIST_CAP, 'other') }));
+    const add = store.addIgnorePattern('late');
+
+    await fill;
+    await expect(add).rejects.toThrow(SettingsListCapError);
+    expect(onDisk().ignorePatterns).toEqual(items(SETTINGS_LIST_CAP, 'other'));
   });
 });
 

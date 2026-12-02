@@ -84,8 +84,28 @@ export function settingsFromFile(value: unknown, defaults: Settings): Settings |
 /** How `load()` found the file. */
 export type LoadSource = 'file' | 'defaults' | 'recovered';
 
-const withItem = (list: readonly string[], item: string): string[] =>
-  list.includes(item) ? [...list] : [...list, item];
+/**
+ * The most items an add may leave in a settings list. The renderer is
+ * untrusted, so main caps what it may save (ADR-0030).
+ */
+export const SETTINGS_LIST_CAP = 200;
+
+/** Rejects an add that would take a settings list past `SETTINGS_LIST_CAP`. */
+export class SettingsListCapError extends Error {
+  constructor() {
+    super(`A settings list holds at most ${SETTINGS_LIST_CAP} items`);
+    this.name = 'SettingsListCapError';
+  }
+}
+
+// Runs inside the queued update, so it sees the list as it stands when the
+// write runs. A check before queuing would let two adds that arrive together
+// both pass (ADR-0030 clause 1).
+const withItem = (list: readonly string[], item: string): string[] => {
+  if (list.includes(item)) return [...list];
+  if (list.length >= SETTINGS_LIST_CAP) throw new SettingsListCapError();
+  return [...list, item];
+};
 const withoutItem = (list: readonly string[], item: string): string[] => list.filter((entry) => entry !== item);
 
 export interface SettingsStore {
@@ -101,7 +121,11 @@ export interface SettingsStore {
    * the result equals the current settings. Resolves to the new settings.
    */
   update(change: (current: Settings) => Settings): Promise<Settings>;
-  /** Adds `root` exactly as given. A root already in the list, by exact string, changes nothing. */
+  /**
+   * Adds `root` exactly as given. A root already in the list, by exact string,
+   * changes nothing. This and the other `add` methods reject with
+   * `SettingsListCapError`, and write nothing, when the list is already full.
+   */
   addRoot(root: string): Promise<Settings>;
   removeRoot(root: string): Promise<Settings>;
   setIgnorePatterns(patterns: readonly string[]): Promise<Settings>;

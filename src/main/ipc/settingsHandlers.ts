@@ -5,12 +5,21 @@
 // without Electron.
 
 import { IPC_CHANNELS, type ListEditResult } from '../../shared/types';
-import type { SettingsStore } from '../persistence/settingsStore';
-import { MAX_ITEM_LENGTH, MAX_LIST_LENGTH, checkIgnorePattern } from '../scan/ignorePatterns';
+import { SETTINGS_LIST_CAP, SettingsListCapError, type SettingsStore } from '../persistence/settingsStore';
+import { MAX_ITEM_LENGTH, checkIgnorePattern } from '../scan/ignorePatterns';
 
-const LIST_FULL = { ok: false, error: `The list holds at most ${MAX_LIST_LENGTH} items.` } as const;
+const LIST_FULL_MESSAGE = `The list holds at most ${SETTINGS_LIST_CAP} items.`;
 
-const isFull = (list: readonly string[], item: string) => list.length >= MAX_LIST_LENGTH && !list.includes(item);
+// The store checks the cap inside its write queue and decides (ADR-0030
+// clause 3), so this layer only turns that rejection into the message.
+async function addToList(add: () => Promise<string[]>): Promise<ListEditResult> {
+  try {
+    return { ok: true, list: await add() };
+  } catch (error) {
+    if (error instanceof SettingsListCapError) return { ok: false, error: LIST_FULL_MESSAGE };
+    throw error;
+  }
+}
 
 /** The part of `ipcMain` this module uses. */
 export interface SettingsHandlersIpcMain {
@@ -63,7 +72,11 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
     // Saved as picked, symlinks and all: the scanner resolves the root itself
     // (ADR-0007 clause 1) and reports a missing or unreadable one
     // (requirement R-7 in `docs/prd.md`).
-    const { roots } = await store().addRoot(picked);
+    // This channel resolves to the roots, so a full list comes back as a
+    // rejection that carries the cap message.
+    const added = await addToList(async () => (await store().addRoot(picked)).roots);
+    if (!added.ok) throw new Error(added.error);
+    const roots = added.list;
     // Scan only once the root is on disk, since the scan reads the saved roots.
     // Scan even when the root was already saved: the user may have just
     // created a root that the last scan found missing.
@@ -80,8 +93,7 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
   ipcMain.handle(IPC_CHANNELS.settingsAddIgnorePattern, async (_event, input): Promise<ListEditResult> => {
     const check = checkIgnorePattern(input);
     if (!check.ok) return check;
-    if (isFull(store().get().ignorePatterns, check.pattern)) return LIST_FULL;
-    return { ok: true, list: (await store().addIgnorePattern(check.pattern)).ignorePatterns };
+    return addToList(async () => (await store().addIgnorePattern(check.pattern)).ignorePatterns);
   });
 
   ipcMain.handle(IPC_CHANNELS.settingsRemoveIgnorePattern, async (_event, pattern) =>
@@ -93,8 +105,7 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
   ipcMain.handle(IPC_CHANNELS.settingsAddSkipEntry, async (_event, input): Promise<ListEditResult> => {
     const check = checkSkipEntry(input);
     if (!check.ok) return check;
-    if (isFull(store().get().skipList, check.entry)) return LIST_FULL;
-    return { ok: true, list: (await store().addSkipEntry(check.entry)).skipList };
+    return addToList(async () => (await store().addSkipEntry(check.entry)).skipList);
   });
 
   ipcMain.handle(IPC_CHANNELS.settingsRemoveSkipEntry, async (_event, entry) =>
