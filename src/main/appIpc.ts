@@ -36,6 +36,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
   const scan = registerScanAndNotesIpc({
     ipcMain,
     getSettings: () => deps.getSettingsStore().get(),
+    getSettingsStore: deps.getSettingsStore,
     getNotesStore: deps.getNotesStore,
     ...(deps.runScan === undefined ? {} : { runScan: deps.runScan }),
   });

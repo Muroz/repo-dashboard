@@ -26,6 +26,8 @@ import {
   type SortOrder,
   type Theme,
 } from '../../shared/types';
+import { normalizeRemoteUrl, stripCredentials } from '../git/remoteUrl';
+import { placeRecords, type ReconcileScan } from '../notes/reconcile';
 import { defaultJsonFs, quarantine, readJson, writeJsonAtomic, type JsonFs } from './atomicJson';
 import { DEFAULT_SKIP_LIST, defaultSettings } from './defaultSettings';
 import { assertInsideUserData, resolveStorePaths, type StoreDirs } from './paths';
@@ -229,6 +231,38 @@ export interface SettingsStore {
    * has not read the remote yet, so the record keeps the URL it already has.
    */
   moveRepo(realpath: string, originUrl: string | null | undefined, groupId: string | null): Promise<GroupResult>;
+  /**
+   * Moves each membership whose realpath `scan` no longer lists to the repo
+   * `placeRecords` picks, keeping its group id (ADR-0040 clause 6). Every
+   * other record stays stored as it is, so its repo shows as Ungrouped until a
+   * later scan finds it. Writes once, in the write queue, and only when a
+   * record moved. Resolves to whether one did.
+   */
+  reconcileMemberships(scan: ReconcileScan): Promise<boolean>;
+}
+
+/**
+ * The memberships after `scan`, or `null` when none moves. The stored URL
+ * and the scan's URLs are compared only as `normalizeRemoteUrl` keys.
+ */
+export function reconciledMembers(members: readonly GroupMember[], scan: ReconcileScan): GroupMember[] | null {
+  const placements = placeRecords(
+    members.map((member) => ({
+      realpath: member.realpath,
+      normalizedOriginUrl: member.originUrl === null ? null : normalizeRemoteUrl(member.originUrl),
+    })),
+    scan,
+  );
+  if (!placements.some((placement) => placement.kind === 'moved')) return null;
+  return members.map((member, i) => {
+    const placement = placements[i]!;
+    if (placement.kind !== 'moved') return { ...member };
+    return {
+      realpath: placement.repo.realpath,
+      originUrl: stripCredentials(placement.repo.remoteUrl),
+      groupId: member.groupId,
+    };
+  });
 }
 
 export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs): SettingsStore {
@@ -380,6 +414,16 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
         const others = state.groupMembers.filter((member) => member.realpath !== realpath);
         const groupMembers = groupId === null ? others : [...others, { realpath, originUrl: url, groupId }];
         return { result: { ok: true }, next: { groups: state.groups, groupMembers } };
+      }),
+
+    reconcileMemberships: (scan) =>
+      // Inside the queue, so it reconciles the members as the last write left them.
+      enqueue(async () => {
+        const settings = loaded();
+        const groupMembers = reconciledMembers(groupState.groupMembers, scan);
+        if (groupMembers === null) return false;
+        await write(copy(settings), { groups: structuredClone(groupState.groups), groupMembers });
+        return true;
       }),
   };
 }

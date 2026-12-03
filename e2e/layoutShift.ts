@@ -17,7 +17,10 @@ export interface LayoutSample {
   /** How many git-details skeletons the list shows. */
   loading: number;
   refresh: Box;
-  /** Every list entry, top to bottom, by repo name. */
+  /**
+   * Every list entry, top to bottom, by repo name, then every group section
+   * header as `section <id>`.
+   */
   entries: { name: string; box: Box }[];
 }
 
@@ -55,6 +58,63 @@ export function findLayoutShifts(samples: readonly LayoutSample[], tolerance = 0
   return shifts;
 }
 
+export interface ToggleSample {
+  /** The Refresh control's `aria-busy`, which is true from scan start until scan end. */
+  busy: boolean;
+  /** Every type toggle, left to right, by type. */
+  toggles: { type: string; box: Box }[];
+}
+
+/**
+ * Compares each sample with `before`, the toggles as the last scan left them,
+ * and returns the first change: a toggle added, removed or reordered, or a box
+ * that moved or resized (ADR-0041 clause 6). Pass only the samples taken while
+ * a scan runs.
+ */
+export function findToggleChanges(
+  before: ToggleSample,
+  during: readonly ToggleSample[],
+  tolerance = 0.5,
+): string[] {
+  const types = (sample: ToggleSample): string => sample.toggles.map((toggle) => toggle.type).join(',');
+  for (const [i, sample] of during.entries()) {
+    if (types(sample) !== types(before)) {
+      return [`sample ${i}: toggles changed from [${types(before)}] to [${types(sample)}]`];
+    }
+    const shifted = sample.toggles.find((toggle, j) => moved(before.toggles[j]!.box, toggle.box, tolerance));
+    if (shifted !== undefined) return [`sample ${i}: ${shifted.type} moved to ${JSON.stringify(shifted.box)}`];
+  }
+  return [];
+}
+
+/**
+ * Starts recording `ToggleSample`s into `window.__toggleSamples`, one now and
+ * one after every DOM change and on every animation frame. The spec runs it
+ * in the page as a string, like `recordLayout`.
+ */
+export function recordTypeToggles(): void {
+  const page = window as Window & { __toggleSamples?: ToggleSample[] };
+  const samples: ToggleSample[] = [];
+  page.__toggleSamples = samples;
+  const read = (): void => {
+    const refresh = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Refresh');
+    samples.push({
+      busy: refresh?.getAttribute('aria-busy') === 'true',
+      toggles: [...document.querySelectorAll('[data-testid^="type-toggle-"]')].map((toggle) => {
+        const { x, y, width, height } = toggle.getBoundingClientRect();
+        return { type: toggle.getAttribute('data-testid')!.slice('type-toggle-'.length), box: { x, y, width, height } };
+      }),
+    });
+  };
+  read();
+  new MutationObserver(read).observe(document, { attributes: true, characterData: true, childList: true, subtree: true });
+  const frame = (): void => {
+    read();
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
 /**
  * Starts recording `LayoutSample`s into `window.__layoutSamples`. The spec
  * adds it as a string with `app.context().addInitScript`, so it runs before
@@ -74,16 +134,25 @@ export function recordLayout(): void {
   const read = (): void => {
     const list = document.querySelector('ul[aria-label="Repositories"]');
     const refresh = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Refresh');
-    if (list === null || refresh === undefined || list.children.length === 0) return;
+    if (list === null || refresh === undefined) return;
+    const cards = [...list.querySelectorAll('[data-testid="repo-entry"]')];
+    if (cards.length === 0) return;
+    const headers = [...list.querySelectorAll('[data-testid="repo-section"]')].map((section) => ({
+      name: `section ${section.getAttribute('data-section-id') ?? ''}`,
+      box: boxOf(section.querySelector('button[aria-expanded]') ?? section),
+    }));
     samples.push({
       phase: page.__layoutPhase ?? 'scan',
       busy: refresh.getAttribute('aria-busy') === 'true',
       loading: list.querySelectorAll('[role="status"][aria-label="Loading details"]').length,
       refresh: boxOf(refresh),
-      entries: [...list.children].map((entry) => ({
-        name: entry.querySelector('[data-testid="repo-name"]')?.textContent ?? '',
-        box: boxOf(entry),
-      })),
+      entries: [
+        ...cards.map((entry) => ({
+          name: entry.querySelector('[data-testid="repo-name"]')?.textContent ?? '',
+          box: boxOf(entry),
+        })),
+        ...headers,
+      ],
     });
   };
   // `document`, not `documentElement`: an init script runs before the parser

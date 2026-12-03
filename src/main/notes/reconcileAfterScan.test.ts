@@ -1,21 +1,47 @@
-// The notes store's `reconcileAfterScan`, on a real temp folder, and the
-// wiring that runs it after every scan.
+// The notes store's `reconcileAfterScan` and the settings store's
+// `reconcileMemberships`, on a real temp folder, and the wiring that runs
+// both after every scan.
 
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IPC_CHANNELS, type NoteRecord, type ScanEvent } from '../../shared/types';
+import { IPC_CHANNELS, type GroupMember, type NoteRecord, type ScanEvent } from '../../shared/types';
 import { defaultJsonFs, type JsonFs } from '../persistence/atomicJson';
 import { createNotesStore } from '../persistence/notesStore';
+import { createSettingsStore } from '../persistence/settingsStore';
 import type { ScanEventTarget } from '../scan/ipc';
 import type { ScanResult } from '../scan/orchestrator';
 import { registerScanAndNotesIpc } from '../scanAndNotesIpc';
+
+// Records when each queued write starts and ends, so a test can check that
+// a write finished before the renderer heard an event. The queue still runs
+// as written.
+const queueLog = vi.hoisted((): string[] => []);
+vi.mock('../persistence/writeQueue', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../persistence/writeQueue')>();
+  return {
+    createWriteQueue: () => {
+      const enqueue = actual.createWriteQueue();
+      return <T>(task: () => Promise<T>): Promise<T> => {
+        queueLog.push('enqueued');
+        return enqueue(async () => {
+          try {
+            return await task();
+          } finally {
+            queueLog.push('write done');
+          }
+        });
+      };
+    },
+  };
+});
 
 let userDataDir: string;
 
 beforeEach(() => {
   userDataDir = mkdtempSync(path.join(os.tmpdir(), 'notes-reconcile-'));
+  queueLog.length = 0;
 });
 
 afterEach(() => {
@@ -134,6 +160,7 @@ describe('the scan and notes wiring', () => {
           handle: (channel, listener) => handlers.set(channel, listener),
         },
         getSettings: () => ({ roots: result.roots, skipList: [], ignorePatterns: [] }),
+        getSettingsStore: () => ({ reconcileMemberships: async () => false }),
         getNotesStore: () => store,
         runScan: async (_request, emit) => {
           emit({ type: 'scanStarted', roots: result.roots });
@@ -187,6 +214,7 @@ describe('the scan and notes wiring', () => {
         handle: (channel, listener) => handlers.set(channel, listener),
       },
       getSettings: () => ({ roots: ['/code'], skipList: [], ignorePatterns: [] }),
+      getSettingsStore: () => ({ reconcileMemberships: async () => false }),
       getNotesStore: () => store,
       runScan: async (_request, emit) => {
         emit({ type: 'scanStarted', roots: ['/code'] });
@@ -226,5 +254,220 @@ describe('the scan and notes wiring', () => {
     const t = await setup({ ...movedScan, repos: [], rootErrors: ['/code'] });
     await t.scan();
     expect(t.seen.at(-1)).toEqual({ type: 'scanFinished', notes: [saved] });
+  });
+});
+
+// Repo URLs and realpaths come from scanned repos and may be hostile
+// (ADR-0040 clause 10). These carry credentials, a query, mixed case and the
+// scp-style form, so a match only holds after `remoteUrl.ts` normalizes them.
+const STORED_URL = 'git@GitHub.com:acme/app.git';
+const SCANNED_URL = 'https://bot:ghp_secret@github.com/acme/app.git?access_token=leak';
+const SCANNED_URL_STRIPPED = 'https://github.com/acme/app.git';
+
+type ScanRepo = ScanResult['repos'][number];
+const repo = (realpath: string, remoteUrl: string | null | undefined): ScanRepo => ({
+  id: realpath,
+  name: path.basename(realpath),
+  path: realpath,
+  realpath,
+  remoteUrl,
+});
+const scanOf = (...repos: ScanRepo[]): ScanResult => ({ roots: ['/code'], repos, grouped: [], rootErrors: [], dirErrors: [] });
+
+const GROUPS = [
+  { id: 'g1', name: 'Work' },
+  { id: 'g2', name: 'Side' },
+];
+const member = (realpath: string, originUrl: string | null, groupId = 'g1'): GroupMember => ({ realpath, originUrl, groupId });
+
+const settingsPath = () => path.join(userDataDir, 'settings.json');
+const membersOnDisk = (): GroupMember[] => JSON.parse(readFileSync(settingsPath(), 'utf8')).groupMembers;
+
+async function settingsWithMembers(groupMembers: GroupMember[], fs: JsonFs = defaultJsonFs) {
+  writeFileSync(settingsPath(), JSON.stringify({ roots: ['/code'], groups: GROUPS, groupMembers }));
+  const store = createSettingsStore({ userDataDir, homeDir: path.join(userDataDir, 'home') }, fs);
+  await expect(store.load()).resolves.toMatchObject({ source: 'file' });
+  return store;
+}
+
+describe('SettingsStore.reconcileMemberships', () => {
+  it('moves a record whose realpath is gone to the one repo with the same normalized URL, keeping its group', async () => {
+    const store = await settingsWithMembers([member('/code/app', STORED_URL)]);
+    await expect(store.reconcileMemberships(scanOf(repo('/code/moved', SCANNED_URL)))).resolves.toBe(true);
+    const expected = [member('/code/moved', SCANNED_URL_STRIPPED)];
+    expect(store.listGroups().groupMembers).toEqual(expected);
+    expect(membersOnDisk()).toEqual(expected);
+    expect(readFileSync(settingsPath(), 'utf8')).not.toMatch(/ghp_secret|access_token/);
+  });
+
+  it('leaves the record alone when two repos share its URL', async () => {
+    const records = [member('/code/app', STORED_URL)];
+    const store = await settingsWithMembers(records);
+    const scan = scanOf(repo('/code/a', SCANNED_URL), repo('/code/b', 'ssh://git@github.com:22/acme/app/'));
+    await expect(store.reconcileMemberships(scan)).resolves.toBe(false);
+    expect(store.listGroups().groupMembers).toEqual(records);
+    expect(membersOnDisk()).toEqual(records);
+  });
+
+  it('keeps the record stored, unchanged, when no repo has its URL', async () => {
+    const records = [member('/code/app', STORED_URL)];
+    const store = await settingsWithMembers(records);
+    await expect(store.reconcileMemberships(scanOf(repo('/code/other', 'git@github.com:acme/other.git')))).resolves.toBe(false);
+    expect(store.listGroups().groupMembers).toEqual(records);
+    expect(membersOnDisk()).toEqual(records);
+  });
+
+  it('leaves a record with a null originUrl alone, even next to a repo with no remote', async () => {
+    const records = [member('/code/app', null)];
+    const store = await settingsWithMembers(records);
+    await expect(store.reconcileMemberships(scanOf(repo('/code/moved', null), repo('/code/x', SCANNED_URL)))).resolves.toBe(false);
+    expect(store.listGroups().groupMembers).toEqual(records);
+  });
+
+  it('keeps the target repo its own record and leaves the moved one alone, so no realpath has two records', async () => {
+    const records = [member('/code/app', STORED_URL, 'g1'), member('/code/moved', null, 'g2')];
+    const store = await settingsWithMembers(records);
+    await expect(store.reconcileMemberships(scanOf(repo('/code/moved', SCANNED_URL)))).resolves.toBe(false);
+    const after = store.listGroups().groupMembers;
+    expect(after).toEqual(records);
+    expect(new Set(after.map((m) => m.realpath)).size).toBe(after.length);
+  });
+
+  it('never rewrites a record whose realpath the scan found, even when its URL now matches another repo', async () => {
+    const records = [member('/code/app', STORED_URL)];
+    const store = await settingsWithMembers(records);
+    const scan = scanOf(repo('/code/app', 'git@github.com:acme/renamed.git'), repo('/code/copy', SCANNED_URL));
+    await expect(store.reconcileMemberships(scan)).resolves.toBe(false);
+    expect(store.listGroups().groupMembers).toEqual(records);
+    expect(membersOnDisk()).toEqual(records);
+  });
+
+  it('moves no record while a repo remote is unread, since it could be a second match', async () => {
+    const records = [member('/code/app', STORED_URL)];
+    const store = await settingsWithMembers(records);
+    await expect(store.reconcileMemberships(scanOf(repo('/code/moved', SCANNED_URL), repo('/code/x', undefined)))).resolves.toBe(false);
+    expect(store.listGroups().groupMembers).toEqual(records);
+  });
+
+  it('moves no record under a folder the scan could not read', async () => {
+    const records = [member('/code/locked/app', STORED_URL)];
+    const store = await settingsWithMembers(records);
+    const scan = { ...scanOf(repo('/code/moved', SCANNED_URL)), dirErrors: ['/code/locked'] };
+    await expect(store.reconcileMemberships(scan)).resolves.toBe(false);
+    expect(store.listGroups().groupMembers).toEqual(records);
+  });
+});
+
+describe('the scan wiring and group membership', () => {
+  async function wire(opts: {
+    members: GroupMember[];
+    result: ScanResult;
+    settingsFs?: JsonFs;
+    getSettingsStore?: () => { reconcileMemberships: (scan: ScanResult) => Promise<boolean> };
+  }) {
+    writeNotes([saved]);
+    const notes = await loadedStore();
+    const settings = await settingsWithMembers(opts.members, opts.settingsFs);
+    let startScan: ((event: { sender: ScanEventTarget }) => void) | undefined;
+    const wiring = registerScanAndNotesIpc({
+      ipcMain: { on: (_channel, listener) => (startScan = listener), handle: () => undefined },
+      getSettings: () => ({ roots: opts.result.roots, skipList: [], ignorePatterns: [] }),
+      getSettingsStore: opts.getSettingsStore ?? (() => settings),
+      getNotesStore: () => notes,
+      runScan: async (_request, emit) => {
+        emit({ type: 'scanStarted', roots: opts.result.roots });
+        emit({ type: 'scanFinished' });
+        return opts.result;
+      },
+    });
+    // What `settings.json` holds at the moment the renderer hears each event.
+    const onDiskAtSend: Partial<Record<ScanEvent['type'], GroupMember[]>> = {};
+    const sender: ScanEventTarget = {
+      send: (_channel, event) => {
+        queueLog.push(`send ${event.type}`);
+        onDiskAtSend[event.type] = membersOnDisk();
+      },
+      isDestroyed: () => false,
+    };
+    return {
+      settings,
+      notes,
+      onDiskAtSend,
+      sends: () => queueLog.filter((entry) => entry.startsWith('send ')),
+      scan: async () => {
+        queueLog.length = 0;
+        startScan!({ sender });
+        await wiring.idle();
+      },
+    };
+  }
+
+  it('finishes the reconciled membership write before scanFinished goes to the renderer', async () => {
+    const settingsFs: JsonFs = {
+      ...defaultJsonFs,
+      rename: async (from, to) => {
+        await defaultJsonFs.rename(from, to);
+        queueLog.push(`renamed ${String(to)}`);
+      },
+    };
+    const t = await wire({
+      members: [member('/code/app', STORED_URL)],
+      result: scanOf(repo('/code/moved', SCANNED_URL)),
+      settingsFs,
+    });
+    await t.scan();
+
+    // The saved note follows the same repo, so the notes store writes too.
+    // Every queued task, notes and settings both, ends before scanFinished.
+    expect(queueLog[0]).toBe('send scanStarted');
+    expect(queueLog.at(-1)).toBe('send scanFinished');
+    const count = (entry: string) => queueLog.filter((e) => e === entry).length;
+    expect(count('enqueued')).toBeGreaterThanOrEqual(2);
+    expect(count('write done')).toBe(count('enqueued'));
+    expect(count(`renamed ${settingsPath()}`)).toBe(1);
+    const moved = [member('/code/moved', SCANNED_URL_STRIPPED)];
+    expect(t.onDiskAtSend.scanStarted).toEqual([member('/code/app', STORED_URL)]);
+    expect(t.onDiskAtSend.scanFinished).toEqual(moved);
+    expect(t.settings.listGroups().groupMembers).toEqual(moved);
+  });
+
+  it('still reconciles notes and sends scanFinished when the membership write fails', async () => {
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const t = await wire({
+      members: [member('/code/app', STORED_URL)],
+      result: movedScan,
+      settingsFs: { ...defaultJsonFs, rename: async () => Promise.reject(new Error('disk full')) },
+    });
+    await t.scan();
+    expect(t.sends()).toEqual(['send scanStarted', 'send scanFinished']);
+    expect(t.notes.list()).toEqual([moved]);
+    expect(t.settings.listGroups().groupMembers).toEqual([member('/code/app', STORED_URL)]);
+    expect(errorLog).toHaveBeenCalledWith('Could not reconcile group membership after the scan', expect.any(Error));
+  });
+
+  it('still reconciles notes and sends scanFinished when the settings store cannot be reached', async () => {
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const t = await wire({
+      members: [],
+      result: movedScan,
+      getSettingsStore: () => {
+        throw new Error('Stores not initialised');
+      },
+    });
+    await t.scan();
+    expect(t.sends()).toEqual(['send scanStarted', 'send scanFinished']);
+    expect(t.notes.list()).toEqual([moved]);
+    expect(errorLog).toHaveBeenCalledWith('Could not reconcile group membership after the scan', expect.any(Error));
+  });
+
+  it('still moves the membership when note reconciliation fails', async () => {
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const t = await wire({ members: [member('/code/app', STORED_URL)], result: scanOf(repo('/code/moved', SCANNED_URL)) });
+    vi.spyOn(t.notes, 'reconcileAfterScan').mockRejectedValueOnce(new Error('notes broken'));
+    await t.scan();
+    expect(t.sends()).toEqual(['send scanStarted', 'send scanFinished']);
+    expect(t.settings.listGroups().groupMembers).toEqual([member('/code/moved', SCANNED_URL_STRIPPED)]);
+    expect(errorLog).toHaveBeenCalledWith('Could not reconcile notes after the scan', expect.any(Error));
+    expect(errorLog).not.toHaveBeenCalledWith('Could not reconcile group membership after the scan', expect.anything());
   });
 });

@@ -88,6 +88,8 @@ describe('App worktree rows', () => {
           };
         }
         if (name === 'getWorktreeDetails') return getWorktreeDetails;
+        // The list waits for the first group load before it shows entries.
+        if (name === 'listGroups') return async () => ({ groups: [], members: [] });
         return Reflect.get(target, name, receiver);
       },
     });
@@ -113,7 +115,7 @@ describe('App worktree rows', () => {
       send({ type: 'scanFinished' });
     };
     render(<App api={withScan} />);
-    act(scan);
+    await act(async () => scan());
 
     fireEvent.click(screen.getByRole('button', { name: 'Current worktrees' }));
     const toggle =() => screen.getByRole('button', { name: `Details for worktree ${tree}` });

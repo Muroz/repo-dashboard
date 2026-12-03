@@ -152,6 +152,21 @@ export function buildLayoutFixture(root: string, worktreesDir: string, configDir
   git(path.join(root, 'bravo'), 'commit', '-q', '--allow-empty', '-m', `A long subject ${'that goes on '.repeat(20)}`);
 }
 
+/**
+ * Builds one committed repo under `root` for each key of `repos`, with an
+ * empty file for each marker name its value lists, such as `package.json`.
+ * The app reads only the names, so the files can be empty (ADR-0041 clause 8).
+ */
+export function buildTypedRepos(root: string, configDir: string, repos: Readonly<Record<string, readonly string[]>>): void {
+  const git = gitRunner(configDir);
+  mkdirSync(root, { recursive: true });
+  for (const [name, markers] of Object.entries(repos)) {
+    const dir = path.join(root, name);
+    committedRepo(git, dir);
+    for (const marker of markers) write(dir, marker, '');
+  }
+}
+
 /** The repos `buildAheadFixture` makes under its root. The one at index `i` is `i + 1` commits ahead. */
 export const AHEAD_REPOS = ['ahead-a', 'ahead-b', 'ahead-c', 'ahead-d'] as const;
 
@@ -159,8 +174,16 @@ export const AHEAD_REPOS = ['ahead-a', 'ahead-b', 'ahead-c', 'ahead-d'] as const
  * Builds the repos the disclosure test scans: each of `AHEAD_REPOS` is a clone
  * under `root` of a repo in `originsDir`, with commits its upstream lacks, so
  * every card has an ahead commit list. Keep `originsDir` outside `root`.
+ * Each origin also commits an empty file for each name in `markers`, such as
+ * `package.json`, so the scan finds those project types and the type filter
+ * shows their toggles.
  */
-export function buildAheadFixture(root: string, originsDir: string, configDir: string): void {
+export function buildAheadFixture(
+  root: string,
+  originsDir: string,
+  configDir: string,
+  markers: readonly string[] = [],
+): void {
   const git = gitRunner(configDir);
   mkdirSync(root, { recursive: true });
   mkdirSync(originsDir, { recursive: true });
@@ -168,6 +191,11 @@ export function buildAheadFixture(root: string, originsDir: string, configDir: s
     const origin = path.join(originsDir, name);
     const clone = path.join(root, name);
     committedRepo(git, origin);
+    if (markers.length > 0) {
+      for (const marker of markers) write(origin, marker, '');
+      git(origin, 'add', '.');
+      git(origin, 'commit', '-q', '-m', 'markers');
+    }
     git(originsDir, 'clone', '-q', origin, clone);
     for (let i = 0; i <= index; i++) git(clone, 'commit', '-q', '--allow-empty', '-m', `ahead ${i + 1}`);
   });

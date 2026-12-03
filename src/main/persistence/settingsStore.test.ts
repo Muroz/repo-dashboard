@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wr
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReconcileScan } from '../notes/reconcile';
 import { defaultJsonFs, type JsonFs } from './atomicJson';
 import {
   DEFAULT_SKIP_LIST,
@@ -863,5 +864,73 @@ describe('repo groups (ADR-0040)', () => {
     const { store } = await storeWithGroups(['Work']);
     expect(store.get()).not.toHaveProperty('groups');
     expect(store.get()).not.toHaveProperty('groupMembers');
+  });
+
+  describe('reconcileMemberships', () => {
+    const scanWith = (repos: ReconcileScan['repos']): ReconcileScan => ({
+      roots: ['/r'],
+      repos,
+      grouped: [],
+      rootErrors: [],
+      dirErrors: [],
+    });
+    const movedScan = scanWith([
+      { id: '/r/new', name: 'new', path: '/r/new', realpath: '/r/new', remoteUrl: 'git@github.com:acme/app.git' },
+    ]);
+
+    it('keeps groups and members identical across a relaunch, after edits and a reconciled move', async () => {
+      const { store, ids } = await storeWithGroups(['Work', 'Side']);
+      await store.moveRepo('/r/old', 'https://github.com/acme/app.git', ids[0]!);
+      await store.moveRepo('/r/b', null, ids[1]!);
+      await store.moveRepo('/r/c', 'git@example.com:team/c.git', ids[1]!);
+      await expect(store.reconcileMemberships(movedScan)).resolves.toBe(true);
+      const before = store.listGroups();
+      expect(before.groupMembers.map((member) => member.realpath)).toEqual(['/r/new', '/r/b', '/r/c']);
+
+      const relaunched = createSettingsStore({ userDataDir, homeDir });
+      await expect(relaunched.load()).resolves.toMatchObject({ source: 'file' });
+      expect(relaunched.listGroups().groups).toEqual(before.groups);
+      expect(relaunched.listGroups().groupMembers).toEqual(before.groupMembers);
+    });
+
+    it('writes nothing when no record moves', async () => {
+      const { store, ids, writes } = await storeWithGroups(['Work']);
+      await store.moveRepo('/r/new', 'git@github.com:acme/app.git', ids[0]!);
+      const text = fileText();
+      const before = writes();
+      await expect(store.reconcileMemberships(movedScan)).resolves.toBe(false);
+      expect(writes()).toBe(before);
+      expect(fileText()).toBe(text);
+    });
+
+    it('keeps the file and memory as they were when the write fails', async () => {
+      const { store, ids } = await storeWithGroups(['Work']);
+      await store.moveRepo('/r/old', 'https://github.com/acme/app.git', ids[0]!);
+      const text = fileText();
+      const failing = createSettingsStore(
+        { userDataDir, homeDir },
+        { ...defaultJsonFs, rename: async () => Promise.reject(new Error('disk full')) },
+      );
+      await failing.load();
+      await expect(failing.reconcileMemberships(movedScan)).rejects.toThrow('disk full');
+      expect(failing.listGroups()).toEqual(store.listGroups());
+      expect(fileText()).toBe(text);
+    });
+
+    it('rejects before load', async () => {
+      const store = createSettingsStore({ userDataDir, homeDir });
+      await expect(store.reconcileMemberships(movedScan)).rejects.toThrow('Settings not loaded');
+    });
+
+    it('runs in the write queue, so a move queued just before it is reconciled too', async () => {
+      const { store, ids } = await storeWithGroups(['Work']);
+      const move = store.moveRepo('/r/old', 'https://github.com/acme/app.git', ids[0]!);
+      const reconciled = store.reconcileMemberships(movedScan);
+      await move;
+      await expect(reconciled).resolves.toBe(true);
+      expect(onDisk().groupMembers).toEqual([
+        { realpath: '/r/new', originUrl: 'git@github.com:acme/app.git', groupId: ids[0] },
+      ]);
+    });
   });
 });

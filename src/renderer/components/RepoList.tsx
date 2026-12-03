@@ -1,8 +1,9 @@
 import * as stylex from '@stylexjs/stylex';
-import { useMemo, useState } from 'react';
-import type { ListPrefs, RepoEntry } from '../../shared/types';
+import { useEffect, useMemo, useState } from 'react';
+import type { GroupList, ListPrefs, RepoEntry } from '../../shared/types';
 import { selectListView } from '../selectors/listView';
-import { selectVisibleEntries } from '../selectors/repoList';
+import { selectSections, UNGROUPED_ID, type RepoSection } from '../selectors/repoList';
+import { Disclosure } from './Disclosure';
 import type { FolderError, FolderErrorGroup, RootError } from '../store/scanStore';
 import { FolderErrorList } from './FolderErrors';
 import { ListToolbar } from './ListToolbar';
@@ -11,6 +12,8 @@ import { RepoCard } from './repoCard/RepoCard';
 import { SkeletonRows } from './skeletons/SkeletonRows';
 
 const NO_COMMIT_TIMES: ReadonlyMap<string, number> = new Map();
+const NO_GROUPS: GroupList['groups'] = [];
+const NO_MEMBERS: GroupList['members'] = [];
 const FINDING_ROWS = 3;
 
 const styles = stylex.create({
@@ -50,7 +53,88 @@ const styles = stylex.create({
     gap: 'var(--space-2)',
     marginBottom: 'var(--space-5)',
   },
+  sections: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-6)',
+    listStyle: 'none',
+    margin: 0,
+    padding: 0,
+  },
+  sectionHeader: {
+    backgroundColor: {
+      default: 'var(--color-transparent)',
+      ':hover': 'var(--color-surface-hover)',
+    },
+    borderColor: 'var(--color-transparent)',
+    borderRadius: 'var(--radius-md)',
+    borderStyle: 'solid',
+    borderWidth: 1,
+    color: 'var(--color-text)',
+    fontFamily: 'inherit',
+    fontSize: 'var(--font-size-lg)',
+    fontWeight: 'var(--font-weight-semibold)',
+    lineHeight: 'var(--line-height-tight)',
+    marginBottom: 'var(--space-4)',
+    overflow: 'hidden',
+    paddingBlock: 'var(--space-2)',
+    paddingInline: 'var(--space-3)',
+    textAlign: 'start',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    width: '100%',
+  },
+  noRepos: {
+    color: 'var(--color-text-muted)',
+    margin: 0,
+    paddingInline: 'var(--space-3)',
+  },
 });
+
+function Cards({ entries, label }: { entries: readonly RepoEntry[]; label: string }) {
+  return (
+    <ul aria-label={label} {...stylex.props(styles.list)}>
+      {entries.map((entry) => (
+        <li key={entry.id} data-testid="repo-entry" {...stylex.props(styles.entry)}>
+          <RepoCard entry={entry} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * One group's header and, inline below it, its cards. The header text is the
+ * user's group name as a JSX string, so React escapes it (ADR-0040 clause 10).
+ */
+function GroupSection({
+  section,
+  open,
+  onToggle,
+}: {
+  section: RepoSection;
+  open: boolean;
+  onToggle(open: boolean): void;
+}) {
+  const label = `${section.name} (${section.entries.length})`;
+  return (
+    <li data-testid="repo-section" data-section-id={section.id}>
+      <Disclosure
+        label={label}
+        title={label}
+        open={open}
+        onToggle={onToggle}
+        triggerStyle={styles.sectionHeader}
+      >
+        {section.entries.length === 0 ? (
+          <p {...stylex.props(styles.noRepos)}>No repos</p>
+        ) : (
+          <Cards entries={section.entries} label={section.name} />
+        )}
+      </Disclosure>
+    </li>
+  );
+}
 
 export interface RepoListProps {
   entries: readonly RepoEntry[];
@@ -62,6 +146,8 @@ export interface RepoListProps {
   scanError?: string | null;
   /** Last commit times as of the last finished scan; see `ScanState.commitTimes`. */
   commitTimes?: ReadonlyMap<string, number>;
+  /** The type filter's source; see `ScanState.lastFinishedScanRepos`. */
+  lastFinishedScanRepos: readonly RepoEntry[];
   /**
    * Every entry the store holds, listed or not; defaults to `entries`. The
    * empty states read this, so repos found before a first list shows keep
@@ -70,6 +156,16 @@ export interface RepoListProps {
   foundEntries?: readonly RepoEntry[];
   /** True while a scan is still finding repos and no entry is shown yet. */
   finding?: boolean;
+  /** The repo groups, in the order their sections show. With none, the list has no section headers. */
+  groups?: GroupList['groups'];
+  members?: GroupList['members'];
+  /** False until the first group load settles. The list waits for it, so sections are there on first paint. */
+  groupsLoaded?: boolean;
+  /**
+   * True while a scan or Refresh runs. Group changes that arrive then wait
+   * for it to end, so no shown entry moves without a toggle (ADR-0022).
+   */
+  scanning?: boolean;
   prefs: ListPrefs;
   onPrefsChange(patch: Partial<ListPrefs>): void;
   onAddRoot: RepoListEmptyStateProps['onAddRoot'];
@@ -83,8 +179,13 @@ export function RepoList({
   finishedRoots,
   scanError = null,
   commitTimes = NO_COMMIT_TIMES,
+  lastFinishedScanRepos,
   foundEntries = entries,
   finding = false,
+  groups: latestGroups = NO_GROUPS,
+  members: latestMembers = NO_MEMBERS,
+  groupsLoaded = true,
+  scanning = false,
   prefs,
   onPrefsChange,
   onAddRoot,
@@ -95,17 +196,49 @@ export function RepoList({
       {scanError}
     </p>
   );
+  // The groups the sections use. The first load applies even mid-scan, since
+  // the list shows skeleton rows until then; later changes wait for the scan to end.
+  const [held, setHeld] = useState({ groups: latestGroups, members: latestMembers, loaded: groupsLoaded });
+  if (
+    (!scanning || !held.loaded) &&
+    (held.groups !== latestGroups || held.members !== latestMembers || held.loaded !== groupsLoaded)
+  ) {
+    setHeld({ groups: latestGroups, members: latestMembers, loaded: groupsLoaded });
+  }
+  const { groups, members } = held;
+
   // Search text is never saved, unlike the sort and filter, so it starts empty on every load.
   const [query, setQuery] = useState('');
-  const { visible, total } = useMemo(
+  const sections = useMemo(
     () =>
-      selectVisibleEntries(
+      selectSections(
         entries,
         { query, dirtyOnly: prefs.filter === 'changes', typeFilter: prefs.typeFilter, sort: prefs.sort },
+        groups,
+        members,
         commitTimes,
       ),
-    [entries, query, prefs.filter, prefs.typeFilter, prefs.sort, commitTimes],
+    [entries, query, prefs.filter, prefs.typeFilter, prefs.sort, groups, members, commitTimes],
   );
+  const shown = sections.reduce((sum, section) => sum + section.entries.length, 0);
+
+  // Ids of collapsed sections. Every section starts open. The state lives
+  // only in memory, so a relaunch opens them all again.
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    // Drop a deleted group's id, so its state can't outlive it.
+    const live = new Set([UNGROUPED_ID, ...groups.map((group) => group.id)]);
+    setCollapsed((current) =>
+      [...current].every((id) => live.has(id)) ? current : new Set([...current].filter((id) => live.has(id))),
+    );
+  }, [groups]);
+  const setOpen = (id: string, open: boolean) =>
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (open) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const view = selectListView({ entries: foundEntries, rootErrors, finishedRoots });
   if (view !== 'list') {
@@ -143,17 +276,23 @@ export function RepoList({
         onQueryChange={setQuery}
         prefs={prefs}
         onPrefsChange={onPrefsChange}
-        shown={visible.length}
-        total={total}
+        shown={shown}
+        total={entries.length}
+        lastFinishedScanRepos={lastFinishedScanRepos}
       />
-      {finding ? (
+      {finding || !held.loaded ? (
         <SkeletonRows rows={FINDING_ROWS} label="Finding repositories" />
+      ) : !sections[0]!.header ? (
+        <Cards entries={sections[0]!.entries} label="Repositories" />
       ) : (
-        <ul aria-label="Repositories" {...stylex.props(styles.list)}>
-          {visible.map((entry) => (
-            <li key={entry.id} {...stylex.props(styles.entry)}>
-              <RepoCard entry={entry} />
-            </li>
+        <ul aria-label="Repositories" {...stylex.props(styles.sections)}>
+          {sections.map((section) => (
+            <GroupSection
+              key={section.id}
+              section={section}
+              open={!collapsed.has(section.id)}
+              onToggle={(open) => setOpen(section.id, open)}
+            />
           ))}
         </ul>
       )}

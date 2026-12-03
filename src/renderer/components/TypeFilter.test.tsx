@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { OpenersApi, ProjectType, RepoEntry } from '../../shared/types';
+import type { ListPrefs, OpenersApi, ProjectType, RepoEntry } from '../../shared/types';
+import { useListPrefs } from '../hooks/useListPrefs';
+import { selectAvailableTypes } from '../selectors/repoList';
 import { PROJECT_TYPE_COLORS } from '../theme/projectTypeColors';
 import { NotesProvider } from './EntryNote';
 import { OpenersProvider } from './OpenActions';
@@ -50,12 +52,14 @@ function paintedColors(element: HTMLElement): string[] {
   return values.sort();
 }
 
+const toggleButtons = () => within(screen.getByRole('group', { name: 'Project type' })).queryAllByRole('button');
+
 describe('TypeFilter', () => {
   it('paints a toggle and a card badge for the same type in the same colours', () => {
     render(
       <OpenersProvider value={openers}>
         <NotesProvider value={{ status: 'ready', texts: new Map(), save: vi.fn() }}>
-          <TypeFilter selected={[]} onChange={() => {}} />
+          <TypeFilter lastFinishedScanRepos={[entryWithTypes(['node', 'rust'])]} selected={[]} onChange={() => {}} />
           <RepoCard entry={entryWithTypes(['node', 'rust'])} />
         </NotesProvider>
       </OpenersProvider>,
@@ -72,35 +76,87 @@ describe('TypeFilter', () => {
     expect(paintedColors(nodeBadge)).not.toEqual(paintedColors(rustBadge));
   });
 
-  it('shows one toggle per type in a fixed order, with aria-pressed from the selection', () => {
-    render(<TypeFilter selected={['python']} onChange={() => {}} />);
-    const toggles = within(screen.getByRole('group', { name: 'Project type' })).getAllByRole('button');
-    expect(toggles.map((t) => t.textContent)).toEqual([
-      'Node',
-      'Rust',
-      'Python',
-      'Go',
-      'Swift',
-      'Java',
-      'Kotlin',
-      'Ruby',
-      'PHP',
-      '.NET',
-      'Elixir',
-    ]);
-    expect(toggles.map((t) => t.getAttribute('aria-pressed'))).toEqual(
-      toggles.map((_, i) => (i === 2 ? 'true' : 'false')),
+  it('renders a toggle only for each available type, in the fixed order, with aria-pressed from the selection', () => {
+    const repos = [entryWithTypes(['python', 'node']), entryWithTypes(['dotnet'])];
+    render(<TypeFilter lastFinishedScanRepos={repos} selected={['python']} onChange={() => {}} />);
+    const toggles = toggleButtons();
+    expect(toggles.map((t) => t.textContent)).toEqual(['Node', 'Python', '.NET']);
+    expect(toggles.map((t) => t.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
+    expect(toggles.map((t) => t.dataset.testid)).toEqual(
+      selectAvailableTypes(repos, ['python']).map(({ type }) => `type-toggle-${type}`),
     );
+  });
+
+  it('renders no toggle when no repo has a type and nothing is saved', () => {
+    render(<TypeFilter lastFinishedScanRepos={[entryWithTypes([])]} selected={[]} onChange={() => {}} />);
+    expect(toggleButtons()).toEqual([]);
   });
 
   it('adds a type on press and removes it on a second press, keeping the fixed order', () => {
     const onChange = vi.fn();
-    const { rerender } = render(<TypeFilter selected={['go']} onChange={onChange} />);
+    const repos = [entryWithTypes(['node', 'go'])];
+    const { rerender } = render(<TypeFilter lastFinishedScanRepos={repos} selected={['go']} onChange={onChange} />);
     fireEvent.click(screen.getByRole('button', { name: 'Node' }));
     expect(onChange).toHaveBeenLastCalledWith(['node', 'go']);
 
-    rerender(<TypeFilter selected={['node', 'go']} onChange={onChange} />);
+    rerender(<TypeFilter lastFinishedScanRepos={repos} selected={['node', 'go']} onChange={onChange} />);
     fireEvent.click(screen.getByRole('button', { name: 'Go' }));
     expect(onChange).toHaveBeenLastCalledWith(['node']);
+  });
+
+  it('keeps a saved Ruby selection with no Ruby repo as a pressed toggle until the user clears it', async () => {
+    const saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: ['ruby'] };
+    const api = {
+      getListPrefs: vi.fn(async () => saved),
+      updateListPrefs: vi.fn(async (patch: Partial<ListPrefs>) => ({ ...saved, ...patch })),
+    };
+    const repos = [entryWithTypes(['node'])];
+    let selection: readonly ProjectType[] = [];
+    function Harness() {
+      const [prefs, update] = useListPrefs(api);
+      selection = prefs.typeFilter;
+      return (
+        <TypeFilter
+          lastFinishedScanRepos={repos}
+          selected={prefs.typeFilter}
+          onChange={(typeFilter) => update({ typeFilter })}
+        />
+      );
+    }
+    render(<Harness />);
+    await act(async () => {});
+
+    const ruby = screen.getByRole('button', { name: 'Ruby' });
+    expect(ruby.getAttribute('aria-pressed')).toBe('true');
+    expect(selection).toEqual(['ruby']);
+    expect(toggleButtons().map((t) => t.textContent)).toEqual(['Node', 'Ruby']);
+
+    fireEvent.click(ruby);
+    expect(selection).toEqual([]);
+    expect(api.updateListPrefs).toHaveBeenLastCalledWith({ typeFilter: [] });
+    expect(screen.queryByRole('button', { name: 'Ruby' })).toBeNull();
+    expect(toggleButtons().map((t) => t.textContent)).toEqual(['Node']);
+  });
+});
+
+describe('useListPrefs type filter on load', () => {
+  const load = async (typeFilter: unknown) => {
+    const saved = { sort: 'lastCommit', filter: 'changes', typeFilter } as ListPrefs;
+    const api = {
+      getListPrefs: vi.fn(async () => saved),
+      updateListPrefs: vi.fn(async () => saved),
+    };
+    const { result } = renderHook(() => useListPrefs(api));
+    await act(async () => {});
+    return result.current[0];
+  };
+
+  it('ignores saved values that are not a ProjectType and keeps the rest, absent or not', async () => {
+    const prefs = await load(['cobol', 'ruby', 42, null, 'Node', 'go']);
+    expect(prefs).toEqual({ sort: 'lastCommit', filter: 'changes', typeFilter: ['ruby', 'go'] });
+  });
+
+  it('turns a saved type filter that is not a list into no selection', async () => {
+    expect((await load('ruby')).typeFilter).toEqual([]);
   });
 });

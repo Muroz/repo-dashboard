@@ -44,6 +44,7 @@ async function setup() {
       handle: (channel, listener) => channel === IPC_CHANNELS.notesSave && (saveHandler = listener),
     },
     getSettings: () => ({ roots: ['/code'], skipList: [], ignorePatterns: [] }),
+    getSettingsStore: () => ({ reconcileMemberships: async () => false }),
     getNotesStore: () => store,
     runScan: async (_request, emit) => {
       for (const event of SCAN) emit(event);
