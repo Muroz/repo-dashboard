@@ -132,6 +132,19 @@ describe('useGroups', () => {
     expect(result.current.groups).toEqual(WORK.groups);
   });
 
+  it.each([
+    { error: 'unknown-group', loads: 2 },
+    { error: 'unknown-repo', loads: 1 },
+  ] as const)('has loaded $loads time(s) after a move main refuses with $error', async ({ error, loads }) => {
+    const { api } = fakeApi();
+    api.moveRepoToGroup.mockResolvedValueOnce({ ok: false, error });
+    const { result } = await mounted(api);
+    await act(async () => {
+      expect(await result.current.moveRepoToGroup('/code/app', 'gone')).toEqual({ ok: false, error });
+    });
+    expect(api.listGroups).toHaveBeenCalledTimes(loads);
+  });
+
   it('does not load again when a change throws, and rethrows', async () => {
     const { api } = fakeApi();
     api.createGroup.mockRejectedValueOnce(new Error('ipc down'));

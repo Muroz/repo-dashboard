@@ -1,8 +1,9 @@
 // Records the boxes of every list entry and the Refresh control from the first
 // entry render through a scan, then through a Refresh. Fails if any of those
 // boxes changes by more than 0.5px (ADR-0019 clause 8), first with no groups,
-// then with group section headers. A last case records the type filter's
-// toggles through a Refresh (ADR-0041 clause 6).
+// then with group section headers. Another case checks each card's height with
+// one group. A last case records the type filter's toggles through a Refresh
+// (ADR-0041 clause 6).
 // `layoutShift.ts` holds the recorders and the rules.
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -148,6 +149,23 @@ test.describe('layout shift', () => {
     expect(names(samples[0]), 'sections on the first entry render').toEqual(expected);
     expect(names(samples.at(-1))).toEqual(expected);
     expect(findLayoutShifts(samples)).toEqual([]);
+  });
+
+  // With a group defined, each card's Group select has options to show. Its box
+  // is fixed, so they must not change the card's height.
+  test('no card changes height from first paint to scan end with one group', async () => {
+    const samples = await recordScanAndRefresh((root) => ({
+      groups: [{ id: 'g-web', name: 'Web sites and everything else that runs in a browser' }],
+      groupMembers: [{ realpath: path.join(root, 'bravo'), originUrl: null, groupId: 'g-web' }],
+    }));
+    const scan = samples.filter((sample) => sample.phase === 'scan');
+    const heights = new Map<string, number[]>();
+    for (const { name, box } of scan.flatMap((sample) => sample.entries)) {
+      if (!name.startsWith('section ')) heights.set(name, [...(heights.get(name) ?? []), box.height]);
+    }
+    expect([...heights.keys()].sort()).toEqual([...LAYOUT_REPOS]);
+    const changed = [...heights].filter(([, seen]) => seen.some((height) => Math.abs(height - seen[0]!) > 0.5));
+    expect(changed).toEqual([]);
   });
 
   // ADR-0041 clause 6: the type filter lists the types of the last finished

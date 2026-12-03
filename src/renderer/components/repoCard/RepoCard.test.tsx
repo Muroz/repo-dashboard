@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 
 import '../../notes/testDom';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OpenersApi, RepoEntry } from '../../../shared/types';
+import type { GroupList, GroupResult, GroupsApi, OpenersApi, RepoEntry } from '../../../shared/types';
+import { useGroups } from '../../hooks/useGroups';
 import type { NotesState } from '../../hooks/useNotes';
 import { UPSTREAM_COLORS } from '../../repo/upstreamColors';
+import { UNGROUPED_ID } from '../../selectors/repoList';
 import { NotesProvider } from '../EntryNote';
+import { GroupsProvider } from '../GroupsProvider';
 import { OpenersProvider } from '../OpenActions';
 import * as fx from './fixtures';
 import { RepoCard } from './RepoCard';
@@ -386,6 +389,187 @@ describe('RepoCard', () => {
 
   it('has no worktree section when there are no worktrees', () => {
     expect(within(renderCard(fx.noWorktrees)).queryByTestId('worktrees')).toBeNull();
+  });
+
+  describe('the Group select', () => {
+    const work = { id: 'g-work', name: 'Work' };
+    const side = { id: 'g-side', name: 'A side project' };
+    const entry = fx.cleanWithUpstream;
+    const inGroup = (groupId: string): GroupList['members'] => [{ realpath: entry.id, groupId }];
+    const refuse = (error: 'unknown-group' | 'unknown-repo' | 'limit'): GroupResult => ({ ok: false, error });
+
+    const select = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Group' });
+    const optionNames = () => [...select().options].map((option) => option.textContent);
+    const shownGroup = () => select().selectedOptions[0]!.textContent;
+    const alertText = () => screen.queryByRole('alert')?.textContent ?? null;
+    const settle = () => act(async () => {});
+    const choose = async (value: string) => {
+      fireEvent.change(select(), { target: { value } });
+      await settle();
+    };
+
+    function Card({ api, remountOn }: { api: GroupsApi; remountOn: 'never' | 'groups' }) {
+      const groups = useGroups(api);
+      return (
+        <GroupsProvider value={groups}>
+          <RepoCard key={remountOn === 'groups' ? groups.groups.length : 0} entry={entry} now={fx.NOW} />
+        </GroupsProvider>
+      );
+    }
+
+    /** Renders a card over the real groups hook. `stored.list` is what main holds. */
+    async function renderGrouped(
+      groups: GroupList['groups'],
+      members: GroupList['members'] = [],
+      remountOn: 'never' | 'groups' = 'never',
+    ) {
+      const stored: { list: GroupList } = { list: { groups, members } };
+      const ok = async (): Promise<GroupResult> => ({ ok: true });
+      const api = {
+        listGroups: vi.fn(async () => stored.list),
+        createGroup: vi.fn(ok),
+        renameGroup: vi.fn(ok),
+        deleteGroup: vi.fn(ok),
+        moveRepoToGroup: vi.fn(async (_realpath: string, _groupId: string | null) => ok()),
+      } satisfies GroupsApi;
+      renderWithOpeners(<Card api={api} remountOn={remountOn} />);
+      await settle();
+      return { api, stored };
+    }
+
+    it('lists Ungrouped, then every group in stored order', async () => {
+      await renderGrouped([work, side]);
+      expect(optionNames()).toEqual(['Ungrouped', 'Work', 'A side project']);
+    });
+
+    it("leaves out a stored group that has Ungrouped's own id, as the list does", async () => {
+      await renderGrouped([{ id: UNGROUPED_ID, name: 'Clash' }, work], inGroup(UNGROUPED_ID));
+      expect(optionNames()).toEqual(['Ungrouped', 'Work']);
+      expect(shownGroup()).toBe('Ungrouped');
+    });
+
+    it.each([
+      ['its group', inGroup(side.id), 'A side project'],
+      ['Ungrouped with no membership', [], 'Ungrouped'],
+      ['Ungrouped when the group is missing', inGroup('g-gone'), 'Ungrouped'],
+      ["Ungrouped when only another repo is in a group", [{ realpath: '/code/other', groupId: side.id }], 'Ungrouped'],
+    ])('shows %s', async (_name, members, expected) => {
+      await renderGrouped([work, side], members);
+      expect(shownGroup()).toBe(expected);
+    });
+
+    it('is disabled with no groups and enabled with one', async () => {
+      await renderGrouped([]);
+      expect(select().disabled).toBe(true);
+      expect(optionNames()).toEqual(['Ungrouped']);
+      cleanup();
+      await renderGrouped([work]);
+      expect(select().disabled).toBe(false);
+    });
+
+    it.each([
+      ['a group', [], work.id, work.id, 'Work'],
+      ['Ungrouped', inGroup(work.id), UNGROUPED_ID, null, 'Ungrouped'],
+    ])('choosing %s moves the repo, then shows what main stored', async (_name, before, value, groupId, after) => {
+      const { api, stored } = await renderGrouped([work, side], before);
+      stored.list = { groups: [work, side], members: groupId === null ? [] : inGroup(groupId) };
+      await choose(value);
+      expect(api.moveRepoToGroup.mock.calls).toEqual([[entry.id, groupId]]);
+      expect(shownGroup()).toBe(after);
+      expect(alertText()).toBeNull();
+    });
+
+    it('keeps the stored group until main replies', async () => {
+      const { api } = await renderGrouped([work, side], inGroup(work.id));
+      api.moveRepoToGroup.mockReturnValueOnce(new Promise(() => {}));
+      await choose(side.id);
+      expect(shownGroup()).toBe('Work');
+    });
+
+    it('says the group no longer exists, reloads the groups and shows the stored group', async () => {
+      const { api, stored } = await renderGrouped([work, side], inGroup(work.id));
+      api.moveRepoToGroup.mockResolvedValueOnce(refuse('unknown-group'));
+      stored.list = { groups: [work], members: inGroup(work.id) };
+      await choose(side.id);
+      expect(within(screen.getByTestId('open-actions')).getByRole('alert').textContent).toBe(
+        'That group no longer exists.',
+      );
+      expect(api.listGroups).toHaveBeenCalledTimes(2);
+      expect(optionNames()).toEqual(['Ungrouped', 'Work']);
+      expect(shownGroup()).toBe('Work');
+    });
+
+    it('keeps the message when the reload remounts the card in another section', async () => {
+      const { api, stored } = await renderGrouped([work], [], 'groups');
+      api.moveRepoToGroup.mockResolvedValueOnce(refuse('unknown-group'));
+      stored.list = { groups: [], members: [] };
+      await choose(work.id);
+      expect(select().disabled).toBe(true);
+      expect(alertText()).toBe('That group no longer exists.');
+    });
+
+    it.each([
+      ['unknown-repo', async () => refuse('unknown-repo'), 'This repo is no longer in the scan.'],
+      ['another refusal', async () => refuse('limit'), 'Could not change the group.'],
+      ['a rejected call', async () => Promise.reject(new Error('disk full')), 'Could not change the group.'],
+    ])('shows a message for %s and keeps the stored group', async (_name, reply, message) => {
+      const { api } = await renderGrouped([work, side], inGroup(work.id));
+      api.moveRepoToGroup.mockImplementationOnce(reply);
+      await choose(side.id);
+      expect(alertText()).toBe(message);
+      expect(shownGroup()).toBe('Work');
+      expect(api.listGroups).toHaveBeenCalledTimes(1);
+    });
+
+    it('clears the message on the next move', async () => {
+      const { api } = await renderGrouped([work, side]);
+      api.moveRepoToGroup.mockResolvedValueOnce(refuse('unknown-repo'));
+      await choose(side.id);
+      expect(alertText()).not.toBeNull();
+      await choose(work.id);
+      expect(alertText()).toBeNull();
+    });
+
+    it('ignores a late failure of an earlier move', async () => {
+      const { api } = await renderGrouped([work, side]);
+      let replyLate!: (result: GroupResult) => void;
+      api.moveRepoToGroup.mockReturnValueOnce(new Promise((resolve) => (replyLate = resolve)));
+      await choose(side.id);
+      await choose(work.id);
+      await act(async () => replyLate(refuse('unknown-repo')));
+      expect(alertText()).toBeNull();
+    });
+
+    it('shares one error line with the open actions, and the newest result shows', async () => {
+      const { api } = await renderGrouped([work, side]);
+      const finder = screen.getByRole('button', { name: 'Reveal in Finder' });
+      vi.mocked(openers.revealInFinder).mockResolvedValueOnce({ ok: false, code: 'FAILED' });
+      fireEvent.click(finder);
+      await settle();
+      expect(alertText()).toBe('Could not open this folder.');
+
+      api.moveRepoToGroup.mockResolvedValueOnce(refuse('unknown-repo'));
+      await choose(side.id);
+      expect(screen.getAllByRole('alert')).toHaveLength(1);
+      expect(alertText()).toBe('This repo is no longer in the scan.');
+
+      fireEvent.click(finder);
+      await settle();
+      expect(alertText()).toBeNull();
+    });
+
+    it('shows a group name as plain text', async () => {
+      const name = '<img src=x> **bold**';
+      await renderGrouped([{ id: 'g-x', name }], inGroup('g-x'));
+      expect(shownGroup()).toBe(name);
+      expect(select().title).toBe(name);
+      expect([...select().selectedOptions[0]!.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+    });
+
+    it.each([fx.loading, fx.failed])('is on a card with no details: $status', (shown) => {
+      renderCard(shown);
+      expect(select().disabled).toBe(true);
+    });
   });
 
   it('shows a loading placeholder and no details while git runs', () => {

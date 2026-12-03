@@ -150,6 +150,32 @@ export function selectVisibleEntries(
 export const UNGROUPED_ID = 'ungrouped';
 
 /**
+ * The groups the list and the cards show, in stored order. A hand-edited
+ * settings file could give a group the id `ungrouped`; it is left out, so its
+ * repos stay Ungrouped and the two never share an id.
+ */
+export function selectShownGroups(groups: readonly RepoGroup[]): RepoGroup[] {
+  return groups.filter((group) => group.id !== UNGROUPED_ID);
+}
+
+/**
+ * Each grouped repo's group id, by realpath. A repo whose group is not shown
+ * has no entry, so it is Ungrouped (ADR-0040 clause 7). Realpaths are only
+ * compared (ADR-0040 clause 10).
+ */
+export function selectGroupIds(
+  groups: readonly RepoGroup[],
+  members: GroupList['members'],
+): ReadonlyMap<string, string> {
+  const shown = new Set(selectShownGroups(groups).map((group) => group.id));
+  const groupIds = new Map<string, string>();
+  for (const { realpath, groupId } of members) {
+    if (shown.has(groupId) && !groupIds.has(realpath)) groupIds.set(realpath, groupId);
+  }
+  return groupIds;
+}
+
+/**
  * One block of the list. `header` is false only for the single section shown
  * when there are no groups. `name` of a group section is text the user wrote:
  * render it only as text (ADR-0040 clause 10).
@@ -176,22 +202,16 @@ export function selectSections(
   commitTimes: ReadonlyMap<string, number> = new Map(),
 ): RepoSection[] {
   const { visible } = selectVisibleEntries(repos, view, commitTimes);
-  // A hand-edited settings file could name a group `ungrouped`; its repos
-  // stay Ungrouped so the two sections never share an id.
-  const shownGroups = groups.filter((group) => group.id !== UNGROUPED_ID);
+  const shownGroups = selectShownGroups(groups);
   if (shownGroups.length === 0) return [{ id: UNGROUPED_ID, name: 'Ungrouped', header: false, entries: visible }];
 
   const sections = new Map<string, RepoSection>(
     shownGroups.map((group) => [group.id, { id: group.id, name: group.name, header: true, entries: [] }]),
   );
-  // Realpaths are only compared, as the keys `id` and `member.realpath`.
-  const groupOf = new Map<string, string>();
-  for (const member of members) {
-    if (sections.has(member.groupId) && !groupOf.has(member.realpath)) groupOf.set(member.realpath, member.groupId);
-  }
+  const groupIds = selectGroupIds(groups, members);
   const ungrouped: RepoSection = { id: UNGROUPED_ID, name: 'Ungrouped', header: true, entries: [] };
   for (const entry of visible) {
-    const groupId = groupOf.get(entry.id);
+    const groupId = groupIds.get(entry.id);
     (groupId === undefined ? ungrouped : sections.get(groupId)!).entries.push(entry);
   }
   return [...sections.values(), ungrouped];

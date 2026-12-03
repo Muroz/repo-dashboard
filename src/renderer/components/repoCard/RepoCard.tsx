@@ -2,9 +2,12 @@ import * as stylex from '@stylexjs/stylex';
 import { PROJECT_TYPE_LABELS, type RepoDetails as RepoDetailsData, type RepoEntry } from '../../../shared/types';
 import { upstreamEdgeStyle, upstreamPillStyle, upstreamTone } from '../../repo/upstreamColors';
 import { upstreamLabel, upstreamState } from '../../repo/upstreamState';
+import { UNGROUPED_ID } from '../../selectors/repoList';
 import { typeColorStyle } from '../../theme/projectTypeColors';
 import { badgeStyles } from '../badgeStyles';
+import { controlStyles } from '../controlStyles';
 import { EntryNote } from '../EntryNote';
+import { useRepoGroups } from '../GroupsProvider';
 import { OpenActions } from '../OpenActions';
 import { RepoDetails } from '../RepoDetails';
 import { GIT_DETAILS_ROWS, rowStyles } from '../rowLayout';
@@ -33,9 +36,35 @@ const styles = stylex.create({
   header: {
     justifyContent: 'space-between',
   },
+  // A basis of 0 makes a long name give way to the buttons and their error
+  // line. The minimum keeps part of the name next to a long error.
   title: {
+    flexBasis: 0,
     flexGrow: 1,
+    minWidth: 'calc(var(--space-8) * 3)',
     overflow: 'hidden',
+  },
+  pathRow: {
+    justifyContent: 'space-between',
+  },
+  groupLabel: {
+    alignItems: 'center',
+    color: 'var(--color-text-muted)',
+    display: 'inline-flex',
+    flexShrink: 0,
+    fontSize: 'var(--font-size-sm)',
+    gap: 'var(--space-3)',
+  },
+  // A fixed box, so neither the groups loading nor a long name moves the card.
+  groupSelect: {
+    fontSize: 'var(--font-size-sm)',
+    height: 'var(--row-height-sm)',
+    opacity: {
+      default: null,
+      ':disabled': 0.6,
+    },
+    paddingBlock: 0,
+    width: 'calc(var(--space-8) * 5)',
   },
   name: {
     fontSize: 'var(--font-size-lg)',
@@ -58,9 +87,9 @@ export interface RepoCardProps {
  * commit lists call the one from `CommitsProvider`, only when opened. Its note
  * saves through `NotesProvider`. Its Update button calls the one from
  * `FastForwardProvider`, only after a confirmation. A worktree row reads its
- * details through `WorktreeRowsProvider`, only when expanded. The card shows
- * the remote URL as received: the main process strips credentials (ADR-0004
- * clause 7).
+ * details through `WorktreeRowsProvider`, only when expanded. Its Group select
+ * moves the repo through `GroupsProvider`. The card shows the remote URL as
+ * received: the main process strips credentials (ADR-0004 clause 7).
  *
  * Every row has a fixed height, so the card keeps its height from the first
  * render: the git details take the rows `GitDetailsSkeleton` reserved, and
@@ -68,6 +97,7 @@ export interface RepoCardProps {
  * note editor open inline through `Disclosure` (ADR-0019 clauses 5 and 6).
  */
 export function RepoCard({ entry, now }: RepoCardProps) {
+  const { errors, clearError } = useRepoGroups();
   // A Refresh that fails replaces the last scan's details with the error.
   const details = entry.status === 'error' ? undefined : entry.details;
   const state = details === undefined ? undefined : upstreamState(details);
@@ -106,12 +136,19 @@ export function RepoCard({ entry, now }: RepoCardProps) {
             </span>
           )}
         </span>
-        <OpenActions target={entry.path} label={entry.name} size="md" />
+        <OpenActions
+          target={entry.path}
+          label={entry.name}
+          size="md"
+          error={errors.get(entry.id)}
+          onClearError={() => clearError(entry.id)}
+        />
       </div>
-      <div {...stylex.props(rowStyles.row)}>
+      <div {...stylex.props(rowStyles.row, styles.pathRow)}>
         <span data-testid="repo-path" title={entry.displayPath} {...stylex.props(mono, rowStyles.truncate)}>
           {entry.displayPath}
         </span>
+        <GroupSelect realpath={entry.id} />
       </div>
       {/* An entry with details keeps showing them while a Refresh reads it
           again, so the skeleton shows only before the first result (ADR-0019 clause 5). */}
@@ -124,6 +161,34 @@ export function RepoCard({ entry, now }: RepoCardProps) {
       )}
       <EntryNote realpath={entry.id} label={entry.name} />
     </article>
+  );
+}
+
+/**
+ * Always shows the stored group, so a refused move puts the old choice back.
+ * Group names are text the user wrote: text children only (ADR-0040 clause 10).
+ */
+function GroupSelect({ realpath }: { realpath: string }) {
+  const { groups, groupIds, move } = useRepoGroups();
+  const value = groupIds.get(realpath) ?? UNGROUPED_ID;
+  return (
+    <label {...stylex.props(styles.groupLabel)}>
+      <span>Group</span>
+      <select
+        value={value}
+        title={groups.find((group) => group.id === value)?.name}
+        disabled={groups.length === 0}
+        onChange={(event) => move(realpath, event.target.value === UNGROUPED_ID ? null : event.target.value)}
+        {...stylex.props(controlStyles.field, controlStyles.focusRing, rowStyles.truncate, styles.groupSelect)}
+      >
+        <option value={UNGROUPED_ID}>Ungrouped</option>
+        {groups.map((group) => (
+          <option key={group.id} value={group.id}>
+            {group.name}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
