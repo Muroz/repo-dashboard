@@ -822,6 +822,9 @@ export type WorktreeDetailsApi = Pick<RepoDashboardApi, 'getWorktreeDetails' | '
 /** The part of `RepoDashboardApi` the Update button uses. */
 export type FastForwardApi = Pick<RepoDashboardApi, 'fastForward'>;
 
+/** The part of `RepoDashboardApi` a card's web page link uses. */
+export type RepoPageApi = Pick<RepoDashboardApi, 'openRepoWebPage'>;
+
 /** The part of `RepoDashboardApi` the commit list uses. */
 export type CommitsApi = Pick<RepoDashboardApi, 'getCommitsBetween'>;
 

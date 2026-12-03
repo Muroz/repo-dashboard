@@ -1,9 +1,16 @@
 import * as stylex from '@stylexjs/stylex';
-import { PROJECT_TYPE_LABELS, type RepoDetails as RepoDetailsData, type RepoEntry } from '../../../shared/types';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import {
+  PROJECT_TYPE_LABELS,
+  type RepoDetails as RepoDetailsData,
+  type RepoEntry,
+  type RepoPageApi,
+} from '../../../shared/types';
 import { upstreamEdgeStyle, upstreamPillStyle, upstreamTone } from '../../repo/upstreamColors';
 import { upstreamLabel, upstreamState } from '../../repo/upstreamState';
 import { typeColorStyle } from '../../theme/projectTypeColors';
 import { badgeStyles } from '../badgeStyles';
+import { controlStyles } from '../controlStyles';
 import { EntryNote } from '../EntryNote';
 import { OpenActions } from '../OpenActions';
 import { RepoDetails } from '../RepoDetails';
@@ -46,6 +53,16 @@ const styles = stylex.create({
   },
 });
 
+// The default lets a card render without a provider; its link then reports STALE.
+const RepoPageContext = createContext<RepoPageApi>({
+  openRepoWebPage: async () => ({ ok: false, error: 'STALE' }),
+});
+
+/** Gives every `RepoCard` below it the bridge call that opens a web page. `App` passes the preload API. */
+export const RepoPageProvider = RepoPageContext.Provider;
+
+const STALE_LINK_MESSAGE = 'This link is out of date. Refresh to update it.';
+
 export interface RepoCardProps {
   entry: RepoEntry;
   /** The clock for relative dates. Tests pass a fixed one. */
@@ -57,7 +74,8 @@ export interface RepoCardProps {
  * reads no IPC. Its open buttons call the bridge from `OpenersProvider`. Its
  * commit lists call the one from `CommitsProvider`, only when opened. Its note
  * saves through `NotesProvider`. Its Update button calls the one from
- * `FastForwardProvider`, only after a confirmation. A worktree row reads its
+ * `FastForwardProvider`, only after a confirmation. Its web page link calls the
+ * one from `RepoPageProvider`, only when clicked. A worktree row reads its
  * details through `WorktreeRowsProvider`, only when expanded. The card shows
  * the remote URL as received: the main process strips credentials (ADR-0004
  * clause 7).
@@ -128,13 +146,41 @@ export function RepoCard({ entry, now }: RepoCardProps) {
 }
 
 /**
+ * Opens the repo's web page. It sends main only the realpath, and main builds
+ * the URL itself (ADR-0042 clause 6). New details clear the error.
+ */
+function useOpenWebPage(realpath: string, details: RepoDetailsData) {
+  const api = useContext(RepoPageContext);
+  const [error, setError] = useState<string | null>(null);
+  const latestRequest = useRef(0);
+  useEffect(() => {
+    // A reply to a click made before these details must not show.
+    latestRequest.current += 1;
+    setError(null);
+  }, [details]);
+
+  const open = () => {
+    const request = ++latestRequest.current;
+    const fail = () => {
+      if (request === latestRequest.current) setError(STALE_LINK_MESSAGE);
+    };
+    setError(null);
+    api.openRepoWebPage(realpath).then((result) => {
+      if (!result.ok) fail();
+    }, fail);
+  };
+  return { error, open };
+}
+
+/**
  * The card's git details in `GIT_DETAILS_ROWS` fixed rows: `RepoDetails`
  * (branch and counts, upstream with the Update button, last commit), remote,
  * and the worktree heading or an empty row. Only an open commit list or
  * worktree section adds height.
  */
 export function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetailsData; now: Date }) {
-  const { remoteUrl, worktrees } = details;
+  const { remoteUrl, webPageUrl, worktrees } = details;
+  const webPage = useOpenWebPage(entry.id, details);
   // Worktree paths reach the renderer in full. Reuse the home folder the main
   // process abbreviated in `displayPath`, so the renderer needs no `os` call.
   const home = homeDirFromDisplayPath(entry.path, entry.displayPath) ?? '';
@@ -147,6 +193,7 @@ export function Details({ entry, details, now }: { entry: RepoEntry; details: Re
         now={now}
         showUpdate
         update={{ id: entry.id, name: entry.name, details }}
+        webPageError={webPage.error}
       />
 
       <div {...stylex.props(rowStyles.row, styles.text)}>
@@ -157,6 +204,18 @@ export function Details({ entry, details, now }: { entry: RepoEntry; details: Re
             <TermLabel term="remote" truncateTitle={remoteUrl}>
               {remoteUrl}
             </TermLabel>
+          )}
+          {/* The URL comes from the repo, so it is only ever title text (ADR-0042 clause 7). */}
+          {webPageUrl !== null && (
+            <button
+              type="button"
+              data-testid="web-page-link"
+              title={webPageUrl}
+              onClick={webPage.open}
+              {...stylex.props(controlStyles.quiet, controlStyles.link, controlStyles.focusRing, rowStyles.fixed)}
+            >
+              Open web page
+            </button>
           )}
         </div>
       </div>

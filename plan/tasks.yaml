@@ -3224,7 +3224,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-065
-    status: todo
+    status: done
     title: "Groups editor in Settings: create, rename and delete groups"
     description: Adds a Groups section to Settings where the user creates a group by
       name, renames it inline and deletes it. Deleting a group sends its repos to
@@ -3428,7 +3428,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-069
-    status: todo
+    status: done
     title: Move the type filter toggles to their own wrapping row under the search
       bar, sized for all eleven types
     description: Moves TypeFilter out of the toolbar into its own row directly under
@@ -3709,7 +3709,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-074
-    status: todo
+    status: done
     title: Web page link on each repo card, with an offline e2e check
     description: Shows a link on the card's existing remote line that opens the
       repo's web page through `openRepoWebPage(realpath)` from T-073. A repo with

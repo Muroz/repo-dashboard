@@ -15,6 +15,7 @@ export const FIXTURE_REPOS = {
   noCommit: 'no-commit',
   withRemote: 'with-remote',
   noRemote: 'no-remote',
+  webPage: 'web-page',
 } as const;
 
 /** The linked worktree of `main`, a sibling folder under the same root. */
@@ -122,6 +123,11 @@ export function buildFixtureTree(root: string, configDir: string): void {
   const noRemote = path.join(root, FIXTURE_REPOS.noRemote);
   committedRepo(git, noRemote);
   staleIndexEntry(noRemote, 'README.md');
+
+  const webPage = path.join(root, FIXTURE_REPOS.webPage);
+  committedRepo(git, webPage);
+  // `remote add` only writes the config; nothing fetches from this host.
+  git(webPage, 'remote', 'add', 'origin', 'https://github.com/example/fixture.git');
 }
 
 /** The repos `buildLayoutFixture` makes under its root, in name order. */

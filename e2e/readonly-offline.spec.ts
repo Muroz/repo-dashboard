@@ -256,9 +256,11 @@ test.describe('read-only and offline', () => {
       await expect(card(FIXTURE_REPOS.main).getByTestId('worktree-branch')).toHaveText(['feature']);
       await expect(card(FIXTURE_REPOS.noCommit).getByText('No commits yet')).toBeVisible();
       await expect(card(FIXTURE_REPOS.noRemote).getByText('No remote')).toBeVisible();
-      await expect(card(FIXTURE_REPOS.withRemote).getByTestId('remote')).toHaveText(
-        'https://example.invalid/with-remote.git',
-      );
+      await expect(
+        card(FIXTURE_REPOS.withRemote)
+          .getByTestId('remote')
+          .getByText('https://example.invalid/with-remote.git', { exact: true }),
+      ).toBeVisible();
 
       await refresh(page);
       await waitForListing(page, Object.values(FIXTURE_REPOS));
@@ -305,6 +307,31 @@ test.describe('read-only and offline', () => {
         window.destroy();
       }, probe);
       await expect.poll(() => readJsonLines(ws.netLog)).toEqual([{ url: probe }]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('a card shows its web page link without the network', async () => {
+    // ADR-0042 clause 4: building the URL is string work. The app's network
+    // lockdown blocks every request and logs it, so an empty log means none was
+    // tried. The test never clicks the link, which would open a real browser.
+    const root = path.join(ws.base, 'repos');
+    buildFixtureTree(root, ws.configDir);
+    const app = await launch(ws, root);
+    const requested = watchNetworkUrls(app);
+    try {
+      const page = await app.firstWindow();
+      await waitForListing(page, Object.values(FIXTURE_REPOS));
+      const card = page
+        .getByTestId('repo-card')
+        .filter({ has: page.getByTestId('repo-name').getByText(FIXTURE_REPOS.webPage, { exact: true }) });
+      await expect(card.getByTestId('web-page-link')).toHaveText('Open web page');
+      await expect(card.getByTestId('web-page-link')).toBeVisible();
+
+      expect(requested.all.length).toBeGreaterThan(0);
+      expect(requested.network).toEqual([]);
+      expect(readJsonLines(ws.netLog)).toEqual([]);
     } finally {
       await app.close();
     }
