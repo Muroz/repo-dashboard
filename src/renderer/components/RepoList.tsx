@@ -10,6 +10,7 @@ import { ListToolbar } from './ListToolbar';
 import { RepoListEmptyState, type RepoListEmptyStateProps } from './RepoListEmptyState';
 import { RepoCard } from './repoCard/RepoCard';
 import { SkeletonRows } from './skeletons/SkeletonRows';
+import { TypeFilter } from './TypeFilter';
 
 const NO_COMMIT_TIMES: ReadonlyMap<string, number> = new Map();
 const NO_GROUPS: GroupList['groups'] = [];
@@ -278,7 +279,11 @@ export function RepoList({
         onPrefsChange={onPrefsChange}
         shown={shown}
         total={entries.length}
+      />
+      <TypeFilter
         lastFinishedScanRepos={lastFinishedScanRepos}
+        selected={prefs.typeFilter}
+        onChange={(typeFilter) => onPrefsChange({ typeFilter })}
       />
       {finding || !held.loaded ? (
         <SkeletonRows rows={FINDING_ROWS} label="Finding repositories" />

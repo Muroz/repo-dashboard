@@ -9,6 +9,7 @@ function sample(entries: [string, Box][], over: Partial<LayoutSample> = {}): Lay
     phase: 'scan',
     busy: true,
     loading: 0,
+    typeToggles: 0,
     refresh: REFRESH,
     entries: entries.map(([name, b]) => ({ name, box: b })),
     ...over,

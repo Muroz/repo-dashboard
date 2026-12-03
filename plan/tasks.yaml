@@ -3428,7 +3428,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-069
-    status: todo
+    status: done
     title: Move the type filter toggles to their own wrapping row under the search
       bar, sized for all eleven types
     description: Moves TypeFilter out of the toolbar into its own row directly under
