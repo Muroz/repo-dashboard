@@ -4281,7 +4281,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-083
-    status: todo
+    status: done
     title: "Renderer boundary check: no native select outside Select.tsx"
     description: Add a rule to `scripts/check-renderer-boundaries.mts` that fails on
       a native `<select>` element in any renderer `.tsx` file except

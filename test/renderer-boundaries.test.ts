@@ -588,6 +588,54 @@ describe('findViolations: Radix Select imports', () => {
   });
 });
 
+// ADR-0045 clause 1. The scanned folder is src/renderer, as in `pnpm run lint:renderer`.
+describe('findViolations: native select elements', () => {
+  const NATIVE = 'const e = <select />;\n';
+  const report = (text: string, file = 'src/renderer/views/Other.tsx'): string[] =>
+    findViolations([{ file, text }], 'src/renderer').map((v) => `${v.file}:${v.line}: ${v.message}`);
+  const hit = (line: number, file = 'src/renderer/views/Other.tsx'): string =>
+    `${file}:${line}: native <select> outside components/Select.tsx; use its Select component (ADR-0045 clause 1)`;
+
+  it.each([
+    ['<select></select>', 'const e = (\n  <select></select>\n);', [2]],
+    ['<select />', 'const e = (\n  <select />\n);', [2]],
+    ['each one in a file', 'const e = (\n  <p>\n    <select />\n    <select><option /></select>\n  </p>\n);', [3, 4]],
+  ])('reports %s at its line', (_name, text, expected) => {
+    expect(report(text)).toEqual(expected.map((line) => hit(line)));
+  });
+
+  it.each([
+    ['<Select />', 'const e = <Select />;'],
+    ['<select> in a comment', '// <select>\n/* <select></select> */\nconst e = <p>{/* <select /> */}</p>;'],
+    ['<select> in a string', "const s = '<select></select>';\nconst t = `<select />`;\nconst e = <p title=\"<select>\" />;"],
+  ])('ignores %s', (_name, text) => {
+    expect(report(text)).toEqual([]);
+  });
+
+  it('allows the element only in src/renderer/components/Select.tsx', () => {
+    expect(report(NATIVE, 'src/renderer/components/Select.tsx')).toEqual([]);
+    for (const file of ['src/renderer/lib/components/Select.tsx', 'src/renderer/components/Select.test.tsx']) {
+      expect(report(NATIVE, file)).toEqual([hit(1, file)]);
+    }
+  });
+
+  it('reads only .tsx files, so a type assertion in a .ts file is not an element', () => {
+    expect(report('const s = <select>value;', 'src/renderer/a.ts')).toEqual([]);
+    expect(report(NATIVE, 'src/renderer/notes.md')).toEqual([]);
+  });
+
+  it('fails the script on each form, tests included, naming file and line', () => {
+    const dir = fixture({
+      'views/Open.tsx': 'export const x = 1;\nexport const e = <select></select>;\n',
+      'views/Closed.test.tsx': 'export const e = <select />;\n',
+    });
+    const { status, output } = check(dir);
+    expect(status).toBe(1);
+    expect(output).toMatch(/views\/Open\.tsx:2: native <select>/);
+    expect(output).toMatch(/views\/Closed\.test\.tsx:1: native <select>/);
+  });
+});
+
 describe('package.json wiring', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
     scripts: Record<string, string>;

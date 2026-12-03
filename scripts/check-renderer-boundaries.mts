@@ -8,7 +8,8 @@
 // the main process opens them. The Fetch on refresh help's link and dialog may
 // not name `openPath`, `openExternal` or a web address at all. Only
 // `selectors/repoList.ts` may import `ALL_PROJECT_TYPES`, and only
-// `components/Select.tsx` may import `@radix-ui/react-select`. The rules are in:
+// `components/Select.tsx` may import `@radix-ui/react-select` or contain a native
+// `<select>` element. The rules are in:
 // - ADR-0025, docs/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md
 // - ADR-0024 clause 2, docs/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md
 // - ADR-0034 clauses 1, 2 and 4, docs/adr/0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md
@@ -16,7 +17,7 @@
 // - ADR-0042 clause 5
 // - ADR-0038 clause 4
 // - ADR-0041 clause 5
-// - ADR-0045 clause 2
+// - ADR-0045 clauses 1 and 2
 //
 // Usage: tsx scripts/check-renderer-boundaries.mts [folder]   (default: src/renderer)
 //
@@ -26,7 +27,8 @@
 // LICENSE.txt, and parse those components with TypeScript. The preview-token
 // rule parses only .ts/.tsx files (not tests) and .css files, and the opening
 // and project-type rules only .ts/.tsx files (not tests). The Radix Select rule
-// parses every .ts/.tsx file, tests included. None of these five reads comments.
+// parses every .ts/.tsx file and the native select rule every .tsx file, tests
+// included. None of these six reads comments.
 //
 // The main process picks the theme by setting `nativeTheme.themeSource`, and
 // Chromium then applies `@media (prefers-color-scheme: dark)` in `tokens.css`
@@ -270,7 +272,7 @@ function projectTypesHits(text: string, file: string): Hit[] {
   return hits;
 }
 
-/** The one file, relative to the scanned folder, that may import Radix Select. */
+/** The one file, relative to the scanned folder, that may import Radix Select or contain a native `<select>`. */
 const SELECT_FILE = 'components/Select.tsx';
 const SELECT_PACKAGE = '@radix-ui/react-select';
 
@@ -293,6 +295,23 @@ function selectImportHits(text: string, file: string): Hit[] {
       hits.push({
         offset: node.getStart(source),
         message: `import of ${SELECT_PACKAGE} outside ${SELECT_FILE}; use its Select component (ADR-0045 clause 2)`,
+      });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return hits;
+}
+
+/** ADR-0045 clause 1, for one .tsx file. */
+function nativeSelectHits(text: string, file: string): Hit[] {
+  const source = parseScript(text, file);
+  const hits: Hit[] = [];
+  const visit = (node: ts.Node): void => {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(source) === 'select') {
+      hits.push({
+        offset: node.getStart(source),
+        message: `native <select> outside ${SELECT_FILE}; use its Select component (ADR-0045 clause 1)`,
       });
     }
     ts.forEachChild(node, visit);
@@ -430,6 +449,10 @@ export const RULES: readonly Rule[] = [
     // ADR-0045 clause 2.
     find: (text, file) => (SCRIPT_FILE.test(file) && file !== SELECT_FILE ? selectImportHits(text, file) : []),
   },
+  {
+    // ADR-0045 clause 1.
+    find: (text, file) => (file.endsWith('.tsx') && file !== SELECT_FILE ? nativeSelectHits(text, file) : []),
+  },
 ];
 
 function lineAt(text: string, offset: number): number {
@@ -484,7 +507,7 @@ function main(): void {
     return;
   }
   console.log(
-    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell, ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE} and ${SELECT_PACKAGE} only in ${SELECT_FILE}, under ${folder}.`,
+    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell, ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE}, ${SELECT_PACKAGE} and native <select> only in ${SELECT_FILE}, under ${folder}.`,
   );
 }
 
