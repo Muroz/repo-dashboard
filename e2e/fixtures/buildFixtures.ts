@@ -167,6 +167,20 @@ export function buildTypedRepos(root: string, configDir: string, repos: Readonly
   }
 }
 
+/** The repo `buildUnfetchableRepo` makes under its root. */
+export const UNFETCHABLE_REPO = 'unfetchable';
+
+/**
+ * Builds one committed repo under `root` whose origin is a local path that
+ * doesn't exist, so a fetch fails without using the network.
+ */
+export function buildUnfetchableRepo(root: string, configDir: string): void {
+  const git = gitRunner(configDir);
+  const dir = path.join(root, UNFETCHABLE_REPO);
+  committedRepo(git, dir);
+  git(dir, 'remote', 'add', 'origin', path.join(configDir, 'missing-origin'));
+}
+
 /** The repos `buildAheadFixture` makes under its root. The one at index `i` is `i + 1` commits ahead. */
 export const AHEAD_REPOS = ['ahead-a', 'ahead-b', 'ahead-c', 'ahead-d'] as const;
 

@@ -21,7 +21,7 @@ export interface LayoutSample {
   refresh: Box;
   /**
    * Every list entry, top to bottom, by repo name, then every group section
-   * header as `section <id>`.
+   * header as `section <id>`, then every fetch error as `fetch error <repo>`.
    */
   entries: { name: string; box: Box }[];
 }
@@ -155,6 +155,10 @@ export function recordLayout(): void {
           box: boxOf(entry),
         })),
         ...headers,
+        ...[...list.querySelectorAll('[data-testid="fetch-error-box"]')].map((error) => ({
+          name: `fetch error ${error.closest('[data-testid="repo-entry"]')?.querySelector('[data-testid="repo-name"]')?.textContent ?? ''}`,
+          box: boxOf(error),
+        })),
       ],
     });
   };

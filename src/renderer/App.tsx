@@ -242,7 +242,12 @@ export function App({ api, store: givenStore }: AppProps) {
         </div>
       </NoteLinksProvider>
       <div hidden={view !== 'settings'}>
-        <SettingsView api={api} reloadKey={rootsAdded} onAllowFastForwardChange={setAllowFastForward} />
+        <SettingsView
+          api={api}
+          groups={groups}
+          reloadKey={rootsAdded}
+          onAllowFastForwardChange={setAllowFastForward}
+        />
       </div>
     </main>
   );

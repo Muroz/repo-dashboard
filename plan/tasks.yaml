@@ -2994,7 +2994,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-061
-    status: todo
+    status: done
     title: Show the help link under every card fetch error, chosen by result kind,
       never by stderr
     description: "Every fetch failure a card shows gains the shared FetchHelpLink
@@ -3224,7 +3224,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-065
-    status: todo
+    status: done
     title: "Groups editor in Settings: create, rename and delete groups"
     description: Adds a Groups section to Settings where the user creates a group by
       name, renames it inline and deletes it. Deleting a group sends its repos to
