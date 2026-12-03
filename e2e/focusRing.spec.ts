@@ -110,7 +110,7 @@ test('every control from the toolbar to the first card note button shows a focus
     'input[checkbox]',
     'button Node',
     'button Go',
-    'select',
+    'button Sort',
     `button Open ${firstName} in VS Code`,
     'button Reveal in Finder',
     'button Open Terminal',

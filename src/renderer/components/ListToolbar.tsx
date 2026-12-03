@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ListPrefs, SortOrder } from '../../shared/types';
 import { controlStyles } from './controlStyles';
+import { Select } from './Select';
 
 const styles = stylex.create({
   toolbar: {
@@ -22,9 +23,17 @@ const styles = stylex.create({
     fontSize: 'var(--font-size-md)',
     gap: 'var(--space-3)',
   },
-  // A wider gap than the checkbox label, so "Sort" doesn't crowd its select.
-  sortLabel: {
+  // A wider gap than the checkbox label, so "Sort" doesn't crowd its dropdown.
+  sort: {
+    alignItems: 'center',
+    color: 'var(--color-text)',
+    display: 'inline-flex',
+    fontSize: 'var(--font-size-md)',
     gap: 'var(--space-4)',
+  },
+  // Fits the longest label, so choosing an option never resizes the dropdown.
+  sortControl: {
+    width: 'calc(var(--space-8) * 7)',
   },
   count: {
     color: 'var(--color-text-muted)',
@@ -37,6 +46,8 @@ const SORT_LABELS: Record<SortOrder, string> = {
   name: 'Name (A–Z)',
   lastCommit: 'Last commit (newest first)',
 };
+
+const SORT_OPTIONS = Object.entries(SORT_LABELS).map(([value, label]) => ({ value, label }));
 
 export interface ListToolbarProps {
   query: string;
@@ -67,20 +78,17 @@ export function ListToolbar({ query, onQueryChange, prefs, onPrefsChange, shown,
         />
         Has changes
       </label>
-      <label {...stylex.props(styles.label, styles.sortLabel)}>
+      <div {...stylex.props(styles.sort)}>
         <span>Sort</span>
-        <select
-          value={prefs.sort}
-          onChange={(event) => onPrefsChange({ sort: event.target.value as SortOrder })}
-          {...stylex.props(controlStyles.field, controlStyles.focusRing)}
-        >
-          {(Object.keys(SORT_LABELS) as SortOrder[]).map((sort) => (
-            <option key={sort} value={sort}>
-              {SORT_LABELS[sort]}
-            </option>
-          ))}
-        </select>
-      </label>
+        <div {...stylex.props(styles.sortControl)}>
+          <Select
+            label="Sort"
+            value={prefs.sort}
+            options={SORT_OPTIONS}
+            onChange={(sort) => onPrefsChange({ sort: sort as SortOrder })}
+          />
+        </div>
+      </div>
       <p aria-live="polite" {...stylex.props(styles.count)}>
         {shown} of {total} repos
       </p>

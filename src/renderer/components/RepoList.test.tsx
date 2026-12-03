@@ -26,6 +26,10 @@ import type {
 import { App } from '../App';
 import { createScanStore } from '../store/scanStore';
 
+// jsdom does no layout, so it has no `scrollIntoView`, which Radix calls on the
+// option it moves focus to.
+if (typeof Element.prototype.scrollIntoView !== 'function') Element.prototype.scrollIntoView = () => {};
+
 /** A fake preload bridge. `saved` stands in for `settings.json`, so it outlives a remount. */
 function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [] }, savedNotes: NoteRecord[] = []) {
   let listener: ((event: ScanEvent) => void) | null = null;
@@ -145,7 +149,14 @@ const listedNames = () =>
     .map((name) => name.textContent);
 
 const counter = () => screen.getByText(/ of \d+ repos$/).textContent;
-const sortSelect = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Sort' });
+const BY_NAME = 'Name (A–Z)';
+const BY_LAST_COMMIT = 'Last commit (newest first)';
+const sortSelect = () => screen.getByRole('combobox', { name: 'Sort' });
+/** Opens the Sort list and chooses the option with this label. */
+function chooseSort(label: string): void {
+  fireEvent.keyDown(sortSelect(), { key: 'Enter' });
+  fireEvent.keyDown(screen.getByRole('option', { name: label }), { key: 'Enter' });
+}
 const changesBox = () => screen.getByRole<HTMLInputElement>('checkbox', { name: 'Has changes' });
 const searchBox = () => screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search repos' });
 const typeToggle = (label: string) =>
@@ -570,9 +581,9 @@ describe('list toolbar', () => {
     render(<App api={api} store={createScanStore()} />);
     await settle();
     scanThreeRepos(emit);
-    expect(sortSelect().value).toBe('name');
+    expect(sortSelect().textContent).toBe(BY_NAME);
 
-    fireEvent.change(sortSelect(), { target: { value: 'lastCommit' } });
+    chooseSort(BY_LAST_COMMIT);
     expect(listedNames()).toEqual(['beta', 'gamma', 'alpha']);
     expect(api.updateListPrefs).toHaveBeenCalledTimes(1);
     expect(api.updateListPrefs).toHaveBeenCalledWith({ sort: 'lastCommit' });
@@ -583,7 +594,7 @@ describe('list toolbar', () => {
     render(<App api={api} store={createScanStore()} />);
     await settle();
     scanThreeRepos(emit);
-    fireEvent.change(sortSelect(), { target: { value: 'lastCommit' } });
+    chooseSort(BY_LAST_COMMIT);
     expect(listedNames()).toEqual(['beta', 'gamma', 'alpha']);
 
     emit(
@@ -607,7 +618,7 @@ describe('list toolbar', () => {
     const first = render(<App api={api} store={createScanStore()} />);
     await settle();
     scanThreeRepos(emit);
-    fireEvent.change(sortSelect(), { target: { value: 'lastCommit' } });
+    chooseSort(BY_LAST_COMMIT);
     fireEvent.click(changesBox());
     fireEvent.change(searchBox(), { target: { value: 'beta' } });
     await settle();
@@ -616,7 +627,7 @@ describe('list toolbar', () => {
 
     render(<App api={api} store={createScanStore()} />);
     await settle();
-    expect(sortSelect().value).toBe('lastCommit');
+    expect(sortSelect().textContent).toBe(BY_LAST_COMMIT);
     expect(changesBox().checked).toBe(true);
     expect(searchBox().value).toBe('');
   });
@@ -624,15 +635,16 @@ describe('list toolbar', () => {
   it.each([
     {
       field: 'sort',
-      saved: { sort: 'lastCommit', filter: 'changes', typeFilter: [] },
-      change: () => fireEvent.change(sortSelect(), { target: { value: 'name' } }),
-      expected: { sort: 'name', changes: true },
+      saved: { sort: 'name', filter: 'changes', typeFilter: [] },
+      // Choose a sort other than the default, because choosing the option already shown changes nothing.
+      change: () => chooseSort(BY_LAST_COMMIT),
+      expected: { sort: BY_LAST_COMMIT, changes: true },
     },
     {
       field: 'filter',
       saved: { sort: 'lastCommit', filter: 'all', typeFilter: [] },
       change: () => fireEvent.click(changesBox()),
-      expected: { sort: 'lastCommit', changes: true },
+      expected: { sort: BY_LAST_COMMIT, changes: true },
     },
     {
       field: 'filter, changed twice',
@@ -641,7 +653,7 @@ describe('list toolbar', () => {
         fireEvent.click(changesBox());
         fireEvent.click(changesBox());
       },
-      expected: { sort: 'lastCommit', changes: false },
+      expected: { sort: BY_LAST_COMMIT, changes: false },
     },
   ] satisfies {
     field: string;
@@ -656,7 +668,7 @@ describe('list toolbar', () => {
 
     change();
     await act(async () => resolve(saved));
-    expect(sortSelect().value).toBe(expected.sort);
+    expect(sortSelect().textContent).toBe(expected.sort);
     expect(changesBox().checked).toBe(expected.changes);
   });
 
@@ -767,7 +779,7 @@ describe('list toolbar', () => {
 
     fireEvent.click(typeToggle('Rust'));
     await act(async () => resolve(saved));
-    expect(sortSelect().value).toBe('lastCommit');
+    expect(sortSelect().textContent).toBe(BY_LAST_COMMIT);
     expect(typeToggle('Rust').getAttribute('aria-pressed')).toBe('true');
     // The saved 'go' lost to the early change, and no repo has Go, so it has no toggle.
     expect(screen.queryByRole('button', { name: 'Go' })).toBeNull();
@@ -781,7 +793,7 @@ describe('list toolbar', () => {
     render(<App api={api} store={createScanStore()} />);
     await settle();
     scanThreeRepos(emit);
-    expect(sortSelect().value).toBe('name');
+    expect(sortSelect().textContent).toBe(BY_NAME);
     expect(changesBox().checked).toBe(false);
     expect(typeToggle('Node').getAttribute('aria-pressed')).toBe('false');
     expect(counter()).toBe('3 of 3 repos');
@@ -795,9 +807,9 @@ describe('list toolbar', () => {
     render(<App api={api} store={createScanStore()} />);
     await settle();
     scanThreeRepos(emit);
-    fireEvent.change(sortSelect(), { target: { value: 'lastCommit' } });
+    chooseSort(BY_LAST_COMMIT);
     await settle();
-    expect(sortSelect().value).toBe('lastCommit');
+    expect(sortSelect().textContent).toBe(BY_LAST_COMMIT);
     expect(listedNames()).toEqual(['beta', 'gamma', 'alpha']);
     expect(error).toHaveBeenCalledWith('Could not save the list sort and filter', expect.any(Error));
   });
