@@ -1,7 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
-import type { ListPrefs, RepoEntry, SortOrder } from '../../shared/types';
+import type { ListPrefs, SortOrder } from '../../shared/types';
 import { controlStyles } from './controlStyles';
-import { TypeFilter } from './TypeFilter';
 
 const styles = stylex.create({
   toolbar: {
@@ -46,19 +45,9 @@ export interface ListToolbarProps {
   onPrefsChange(patch: Partial<ListPrefs>): void;
   shown: number;
   total: number;
-  /** The type filter's source; see `ScanState.lastFinishedScanRepos`. */
-  lastFinishedScanRepos: readonly RepoEntry[];
 }
 
-export function ListToolbar({
-  query,
-  onQueryChange,
-  prefs,
-  onPrefsChange,
-  shown,
-  total,
-  lastFinishedScanRepos,
-}: ListToolbarProps) {
+export function ListToolbar({ query, onQueryChange, prefs, onPrefsChange, shown, total }: ListToolbarProps) {
   return (
     <div role="toolbar" aria-label="List controls" {...stylex.props(styles.toolbar)}>
       <input
@@ -78,11 +67,6 @@ export function ListToolbar({
         />
         Has changes
       </label>
-      <TypeFilter
-        lastFinishedScanRepos={lastFinishedScanRepos}
-        selected={prefs.typeFilter}
-        onChange={(typeFilter) => onPrefsChange({ typeFilter })}
-      />
       <label {...stylex.props(styles.label, styles.sortLabel)}>
         <span>Sort</span>
         <select

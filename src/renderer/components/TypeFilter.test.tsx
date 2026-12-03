@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@te
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ListPrefs, OpenersApi, ProjectType, RepoEntry } from '../../shared/types';
 import { useListPrefs } from '../hooks/useListPrefs';
-import { selectAvailableTypes } from '../selectors/repoList';
+import { selectAvailableTypes, selectSizingTypes } from '../selectors/repoList';
 import { PROJECT_TYPE_COLORS } from '../theme/projectTypeColors';
 import { NotesProvider } from './EntryNote';
 import { OpenersProvider } from './OpenActions';
@@ -102,6 +102,24 @@ describe('TypeFilter', () => {
     rerender(<TypeFilter lastFinishedScanRepos={repos} selected={['node', 'go']} onChange={onChange} />);
     fireEvent.click(screen.getByRole('button', { name: 'Go' }));
     expect(onChange).toHaveBeenLastCalledWith(['node']);
+  });
+
+  it('sizes the row with one inert hidden label per type, which leaves the toggles working', () => {
+    const onChange = vi.fn();
+    render(<TypeFilter lastFinishedScanRepos={[entryWithTypes(['node', 'go'])]} selected={[]} onChange={onChange} />);
+    const sizing = screen.getByTestId('type-filter-sizing');
+    expect(sizing.getAttribute('aria-hidden')).toBe('true');
+    expect(sizing.parentElement).toBe(screen.getByTestId('type-filter-row'));
+    expect(sizing.querySelectorAll('span')).toHaveLength(selectSizingTypes().length);
+    expect([...sizing.children].map((label) => label.tagName)).toEqual(selectSizingTypes().map(() => 'SPAN'));
+    for (const role of ['button', 'checkbox', 'switch']) {
+      expect(within(sizing).queryAllByRole(role, { hidden: true })).toEqual([]);
+    }
+    // `tabIndex` is -1 for every element that Tab can't reach.
+    expect([sizing, ...sizing.querySelectorAll<HTMLElement>('*')].filter((el) => el.tabIndex >= 0)).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+    expect(onChange.mock.calls).toEqual([[['go']]]);
   });
 
   it('keeps a saved Ruby selection with no Ruby repo as a pressed toggle until the user clears it', async () => {

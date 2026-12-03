@@ -2,8 +2,9 @@
 // entry render through a scan, then through a Refresh. Fails if any of those
 // boxes changes by more than 0.5px (ADR-0019 clause 8), first with no groups,
 // then with group section headers. Another case records a card whose fetch
-// fails (ADR-0039 clause 5). A last case records the type filter's toggles
-// through a Refresh (ADR-0041 clause 6).
+// fails (ADR-0039 clause 5). Two more cases cover the type filter: its toggles
+// stay put through a Refresh (ADR-0041 clause 6), and their first appearance at
+// a scan end doesn't move the list.
 // `layoutShift.ts` holds the recorders and the rules.
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -238,6 +239,47 @@ test.describe('layout shift', () => {
       expect(samples.at(-1)!.toggles.map((toggle) => toggle.type)).toEqual(['node', 'rust', 'python', 'ruby']);
 
       expect(findToggleChanges(before!, during)).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('the first list entry stays put when the type toggles first appear at scan end', async () => {
+    const root = path.join(base, 'repos');
+    const configDir = path.join(base, 'config');
+    const userDataDir = path.join(base, 'userData');
+    mkdirSync(configDir);
+    mkdirSync(userDataDir);
+    buildTypedRepos(root, configDir, { engine: ['Cargo.toml'], web: ['package.json'] });
+    // No saved type selection, so no toggle shows before the scan ends.
+    writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ roots: [root] }));
+
+    const app = await _electron.launch({
+      args: [APP_DIR, `--user-data-dir=${userDataDir}`],
+      cwd: APP_DIR,
+    });
+    try {
+      const page = await app.firstWindow();
+      const timeout = 30_000;
+      const waitForScanEnd = async () => {
+        await expect.poll(() => toggleTypes(page), { timeout }).toEqual(['node', 'rust']);
+        await expect(page.getByRole('button', { name: 'Refresh' })).toBeEnabled({ timeout });
+      };
+      // Reload with the recorder in place, so it sees the first entry render.
+      await waitForScanEnd();
+      await app.context().addInitScript({ content: `var __name = (fn) => fn; (${recordLayout.toString()})();` });
+      await page.reload();
+      await waitForScanEnd();
+      const samples = await page.evaluate(() => (window as Recorder).__layoutSamples ?? []);
+
+      // The recorder saw an entry with no toggles during the scan, and the toggles after it.
+      const during = samples.filter((sample) => sample.busy);
+      expect(during.length, 'samples during the scan').toBeGreaterThan(0);
+      expect(during.filter((sample) => sample.typeToggles > 0)).toEqual([]);
+      expect(samples.at(-1)).toMatchObject({ busy: false, typeToggles: 2 });
+
+      const tops = samples.map((sample) => sample.entries[0]!.box.y);
+      expect(tops.filter((top) => Math.abs(top - tops[0]!) > 0.5)).toEqual([]);
     } finally {
       await app.close();
     }
