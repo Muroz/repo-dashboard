@@ -85,6 +85,12 @@ One user: me, a developer on macOS. No accounts, no sharing, no network sync. Th
 - R-81: A Show issue and pull request counts setting, off by default and stored with the other settings, is the only thing that lets the app contact a repo's host for counts, under a new ADR that amends ADR-0002 and names the supported hosts. With it off the app sends no such request, and with it on each request uses the credentials the user's own git config resolves for the remote's URL (as in R-71, never a repo's config) and never prompts.
 - R-82: With the counts setting on, a card whose remote is on a supported host shows its counts of open issues and open pull requests, each linking to that list on the host and opening in the default browser. A repo on an unsupported host, or whose request fails or times out, shows no count or an unavailable label on that card without blocking the scan or other cards.
 
+## From feedback-2026-12-03-dropdowns.md, 2026-12-03
+- R-83: The toolbar's Sort control and each card's Group control use one shared Select component built on Radix Select (`@radix-ui/react-select`) and styled with StyleX and the semantic tokens (R-49), like the app's other controls. Neither control renders a visible native select or opens the system menu.
+- R-84: When closed, the Select matches the app's buttons, with a chevron from the vendored Lucide icons (R-69) and the shared hover and keyboard-focus ring styles.
+- R-85: The Select's open list sits on the raised surface with a shadow and rounded corners, highlights the option under the pointer or keyboard, marks the chosen option, and follows the light and dark themes. Opening or closing the list never changes any card's height (R-54).
+- R-86: The user can open the Select, move through its options, choose one and close the list using only the keyboard, and typing letters jumps to a matching option. Each Select has a screen-reader label naming what it controls, and group names are shown as plain text, never interpreted as markup.
+
 ## Later, not the first release
 
 - File watching so entries update without a manual refresh.

@@ -3,7 +3,7 @@
 Date: 2026-12-02
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0037](0037-only-an-ssh-publickey-failure-gets-a-friendly-fetc.md) clauses 1, 2

@@ -4071,3 +4071,265 @@ tasks:
       - Showing counts from an earlier scan while a new one runs.
     risk: medium
     estimate: M
+  - id: T-080
+    status: todo
+    title: Shared Select component on Radix Select, with vendored chevron and check
+      icons and an import check
+    description: Create `src/renderer/components/Select.tsx`, the one dropdown
+      component for the renderer, built on `@radix-ui/react-select` and styled
+      with StyleX and the semantic tokens. It replaces the half-native look of
+      macOS selects, but no screen uses it until T-081 and T-082. It trusts Radix
+      for opening, closing, option movement, typeahead and focus return, and
+      trusts callers to pass a `value` that matches one of the options. This task
+      also adds the check that only this file imports the Radix package.
+    requirementIds:
+      - R-83
+      - R-84
+      - R-85
+      - R-86
+      - R-49
+      - R-54
+      - R-69
+    adrRefs:
+      - ADR-0045
+    dependsOn:
+      - T-035
+      - T-040
+      - T-051
+      - T-052
+    acceptanceCriteria:
+      - "`package.json` lists `@radix-ui/react-select` in the same dependency
+        section as `react`, and `pnpm run lint:deps` passes."
+      - "`src/renderer/components/Select.tsx` exports `Select` with exactly these
+        props: `label: string`, `value: string`, `options: readonly { value:
+        string; label: string }[]`, `onChange: (value: string) => void` and
+        optional `disabled?: boolean`."
+      - The trigger's `aria-label` is the `label` prop.
+        `src/renderer/components/Select.test.tsx` has a `@ts-expect-error` line on
+        a `<Select>` without `label`, so `pnpm run typecheck` fails if the prop
+        becomes optional.
+      - New files `ChevronDownIcon.tsx` and `CheckIcon.tsx` in
+        `src/renderer/components/icons/` hold the Lucide `chevron-down` and
+        `check` glyphs, are exported from `icons/index.ts`, and are covered by
+        `test/unit/icons.test.tsx`. The trigger shows the chevron, and only the
+        chosen option shows the check.
+      - The trigger uses the shared button, hover and focus-ring StyleX styles
+        from `src/renderer/components/controlStyles.ts`. New test
+        `src/renderer/components/Select.layout.test.tsx` checks that its computed
+        height, border, border radius and background equal those of a plain
+        `<button>` given the same shared button style.
+      - The trigger fills its container's width. `Select.layout.test.tsx` checks
+        that a 200-character option label stays on one line with an ellipsis and
+        leaves the trigger's height equal to that of a 5-character label.
+      - The open list renders through Radix's `Select.Portal` with
+        `position="popper"`. `Select.layout.test.tsx` checks, in both light and
+        dark themes using `test/layout/emulateTheme.ts`, that its background is
+        the raised-surface token's value and that its box shadow and border radius
+        are not `none` or `0px`.
+      - The highlighted option gets the shared hover background through the
+        `:focus` state and keeps the shared focus ring. `Select.layout.test.tsx`
+        checks that the background follows both a pointer move and an ArrowDown
+        press.
+      - The list is at most 240px high and 320px wide, with both values read from
+        tokens in `src/renderer/styles/tokens.css`. `Select.layout.test.tsx` opens
+        a list of 60 options in an 800 by 600 window and checks that the list lies
+        inside the window and that pressing End scrolls the last option into view.
+      - "`Select.tsx` uses no `var(--radix-*)` value, and `pnpm run lint:vars`
+        passes."
+      - "`Select.test.tsx` checks that, from a focused trigger, Enter opens the
+        list, ArrowDown then Enter calls `onChange` once with the next option's
+        value, Escape closes the list without calling `onChange` and returns focus
+        to the trigger, and typing the first letter of an option's label in the
+        open list moves focus to that option."
+      - "`Select.test.tsx` checks that an option labelled `<b>x</b>` appears as
+        that literal text in both the trigger and the list, with no `b` element
+        created."
+      - "`Select.tsx` contains no `onKeyDown`, `onKeyUp`, `onKeyPress` or
+        `addEventListener`."
+      - "`scripts/check-renderer-boundaries.mts` reads the parsed source of every
+        `.ts` and `.tsx` file under `src/renderer`, tests included, and fails when
+        a file other than `src/renderer/components/Select.tsx` imports
+        `@radix-ui/react-select` through a static import, a type import, an
+        `export ... from` or a dynamic `import()` with a string literal."
+      - "`test/renderer-boundaries.test.ts` checks that the import rule fails on a
+        sample of each of those four forms, and passes on the same package name in
+        a comment or an ordinary string and on an import in
+        `src/renderer/components/Select.tsx`."
+      - The diff changes no Content-Security-Policy value.
+    outOfScope:
+      - "Using Select for the Sort control: T-081"
+      - "Using Select for the Group control: T-082"
+      - "The check that bans native `<select>` elements: T-083"
+      - "Showing a value that matches no option: callers handle it, and T-082 does
+        so for groups"
+      - Removing the visually hidden native select that Radix may render for form
+        support (ADR-0045 clause 3)
+      - Open and close animations
+      - Making the open list the same width as the trigger
+      - Option groups, separators, search boxes and multiple selection
+      - Checking imports of other Radix packages, including the umbrella package
+        `radix-ui`
+    risk: medium
+    estimate: M
+  - id: T-081
+    status: todo
+    title: Toolbar Sort control uses the shared Select
+    description: Replace the native select in
+      `src/renderer/components/ListToolbar.tsx` with the shared Select from T-080,
+      so that the Sort control follows the app's tokens and themes. The sort
+      options, their order, the sorting itself and the saved preference stay as
+      they are. This task assumes the saved sort value is already checked when
+      settings load.
+    requirementIds:
+      - R-83
+      - R-84
+      - R-85
+      - R-86
+    adrRefs:
+      - ADR-0045
+    dependsOn:
+      - T-080
+      - T-011
+      - T-070
+    acceptanceCriteria:
+      - '`src/renderer/components/ListToolbar.tsx` contains no `<select>` element
+        and renders the Sort control through `Select` with `label="Sort"`.'
+      - The visible Sort text stays in the toolbar as a `span`, and the spacing
+        between it and the control still passes the existing check in
+        `src/renderer/components/ListToolbar.layout.test.tsx`.
+      - The Sort control offers the same option labels, in the same order, as
+        before this task.
+      - "`ListToolbar.layout.test.tsx` checks that the Sort trigger has the same
+        width and height for every chosen sort option."
+      - "`ListToolbar.layout.test.tsx` checks that, with the Sort list open,
+        `document.elementFromPoint` at the centre of each option returns that
+        option or an element inside it."
+      - New test `e2e/select.spec.ts` opens the Sort list in the built app using
+        only the keyboard, chooses a different option, and checks that the trigger
+        shows that option and the repo cards are in the matching order.
+      - "`e2e/select.spec.ts` checks that the chosen sort option is still shown
+        after the app restarts with the same user data folder."
+      - Existing tests that set the Sort control through a native select now open
+        the Select and choose an option, and keep their other assertions.
+    outOfScope:
+      - "The Select component's look and keyboard behaviour: T-080"
+      - "The Group control on cards: T-082"
+      - "The check that bans native `<select>` elements: T-083"
+      - New sort options or changes to how sorting or saving the preference works
+      - Changes to the search box, dirty filter or type filter
+      - Opening or focusing the control by clicking the visible Sort text
+    risk: low
+    estimate: S
+  - id: T-082
+    status: todo
+    title: Card Group control uses the shared Select, with a safe Ungrouped value
+    description: Replace the native select that moves a repo between groups on each
+      card with the shared Select from T-080. Radix doesn't allow an empty option
+      value, so the Ungrouped option uses the constant `:ungrouped`, which the
+      control converts to no group before it calls the main process. This task
+      trusts the existing move call and its errors from T-062 and T-066, and
+      assumes generated group ids never contain a colon.
+    requirementIds:
+      - R-83
+      - R-84
+      - R-85
+      - R-86
+      - R-54
+    adrRefs:
+      - ADR-0045
+      - ADR-0040
+    dependsOn:
+      - T-080
+      - T-062
+      - T-066
+    acceptanceCriteria:
+      - The card's Group control renders through `Select`, and no `.tsx` file in
+        `src/renderer/components/repoCard/` contains a `<select>` element.
+      - The trigger's accessible name is `Group for <repo name>`, using the repo
+        name shown on the card.
+      - The control offers Ungrouped and every current group, in the same order as
+        before this task.
+      - "`src/renderer/components/repoCard/RepoCard.test.tsx` checks that choosing
+        Ungrouped calls the existing move function with the same no-group value it
+        received before this task, and never with `:ungrouped`."
+      - "`RepoCard.test.tsx` checks that a card whose group id matches no current
+        group shows Ungrouped."
+      - "`RepoCard.test.tsx` checks that when the chosen group was deleted while
+        the list was open, the card shows the ADR-0040 clause 7 error returned by
+        the move call and the trigger still shows the card's previous group."
+      - "`RepoCard.test.tsx` checks that when a card is removed while its list is
+        open, the list leaves the document and the move function is not called."
+      - "`RepoCard.test.tsx` checks that a group named `<img src=x>` appears as
+        that literal text in the trigger and the list, with no `img` element
+        created."
+      - "`src/renderer/components/repoCard/groupSelect.layout.test.tsx` renders
+        two cards and checks that both keep the same height before the first
+        card's list opens, while it is open and after it closes, and that the open
+        list is not a descendant of either card."
+      - "`groupSelect.layout.test.tsx` checks that the Group trigger has the same
+        width and height whether the chosen group's name has 3 or 200 characters."
+      - Existing tests that set the Group control through a native select now open
+        the Select and choose an option, and keep their other assertions.
+    outOfScope:
+      - "The Select component's look and keyboard behaviour: T-080"
+      - "The Sort control: T-081"
+      - "The check that bans native `<select>` elements: T-083"
+      - Changes to group storage, the move call or its error text in the main
+        process
+      - Creating, renaming or deleting groups from the card
+      - New handling of keyboard focus after a card moves to another group section
+    risk: medium
+    estimate: M
+  - id: T-083
+    status: todo
+    title: "Renderer boundary check: no native select outside Select.tsx"
+    description: Add a rule to `scripts/check-renderer-boundaries.mts` that fails on
+      a native `<select>` element in any renderer `.tsx` file except
+      `src/renderer/components/Select.tsx`, so that new dropdowns can't bring back
+      the system menu. It comes after T-081 and T-082 because the rule can't pass
+      while their native selects remain. If the rule finds any other native select
+      in the renderer, such as one in `src/renderer/views/OrphanedNotes.tsx`, this
+      task replaces it with the shared Select.
+    requirementIds:
+      - R-83
+    adrRefs:
+      - ADR-0045
+    dependsOn:
+      - T-081
+      - T-082
+    acceptanceCriteria:
+      - The rule reads the parsed TSX of every `.tsx` file under `src/renderer`,
+        tests included, and reports the file and line of each `<select>` element
+        outside `src/renderer/components/Select.tsx`.
+      - "`pnpm run lint:renderer` exits with a non-zero code when the rule reports
+        a violation, and passes on the repo at the end of this task with no list
+        of exempt files other than `src/renderer/components/Select.tsx`."
+      - "`test/renderer-boundaries.test.ts` checks that the rule fails on a sample
+        file with `<select></select>` and on one with `<select />`."
+      - "`test/renderer-boundaries.test.ts` checks that the rule passes on
+        `<Select />`, on `<select>` inside a comment, on `<select>` inside a
+        string, and on a `<select>` element in
+        `src/renderer/components/Select.tsx`."
+      - Each native select the rule finds in the repo is replaced by `Select` with
+        the same option labels in the same order and the same call when the user
+        chooses one. Its existing tests open the Select and choose an option, and
+        keep their other assertions.
+      - "If a replaced native select has a prompt option with an empty value,
+        `Select` gains an optional `placeholder?: string` prop that shows the
+        prompt when `value` is an empty string, with a test in
+        `src/renderer/components/Select.test.tsx`. If none has one, `Select`'s
+        props don't change."
+      - If a replaced select's chosen option disappears from its options, the
+        control shows its placeholder and its action can't be sent with the
+        missing value, with a test next to that component's existing tests.
+    outOfScope:
+      - "The check on who imports `@radix-ui/react-select`: T-080"
+      - "The Sort control: T-081"
+      - "The Group control: T-082"
+      - Finding selects created through `createElement('select')`, `innerHTML` or
+        a third-party package
+      - The visually hidden native select that Radix renders at run time (ADR-0045
+        clause 3)
+      - Replacing toggles, checkboxes or radio controls with Select
+    risk: low
+    estimate: S
