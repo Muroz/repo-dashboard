@@ -537,6 +537,57 @@ describe('findViolations: the full list of project types', () => {
   });
 });
 
+// ADR-0045 clause 2. The scanned folder is src/renderer, as in `pnpm run lint:renderer`.
+describe('findViolations: Radix Select imports', () => {
+  const IMPORT = "import * as RadixSelect from '@radix-ui/react-select';\n";
+  const report = (text: string, file = 'src/renderer/components/Other.tsx'): string[] =>
+    findViolations([{ file, text }], 'src/renderer').map((v) => `${v.line}: ${v.message}`);
+  const hit = (line: number): string =>
+    `${line}: import of @radix-ui/react-select outside components/Select.tsx; use its Select component (ADR-0045 clause 2)`;
+
+  it.each([
+    ['a static import', `x;\n${IMPORT}`],
+    ['a side-effect import', "x;\nimport '@radix-ui/react-select';"],
+    ['a type import', "x;\nimport type { SelectProps } from '@radix-ui/react-select';"],
+    ['an import type', "x;\ntype P = import('@radix-ui/react-select').SelectProps;"],
+    ['a named re-export', "x;\nexport { Root } from '@radix-ui/react-select';"],
+    ['a star re-export', "x;\nexport * from '@radix-ui/react-select';"],
+    ['a dynamic import', "x;\nconst load = () => import('@radix-ui/react-select');"],
+    ['a dynamic import of a plain template', 'x;\nconst load = () => import(`@radix-ui/react-select`);'],
+  ])('reports %s', (_name, text) => {
+    expect(report(text)).toEqual([hit(2)]);
+  });
+
+  it.each([
+    ['the name in a comment', "// import '@radix-ui/react-select'\n/* import('@radix-ui/react-select') */"],
+    ['the name in an ordinary string', "const s = '@radix-ui/react-select';\nload('@radix-ui/react-select');"],
+    ['imports of other modules', "import * as Dialog from '@radix-ui/react-dialog';\nexport { Select } from './Select';"],
+    ['an export and a type that name no module', 'const a = 1;\nexport { a };\ntype T = import(U);\nimport(name);'],
+  ])('ignores %s', (_name, text) => {
+    expect(report(text)).toEqual([]);
+  });
+
+  it('allows the import only in src/renderer/components/Select.tsx', () => {
+    expect(report(IMPORT, 'src/renderer/components/Select.tsx')).toEqual([]);
+    expect(report(IMPORT, 'src/renderer/lib/components/Select.tsx')).toEqual([hit(1)]);
+  });
+
+  it.each(['components/Select.test.tsx', 'views/a.test.ts', 'a.ts'])('applies to %s', (file) => {
+    expect(report(IMPORT, `src/renderer/${file}`)).toEqual([hit(1)]);
+  });
+
+  it('ignores files that are not .ts or .tsx', () => {
+    expect(report(IMPORT, 'src/renderer/notes.md')).toEqual([]);
+  });
+
+  it('fails the script on the import in a test, naming file and line', () => {
+    const dir = fixture({ 'views/Repo.test.tsx': `export const x = 1;\n${IMPORT}` });
+    const { status, output } = check(dir);
+    expect(status).not.toBe(0);
+    expect(output).toMatch(/views\/Repo\.test\.tsx:2: import of @radix-ui\/react-select/);
+  });
+});
+
 describe('package.json wiring', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
     scripts: Record<string, string>;

@@ -4,7 +4,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IconButton } from './IconButton';
-import { FolderOpenIcon, GearIcon, InfoCircleIcon, TerminalIcon } from './icons';
+import { CheckIcon, ChevronDownIcon, FolderOpenIcon, GearIcon, InfoCircleIcon, TerminalIcon } from './icons';
 
 afterEach(cleanup);
 
@@ -21,6 +21,8 @@ describe('icon button size', () => {
   });
 
   it.each([
+    ['CheckIcon', CheckIcon],
+    ['ChevronDownIcon', ChevronDownIcon],
     ['FolderOpenIcon', FolderOpenIcon],
     ['GearIcon', GearIcon],
     ['InfoCircleIcon', InfoCircleIcon],

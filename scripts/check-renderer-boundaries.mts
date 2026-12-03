@@ -7,7 +7,8 @@
 // file itself, through `window.open`, `globalThis.open` or Electron's `shell`;
 // the main process opens them. The Fetch on refresh help's link and dialog may
 // not name `openPath`, `openExternal` or a web address at all. Only
-// `selectors/repoList.ts` may import `ALL_PROJECT_TYPES`. The rules are in:
+// `selectors/repoList.ts` may import `ALL_PROJECT_TYPES`, and only
+// `components/Select.tsx` may import `@radix-ui/react-select`. The rules are in:
 // - ADR-0025, docs/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md
 // - ADR-0024 clause 2, docs/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md
 // - ADR-0034 clauses 1, 2 and 4, docs/adr/0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md
@@ -15,6 +16,7 @@
 // - ADR-0042 clause 5
 // - ADR-0038 clause 4
 // - ADR-0041 clause 5
+// - ADR-0045 clause 2
 //
 // Usage: tsx scripts/check-renderer-boundaries.mts [folder]   (default: src/renderer)
 //
@@ -23,8 +25,8 @@
 // reject any file in `components/icons/` except .ts/.tsx components and
 // LICENSE.txt, and parse those components with TypeScript. The preview-token
 // rule parses only .ts/.tsx files (not tests) and .css files, and the opening
-// and project-type rules only .ts/.tsx files (not tests). None of these four
-// reads comments.
+// and project-type rules only .ts/.tsx files (not tests). The Radix Select rule
+// parses every .ts/.tsx file, tests included. None of these five reads comments.
 //
 // The main process picks the theme by setting `nativeTheme.themeSource`, and
 // Chromium then applies `@media (prefers-color-scheme: dark)` in `tokens.css`
@@ -268,6 +270,37 @@ function projectTypesHits(text: string, file: string): Hit[] {
   return hits;
 }
 
+/** The one file, relative to the scanned folder, that may import Radix Select. */
+const SELECT_FILE = 'components/Select.tsx';
+const SELECT_PACKAGE = '@radix-ui/react-select';
+
+/** The module `node` imports from or re-exports, or undefined when it does neither. */
+function importedModule(node: ts.Node): ts.Node | undefined {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier;
+  // A type such as `import('x').Y`.
+  if (ts.isImportTypeNode(node)) return ts.isLiteralTypeNode(node.argument) ? node.argument.literal : undefined;
+  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) return node.arguments[0];
+  return undefined;
+}
+
+/** ADR-0045 clause 2, for one .ts/.tsx file. */
+function selectImportHits(text: string, file: string): Hit[] {
+  const source = parseScript(text, file);
+  const hits: Hit[] = [];
+  const visit = (node: ts.Node): void => {
+    const module = importedModule(node);
+    if (module && ts.isStringLiteralLike(module) && module.text === SELECT_PACKAGE) {
+      hits.push({
+        offset: node.getStart(source),
+        message: `import of ${SELECT_PACKAGE} outside ${SELECT_FILE}; use its Select component (ADR-0045 clause 2)`,
+      });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return hits;
+}
+
 const previewTokenMessage =`${PREVIEW_TOKEN}* token outside the theme picker (ADR-0035)`;
 
 /** ADR-0035 clause 3, for one .css file. */
@@ -393,6 +426,10 @@ export const RULES: readonly Rule[] = [
     find: (text, file) =>
       SCRIPT_FILE.test(file) && !TEST_FILE.test(file) && file !== PROJECT_TYPES_FILE ? projectTypesHits(text, file) : [],
   },
+  {
+    // ADR-0045 clause 2.
+    find: (text, file) => (SCRIPT_FILE.test(file) && file !== SELECT_FILE ? selectImportHits(text, file) : []),
+  },
 ];
 
 function lineAt(text: string, offset: number): number {
@@ -440,14 +477,14 @@ function main(): void {
   const violations = findViolations(readSources(folder), folder);
   if (violations.length > 0) {
     console.error(
-      `Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035, ADR-0038, ADR-0041 and ADR-0042):`,
+      `Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035, ADR-0038, ADR-0041, ADR-0042 and ADR-0045):`,
     );
     for (const { file, line, message } of violations) console.error(`${file}:${line}: ${message}`);
     process.exitCode = 1;
     return;
   }
   console.log(
-    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell and ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE}, under ${folder}.`,
+    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell, ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE} and ${SELECT_PACKAGE} only in ${SELECT_FILE}, under ${folder}.`,
   );
 }
 

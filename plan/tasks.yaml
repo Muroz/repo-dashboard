@@ -4072,7 +4072,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-080
-    status: todo
+    status: done
     title: Shared Select component on Radix Select, with vendored chevron and check
       icons and an import check
     description: Create `src/renderer/components/Select.tsx`, the one dropdown

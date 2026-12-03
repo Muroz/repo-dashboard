@@ -249,6 +249,9 @@
   --size-host-counts: 24px;
   /* One card in the Settings theme picker. */
   --size-theme-card: 160px;
+  /* The most space a dropdown's open list takes; a longer list scrolls. */
+  --size-select-list-max-height: 240px;
+  --size-select-list-max-width: 320px;
 
   /* Icon buttons and the glyph inside them (ADR-0034 clause 7). */
   --size-icon-button-md: 32px;
