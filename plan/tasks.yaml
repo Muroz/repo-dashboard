@@ -3709,7 +3709,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-074
-    status: todo
+    status: done
     title: Web page link on each repo card, with an offline e2e check
     description: Shows a link on the card's existing remote line that opens the
       repo's web page through `openRepoWebPage(realpath)` from T-073. A repo with

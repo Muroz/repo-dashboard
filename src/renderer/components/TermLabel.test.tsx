@@ -152,6 +152,6 @@ describe('TermLabel on a card', () => {
   it('keeps the shown text unchanged while closed', () => {
     const card = renderCard(fx.cleanWithUpstream);
     expect(within(card).getByTestId('ahead').textContent).toBe('2 ahead');
-    expect(within(card).getByTestId('remote').textContent).toBe('https://github.com/bob/app.git');
+    expect(card.querySelector('[data-term="remote"]')!.textContent).toBe('https://github.com/bob/app.git');
   });
 });

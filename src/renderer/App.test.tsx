@@ -130,6 +130,51 @@ describe('App worktree rows', () => {
   });
 });
 
+describe('App web page link', () => {
+  it("opens a repo's web page through the preload bridge", async () => {
+    let send: (event: ScanEvent) => void = () => {};
+    const openRepoWebPage = vi.fn(async () => ({ ok: true as const }));
+    const withScan = new Proxy(api, {
+      get: (target, name, receiver) => {
+        if (name === 'onScanEvent') {
+          return (listener: (event: ScanEvent) => void) => {
+            send = listener;
+            return () => {};
+          };
+        }
+        if (name === 'openRepoWebPage') return openRepoWebPage;
+        // The list waits for the first group load before it shows entries.
+        if (name === 'listGroups') return async () => ({ groups: [], members: [] });
+        return Reflect.get(target, name, receiver);
+      },
+    });
+    const repo = '/code/app';
+    render(<App api={withScan} />);
+    await act(async () => {
+      send({ type: 'scanStarted', roots: ['/code'] });
+      send({ type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false });
+      send({
+        type: 'repoDetails',
+        id: repo,
+        details: {
+          head: { kind: 'branch', name: 'main' },
+          changes: { staged: 0, modified: 0, untracked: 0 },
+          upstream: null,
+          lastCommit: null,
+          remoteUrl: 'https://github.com/bob/app.git',
+          webPageUrl: 'https://github.com/bob/app',
+          worktrees: [],
+          projectTypes: [],
+        },
+      });
+      send({ type: 'scanFinished' });
+    });
+
+    await act(async () => void fireEvent.click(screen.getByTestId('web-page-link')));
+    expect(openRepoWebPage.mock.calls).toEqual([[repo]]);
+  });
+});
+
 describe('App header', () => {
   it('opens the Settings view from the gear button', () => {
     render(<App api={api} />);

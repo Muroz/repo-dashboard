@@ -163,6 +163,30 @@ describe('one-line truncation (ADR-0019 clause 2)', () => {
   });
 });
 
+describe('the web page link on the remote line (ADR-0019 clauses 2 and 5)', () => {
+  it('stays whole and inside the row next to a long remote URL', () => {
+    const card = renderCard();
+    const link = within(card).getByTestId('web-page-link');
+    const row = within(card).getByTestId('remote').parentElement!;
+    const box = link.getBoundingClientRect();
+    const rowBox = row.getBoundingClientRect();
+    expect(rowBox.height).toBe(rowHeight());
+    expect(box.height).toBeLessThanOrEqual(rowHeight());
+    expect(link.scrollWidth).toBeLessThanOrEqual(link.clientWidth);
+    expect(box.right).toBeLessThanOrEqual(rowBox.right + 0.5);
+  });
+
+  it('keeps the upstream row one row high when the link is out of date', async () => {
+    const card = renderCard();
+    const height = card.getBoundingClientRect().height;
+    fireEvent.click(within(card).getByTestId('web-page-link'));
+    const error = await within(card).findByTestId('web-page-error');
+    expect(error.clientWidth).toBeGreaterThan(0);
+    expect(within(card).getByTestId('upstream-row').getBoundingClientRect().height).toBe(rowHeight());
+    expect(card.getBoundingClientRect().height).toBe(height);
+  });
+});
+
 describe('closed Disclosure rows (ADR-0019 clauses 2 and 5)', () => {
   const diverged: RepoEntry = { ...entry, details: { ...details, upstream: { name: upstreamName, ahead: 3, behind: 2 } } };
   const upstreamText = (card: HTMLElement) => within(within(card).getByTestId('upstream')).getByText(upstreamName);
