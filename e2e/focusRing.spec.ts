@@ -35,7 +35,9 @@ test.beforeEach(async () => {
   const userDataDir = path.join(base, 'userData');
   mkdirSync(configDir);
   mkdirSync(userDataDir);
-  buildAheadFixture(root, path.join(base, 'origins'), configDir);
+  // The type filter shows a toggle only for a type the last scan found, so the
+  // repos carry Node and Go markers for the walk to reach those toggles.
+  buildAheadFixture(root, path.join(base, 'origins'), configDir, ['package.json', 'go.mod']);
   writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ roots: [root] }));
 
   app = await _electron.launch({ args: [APP_DIR, `--user-data-dir=${userDataDir}`], cwd: APP_DIR });

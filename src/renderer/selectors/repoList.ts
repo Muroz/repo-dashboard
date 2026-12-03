@@ -1,7 +1,56 @@
 // Pure functions that turn the scanned entries into the list the user sees:
 // search, the "Has changes" filter, the type filter and the sort order.
+//
+// This is the only renderer file that reads `ALL_PROJECT_TYPES` (ADR-0041
+// clause 5, enforced by `pnpm run lint:renderer`). Other renderer code takes
+// every list of project types from the functions below.
 
-import type { ProjectType, RepoEntry, SortOrder } from '../../shared/types';
+import { ALL_PROJECT_TYPES, type ProjectType, type RepoEntry, type SortOrder } from '../../shared/types';
+
+/** One toggle the type filter shows. `present` is false for a saved type that no scanned repo has. */
+export interface AvailableType {
+  type: ProjectType;
+  present: boolean;
+}
+
+/**
+ * The types the type filter shows, in `ALL_PROJECT_TYPES` order: every type a
+ * repo of the last finished scan has, plus every saved type. A saved type no
+ * repo has stays, with `present: false`, until the user clears it (ADR-0041
+ * clauses 6 and 7).
+ */
+export function selectAvailableTypes(
+  lastFinishedScanRepos: readonly RepoEntry[],
+  savedTypes: readonly ProjectType[],
+): AvailableType[] {
+  const found = new Set<ProjectType>();
+  for (const entry of lastFinishedScanRepos) {
+    for (const type of entry.details?.projectTypes ?? []) found.add(type);
+  }
+  return ALL_PROJECT_TYPES.filter((type) => found.has(type) || savedTypes.includes(type)).map((type) => ({
+    type,
+    present: found.has(type),
+  }));
+}
+
+/** Every project type, in order. Only for sizing the filter row; never render toggles from it. */
+export function selectSizingTypes(): readonly ProjectType[] {
+  return ALL_PROJECT_TYPES;
+}
+
+/** Every project type, in order, for the Legend's swatches. */
+export function selectLegendTypes(): readonly ProjectType[] {
+  return ALL_PROJECT_TYPES;
+}
+
+/** `types` in `ALL_PROJECT_TYPES` order, so a saved selection does not depend on click order. */
+export function inTypeOrder(types: readonly ProjectType[]): ProjectType[] {
+  return ALL_PROJECT_TYPES.filter((type) => types.includes(type));
+}
+
+export function isProjectType(value: unknown): value is ProjectType {
+  return typeof value === 'string' && (ALL_PROJECT_TYPES as readonly string[]).includes(value);
+}
 
 export interface ListView {
   query: string;

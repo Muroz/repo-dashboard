@@ -16,6 +16,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NoteRecord, OrphansApi, RepoEntry, SettingsApi, Theme } from '../../src/shared/types';
 import { controlStyles } from '../../src/renderer/components/controlStyles';
+import { FetchHelpProvider } from '../../src/renderer/components/FetchHelpDialog';
 import { LegendDialog } from '../../src/renderer/components/LegendDialog';
 import { NoteDialog } from '../../src/renderer/notes/NoteDialog';
 import { NoteEditor } from '../../src/renderer/notes/NoteEditor';
@@ -127,11 +128,16 @@ describe('hover and focus ring on every control in Settings, Orphaned notes, the
   });
 
   it('Settings', async () => {
-    render(<SettingsView api={settingsApi()} />);
+    render(
+      <FetchHelpProvider>
+        <SettingsView api={settingsApi()} />
+      </FetchHelpProvider>,
+    );
     await settle();
     expectStyled([
       'Remove /code',
       'Add folder…',
+      'How to set up git access',
       'Remove **/archive',
       'New ignore pattern',
       'Add',

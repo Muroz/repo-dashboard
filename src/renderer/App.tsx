@@ -208,6 +208,7 @@ export function App({ api, store: givenStore }: AppProps) {
                       entries={listedEntries}
                       foundEntries={entries}
                       commitTimes={state.commitTimes}
+                      lastFinishedScanRepos={state.lastFinishedScanRepos}
                       finding={state.discovering && state.listed.size === 0}
                       rootErrors={rootErrors}
                       folderErrors={state.folderErrors}

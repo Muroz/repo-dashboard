@@ -479,6 +479,64 @@ describe('findViolations: Fetch on refresh help', () => {
   });
 });
 
+// ADR-0041 clause 5. These paths sit under the repo root, so the scanned folder
+// is src/renderer, as in `pnpm run lint:renderer`.
+describe('findViolations: the full list of project types', () => {
+  const IMPORT = "import { ALL_PROJECT_TYPES } from '../../shared/types';\n";
+  const report = (text: string, file: string): string[] =>
+    findViolations([{ file, text }], 'src/renderer').map((v) => `${v.line}: ${v.message.split(' outside ')[0]}`);
+
+  it('reports the import in src/renderer/components/TypeFilter.tsx, with the ADR', () => {
+    const found = findViolations([{ file: 'src/renderer/components/TypeFilter.tsx', text: IMPORT }], 'src/renderer');
+    expect(found).toEqual([
+      {
+        file: 'src/renderer/components/TypeFilter.tsx',
+        line: 1,
+        message:
+          'import of ALL_PROJECT_TYPES outside selectors/repoList.ts; take project type lists from its selectors (ADR-0041 clause 5)',
+      },
+    ]);
+  });
+
+  it('does not report the same import in src/renderer/selectors/repoList.ts', () => {
+    expect(report(IMPORT, 'src/renderer/selectors/repoList.ts')).toEqual([]);
+  });
+
+  it.each([
+    ['an aliased import', "x;\nimport { ALL_PROJECT_TYPES as all } from '../shared/types';", ['2: import of ALL_PROJECT_TYPES']],
+    ['an import beside other names', "import { PROJECT_TYPE_LABELS, ALL_PROJECT_TYPES } from './t';", ['1: import of ALL_PROJECT_TYPES']],
+    ['a re-export', "export { ALL_PROJECT_TYPES } from '../shared/types';", ['1: import of ALL_PROJECT_TYPES']],
+    ['an aliased re-export', "export { ALL_PROJECT_TYPES as types } from './t';", ['1: import of ALL_PROJECT_TYPES']],
+    ['a namespace read', "import * as shared from './t';\nshared.ALL_PROJECT_TYPES.map(f);", ['2: shared.ALL_PROJECT_TYPES']],
+    ['a namespace element read', "import * as shared from './t';\nshared['ALL_PROJECT_TYPES'];", ['2: shared.ALL_PROJECT_TYPES']],
+  ])('reports %s', (_name, text, expected) => {
+    expect(report(text, 'src/renderer/components/Other.tsx')).toEqual(expected);
+  });
+
+  it.each([
+    ['the name in a comment or string', "// ALL_PROJECT_TYPES\nconst s = 'ALL_PROJECT_TYPES';"],
+    ['other names from the same module', "import { PROJECT_TYPE_LABELS, type ProjectType } from './t';"],
+    ['a property of a non-namespace object', 'other.ALL_PROJECT_TYPES;'],
+  ])('ignores %s', (_name, text) => {
+    expect(report(text, 'src/renderer/components/Other.tsx')).toEqual([]);
+  });
+
+  it.each(['src/renderer/components/TypeFilter.test.tsx', 'src/renderer/notes.md', 'src/renderer/lib/selectors/repoList.ts'])(
+    'applies to %s only when it is a non-test script outside selectors/repoList.ts',
+    (file) => {
+      const expected = file.endsWith('lib/selectors/repoList.ts') ? ['1: import of ALL_PROJECT_TYPES'] : [];
+      expect(report(IMPORT, file)).toEqual(expected);
+    },
+  );
+
+  it('fails the script on the import in a component, naming file and line', () => {
+    const dir = fixture({ 'components/TypeFilter.tsx': `export const x = 1;\n${IMPORT}` });
+    const { status, output } = check(dir);
+    expect(status).not.toBe(0);
+    expect(output).toMatch(/components\/TypeFilter\.tsx:2: import of ALL_PROJECT_TYPES outside selectors\/repoList\.ts/);
+  });
+});
+
 describe('package.json wiring', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
     scripts: Record<string, string>;

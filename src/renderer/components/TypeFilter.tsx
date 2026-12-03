@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
-import { ALL_PROJECT_TYPES, PROJECT_TYPE_LABELS, type ProjectType } from '../../shared/types';
+import { PROJECT_TYPE_LABELS, type ProjectType, type RepoEntry } from '../../shared/types';
+import { inTypeOrder, selectAvailableTypes } from '../selectors/repoList';
 import { typeColorStyle } from '../theme/projectTypeColors';
 import { controlStyles } from './controlStyles';
 
@@ -33,22 +34,26 @@ const styles = stylex.create({
 });
 
 export interface TypeFilterProps {
+  /** The entries as of the last finished scan; see `ScanState.lastFinishedScanRepos`. */
+  lastFinishedScanRepos: readonly RepoEntry[];
   /** `[]` means the filter is off. */
   selected: readonly ProjectType[];
   onChange(selected: ProjectType[]): void;
 }
 
-/** One toggle per project type. A repo shows when it has any pressed type. */
-export function TypeFilter({ selected, onChange }: TypeFilterProps) {
+/**
+ * One toggle per type a repo of the last finished scan has, plus one per
+ * selected type. A repo shows when it has any pressed type.
+ */
+export function TypeFilter({ lastFinishedScanRepos, selected, onChange }: TypeFilterProps) {
   const toggle = (type: ProjectType) => {
     const next = selected.includes(type) ? selected.filter((t) => t !== type) : [...selected, type];
-    // Keep a fixed order, so the saved list does not depend on click order.
-    onChange(ALL_PROJECT_TYPES.filter((t) => next.includes(t)));
+    onChange(inTypeOrder(next));
   };
 
   return (
     <div role="group" aria-label="Project type" {...stylex.props(styles.group)}>
-      {ALL_PROJECT_TYPES.map((type) => {
+      {selectAvailableTypes(lastFinishedScanRepos, selected).map(({ type }) => {
         const pressed = selected.includes(type);
         return (
           <button

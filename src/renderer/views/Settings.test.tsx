@@ -3,7 +3,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ListEditResult, ScanSettings, SettingsApi, Theme } from '../../shared/types';
-import { SettingsView } from './Settings';
+import { FetchHelpProvider } from '../components/FetchHelpDialog';
+import { SettingsView, type SettingsViewProps } from './Settings';
 
 const DEFAULTS = ['node_modules', 'dist'];
 
@@ -48,8 +49,12 @@ function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [],
 
 const settle = () => act(async () => {});
 
+// The app renders Settings inside its one FetchHelpProvider, as these tests do.
+const renderSettings = (props: SettingsViewProps) =>
+  render(<SettingsView {...props} />, { wrapper: FetchHelpProvider });
+
 async function renderView(api: SettingsApi) {
-  render(<SettingsView api={api} />);
+  renderSettings({ api });
   await settle();
 }
 
@@ -81,7 +86,7 @@ describe('Settings view', () => {
     const { api } = fakeApi();
     let reject!: (reason: unknown) => void;
     api.getScanSettings.mockImplementationOnce(() => new Promise((_resolve, r) => (reject = r)));
-    render(<SettingsView api={api} />);
+    renderSettings({ api });
     expect(screen.getByText('Loading settings…')).toBeTruthy();
     await act(async () => reject(new Error('ipc down')));
     expect(screen.getByRole('alert').textContent).toBe('Could not read settings.');
@@ -259,6 +264,33 @@ describe('Settings view', () => {
       expect(within(section('Fetch on refresh')).getByRole('alert').textContent).toMatch(/Could not save/);
       error.mockRestore();
     });
+
+    describe('git access hint (ADR-0038 clause 3)', () => {
+      const HINT =
+        'Fetch uses your own git credentials (SSH key or credential helper) and never prompts for a password or passphrase.';
+
+      it.each([false, true])('shows the hint and one help link after the switch when the setting is %s', async (on) => {
+        const { api, saved } = fakeApi();
+        saved.fetchOnRefresh = on;
+        await renderView(api);
+        expect(fetchSwitch().checked).toBe(on);
+
+        const links = screen.getAllByTestId('fetch-help-link');
+        expect(links).toHaveLength(1);
+        const link = links[0]!;
+        const hint = link.parentElement!;
+        expect(hint.textContent).toBe(`${HINT} How to set up git access`);
+        expect(section('Fetch on refresh').contains(hint)).toBe(true);
+        expect(fetchSwitch().compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      });
+
+      it('opens the git access help dialog from the link', async () => {
+        await renderView(fakeApi().api);
+        expect(screen.queryByRole('dialog')).toBeNull();
+        fireEvent.click(screen.getByTestId('fetch-help-link'));
+        expect(screen.getByRole('dialog', { name: 'Set up git access before Fetch on refresh' })).toBeTruthy();
+      });
+    });
   });
 
   describe('Allow fast-forward (ADR-0009 clause 1)', () => {
@@ -283,7 +315,7 @@ describe('Settings view', () => {
     it('saves a toggle, shows what main saved and reports it to the app', async () => {
       const { api, saved } = fakeApi();
       const onChange = vi.fn();
-      render(<SettingsView api={api} onAllowFastForwardChange={onChange} />);
+      renderSettings({ api, onAllowFastForwardChange: onChange });
       await settle();
       fireEvent.click(fastForwardSwitch());
       await settle();
@@ -304,7 +336,7 @@ describe('Settings view', () => {
       const { api } = fakeApi();
       const onChange = vi.fn();
       api.setAllowFastForward.mockRejectedValueOnce(new Error('disk full'));
-      render(<SettingsView api={api} onAllowFastForwardChange={onChange} />);
+      renderSettings({ api, onAllowFastForwardChange: onChange });
       await settle();
       fireEvent.click(fastForwardSwitch());
       await settle();

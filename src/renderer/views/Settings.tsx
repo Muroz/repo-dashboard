@@ -6,9 +6,10 @@
 // that scan.
 
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import type { ListEditResult, ScanSettings, SettingsApi, Theme } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
+import { FetchHelpLink } from '../components/FetchHelpLink';
 import { ThemePicker } from '../components/ThemePicker';
 
 const styles = stylex.create({
@@ -214,10 +215,12 @@ interface SettingSwitchProps {
   /** Saves the value and resolves to the one main saved. */
   save(on: boolean): Promise<boolean>;
   onSaved(on: boolean): void;
+  /** Shown under the help line whatever the value. */
+  children?: ReactNode;
 }
 
 /** A switch for one boolean setting. It shows the value main saved. */
-function SettingSwitch({ id, title, help, on, save, onSaved }: SettingSwitchProps) {
+function SettingSwitch({ id, title, help, on, save, onSaved, children }: SettingSwitchProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const helpId = useId();
@@ -257,6 +260,7 @@ function SettingSwitch({ id, title, help, on, save, onSaved }: SettingSwitchProp
       <p id={helpId} {...stylex.props(styles.help)}>
         {help}
       </p>
+      {children}
       {error !== null && (
         <p role="alert" {...stylex.props(styles.error)}>
           {error}
@@ -484,7 +488,13 @@ export function SettingsView({ api, reloadKey = 0, onAllowFastForwardChange }: S
         on={fetchOnRefresh}
         save={(on) => api.setFetchOnRefresh(on)}
         onSaved={setFetchOnRefresh}
-      />
+      >
+        {/* ADR-0038 clause 3: the hint opens the help only through FetchHelpLink. */}
+        <p {...stylex.props(styles.help)}>
+          Fetch uses your own git credentials (SSH key or credential helper) and never prompts for a password or
+          passphrase. <FetchHelpLink />
+        </p>
+      </SettingSwitch>
 
       {/* ADR-0009 clause 1. */}
       <SettingSwitch

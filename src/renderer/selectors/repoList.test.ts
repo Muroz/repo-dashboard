@@ -1,15 +1,27 @@
-import { describe, expect, it } from 'vitest';
-import type { ProjectType, RepoDetails, RepoEntry } from '../../shared/types';
+// @vitest-environment jsdom
+// jsdom only for the useListPrefs round trip; the selectors need no DOM.
+
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ALL_PROJECT_TYPES, type ListPrefs, type ProjectType, type RepoDetails, type RepoEntry } from '../../shared/types';
+import { useListPrefs } from '../hooks/useListPrefs';
 import {
   compareByLastCommit,
   compareByName,
+  inTypeOrder,
   isDirty,
+  isProjectType,
   lastCommitTime,
   matchesSearch,
   matchesTypes,
+  selectAvailableTypes,
+  selectLegendTypes,
+  selectSizingTypes,
   selectVisibleEntries,
   type ListView,
 } from './repoList';
+
+afterEach(cleanup);
 
 function repo(
   name: string,
@@ -256,6 +268,97 @@ describe('type filter', () => {
       'web-admin',
       'web-api',
     ]);
+  });
+});
+
+describe('selectAvailableTypes', () => {
+  it('lists each type the repos have once, in ALL_PROJECT_TYPES order, as present', () => {
+    const repos = [repo('a', { types: ['go', 'node'] }), repo('b', { types: ['rust', 'go'] }), repo('c')];
+    expect(selectAvailableTypes(repos, [])).toEqual([
+      { type: 'node', present: true },
+      { type: 'rust', present: true },
+      { type: 'go', present: true },
+    ]);
+  });
+
+  it('skips repos with no details', () => {
+    const repos = [repo('a', { status: 'loading' }), repo('b', { status: 'error' }), repo('c', { types: ['php'] })];
+    expect(selectAvailableTypes(repos, [])).toEqual([{ type: 'php', present: true }]);
+  });
+
+  it('keeps a saved type no repo has, flagged not present, in its place in the order', () => {
+    const repos = [repo('a', { types: ['node', 'elixir'] })];
+    expect(selectAvailableTypes(repos, ['ruby', 'node'])).toEqual([
+      { type: 'node', present: true },
+      { type: 'ruby', present: false },
+      { type: 'elixir', present: true },
+    ]);
+  });
+
+  it('lists only the saved types when there are no repos, as before the first scan ends', () => {
+    expect(selectAvailableTypes([], [])).toEqual([]);
+    expect(selectAvailableTypes([], ['swift'])).toEqual([{ type: 'swift', present: false }]);
+  });
+});
+
+describe('type lists', () => {
+  it('selectSizingTypes returns every type in ALL_PROJECT_TYPES order', () => {
+    expect(selectSizingTypes()).toEqual(ALL_PROJECT_TYPES);
+  });
+
+  it('selectLegendTypes returns every type in ALL_PROJECT_TYPES order', () => {
+    expect(selectLegendTypes()).toEqual(ALL_PROJECT_TYPES);
+  });
+
+  it('inTypeOrder puts a selection in ALL_PROJECT_TYPES order', () => {
+    expect(inTypeOrder(['elixir', 'go', 'node'])).toEqual(['node', 'go', 'elixir']);
+  });
+
+  it('isProjectType accepts only the names in ALL_PROJECT_TYPES', () => {
+    for (const type of ALL_PROJECT_TYPES) expect(isProjectType(type)).toBe(true);
+    for (const value of ['cobol', 'Node', '', 1, null, undefined, ['node']]) expect(isProjectType(value)).toBe(false);
+  });
+});
+
+describe('type filter saved through useListPrefs', () => {
+  /** A fake bridge whose `saved` stands in for `settings.json`, so it outlives a remount. */
+  function fakeApi() {
+    let saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [] };
+    return {
+      getListPrefs: vi.fn(async () => saved),
+      updateListPrefs: vi.fn(async (patch: Partial<ListPrefs>) => {
+        saved = { ...saved, ...patch };
+        return saved;
+      }),
+    };
+  }
+
+  it('restores the selection after a remount, and it still combines with search and Has changes', async () => {
+    const api = fakeApi();
+    const first = renderHook(() => useListPrefs(api));
+    await act(async () => {});
+    act(() => first.result.current[1]({ typeFilter: ['rust'], filter: 'changes' }));
+    await act(async () => {});
+    first.unmount();
+
+    const second = renderHook(() => useListPrefs(api));
+    await act(async () => {});
+    const [prefs] = second.result.current;
+    expect(prefs.typeFilter).toEqual(['rust']);
+
+    const entries = [
+      repo('engine', { types: ['rust'], dirty: true }),
+      repo('engine-old', { types: ['rust'] }),
+      repo('tool', { types: ['rust'], dirty: true }),
+      repo('engine-web', { types: ['node'], dirty: true }),
+    ];
+    const restored: ListView = {
+      query: 'engine',
+      dirtyOnly: prefs.filter === 'changes',
+      typeFilter: prefs.typeFilter,
+      sort: prefs.sort,
+    };
+    expect(names(select(entries, restored).visible)).toEqual(['engine']);
   });
 });
 

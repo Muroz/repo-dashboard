@@ -310,6 +310,32 @@ test.describe('read-only and offline', () => {
     }
   });
 
+  test('the git access help opens from Settings without the network', async () => {
+    // ADR-0038 clause 6: the help is bundled, so opening it requests nothing.
+    const root = path.join(ws.base, 'repos');
+    mkdirSync(root);
+    const app = await launch(ws, root);
+    const requested = watchNetworkUrls(app);
+    try {
+      const page = await app.firstWindow();
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      const link = page.getByRole('button', { name: 'How to set up git access', exact: true });
+      await expect(link).toBeVisible();
+
+      const networkBefore = requested.network.length;
+      const netLogBefore = readJsonLines(ws.netLog).length;
+      await link.click();
+      await expect(
+        page.getByRole('dialog').getByRole('heading', { name: 'Set up git access before Fetch on refresh' }),
+      ).toBeVisible();
+
+      expect(requested.network.slice(networkBefore)).toEqual([]);
+      expect(readJsonLines(ws.netLog).slice(netLogBefore)).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+
   test('lists 100 repos within 3 seconds', async () => {
     const root = path.join(ws.base, 'many');
     const names = buildManyRepos(root, ws.configDir, 100);

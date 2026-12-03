@@ -1,19 +1,42 @@
 // Records the boxes of every list entry and the Refresh control from the first
 // entry render through a scan, then through a Refresh. Fails if any of those
-// boxes changes by more than 0.5px (ADR-0019 clause 8). `layoutShift.ts` holds
-// the recorder and the rule.
+// boxes changes by more than 0.5px (ADR-0019 clause 8). A second case records
+// the type filter's toggles through a Refresh (ADR-0041 clause 6).
+// `layoutShift.ts` holds the recorders and the rules.
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron, expect, test, type Page } from '@playwright/test';
 import { clickAndTimeScan } from './clickAndTimeScan';
-import { LAYOUT_LONG_BRANCH, LAYOUT_REPOS, LAYOUT_WORKTREE_REPOS, buildLayoutFixture } from './fixtures/buildFixtures';
-import { findLayoutShifts, recordLayout, type LayoutSample } from './layoutShift';
+import {
+  LAYOUT_LONG_BRANCH,
+  LAYOUT_REPOS,
+  LAYOUT_WORKTREE_REPOS,
+  buildLayoutFixture,
+  buildTypedRepos,
+} from './fixtures/buildFixtures';
+import {
+  findLayoutShifts,
+  findToggleChanges,
+  recordLayout,
+  recordTypeToggles,
+  type LayoutSample,
+  type ToggleSample,
+} from './layoutShift';
 
 const APP_DIR = path.resolve(__dirname, '..');
 
 type Recorder = Window & { __layoutSamples?: LayoutSample[]; __layoutPhase?: 'scan' | 'refresh' };
+type ToggleRecorder = Window & { __toggleSamples?: ToggleSample[] };
+
+/** The types of the toggles the type filter shows, left to right. */
+async function toggleTypes(page: Page): Promise<string[]> {
+  const ids = await page.locator('[data-testid^="type-toggle-"]').evaluateAll((toggles) =>
+    toggles.map((toggle) => toggle.getAttribute('data-testid') ?? ''),
+  );
+  return ids.map((id) => id.slice('type-toggle-'.length));
+}
 
 async function repoNames(page: Page): Promise<string[]> {
   return (await page.getByTestId('repo-name').allTextContents()).sort();
@@ -93,6 +116,51 @@ test.describe('layout shift', () => {
       expect(refresh.filter((sample) => sample.loading > 0)).toEqual([]);
 
       expect(findLayoutShifts(samples)).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // ADR-0041 clause 6: the type filter lists the types of the last finished
+  // scan, so a Refresh that finds new types shows them only once it ends.
+  test('the type toggles keep their set and boxes from scan start until scan end', async () => {
+    const root = path.join(base, 'repos');
+    const configDir = path.join(base, 'config');
+    const userDataDir = path.join(base, 'userData');
+    mkdirSync(configDir);
+    mkdirSync(userDataDir);
+    buildTypedRepos(root, configDir, { web: ['package.json'], engine: ['Cargo.toml'] });
+    writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ roots: [root] }));
+
+    const app = await _electron.launch({
+      args: [APP_DIR, `--user-data-dir=${userDataDir}`],
+      cwd: APP_DIR,
+    });
+    try {
+      const page = await app.firstWindow();
+      const timeout = 30_000;
+      await expect.poll(() => toggleTypes(page), { timeout }).toEqual(['node', 'rust']);
+      await expect(page.getByRole('button', { name: 'Refresh' })).toBeEnabled({ timeout });
+
+      // New types for the Refresh to find: a new Python repo and a Gemfile in `web`.
+      buildTypedRepos(root, configDir, { lib: ['pyproject.toml'] });
+      writeFileSync(path.join(root, 'web', 'Gemfile'), '');
+
+      await page.evaluate(`var __name = (fn) => fn; (${recordTypeToggles.toString()})();`);
+      await page.evaluate(clickAndTimeScan, timeout);
+      await expect.poll(() => toggleTypes(page), { timeout }).toEqual(['node', 'rust', 'python', 'ruby']);
+
+      const samples = await page.evaluate(() => (window as ToggleRecorder).__toggleSamples ?? []);
+      const [before] = samples;
+      const during = samples.filter((sample) => sample.busy);
+
+      // The recorder saw the old toggles, the scan and the new toggles.
+      expect(before?.busy, 'the first sample comes before the scan').toBe(false);
+      expect(before?.toggles.map((toggle) => toggle.type)).toEqual(['node', 'rust']);
+      expect(during.length, 'samples during the scan').toBeGreaterThan(0);
+      expect(samples.at(-1)!.toggles.map((toggle) => toggle.type)).toEqual(['node', 'rust', 'python', 'ruby']);
+
+      expect(findToggleChanges(before!, during)).toEqual([]);
     } finally {
       await app.close();
     }
