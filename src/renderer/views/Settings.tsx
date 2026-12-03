@@ -1,16 +1,18 @@
-// Edits the roots, ignore patterns, skip list, Fetch on refresh, Allow
-// fast-forward, Show issue and pull request counts and Theme in `settings.json`. Main
-// checks and saves every change and returns the saved list, which this view
-// then shows. Theme applies at once. The other changes apply from the next
-// scan, automatic or Refresh. Adding a root through the folder picker starts
-// that scan.
+// Edits the roots, ignore patterns, skip list, repo groups, Fetch on refresh,
+// Allow fast-forward, Show issue and pull request counts and Theme in
+// `settings.json`. Main checks and saves every change, and this view then shows
+// what main saved. Theme and group changes need no scan. The other changes
+// apply from the next scan, automatic or Refresh. Adding a root through the
+// folder picker starts that scan.
 
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import type { ListEditResult, ScanSettings, SettingsApi, Theme } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
 import { FetchHelpLink } from '../components/FetchHelpLink';
+import { GroupsEditor } from '../components/GroupsEditor';
 import { ThemePicker } from '../components/ThemePicker';
+import type { GroupsState } from '../hooks/useGroups';
 
 const styles = stylex.create({
   view: {
@@ -200,6 +202,8 @@ async function applyEdit(
 
 export interface SettingsViewProps {
   api: SettingsApi;
+  /** The same state the repo list shows, so an edit here updates its sections too. */
+  groups: GroupsState;
   /** The view reads the settings again when this changes, for edits made outside it. */
   reloadKey?: number;
   /** Called with the value main saved, so the repo cards can show or hide Update. */
@@ -319,7 +323,7 @@ function ThemeSetting({ theme, save, onSaved }: ThemeSettingProps) {
   );
 }
 
-export function SettingsView({ api, reloadKey = 0, onAllowFastForwardChange }: SettingsViewProps) {
+export function SettingsView({ api, groups, reloadKey = 0, onAllowFastForwardChange }: SettingsViewProps) {
   const [settings, setSettings] = useState<ScanSettings | null>(null);
   const [fetchOnRefresh, setFetchOnRefresh] = useState(false);
   const [allowFastForward, setAllowFastForward] = useState(false);
@@ -478,6 +482,17 @@ export function SettingsView({ api, reloadKey = 0, onAllowFastForwardChange }: S
             {skipError}
           </p>
         )}
+      </section>
+
+      <section aria-labelledby="settings-groups" {...stylex.props(styles.section)}>
+        <h2 id="settings-groups" {...stylex.props(styles.heading)}>
+          Groups
+        </h2>
+        <p {...stylex.props(styles.help)}>
+          Each group is a section in the repo list. Deleting a group moves its repos to Ungrouped. Group changes need no
+          scan.
+        </p>
+        <GroupsEditor groups={groups} />
       </section>
 
       {/* ADR-0008 clause 1. */}

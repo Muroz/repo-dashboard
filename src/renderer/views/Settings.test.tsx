@@ -2,11 +2,23 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ListEditResult, ScanSettings, SettingsApi, Theme } from '../../shared/types';
+import type {
+  GroupList,
+  GroupResult,
+  GroupsApi,
+  ListEditResult,
+  RepoGroup,
+  ScanSettings,
+  SettingsApi,
+  Theme,
+} from '../../shared/types';
 import { FetchHelpProvider } from '../components/FetchHelpDialog';
+import { useGroups } from '../hooks/useGroups';
 import { SettingsView, type SettingsViewProps } from './Settings';
 
 const DEFAULTS = ['node_modules', 'dist'];
+
+type Api = SettingsApi & GroupsApi;
 
 function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [], skipList: [...DEFAULTS] }) {
   const saved = {
@@ -15,8 +27,23 @@ function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [],
     allowFastForward: false,
     showHostCounts: false,
     theme: 'system' as Theme,
+    groups: [] as RepoGroup[],
   };
   const api = {
+    listGroups: vi.fn(async (): Promise<GroupList> => ({ groups: saved.groups, members: [] })),
+    createGroup: vi.fn(async (name: string): Promise<GroupResult> => {
+      saved.groups = [...saved.groups, { id: `new-${name}`, name }];
+      return { ok: true };
+    }),
+    renameGroup: vi.fn(async (id: string, name: string): Promise<GroupResult> => {
+      saved.groups = saved.groups.map((group) => (group.id === id ? { id, name } : group));
+      return { ok: true };
+    }),
+    deleteGroup: vi.fn(async (id: string): Promise<GroupResult> => {
+      saved.groups = saved.groups.filter((group) => group.id !== id);
+      return { ok: true };
+    }),
+    moveRepoToGroup: vi.fn(async (): Promise<GroupResult> => ({ ok: true })),
     getTheme: vi.fn(async () => saved.theme),
     setTheme: vi.fn(async (theme: Theme) => (saved.theme = theme)),
     getFetchOnRefresh: vi.fn(async () => saved.fetchOnRefresh),
@@ -43,17 +70,23 @@ function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [],
     }),
     removeSkipEntry: vi.fn(async (entry: string) => (saved.skipList = saved.skipList.filter((e) => e !== entry))),
     resetSkipList: vi.fn(async () => (saved.skipList = [...DEFAULTS])),
-  } satisfies SettingsApi;
+  } satisfies Api;
   return { api, saved };
 }
 
 const settle = () => act(async () => {});
 
-// The app renders Settings inside its one FetchHelpProvider, as these tests do.
-const renderSettings = (props: SettingsViewProps) =>
-  render(<SettingsView {...props} />, { wrapper: FetchHelpProvider });
+type Props = Omit<SettingsViewProps, 'api' | 'groups'> & { api: Api };
 
-async function renderView(api: SettingsApi) {
+/** Passes Settings the state of the real `useGroups`, as the app does. */
+function SettingsWithGroups(props: Props) {
+  return <SettingsView {...props} groups={useGroups(props.api)} />;
+}
+
+// The app renders Settings inside its one FetchHelpProvider, as these tests do.
+const renderSettings = (props: Props) => render(<SettingsWithGroups {...props} />, { wrapper: FetchHelpProvider });
+
+async function renderView(api: Api) {
   renderSettings({ api });
   await settle();
 }
@@ -203,6 +236,189 @@ describe('Settings view', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Remove a/*' }));
       await settle();
       expect(items('Ignore patterns')).toEqual(['b/*']);
+    });
+  });
+
+  describe('Groups', () => {
+    const WORK: RepoGroup = { id: 'g1', name: 'Work' };
+    const SIDE: RepoGroup = { id: 'g2', name: 'Side' };
+    const area = () => within(section('Groups'));
+    const click = async (name: string) => {
+      fireEvent.click(area().getByRole('button', { name }));
+      await settle();
+    };
+    const input = (name: string) => area().getByRole<HTMLInputElement>('textbox', { name });
+    const type = (name: string, value: string) => fireEvent.change(input(name), { target: { value } });
+    const alertText = () => area().queryByRole('alert')?.textContent;
+
+    async function withGroups(...groups: RepoGroup[]) {
+      const fake = fakeApi();
+      fake.saved.groups = groups;
+      await renderView(fake.api);
+      return fake;
+    }
+
+    it('lists every group by name in stored order', async () => {
+      await withGroups(WORK, SIDE, { id: 'g3', name: 'Archive' });
+      expect(items('Groups')).toEqual(['Work', 'Side', 'Archive']);
+      expect(area().queryByText('No groups yet.')).toBeNull();
+    });
+
+    it('says there are no groups only once they have loaded', async () => {
+      const { api } = fakeApi();
+      let resolve!: (list: GroupList) => void;
+      api.listGroups.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+      await renderView(api);
+      expect(area().queryByText('No groups yet.')).toBeNull();
+      await act(async () => resolve({ groups: [], members: [] }));
+      expect(area().getByText('No groups yet.')).toBeTruthy();
+    });
+
+    it('creates a group and clears the input', async () => {
+      const { api } = await withGroups(WORK);
+      type('New group name', 'Side');
+      await click('Add group');
+      expect(api.createGroup.mock.calls).toEqual([['Side']]);
+      expect(items('Groups')).toEqual(['Work', 'Side']);
+      expect(input('New group name').value).toBe('');
+    });
+
+    it('renames a group by id with Save', async () => {
+      const { api } = await withGroups(WORK, SIDE);
+      await click('Rename Side');
+      const field = input('New name for Side');
+      expect(field.value).toBe('Side');
+      expect(document.activeElement).toBe(field);
+      type('New name for Side', 'Hobby');
+      await click('Save');
+      expect(api.renameGroup.mock.calls).toEqual([['g2', 'Hobby']]);
+      expect(items('Groups')).toEqual(['Work', 'Hobby']);
+      expect(area().queryByRole('button', { name: 'Save' })).toBeNull();
+    });
+
+    it('drops the typed name and any error with Cancel', async () => {
+      const { api } = await withGroups(WORK);
+      api.renameGroup.mockResolvedValueOnce({ ok: false, error: 'invalid-name' });
+      await click('Rename Work');
+      type('New name for Work', ' ');
+      await click('Save');
+      expect(alertText()).toBeTruthy();
+      await click('Cancel');
+      expect(alertText()).toBeUndefined();
+      expect(items('Groups')).toEqual(['Work']);
+      expect(api.renameGroup).toHaveBeenCalledTimes(1);
+      await click('Rename Work');
+      expect(input('New name for Work').value).toBe('Work');
+    });
+
+    it('deletes a group by id', async () => {
+      const { api } = await withGroups(WORK, SIDE);
+      await click('Delete Side');
+      expect(api.deleteGroup.mock.calls).toEqual([['g2']]);
+      expect(items('Groups')).toEqual(['Work']);
+    });
+
+    const ERRORS = [
+      { error: 'invalid-name', message: 'Enter a name of 1 to 60 characters.' },
+      { error: 'duplicate-name', message: 'A group with that name already exists.' },
+      { error: 'limit', message: 'You can have at most 100 groups.' },
+    ] as const;
+
+    it.each(ERRORS)('shows the $error message from a create and keeps the list and text', async ({ error, message }) => {
+      const { api } = await withGroups(WORK);
+      api.createGroup.mockResolvedValueOnce({ ok: false, error });
+      type('New group name', 'Typed');
+      await click('Add group');
+      expect(alertText()).toBe(message);
+      expect(items('Groups')).toEqual(['Work']);
+      expect(input('New group name').value).toBe('Typed');
+      expect(api.listGroups).toHaveBeenCalledTimes(1);
+
+      type('New group name', 'Typed again');
+      expect(alertText()).toBeUndefined();
+    });
+
+    it.each(ERRORS)('shows the $error message from a rename and keeps the list and text', async ({ error, message }) => {
+      const { api } = await withGroups(WORK, SIDE);
+      api.renameGroup.mockResolvedValueOnce({ ok: false, error });
+      await click('Rename Side');
+      type('New name for Side', 'Typed');
+      await click('Save');
+      expect(alertText()).toBe(message);
+      expect(input('New name for Side').value).toBe('Typed');
+      expect(api.listGroups).toHaveBeenCalledTimes(1);
+
+      type('New name for Side', 'Typed again');
+      expect(alertText()).toBeUndefined();
+      await click('Cancel');
+      expect(items('Groups')).toEqual(['Work', 'Side']);
+    });
+
+    it.each(['renameGroup', 'deleteGroup'] as const)(
+      'says the group is gone and reloads the list when %s returns unknown-group',
+      async (method) => {
+        const { api, saved } = await withGroups(WORK, SIDE);
+        api[method].mockResolvedValueOnce({ ok: false, error: 'unknown-group' });
+        if (method === 'renameGroup') await click('Rename Side');
+        saved.groups = [WORK];
+        await click(method === 'renameGroup' ? 'Save' : 'Delete Side');
+        expect(api.listGroups).toHaveBeenCalledTimes(2);
+        expect(items('Groups')).toEqual(['Work']);
+        expect(alertText()).toBe('That group no longer exists.');
+      },
+    );
+
+    it('closes the edit of a group that is gone even when the reload fails', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = await withGroups(WORK);
+      api.renameGroup.mockResolvedValueOnce({ ok: false, error: 'unknown-group' });
+      api.listGroups.mockRejectedValueOnce(new Error('ipc down'));
+      await click('Rename Work');
+      await click('Save');
+      expect(area().queryByRole('button', { name: 'Save' })).toBeNull();
+      expect(alertText()).toBe('That group no longer exists.');
+      error.mockRestore();
+    });
+
+    it('keeps another row’s edit open when a delete finishes', async () => {
+      await withGroups(WORK, SIDE);
+      await click('Rename Work');
+      type('New name for Work', 'Job');
+      await click('Delete Side');
+      expect(input('New name for Work').value).toBe('Job');
+    });
+
+    it('ignores a second click while the first change runs', async () => {
+      const { api } = await withGroups(WORK, SIDE);
+      let resolve!: (result: GroupResult) => void;
+      api.deleteGroup.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+      await click('Delete Side');
+      await click('Delete Side');
+      expect(api.deleteGroup).toHaveBeenCalledTimes(1);
+
+      await act(async () => resolve({ ok: true }));
+      await click('Delete Side');
+      expect(api.deleteGroup).toHaveBeenCalledTimes(2);
+    });
+
+    it('says so when a save fails, and clears that on the next change', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = await withGroups(WORK);
+      api.deleteGroup.mockRejectedValueOnce(new Error('disk full'));
+      await click('Delete Work');
+      expect(alertText()).toBe('Could not save the change. Try again.');
+      expect(items('Groups')).toEqual(['Work']);
+
+      await click('Delete Work');
+      expect(alertText()).toBeUndefined();
+      expect(items('Groups')).toEqual([]);
+      error.mockRestore();
+    });
+
+    it('shows a group name as literal text', async () => {
+      await withGroups({ id: 'g1', name: '<b>x</b>' });
+      expect(items('Groups')).toEqual(['<b>x</b>']);
+      expect(section('Groups').querySelector('b')).toBeNull();
     });
   });
 

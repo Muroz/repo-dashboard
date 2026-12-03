@@ -10,8 +10,10 @@ import type { NotesState } from '../../hooks/useNotes';
 import { UPSTREAM_COLORS } from '../../repo/upstreamColors';
 import { UNGROUPED_ID } from '../../selectors/repoList';
 import { NotesProvider } from '../EntryNote';
+import { FetchHelpProvider } from '../FetchHelpDialog';
 import { GroupsProvider } from '../GroupsProvider';
 import { OpenersProvider } from '../OpenActions';
+import { FastForwardProvider } from '../UpdateButton';
 import * as fx from './fixtures';
 import { RepoCard } from './RepoCard';
 
@@ -43,9 +45,11 @@ const notes: NotesState = {
 
 const renderWithOpeners = (ui: ReactElement) =>
   render(
-    <OpenersProvider value={openers}>
-      <NotesProvider value={notes}>{ui}</NotesProvider>
-    </OpenersProvider>,
+    <FetchHelpProvider>
+      <OpenersProvider value={openers}>
+        <NotesProvider value={notes}>{ui}</NotesProvider>
+      </OpenersProvider>
+    </FetchHelpProvider>,
   );
 
 function renderCard(entry: RepoEntry) {
@@ -147,6 +151,83 @@ describe('RepoCard', () => {
       const card = renderCard(fx.fetchFailed);
       expect(within(card).queryByTestId('fetch-error-details-button')).toBeNull();
       expect(within(card).queryByTestId('fetch-error-details')).toBeNull();
+    });
+  });
+
+  describe('the help link on a fetch failure (ADR-0039)', () => {
+    const withFetchError = (fetchError: string): RepoEntry => ({
+      ...fx.fetchFailed,
+      details: { ...fx.fetchFailed.details!, fetchError },
+    });
+
+    it.each<[string, RepoEntry, string]>([
+      [
+        'SSH_KEY',
+        fx.fetchSshKey,
+        "SSH couldn't use your key for this remote. Adding the key to ssh-agent fixes this.",
+      ],
+      ...(
+        [
+          ['HTTPS auth failure', "git fetch failed: fatal: Authentication failed for 'https://github.com/bob/app.git/'"],
+          ['timeout', 'git fetch was stopped after 20 seconds'],
+          ['other fetch error', "git fetch failed: fatal: unable to access 'https://github.com/bob/app.git/'"],
+          [
+            'git fetch skipped: refusal',
+            "git fetch skipped: the repo's config sets http.sslverify, which can change how git connects",
+          ],
+        ] as const
+      ).map(([kind, message]): [string, RepoEntry, string] => [kind, withFetchError(message), message]),
+    ])('shows one link after the unchanged message: %s', (_kind, entry, message) => {
+      const card = renderCard(entry);
+      const link = within(card).getByTestId('fetch-help-link');
+      const error = within(card).getByTestId('fetch-error');
+      expect(error.textContent).toBe(message);
+      expect([...within(card).getByTestId('fetch-error-box').children]).toEqual([error, link]);
+    });
+
+    it("puts the link before the SSH_KEY failure's Details disclosure", () => {
+      const card = renderCard(fx.fetchSshKey);
+      const link = within(card).getByTestId('fetch-help-link');
+      const disclosure = within(card).getByTestId('fetch-error-details-button');
+      expect(link.compareDocumentPosition(disclosure) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    });
+
+    it('shows hostile stderr as text only, next to one link that opens the help', () => {
+      const message =
+        'git fetch failed: fatal: How to set up git access <a href="https://evil">x</a> Permission denied (publickey)';
+      const card = renderCard(withFetchError(message));
+      const error = within(card).getByTestId('fetch-error');
+      expect(error.textContent).toBe(message);
+      expect([...error.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+      expect(card.querySelector('a[href="https://evil"]')).toBeNull();
+
+      fireEvent.click(within(card).getByTestId('fetch-help-link'));
+      expect(screen.getByRole('dialog', { name: 'Set up git access before Fetch on refresh' })).toBeTruthy();
+    });
+
+    it.each<[string, RepoEntry]>([
+      ['a read-only git error', fx.failed],
+      ['a read-only git error after a scan whose fetch failed', { ...fx.failed, details: fx.fetchFailed.details! }],
+      ['a successful fetch', fx.cleanWithUpstream],
+    ])('shows no link for %s', (_name, entry) => {
+      expect(within(renderCard(entry)).queryByTestId('fetch-help-link')).toBeNull();
+    });
+
+    it('shows no link for a fast-forward error', async () => {
+      const fastForward = {
+        api: { fastForward: vi.fn(async () => ({ ok: false as const, code: 'FAILED' as const, message: 'merge failed' })) },
+        enabled: true,
+        onUpdated: vi.fn(),
+      };
+      renderWithOpeners(
+        <FastForwardProvider value={fastForward}>
+          <RepoCard entry={fx.behindOnly} now={fx.NOW} />
+        </FastForwardProvider>,
+      );
+      fireEvent.click(screen.getByTestId('update-button'));
+      fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Update' }));
+      expect((await screen.findByTestId('update-error')).textContent).toBe('merge failed');
+      expect(screen.queryByTestId('fetch-help-link')).toBeNull();
     });
   });
 

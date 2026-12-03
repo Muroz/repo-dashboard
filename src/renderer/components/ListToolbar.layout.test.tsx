@@ -26,7 +26,6 @@ function sortLabelGap(): number {
       onPrefsChange={vi.fn()}
       shown={0}
       total={0}
-      lastFinishedScanRepos={[]}
     />,
   );
   const text = screen.getByText('Sort', { selector: 'span' }).getBoundingClientRect();

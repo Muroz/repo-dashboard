@@ -6,6 +6,9 @@ export interface GroupsState {
   loaded: boolean;
   groups: GroupList['groups'];
   members: GroupList['members'];
+  /** Loads the groups again. Resolves once the load settles, and never rejects. */
+  reload(): Promise<void>;
+  // A change that main accepts resolves only once the reload after it settles.
   createGroup(name: string): Promise<GroupResult>;
   renameGroup(id: string, name: string): Promise<GroupResult>;
   deleteGroup(id: string): Promise<GroupResult>;
@@ -32,7 +35,7 @@ export function useGroups(api: GroupsApi, scansFinished = 0): GroupsState {
 
   const reload = useCallback(() => {
     const mine = ++started.current;
-    api
+    return api
       .listGroups()
       .then(
         (next) => {
@@ -47,13 +50,13 @@ export function useGroups(api: GroupsApi, scansFinished = 0): GroupsState {
   }, [api]);
 
   useEffect(() => {
-    reload();
+    void reload();
   }, [reload, scansFinished]);
 
   const reloadIfOk = useCallback(
     async (change: Promise<GroupResult>) => {
       const result = await change;
-      if (result.ok) reload();
+      if (result.ok) await reload();
       return result;
     },
     [reload],
@@ -64,6 +67,7 @@ export function useGroups(api: GroupsApi, scansFinished = 0): GroupsState {
       loaded,
       groups: list.groups,
       members: list.members,
+      reload,
       createGroup: (name) => reloadIfOk(api.createGroup(name)),
       renameGroup: (id, name) => reloadIfOk(api.renameGroup(id, name)),
       deleteGroup: (id) => reloadIfOk(api.deleteGroup(id)),

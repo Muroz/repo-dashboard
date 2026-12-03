@@ -693,6 +693,19 @@ describe('list toolbar', () => {
     expect(listedNames()).toEqual(['alpha', 'beta', 'gamma']);
   });
 
+  it('puts the type filter in its own row right after the toolbar', async () => {
+    const { api, emit } = fakeApi();
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(emit);
+
+    const toolbar = screen.getByRole('toolbar', { name: 'List controls' });
+    const row = screen.getByTestId('type-filter-row');
+    expect(toolbar.nextElementSibling).toBe(row);
+    expect(row.contains(typeToggle('Rust'))).toBe(true);
+    expect(within(toolbar).queryByRole('group', { name: 'Project type' })).toBeNull();
+  });
+
   it('changes the type toggles only when a scan ends, never while entries stream in', async () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);

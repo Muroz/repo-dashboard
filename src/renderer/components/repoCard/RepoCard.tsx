@@ -166,7 +166,7 @@ export function RepoCard({ entry, now }: RepoCardProps) {
 
 /**
  * Always shows the stored group, so a refused move puts the old choice back.
- * Group names are text the user wrote: text children only (ADR-0040 clause 10).
+ * The user writes group names, so render them as plain text, never as HTML (ADR-0040 clause 10).
  */
 function GroupSelect({ realpath }: { realpath: string }) {
   const { groups, groupIds, move } = useRepoGroups();

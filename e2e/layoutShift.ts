@@ -16,10 +16,12 @@ export interface LayoutSample {
   busy: boolean;
   /** How many git-details skeletons the list shows. */
   loading: number;
+  /** How many toggles the type filter shows. */
+  typeToggles: number;
   refresh: Box;
   /**
    * Every list entry, top to bottom, by repo name, then every group section
-   * header as `section <id>`.
+   * header as `section <id>`, then every fetch error as `fetch error <repo>`.
    */
   entries: { name: string; box: Box }[];
 }
@@ -145,6 +147,7 @@ export function recordLayout(): void {
       phase: page.__layoutPhase ?? 'scan',
       busy: refresh.getAttribute('aria-busy') === 'true',
       loading: list.querySelectorAll('[role="status"][aria-label="Loading details"]').length,
+      typeToggles: document.querySelectorAll('[data-testid^="type-toggle-"]').length,
       refresh: boxOf(refresh),
       entries: [
         ...cards.map((entry) => ({
@@ -152,6 +155,10 @@ export function recordLayout(): void {
           box: boxOf(entry),
         })),
         ...headers,
+        ...[...list.querySelectorAll('[data-testid="fetch-error-box"]')].map((error) => ({
+          name: `fetch error ${error.closest('[data-testid="repo-entry"]')?.querySelector('[data-testid="repo-name"]')?.textContent ?? ''}`,
+          box: boxOf(error),
+        })),
       ],
     });
   };

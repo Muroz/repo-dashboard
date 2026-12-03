@@ -9,6 +9,7 @@ import type { CommitSummary, OpenersApi, RepoEntry, WorktreeDetails } from '../.
 import type { NotesState } from '../../hooks/useNotes';
 import { CommitList } from '../CommitListDisclosure';
 import { EntryNote, NotesProvider } from '../EntryNote';
+import { FetchHelpProvider } from '../FetchHelpDialog';
 import { OpenersProvider } from '../OpenActions';
 import * as fx from '../repoCard/fixtures';
 import { RepoCard } from '../repoCard/RepoCard';
@@ -40,9 +41,11 @@ function notesState(status: NotesState['status'], texts: Record<string, string> 
 
 function withProviders(ui: ReactElement, notes = notesState('ready')) {
   return (
-    <OpenersProvider value={openers}>
-      <NotesProvider value={notes}>{ui}</NotesProvider>
-    </OpenersProvider>
+    <FetchHelpProvider>
+      <OpenersProvider value={openers}>
+        <NotesProvider value={notes}>{ui}</NotesProvider>
+      </OpenersProvider>
+    </FetchHelpProvider>
   );
 }
 
@@ -77,6 +80,7 @@ const LOADED_CARDS: [string, RepoEntry][] = [
   ['noTypes', fx.noTypes],
   ['severalTypes', fx.severalTypes],
   ['fetchFailed', fx.fetchFailed],
+  ['fetchSshKey', fx.fetchSshKey],
   ['withWorktrees', fx.withWorktrees],
   ['300-character branch', withLongBranch],
   [
