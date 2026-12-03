@@ -1,12 +1,12 @@
 // Wires `scan:start` to `runScan`. It takes its Electron objects as arguments
 // so a test can drive it without Electron.
 
-import { IPC_CHANNELS, type ScanEvent, type Settings } from '../../shared/types';
-import { runScan as defaultRunScan, type ScanResult } from './orchestrator';
+import { IPC_CHANNELS, type HostCountsMessage, type ScanEvent, type Settings } from '../../shared/types';
+import { runScan as defaultRunScan, type GetHostCounts, type ScanDeps, type ScanResult } from './orchestrator';
 
 /** The part of a `WebContents` this module uses. */
 export interface ScanEventTarget {
-  send(channel: string, event: ScanEvent): void;
+  send(channel: string, message: ScanEvent | HostCountsMessage): void;
   isDestroyed(): boolean;
 }
 
@@ -19,6 +19,8 @@ export interface ScanIpcDeps {
   ipcMain: ScanIpcMain;
   getSettings(): Pick<Settings, 'roots' | 'skipList' | 'ignorePatterns'> & Partial<Pick<Settings, 'fetchOnRefresh'>>;
   runScan?: typeof defaultRunScan;
+  /** Leave out for no issue and pull request counts. */
+  getHostCounts?: GetHostCounts;
   /** Sees every event the scan emits, even after the window closes. */
   onScanEvent?(event: ScanEvent): void;
   /**
@@ -55,6 +57,12 @@ export function registerScanIpc(deps: ScanIpcDeps): ScanIpc {
       // The window may close mid-scan; the scan still runs to the end.
       if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.scanEvent, event);
     };
+    const sendHostCounts = (message: HostCountsMessage): void => {
+      if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.scanHostCounts, message);
+    };
+    const { getHostCounts } = deps;
+    const scanDeps: ScanDeps =
+      getHostCounts === undefined ? {} : { hostCounts: { getHostCounts, send: sendHostCounts } };
     const run = (async () => {
       let settings: ReturnType<ScanIpcDeps['getSettings']>;
       // Read per scan, never cached, so a Settings edit applies from the next
@@ -77,7 +85,7 @@ export function registerScanIpc(deps: ScanIpcDeps): ScanIpc {
         const { roots, skipList, ignorePatterns } = settings;
         // Only a saved `true` turns the fetch on (ADR-0002 clause 3).
         const fetchOnRefresh = settings.fetchOnRefresh === true;
-        const result = await runScan({ roots, skipList, ignorePatterns, fetchOnRefresh }, holdFinished);
+        const result = await runScan({ roots, skipList, ignorePatterns, fetchOnRefresh }, holdFinished, scanDeps);
         try {
           await deps.onScanResult(result);
         } catch (error) {

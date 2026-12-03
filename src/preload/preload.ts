@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import {
   IPC_CHANNELS,
+  type HostCountsMessage,
   type OpenTarget,
   type RepoDashboardApi,
   type ScanEvent,
@@ -24,6 +25,13 @@ const api: RepoDashboardApi = {
     ipcRenderer.on(IPC_CHANNELS.scanEvent, handler);
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.scanEvent, handler);
+    };
+  },
+  onHostCounts(callback) {
+    const handler = (_event: IpcRendererEvent, message: HostCountsMessage) => callback(message);
+    ipcRenderer.on(IPC_CHANNELS.scanHostCounts, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.scanHostCounts, handler);
     };
   },
   async getListPrefs() {

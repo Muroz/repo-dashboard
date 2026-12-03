@@ -1,6 +1,6 @@
 // Electron Forge config for `pnpm run package`. It builds an unsigned macOS
 // .app into out/, with no osxSign, osxNotarize or maker. It adds no updater
-// module, so the app never contacts a server (ADR-0002 clause 1).
+// module, so the app never checks for updates (ADR-0002 clause 1).
 
 // `scripts/build.mts` bundles every dependency into dist/, so the .app needs
 // only package.json and dist/.

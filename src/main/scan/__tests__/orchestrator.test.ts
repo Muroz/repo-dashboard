@@ -1,11 +1,12 @@
 import { rm, writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixture, type Fixture } from '../../../../test/main/scan/fixtures';
-import type { ScanEvent } from '../../../shared/types';
+import type { HostCountsMessage, HostCountsResult, ScanEvent } from '../../../shared/types';
 import { FETCH_TIMEOUT_MESSAGE, GIT_NOT_FOUND_MESSAGE, runGit, type GitResult } from '../../git/runGit';
 import { getNotesStore } from '../../persistence/stores';
 import { createNotesStore } from '../../persistence/notesStore';
-import { runScan, toDisplayPath, type ScanRequest } from '../orchestrator';
+import { registerScanIpc, type ScanEventTarget } from '../ipc';
+import { runScan, toDisplayPath, type GetHostCounts, type ScanRequest } from '../orchestrator';
 import { createPool } from '../pool';
 import { eventsOfType, fakeGit, poolProbe } from './fakeGit';
 
@@ -288,7 +289,7 @@ describe('runScan', () => {
     await fx.repo('a');
     const { events } = await scan([fx.base]);
 
-    expect(events[0]).toEqual({ type: 'scanStarted', roots: [fx.base] });
+    expect(events[0]).toEqual({ type: 'scanStarted', roots: [fx.base], scanId: expect.any(Number) });
     expect(events.at(-1)).toEqual({ type: 'scanFinished' });
     expect(eventsOfType(events, 'scanStarted')).toHaveLength(1);
     expect(eventsOfType(events, 'scanFinished')).toHaveLength(1);
@@ -298,7 +299,7 @@ describe('runScan', () => {
     const { events, result } = await scan([]);
 
     expect(events).toEqual([
-      { type: 'scanStarted', roots: [] },
+      { type: 'scanStarted', roots: [], scanId: expect.any(Number) },
       { type: 'discoveryFinished' },
       { type: 'scanFinished' },
     ]);
@@ -718,6 +719,194 @@ describe('runScan', () => {
         { type: 'repoError', id: repo, message: 'git remote failed: git exited with code 128' },
       ]);
       expect(fetchCalls()).toEqual([]);
+    });
+  });
+
+  describe('host counts (ADR-0043)', () => {
+    const OK: HostCountsResult = { kind: 'OK', issues: 2, pulls: 1 };
+
+    /** Starts scans through the real scan IPC, so each test sees what the renderer is sent, and on which channel. */
+    function app(getHostCounts: GetHostCounts, options: { concurrency?: number; isDestroyed?: () => boolean } = {}) {
+      const { concurrency, isDestroyed = () => false } = options;
+      let start!: (event: { sender: ScanEventTarget }) => void;
+      const ipc = registerScanIpc({
+        ipcMain: { on: (_channel, listener) => (start = listener) },
+        getSettings: () => ({ roots: [fx.base], skipList: [], ignorePatterns: [] }),
+        runScan: (req, emit, deps) => runScan(req, emit, { ...deps, ...(concurrency === undefined ? {} : { concurrency }) }),
+        onScanResult: async () => undefined,
+        getHostCounts,
+      });
+      const events: ScanEvent[] = [];
+      const counts: HostCountsMessage[] = [];
+      const sender: ScanEventTarget = {
+        send: (channel, message) => {
+          // Spelled out, so a renamed channel fails here.
+          if (channel === 'scan:hostCounts') counts.push(message as HostCountsMessage);
+          else events.push(message as ScanEvent);
+        },
+        isDestroyed,
+      };
+      const scanOnce = async () => {
+        start({ sender });
+        await ipc.idle();
+      };
+      return { events, counts, scan: scanOnce };
+    }
+
+    /** Lets every result that is ready go out before a test checks that none did. */
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+    it("requests each repo's counts after its details and tags the result with the scan, realpath and normalized remote", async () => {
+      const hosted = await fx.repo('hosted');
+      const none = await fx.repo('none');
+      runGitMock.mockImplementation(
+        fakeGit({ remotes: new Map([[hosted, 'git@GitHub.com:o/r.git']]), noRemote: new Set([none]) }),
+      );
+      const detailsSentFor: unknown[] = [];
+      const getHostCounts = vi.fn<GetHostCounts>(async (remote) => {
+        detailsSentFor.push(eventsOfType(t.events, 'repoDetails').some((e) => e.details.remoteUrl === remote));
+        return remote === null ? { kind: 'UNSUPPORTED' } : OK;
+      });
+      const t = app(getHostCounts);
+
+      await t.scan();
+      await vi.waitFor(() => expect(t.counts).toHaveLength(2));
+
+      const { scanId } = eventsOfType(t.events, 'scanStarted')[0]!;
+      expect(scanId).toEqual(expect.any(Number));
+      expect(t.counts).toHaveLength(2);
+      expect(t.counts).toContainEqual({ scanId, realpath: hosted, remoteUrl: 'github.com/o/r', result: OK });
+      expect(t.counts).toContainEqual({ scanId, realpath: none, remoteUrl: null, result: { kind: 'UNSUPPORTED' } });
+      // `getHostCounts` can't parse the normalized form, so it gets the URL itself.
+      expect(getHostCounts.mock.calls.map(([remote]) => remote)).toContain('git@GitHub.com:o/r.git');
+      expect(detailsSentFor).toEqual([true, true]);
+    });
+
+    it('requests counts while the git pool is full', async () => {
+      await fx.repo('a');
+      await fx.repo('b');
+      let countsRequested!: () => void;
+      const requested = new Promise<void>((resolve) => (countsRequested = resolve));
+      const git = fakeGit();
+      let first: string | undefined;
+      // The second repo fills the pool of 1 until the first repo's counts are
+      // requested. Counts that needed a slot would never start.
+      runGitMock.mockImplementation(async (repoPath, args) => {
+        first ??= repoPath;
+        if (repoPath !== first) await requested;
+        return git(repoPath, args);
+      });
+      const t = app(
+        async () => {
+          countsRequested();
+          return OK;
+        },
+        { concurrency: 1 },
+      );
+
+      await t.scan();
+
+      expect(eventsOfType(t.events, 'repoDetails')).toHaveLength(2);
+    });
+
+    it('sends every repo and ends the scan when no count ever arrives', async () => {
+      for (let i = 0; i < 12; i++) await fx.repo(`r${i}`);
+      const getHostCounts = vi.fn<GetHostCounts>(() => new Promise(() => {}));
+      const t = app(getHostCounts);
+
+      await t.scan();
+
+      expect(getHostCounts).toHaveBeenCalledTimes(12);
+      expect(eventsOfType(t.events, 'repoDetails')).toHaveLength(12);
+      expect(t.events.at(-1)).toEqual({ type: 'scanFinished' });
+      expect(t.counts).toEqual([]);
+    });
+
+    it('sends a result that arrives after its scan ended, but not after a newer scan started', async () => {
+      await fx.repo('a');
+      const resolvers: ((result: HostCountsResult) => void)[] = [];
+      const t = app(() => new Promise((resolve) => resolvers.push(resolve)));
+
+      await t.scan();
+      await t.scan();
+      expect(resolvers).toHaveLength(2);
+      resolvers[0]!({ kind: 'OK', issues: 99, pulls: 99 });
+      await settle();
+      expect(t.counts).toEqual([]);
+
+      resolvers[1]!(OK);
+      await settle();
+      const [firstScan, secondScan] = eventsOfType(t.events, 'scanStarted');
+      expect(secondScan!.scanId).not.toBe(firstScan!.scanId);
+      expect(t.counts.map(({ scanId, result }) => ({ scanId, result }))).toEqual([
+        { scanId: secondScan!.scanId, result: OK },
+      ]);
+    });
+
+    it('requests every repo again on each Refresh or rescan', async () => {
+      const a = await fx.repo('a');
+      const b = await fx.repo('b');
+      const getHostCounts = vi.fn<GetHostCounts>(async () => OK);
+      const t = app(getHostCounts);
+
+      await t.scan();
+      await settle();
+      expect(getHostCounts).toHaveBeenCalledTimes(2);
+      await t.scan();
+      await settle();
+
+      expect(getHostCounts).toHaveBeenCalledTimes(4);
+      expect(t.counts.slice(2).map((message) => message.realpath).sort()).toEqual([a, b]);
+    });
+
+    it('sends nothing for a repo whose result is OFF', async () => {
+      const on = await fx.repo('on');
+      const off = await fx.repo('off');
+      runGitMock.mockImplementation(fakeGit({ remotes: new Map([[off, 'https://github.com/o/off.git']]) }));
+      const t = app(async (remote) => (remote === 'https://github.com/o/off.git' ? { kind: 'OFF' } : OK));
+
+      await t.scan();
+      await settle();
+
+      expect(t.counts.map((message) => message.realpath)).toEqual([on]);
+    });
+
+    it('reports a rejected request as UNAVAILABLE and still finishes the scan', async () => {
+      await fx.repo('a');
+      const t = app(async () => {
+        throw new Error('boom');
+      });
+
+      await t.scan();
+      await settle();
+
+      expect(t.counts.map((message) => message.result)).toEqual([{ kind: 'UNAVAILABLE' }]);
+      expect(eventsOfType(t.events, 'repoError')).toEqual([]);
+      expect(t.events.at(-1)).toEqual({ type: 'scanFinished' });
+    });
+
+    it('requests nothing for a repo whose git details failed', async () => {
+      const bad = await fx.repo('bad');
+      runGitMock.mockImplementation(fakeGit({ failStatus: new Set([bad]) }));
+      const getHostCounts = vi.fn<GetHostCounts>(async () => OK);
+
+      await app(getHostCounts).scan();
+
+      expect(getHostCounts).not.toHaveBeenCalled();
+    });
+
+    it('sends no result once the window is gone', async () => {
+      await fx.repo('a');
+      let resolveCounts!: (result: HostCountsResult) => void;
+      let closed = false;
+      const t = app(() => new Promise((resolve) => (resolveCounts = resolve)), { isDestroyed: () => closed });
+
+      await t.scan();
+      closed = true;
+      resolveCounts(OK);
+      await settle();
+
+      expect(t.counts).toEqual([]);
     });
   });
 

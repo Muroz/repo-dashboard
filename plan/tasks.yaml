@@ -3954,7 +3954,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-078
-    status: todo
+    status: done
     title: Request counts after each repo's git details, outside the git pool, and
       allow only the two API bases through the network lockdown
     description: Wires getHostCounts into the scan. After a repo's git details

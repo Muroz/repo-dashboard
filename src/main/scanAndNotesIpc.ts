@@ -19,6 +19,7 @@ export interface ScanAndNotesIpcDeps {
   getSettingsStore(): Pick<SettingsStore, 'reconcileMemberships'>;
   getNotesStore: NotesHandlersDeps['getStore'];
   runScan?: ScanIpcDeps['runScan'];
+  getHostCounts?: ScanIpcDeps['getHostCounts'];
 }
 
 export function registerScanAndNotesIpc(deps: ScanAndNotesIpcDeps): {
@@ -47,6 +48,7 @@ export function registerScanAndNotesIpc(deps: ScanAndNotesIpcDeps): {
     onScanEvent,
     onScanResult: reconcileAfterScan,
     ...(deps.runScan === undefined ? {} : { runScan: deps.runScan }),
+    ...(deps.getHostCounts === undefined ? {} : { getHostCounts: deps.getHostCounts }),
   });
   return { knownPaths, scannedRepos, startScan: scan.start, idle: scan.idle };
 }

@@ -226,7 +226,11 @@ export interface RepoEntry {
  * git job finishes, unless a `scanError` stops the git jobs first.
  */
 export type ScanEvent =
-  | { type: 'scanStarted'; roots: string[] }
+  /**
+   * `scanId` matches the one on this scan's `HostCountsMessage`s. It is absent
+   * when main could not read the settings, so no scan ran.
+   */
+  | { type: 'scanStarted'; roots: string[]; scanId?: number }
   | {
       type: 'repoFound';
       /** The repo's realpath, which the scanner dedupes by. */
@@ -281,6 +285,33 @@ export type ScanEvent =
    */
   | { type: 'discoveryFinished' }
   | { type: 'scanFinished' };
+
+/**
+ * A repo's open issue and pull request counts (ADR-0043). `OFF` means the
+ * setting is off, `UNSUPPORTED` that the remote is not a github.com or
+ * gitlab.com repo, and `UNAVAILABLE` that the request failed.
+ */
+export type HostCountsResult =
+  | { kind: 'OFF' }
+  | { kind: 'UNSUPPORTED' }
+  | { kind: 'UNAVAILABLE' }
+  | { kind: 'OK'; issues: number; pulls: number };
+
+/**
+ * One repo's counts, sent after its `repoDetails`, and possibly after
+ * `scanFinished`. Main sends none while the setting is off.
+ */
+export interface HostCountsMessage {
+  /** The scan that asked for the counts, as in its `scanStarted`. */
+  scanId: number;
+  realpath: string;
+  /**
+   * `RepoDetails.remoteUrl` as `normalizeRemoteUrl` in
+   * `src/main/git/remoteUrl.ts` returns it, such as `github.com/owner/name`.
+   */
+  remoteUrl: string | null;
+  result: Exclude<HostCountsResult, { kind: 'OFF' }>;
+}
 
 export type SortOrder = 'name' | 'lastCommit';
 export type ListFilter = 'all' | 'changes';
@@ -495,6 +526,8 @@ export const IPC_CHANNELS = {
   scanStart: 'scan:start',
   /** Main to renderer. Carries one `ScanEvent`. */
   scanEvent: 'scan:event',
+  /** Main to renderer. Carries one `HostCountsMessage`. */
+  scanHostCounts: 'scan:hostCounts',
   /** Renderer to main, invoke. Resolves to the saved `Settings`. */
   settingsGet: 'settings:get',
   /** Renderer to main, invoke. Saves a `Partial<UpdatableSettings>` and resolves to the saved `UpdatableSettings`. */
@@ -725,6 +758,8 @@ export interface RepoDashboardApi {
   startScan(): void;
   /** Returns a function that removes the listener. */
   onScanEvent(listener: (event: ScanEvent) => void): () => void;
+  /** Returns a function that removes the callback. */
+  onHostCounts(callback: (message: HostCountsMessage) => void): () => void;
   getListPrefs(): Promise<ListPrefs>;
   /** Saves the given fields to `settings.json` and resolves to the saved values. */
   updateListPrefs(patch: Partial<ListPrefs>): Promise<ListPrefs>;

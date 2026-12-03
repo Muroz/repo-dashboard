@@ -58,7 +58,7 @@ async function setup() {
   });
 
   const sent: ScanEvent[] = [];
-  const sender: ScanEventTarget = { send: (_channel, event) => sent.push(event), isDestroyed: () => false };
+  const sender: ScanEventTarget = { send: (_channel, event) => sent.push(event as ScanEvent), isDestroyed: () => false };
   registerSettingsHandlers({
     ipcMain,
     getStore: () => store,
@@ -99,7 +99,7 @@ describe('settings edits and the next scan', () => {
     // Adding a root through the picker scans the saved roots right away.
     expect(t.scan).toHaveBeenCalledTimes(1);
     expect(t.scan.mock.calls[0]![0].roots).toEqual([path.join(base, 'Coding'), '/work']);
-    expect(t.sent[0]).toEqual({ type: 'scanStarted', roots: [path.join(base, 'Coding'), '/work'] });
+    expect(t.sent[0]).toMatchObject({ type: 'scanStarted', roots: [path.join(base, 'Coding'), '/work'] });
 
     await t.invoke(IPC_CHANNELS.settingsRemoveRoot, path.join(base, 'Coding'));
     await t.invoke(IPC_CHANNELS.settingsAddIgnorePattern, '**/archive');

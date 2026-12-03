@@ -1,10 +1,11 @@
 // Registers every IPC handler the app uses, as `main.ts` wires them, so a test
 // can drive the real wiring with a fake `ipcMain`. This file never imports
 // Electron. The default openers in `openers.ts` and `ipc/openExternal.ts`
-// import `shell` from `electron`, and `theme.ts` imports `nativeTheme`, so a
-// test of this file mocks `electron`.
+// import `shell` from `electron`, `theme.ts` imports `nativeTheme` and
+// `hosts/hostCounts.ts` imports `net`, so a test of this file mocks `electron`.
 
 import { registerCommitsIpc } from './commitsIpc';
+import { getHostCounts } from './hosts/hostCounts';
 import { registerFastForwardIpc } from './ipc/fastForward';
 import { registerOpenExternalIpc, registerRepoPageIpc } from './ipc/openExternal';
 import { registerWorktreeDetailsIpc } from './ipc/worktreeDetails';
@@ -38,6 +39,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     getSettings: () => deps.getSettingsStore().get(),
     getSettingsStore: deps.getSettingsStore,
     getNotesStore: deps.getNotesStore,
+    getHostCounts: (remote) => getHostCounts(remote),
     ...(deps.runScan === undefined ? {} : { runScan: deps.runScan }),
   });
   registerSettingsIpc({ ipcMain, getStore: deps.getSettingsStore, applyTheme });
