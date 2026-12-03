@@ -14,6 +14,7 @@ import type {
 } from '../../shared/types';
 import { CommitListDisclosure } from './CommitListDisclosure';
 import { Disclosure } from './Disclosure';
+import { FetchHelpLink } from './FetchHelpLink';
 import { formatRelative } from './repoCard/format';
 import { rowStyles } from './rowLayout';
 import { TermLabel } from './TermLabel';
@@ -88,6 +89,7 @@ export function RepoDetails(props: RepoDetailsProps) {
   const { head, changes, upstream, lastCommit } = details;
   const fetchError = props.showUpdate ? props.update.details.fetchError : undefined;
   const sshKeyFailure = props.showUpdate ? props.update.details.fetchSshKeyFailure : undefined;
+  const fetchMessage = sshKeyFailure !== undefined ? SSH_KEY_MESSAGE : fetchError;
 
   return (
     <div data-testid="repo-details" {...stylex.props(rowStyles.stack)}>
@@ -116,19 +118,18 @@ export function RepoDetails(props: RepoDetailsProps) {
         {props.showUpdate && (
           <div {...stylex.props(rowStyles.shrink, rowStyles.fit)}>
             <UpdateButton id={props.update.id} name={props.update.name} details={props.update.details} />
-            {fetchError !== undefined && (
-              <span data-testid="fetch-error" title={fetchError} {...stylex.props(styles.error, rowStyles.truncate)}>
-                {fetchError}
-              </span>
-            )}
-            {sshKeyFailure !== undefined && (
-              <span
-                data-testid="fetch-error"
-                title={SSH_KEY_MESSAGE}
-                {...stylex.props(styles.error, rowStyles.truncate)}
-              >
-                {SSH_KEY_MESSAGE}
-              </span>
+            {/* The link shows because the fetch failed, whatever the message says (ADR-0039 clause 2). */}
+            {fetchMessage !== undefined && (
+              <div data-testid="fetch-error-box" {...stylex.props(rowStyles.shrink, rowStyles.lineHeight)}>
+                <span
+                  data-testid="fetch-error"
+                  title={fetchMessage}
+                  {...stylex.props(styles.error, rowStyles.truncate)}
+                >
+                  {fetchMessage}
+                </span>
+                <FetchHelpLink />
+              </div>
             )}
           </div>
         )}

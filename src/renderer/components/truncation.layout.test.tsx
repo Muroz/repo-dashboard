@@ -7,6 +7,7 @@ import type { OpenersApi, RepoEntry } from '../../shared/types';
 import type { NotesState } from '../hooks/useNotes';
 import { CommitList } from './CommitListDisclosure';
 import { NotesProvider } from './EntryNote';
+import { FetchHelpProvider } from './FetchHelpDialog';
 import { OpenersProvider } from './OpenActions';
 import { RefreshButton } from './RefreshButton';
 import * as fx from './repoCard/fixtures';
@@ -73,13 +74,15 @@ const fastForward = {
 
 function renderCard(shown: RepoEntry = entry) {
   render(
-    <OpenersProvider value={openers}>
-      <NotesProvider value={notes}>
-        <FastForwardProvider value={fastForward}>
-          <RepoCard entry={shown} now={fx.NOW} />
-        </FastForwardProvider>
-      </NotesProvider>
-    </OpenersProvider>,
+    <FetchHelpProvider>
+      <OpenersProvider value={openers}>
+        <NotesProvider value={notes}>
+          <FastForwardProvider value={fastForward}>
+            <RepoCard entry={shown} now={fx.NOW} />
+          </FastForwardProvider>
+        </NotesProvider>
+      </OpenersProvider>
+    </FetchHelpProvider>,
   );
   const card = screen.getByTestId('repo-card');
   // Open the worktree section, so the worktree path renders.
@@ -192,6 +195,18 @@ describe('closed Disclosure rows (ADR-0019 clauses 2 and 5)', () => {
   it.each([upstreamText, byTestId('fetch-error')])('cuts the long text in the diverged upstream row (%#)', (find) => {
     const text = find(renderCard(diverged));
     expect(text.scrollWidth).toBeGreaterThan(text.clientWidth);
+  });
+
+  it.each<[string, RepoEntry]>([
+    ['diverged', diverged],
+    ['behind-only', entry],
+  ])('cuts a long fetch error before its help link in the %s upstream row', (_name, shown) => {
+    const card = renderCard(shown);
+    const link = within(card).getByTestId('fetch-help-link').getBoundingClientRect();
+    const box = within(card).getByTestId('fetch-error-box').getBoundingClientRect();
+    expect(within(card).getByTestId('fetch-error').clientWidth).toBeGreaterThan(0);
+    expect(link.right).toBeLessThanOrEqual(box.right + 0.5);
+    expect(link.right).toBeLessThanOrEqual(within(card).getByTestId('behind-commits-button').getBoundingClientRect().left);
   });
 });
 

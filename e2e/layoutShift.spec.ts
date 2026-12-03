@@ -1,8 +1,9 @@
 // Records the boxes of every list entry and the Refresh control from the first
 // entry render through a scan, then through a Refresh. Fails if any of those
 // boxes changes by more than 0.5px (ADR-0019 clause 8), first with no groups,
-// then with group section headers. A last case records the type filter's
-// toggles through a Refresh (ADR-0041 clause 6).
+// then with group section headers. Another case records a card whose fetch
+// fails (ADR-0039 clause 5). A last case records the type filter's toggles
+// through a Refresh (ADR-0041 clause 6).
 // `layoutShift.ts` holds the recorders and the rules.
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,8 +15,10 @@ import {
   LAYOUT_LONG_BRANCH,
   LAYOUT_REPOS,
   LAYOUT_WORKTREE_REPOS,
+  UNFETCHABLE_REPO,
   buildLayoutFixture,
   buildTypedRepos,
+  buildUnfetchableRepo,
 } from './fixtures/buildFixtures';
 import {
   findLayoutShifts,
@@ -148,6 +151,51 @@ test.describe('layout shift', () => {
     expect(names(samples[0]), 'sections on the first entry render').toEqual(expected);
     expect(names(samples.at(-1))).toEqual(expected);
     expect(findLayoutShifts(samples)).toEqual([]);
+  });
+
+  // ADR-0039 clause 5: the error and its help link fit the space the card reserves.
+  test('a fetch error with its help link changes no height', async () => {
+    const root = path.join(base, 'repos');
+    const configDir = path.join(base, 'config');
+    const userDataDir = path.join(base, 'userData');
+    mkdirSync(configDir);
+    mkdirSync(userDataDir);
+    buildUnfetchableRepo(root, configDir);
+    writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ roots: [root], fetchOnRefresh: true }));
+
+    const app = await _electron.launch({
+      args: [APP_DIR, `--user-data-dir=${userDataDir}`],
+      cwd: APP_DIR,
+    });
+    try {
+      const page = await app.firstWindow();
+      const scanEnd = async (): Promise<void> => {
+        await expect(page.getByTestId('fetch-error-box').getByTestId('fetch-help-link')).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByRole('button', { name: 'Refresh' })).toBeEnabled({ timeout: 30_000 });
+      };
+      // As in `recordScanAndRefresh`: reload, so the recorder sees the first paint.
+      await scanEnd();
+      await app.context().addInitScript({ content: `var __name = (fn) => fn; (${recordLayout.toString()})();` });
+      await page.reload();
+      await scanEnd();
+
+      const samples = await page.evaluate(() => (window as Recorder).__layoutSamples ?? []);
+      const heights = (name: string): number[] =>
+        samples.flatMap((sample) => sample.entries.filter((entry) => entry.name === name).map((entry) => entry.box.height));
+      const card = heights(UNFETCHABLE_REPO);
+      const error = heights(`fetch error ${UNFETCHABLE_REPO}`);
+
+      expect(samples[0]!.loading, 'the skeleton on the first paint').toBe(1);
+      expect(samples.at(-1)!.busy, 'the scan ended').toBe(false);
+      expect(card).toHaveLength(samples.length);
+      expect(error.length, 'samples with the error').toBeGreaterThan(0);
+      expect(error.length, 'samples before the error').toBeLessThan(samples.length);
+      for (const recorded of [card, error]) {
+        expect(Math.max(...recorded) - Math.min(...recorded)).toBeLessThanOrEqual(0.5);
+      }
+    } finally {
+      await app.close();
+    }
   });
 
   // ADR-0041 clause 6: the type filter lists the types of the last finished

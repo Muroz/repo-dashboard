@@ -2994,7 +2994,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-061
-    status: todo
+    status: done
     title: Show the help link under every card fetch error, chosen by result kind,
       never by stderr
     description: "Every fetch failure a card shows gains the shared FetchHelpLink
