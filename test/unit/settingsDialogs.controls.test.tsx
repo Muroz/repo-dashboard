@@ -18,6 +18,7 @@ import type { NoteRecord, OrphansApi, RepoEntry, SettingsApi, Theme } from '../.
 import { controlStyles } from '../../src/renderer/components/controlStyles';
 import { FetchHelpProvider } from '../../src/renderer/components/FetchHelpDialog';
 import { LegendDialog } from '../../src/renderer/components/LegendDialog';
+import type { GroupsState } from '../../src/renderer/hooks/useGroups';
 import { NoteDialog } from '../../src/renderer/notes/NoteDialog';
 import { NoteEditor } from '../../src/renderer/notes/NoteEditor';
 import { NOTE_CONTENT_CLASS } from '../../src/renderer/notes/noteStyles';
@@ -87,6 +88,23 @@ function settingsApi(): SettingsApi {
   };
 }
 
+function groupsState(): GroupsState {
+  const ok = vi.fn(async () => ({ ok: true as const }));
+  return {
+    loaded: true,
+    groups: [
+      { id: 'g1', name: 'Work' },
+      { id: 'g2', name: 'Side' },
+    ],
+    members: [],
+    reload: vi.fn(async () => {}),
+    createGroup: ok,
+    renameGroup: ok,
+    deleteGroup: ok,
+    moveRepoToGroup: ok,
+  };
+}
+
 const orphan: NoteRecord = {
   id: 'orphan',
   realpath: '/old/app',
@@ -130,11 +148,19 @@ describe('hover and focus ring on every control in Settings, Orphaned notes, the
   it('Settings', async () => {
     render(
       <FetchHelpProvider>
-        <SettingsView api={settingsApi()} />
+        <SettingsView api={settingsApi()} groups={groupsState()} />
       </FetchHelpProvider>,
     );
     await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Work' }));
     expectStyled([
+      'New name for Work',
+      'Save',
+      'Cancel',
+      'Rename Side',
+      'Delete Side',
+      'New group name',
+      'Add group',
       'Remove /code',
       'Add folder…',
       'How to set up git access',

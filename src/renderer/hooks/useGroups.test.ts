@@ -119,6 +119,28 @@ describe('useGroups', () => {
     expect(api.moveRepoToGroup).toHaveBeenCalledWith('/code/app', 'g2');
   });
 
+  it('resolves a change only once the reload after it has settled', async () => {
+    const { api } = fakeApi();
+    const { result } = await mounted(api);
+    const next = deferred<GroupList>();
+    api.listGroups.mockReturnValueOnce(next.promise);
+    const done = vi.fn();
+    await act(async () => void result.current.deleteGroup('g1').then(done));
+    expect(api.listGroups).toHaveBeenCalledTimes(2);
+    expect(done).not.toHaveBeenCalled();
+    await act(async () => next.resolve({ groups: [], members: [] }));
+    expect(done).toHaveBeenCalledWith({ ok: true });
+  });
+
+  it('loads them again when asked', async () => {
+    const { api, state } = fakeApi();
+    const { result } = await mounted(api);
+    state.served = { groups: [], members: [] };
+    await act(() => result.current.reload());
+    expect(api.listGroups).toHaveBeenCalledTimes(2);
+    expect(result.current.groups).toEqual([]);
+  });
+
   it('does not load again after a change main refuses, and returns the refusal', async () => {
     const { api } = fakeApi();
     api.deleteGroup.mockResolvedValueOnce(UNKNOWN);

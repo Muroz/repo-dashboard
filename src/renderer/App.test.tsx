@@ -4,7 +4,14 @@ import './notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { NoteRecord, RepoDashboardApi, ScanEvent, WorktreeDetailsResult, WorktreeRef } from '../shared/types';
+import type {
+  NoteRecord,
+  RepoDashboardApi,
+  RepoGroup,
+  ScanEvent,
+  WorktreeDetailsResult,
+  WorktreeRef,
+} from '../shared/types';
 import { App } from './App';
 
 afterEach(cleanup);
@@ -127,6 +134,44 @@ describe('App worktree rows', () => {
     await act(async () => scan());
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
     expect(getWorktreeDetails.mock.calls).toEqual([[{ repoId: repo, index: 0 }], [{ repoId: repo, index: 0 }]]);
+  });
+});
+
+describe('App groups', () => {
+  it('shows a group added in Settings as a section of the repo list', async () => {
+    let send: (event: ScanEvent) => void = () => {};
+    const groups: RepoGroup[] = [];
+    const answers: Partial<RepoDashboardApi> = {
+      onScanEvent: (listener) => {
+        send = listener;
+        return () => {};
+      },
+      getScanSettings: async () => ({ roots: ['/code'], ignorePatterns: [], skipList: [] }),
+      getFetchOnRefresh: async () => false,
+      getAllowFastForward: async () => false,
+      getShowHostCounts: async () => false,
+      getTheme: async () => 'system',
+      listGroups: async () => ({ groups: [...groups], members: [] }),
+      createGroup: async (name) => {
+        groups.push({ id: 'g1', name });
+        return { ok: true };
+      },
+    };
+    render(<App api={new Proxy(api, { get: (target, name) => Reflect.get(answers, name) ?? Reflect.get(target, name) })} />);
+    await act(async () => {
+      send({ type: 'scanStarted', roots: ['/code'] });
+      send({ type: 'repoFound', id: '/code/app', name: 'app', path: '/code/app', realpath: '/code/app', displayPath: '/code/app', maybeWorktree: false });
+      send({ type: 'scanFinished' });
+    });
+    expect(screen.queryByTestId('repo-section')).toBeNull();
+
+    const nav = within(screen.getByRole('navigation', { name: 'Views' }));
+    fireEvent.click(nav.getByRole('button', { name: 'Settings' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'New group name' }), { target: { value: 'Work' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Add group' })));
+
+    fireEvent.click(nav.getByRole('button', { name: 'Repos' }));
+    expect(screen.getByRole('button', { name: 'Work (0)' })).toBeTruthy();
   });
 });
 
