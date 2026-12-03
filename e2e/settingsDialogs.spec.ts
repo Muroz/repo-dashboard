@@ -165,9 +165,16 @@ test('every control in Settings and in each dialog shows the focus ring', async 
     const stops: Stop[] = [];
 
     // Repos view: the Legend, the full-note dialog and the fast-forward confirmation.
-    stops.push(...(await dialogStops(page, page.getByRole('button', { name: 'Legend' }), 'dialog')));
+    // The Legend and the confirmation return focus to their button shortly after
+    // they close. Wait for that, or it takes focus from the next button and
+    // Enter opens the same dialog again.
+    const legend = page.getByRole('button', { name: 'Legend' });
+    stops.push(...(await dialogStops(page, legend, 'dialog')));
+    await expect(legend).toBeFocused();
     stops.push(...(await dialogStops(page, page.getByRole('button', { name: `View note for ${NOTED_REPO}` }), 'dialog')));
-    stops.push(...(await dialogStops(page, page.getByRole('button', { name: `Update ${BEHIND_REPO}` }), 'alertdialog')));
+    const update = page.getByRole('button', { name: `Update ${BEHIND_REPO}` });
+    stops.push(...(await dialogStops(page, update, 'alertdialog')));
+    await expect(update).toBeFocused();
 
     // Orphaned notes: the row actions, the Reattach picker, the Replace or Merge
     // confirmation and the Delete confirmation.
