@@ -2,7 +2,8 @@
 // entry render through a scan, then through a Refresh. Fails if any of those
 // boxes changes by more than 0.5px (ADR-0019 clause 8), first with no groups,
 // then with group section headers. Another case records a card whose fetch
-// fails (ADR-0039 clause 5). Two more cases cover the type filter: its toggles
+// fails (ADR-0039 clause 5), and another one whose issue and pull request counts
+// fail (ADR-0043 clause 8). Two more cases cover the type filter: its toggles
 // stay put through a Refresh (ADR-0041 clause 6), and their first appearance at
 // a scan end doesn't move the list.
 // `layoutShift.ts` holds the recorders and the rules.
@@ -11,12 +12,15 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import { _electron, expect, test, type Page } from '@playwright/test';
+import { blockNetwork } from './blockNetwork';
 import { clickAndTimeScan } from './clickAndTimeScan';
 import {
+  FIXTURE_REPOS,
   LAYOUT_LONG_BRANCH,
   LAYOUT_REPOS,
   LAYOUT_WORKTREE_REPOS,
   UNFETCHABLE_REPO,
+  buildGithubRepo,
   buildLayoutFixture,
   buildTypedRepos,
   buildUnfetchableRepo,
@@ -194,6 +198,51 @@ test.describe('layout shift', () => {
       for (const recorded of [card, error]) {
         expect(Math.max(...recorded) - Math.min(...recorded)).toBeLessThanOrEqual(0.5);
       }
+    } finally {
+      await app.close();
+    }
+  });
+
+  // ADR-0043 clause 8: the count slot is there from the first paint.
+  test("a card keeps its height when 'Counts unavailable' appears", async () => {
+    const root = path.join(base, 'repos');
+    const configDir = path.join(base, 'config');
+    const userDataDir = path.join(base, 'userData');
+    mkdirSync(configDir);
+    mkdirSync(userDataDir);
+    buildGithubRepo(root, configDir);
+    writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ roots: [root], showHostCounts: true }));
+
+    const blocked = blockNetwork(path.join(base, 'home'));
+    const app = await _electron.launch({
+      args: [APP_DIR, `--user-data-dir=${userDataDir}`, ...blocked.args],
+      cwd: APP_DIR,
+      env: { ...process.env, ...blocked.env },
+    });
+    try {
+      const page = await app.firstWindow();
+      const countsShown = async (): Promise<void> => {
+        await expect(page.getByTestId('host-counts')).toHaveText('Counts unavailable', { timeout: 30_000 });
+        await expect(page.getByRole('button', { name: 'Refresh' })).toBeEnabled({ timeout: 30_000 });
+      };
+      // As in `recordScanAndRefresh`: reload, so the recorder sees the first paint.
+      await countsShown();
+      await app.context().addInitScript({ content: `var __name = (fn) => fn; (${recordLayout.toString()})();` });
+      await page.reload();
+      await countsShown();
+
+      const samples = await page.evaluate(() => (window as Recorder).__layoutSamples ?? []);
+      const heights = (name: string): number[] =>
+        samples.flatMap((sample) => sample.entries.filter((entry) => entry.name === name).map((entry) => entry.box.height));
+      const card = heights(FIXTURE_REPOS.webPage);
+      const counts = heights(`host counts ${FIXTURE_REPOS.webPage}`);
+
+      expect(samples[0]!.loading, 'the skeleton on the first paint').toBe(1);
+      expect(samples.at(-1)!.busy, 'the scan ended').toBe(false);
+      expect(card).toHaveLength(samples.length);
+      expect(counts.length, 'samples with the label').toBeGreaterThan(0);
+      expect(counts.length, 'samples before the label').toBeLessThan(samples.length);
+      expect(Math.max(...card) - Math.min(...card)).toBeLessThanOrEqual(0.5);
     } finally {
       await app.close();
     }

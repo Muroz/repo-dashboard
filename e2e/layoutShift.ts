@@ -21,7 +21,8 @@ export interface LayoutSample {
   refresh: Box;
   /**
    * Every list entry, top to bottom, by repo name, then every group section
-   * header as `section <id>`, then every fetch error as `fetch error <repo>`.
+   * header as `section <id>`, then every fetch error as `fetch error <repo>`,
+   * then every count slot that holds something as `host counts <repo>`.
    */
   entries: { name: string; box: Box }[];
 }
@@ -133,6 +134,8 @@ export function recordLayout(): void {
     const { x, y, width, height } = element.getBoundingClientRect();
     return { x, y, width, height };
   };
+  const repoOf = (element: Element): string =>
+    element.closest('[data-testid="repo-entry"]')?.querySelector('[data-testid="repo-name"]')?.textContent ?? '';
   const read = (): void => {
     const list = document.querySelector('ul[aria-label="Repositories"]');
     const refresh = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Refresh');
@@ -156,8 +159,12 @@ export function recordLayout(): void {
         })),
         ...headers,
         ...[...list.querySelectorAll('[data-testid="fetch-error-box"]')].map((error) => ({
-          name: `fetch error ${error.closest('[data-testid="repo-entry"]')?.querySelector('[data-testid="repo-name"]')?.textContent ?? ''}`,
+          name: `fetch error ${repoOf(error)}`,
           box: boxOf(error),
+        })),
+        ...[...list.querySelectorAll('[data-testid="host-counts"]:not(:empty)')].map((slot) => ({
+          name: `host counts ${repoOf(slot)}`,
+          box: boxOf(slot),
         })),
       ],
     });

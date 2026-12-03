@@ -149,6 +149,12 @@ export interface RepoDetails {
    * `repo:openWebPage`, never this URL.
    */
   webPageUrl: string | null;
+  /**
+   * `remoteUrl` as `normalizeRemoteUrl` in `src/main/git/remoteUrl.ts` returns
+   * it. The renderer compares it with `HostCountsMessage.remoteUrl`, so it
+   * never parses a remote itself.
+   */
+  normalizedRemoteUrl: string | null;
   /** Linked worktrees only; the main working tree is the entry itself. */
   worktrees: WorktreeInfo[];
   projectTypes: ProjectType[];
@@ -305,10 +311,7 @@ export interface HostCountsMessage {
   /** The scan that asked for the counts, as in its `scanStarted`. */
   scanId: number;
   realpath: string;
-  /**
-   * `RepoDetails.remoteUrl` as `normalizeRemoteUrl` in
-   * `src/main/git/remoteUrl.ts` returns it, such as `github.com/owner/name`.
-   */
+  /** `RepoDetails.normalizedRemoteUrl` when main asked, such as `github.com/owner/name`. */
   remoteUrl: string | null;
   result: Exclude<HostCountsResult, { kind: 'OFF' }>;
 }
@@ -822,8 +825,8 @@ export type WorktreeDetailsApi = Pick<RepoDashboardApi, 'getWorktreeDetails' | '
 /** The part of `RepoDashboardApi` the Update button uses. */
 export type FastForwardApi = Pick<RepoDashboardApi, 'fastForward'>;
 
-/** The part of `RepoDashboardApi` a card's web page link uses. */
-export type RepoPageApi = Pick<RepoDashboardApi, 'openRepoWebPage'>;
+/** The part of `RepoDashboardApi` a card's web page link and count buttons use. */
+export type RepoPageApi = Pick<RepoDashboardApi, 'openRepoWebPage' | 'openRepoHostList'>;
 
 /** The part of `RepoDashboardApi` the commit list uses. */
 export type CommitsApi = Pick<RepoDashboardApi, 'getCommitsBetween'>;

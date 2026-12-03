@@ -149,7 +149,7 @@ With both off, the app makes no network requests. With Fetch on refresh on, each
 
 The fetch runs in a `git` child process, outside the app's window, so the request filter below never sees it.
 
-With Show issue and pull request counts on, each scan asks `https://api.github.com` or `https://gitlab.com/api/v4` for the open issue and pull request counts of each repo hosted there. `src/main/hosts/hostCounts.ts` makes these requests after the repo's git details arrive, outside the scan's pool, so a slow host never holds up the scan. The cards don't show the counts yet.
+With Show issue and pull request counts on, each scan asks `https://api.github.com` or `https://gitlab.com/api/v4` for the open issue and pull request counts of each repo hosted there. `src/main/hosts/hostCounts.ts` makes these requests after the repo's git details arrive, outside the scan's pool, so a slow host never holds up the scan. Each card shows its counts as buttons that open the host's issue and pull request lists, or "Counts unavailable" when a request fails. A new scan clears the last one's counts.
 
 Three things block every other request:
 

@@ -236,6 +236,7 @@ describe('a hostile worktree path from git (ADR-0020 clause 8)', () => {
           lastCommit: null,
           remoteUrl: null,
           webPageUrl: null,
+          normalizedRemoteUrl: null,
           worktrees: [{ path: hostile, branch: '$(reboot)', prunable: false, missing: false }],
           projectTypes: [],
         },

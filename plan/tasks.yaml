@@ -4006,7 +4006,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-079
-    status: todo
+    status: done
     title: Show issue and pull request counts on cards in a reserved slot, linking
       to the host lists, and drop stale results
     description: "The renderer stores count results for the current scan only. It

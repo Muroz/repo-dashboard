@@ -77,7 +77,7 @@ export type RepoDetailsProps = {
       update: UpdateTarget;
       /** The repo path exactly as the scan sent it, for the commit lists. */
       path: string;
-      /** Why the repo's web page did not open, or `null`. */
+      /** Why the repo's web page, issue list or pull request list did not open, or `null`. */
       webPageError: string | null;
     }
   // A worktree row never offers a fast-forward (ADR-0020 clause 7). It lists

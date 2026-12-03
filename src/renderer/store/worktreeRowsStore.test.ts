@@ -327,6 +327,7 @@ describe('worktreeListsFromScan', () => {
     lastCommit: null,
     remoteUrl: null,
     webPageUrl: null,
+    normalizedRemoteUrl: null,
     worktrees,
     projectTypes: [],
   });

@@ -155,7 +155,7 @@ export interface RepoListProps {
    * the add-root and no-repos prompts away.
    */
   foundEntries?: readonly RepoEntry[];
-  /** True while a scan is still finding repos and no entry is shown yet. */
+  /** True while no entry may show yet: a first scan is finding repos, or a setting the cards need is loading. */
   finding?: boolean;
   /** The repo groups, in the order their sections show. With none, the list has no section headers. */
   groups?: GroupList['groups'];

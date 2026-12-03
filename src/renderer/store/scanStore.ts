@@ -1,8 +1,10 @@
-// Renderer state for scans. `reduceScan` applies one `ScanEvent` from the
-// main process; `createScanStore` wraps it so React can subscribe.
+// Renderer state for scans. `reduceScan` applies one `ScanEvent` from the main
+// process and `reduceHostCounts` one `HostCountsMessage`; `createScanStore`
+// wraps them so React can subscribe.
 
 import {
   worktreeState,
+  type HostCountsMessage,
   type RepoDetails,
   type RepoEntry,
   type ScanEvent,
@@ -162,6 +164,14 @@ export interface ScanState {
    * (ADR-0041 clause 6).
    */
   lastFinishedScanRepos: readonly RepoEntry[];
+  /** The current or last scan's id; `null` before the first scan, or when main could not run one. */
+  scanId: number | null;
+  /**
+   * The issue and pull request counts the current or last scan sent, keyed by
+   * realpath. Each one's `remoteUrl` matches its entry's remote (ADR-0043
+   * clause 10).
+   */
+  hostCounts: ReadonlyMap<string, HostCountsMessage>;
 }
 
 export const initialScanState: ScanState = {
@@ -180,6 +190,8 @@ export const initialScanState: ScanState = {
   listed: new Set(),
   commitTimes: new Map(),
   lastFinishedScanRepos: [],
+  scanId: null,
+  hostCounts: new Map(),
 };
 
 /** The entries the list shows, in no set order. */
@@ -191,7 +203,7 @@ function withEntry(map: ReadonlyMap<string, RepoEntry>, entry: RepoEntry): Map<s
   return new Map(map).set(entry.id, entry);
 }
 
-function without(map: ReadonlyMap<string, RepoEntry>, id: string): Map<string, RepoEntry> {
+function without<T>(map: ReadonlyMap<string, T>, id: string): Map<string, T> {
   const next = new Map(map);
   next.delete(id);
   return next;
@@ -223,7 +235,25 @@ function settle(state: ScanState, id: string, patch: Pick<RepoEntry, 'status' | 
   const next: RepoEntry = { ...base, ...patch };
   const kept = keptSummaries(worktreeSummaries, patch.details);
   if (kept !== undefined) next.worktreeSummaries = kept;
-  return { ...state, entries: withEntry(state.entries, next) };
+  // An update reads a repo again after its counts arrived, and may find
+  // another remote or fail.
+  const counts = state.hostCounts.get(id);
+  const hostCounts =
+    counts === undefined || matchesRemote(counts, next) ? state.hostCounts : without(state.hostCounts, id);
+  return { ...state, entries: withEntry(state.entries, next), hostCounts };
+}
+
+/** Whether `message` was requested for the remote `entry` has now. False for an entry with no details. */
+function matchesRemote(message: HostCountsMessage, entry: RepoEntry | undefined): boolean {
+  return entry?.details?.normalizedRemoteUrl === message.remoteUrl;
+}
+
+/** Keeps one repo's counts, unless they belong to another scan, a repo this scan didn't find or another remote. */
+export function reduceHostCounts(state: ScanState, message: HostCountsMessage): ScanState {
+  const { scanId, realpath } = message;
+  if (scanId !== state.scanId || !state.seen.has(realpath)) return state;
+  if (!matchesRemote(message, state.entries.get(realpath))) return state;
+  return { ...state, hostCounts: new Map(state.hostCounts).set(realpath, message) };
 }
 
 /** Gives each readable worktree of a loaded entry with no summary an error, so no row loads forever. */
@@ -267,6 +297,8 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
         seenScanError: false,
         scanRoots: [...event.roots],
         discovering: true,
+        scanId: event.scanId ?? null,
+        hostCounts: new Map(),
       };
 
     case 'repoFound': {
@@ -384,6 +416,7 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
 export interface ScanStore {
   getState(): ScanState;
   dispatch(event: ScanEvent): void;
+  addHostCounts(message: HostCountsMessage): void;
   /** Returns a function that removes the listener. */
   subscribe(listener: () => void): () => void;
 }
@@ -391,14 +424,15 @@ export interface ScanStore {
 export function createScanStore(initial: ScanState = initialScanState): ScanStore {
   let state = initial;
   const listeners = new Set<() => void>();
+  const update = (next: ScanState): void => {
+    if (next === state) return;
+    state = next;
+    for (const listener of listeners) listener();
+  };
   return {
     getState: () => state,
-    dispatch(event) {
-      const next = reduceScan(state, event);
-      if (next === state) return;
-      state = next;
-      for (const listener of listeners) listener();
-    },
+    dispatch: (event) => update(reduceScan(state, event)),
+    addHostCounts: (message) => update(reduceHostCounts(state, message)),
     subscribe(listener) {
       listeners.add(listener);
       return () => {

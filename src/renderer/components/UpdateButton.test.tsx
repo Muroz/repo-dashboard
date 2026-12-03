@@ -12,6 +12,7 @@ const behind = (patch: Partial<RepoDetails> = {}): RepoDetails => ({
   lastCommit: null,
   remoteUrl: null,
   webPageUrl: null,
+  normalizedRemoteUrl: null,
   worktrees: [],
   projectTypes: [],
   ...patch,

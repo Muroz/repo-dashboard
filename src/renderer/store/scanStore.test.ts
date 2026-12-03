@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ProjectType, RepoDetails, ScanEvent } from '../../shared/types';
+import type { HostCountsMessage, ProjectType, RepoDetails, ScanEvent } from '../../shared/types';
 import { selectAvailableTypes } from '../selectors/repoList';
 import {
   createScanStore,
@@ -19,6 +19,7 @@ const DETAILS: RepoDetails = {
   lastCommit: null,
   remoteUrl: null,
   webPageUrl: null,
+  normalizedRemoteUrl: null,
   worktrees: [],
   projectTypes: [],
 };
@@ -113,6 +114,105 @@ describe('lastFinishedScanRepos', () => {
     const second = apply([started, found('/code/a'), typed('/code/a', ['rust']), finished], first);
     expect(second.lastFinishedScanRepos.map((entry) => entry.id)).toEqual(['/code/a']);
     expect(available(second)).toEqual(['rust']);
+  });
+});
+
+describe('host counts (ADR-0043 clause 10)', () => {
+  const REPO = '/code/app';
+  const REMOTE = 'github.com/acme/app';
+  const startedAs = (scanId: number): ScanEvent => ({ type: 'scanStarted', roots: ['/code'], scanId });
+  const detailsWith = (normalizedRemoteUrl: string | null): ScanEvent => ({
+    type: 'repoDetails',
+    id: REPO,
+    details: { ...DETAILS, normalizedRemoteUrl },
+  });
+  const counts = (patch: Partial<HostCountsMessage> = {}): HostCountsMessage => ({
+    scanId: 1,
+    realpath: REPO,
+    remoteUrl: REMOTE,
+    result: { kind: 'OK', issues: 4, pulls: 2 },
+    ...patch,
+  });
+
+  function storeWith(...events: ScanEvent[]) {
+    const store = createScanStore();
+    for (const event of events) store.dispatch(event);
+    const stored = () => [...store.getState().hostCounts];
+    return { store, stored };
+  }
+
+  const scanned = [startedAs(1), found(REPO), detailsWith(REMOTE)];
+
+  it.each([
+    ['during the scan', scanned],
+    ['after the scan ends', [...scanned, finished]],
+  ])('keeps a matching result %s, keyed by realpath', (_name, events) => {
+    const { store, stored } = storeWith(...events);
+    store.addHostCounts(counts());
+    expect(stored()).toEqual([[REPO, counts()]]);
+  });
+
+  it('drops a result whose realpath is not in the current scan', () => {
+    const { store, stored } = storeWith(...scanned, finished, startedAs(2));
+    // The last scan's entry is still listed, but this scan has not found it.
+    expect(store.getState().entries.has(REPO)).toBe(true);
+    store.addHostCounts(counts({ scanId: 2 }));
+    store.addHostCounts(counts({ scanId: 2, realpath: '/code/never-seen' }));
+    expect(stored()).toEqual([]);
+  });
+
+  it("drops a result whose remoteUrl differs from the entry's current remote", () => {
+    const { store, stored } = storeWith(...scanned);
+    store.addHostCounts(counts({ remoteUrl: 'github.com/acme/old' }));
+    store.addHostCounts(counts({ remoteUrl: null }));
+    expect(stored()).toEqual([]);
+  });
+
+  it('drops a result for an entry with no details, even one with no remote', () => {
+    const { store, stored } = storeWith(startedAs(1), found(REPO));
+    store.addHostCounts(counts({ remoteUrl: null }));
+    expect(stored()).toEqual([]);
+  });
+
+  it('drops a result whose scanId is not the current scan', () => {
+    const { store, stored } = storeWith(startedAs(2), found(REPO), detailsWith(REMOTE));
+    store.addHostCounts(counts({ scanId: 1 }));
+    expect(stored()).toEqual([]);
+  });
+
+  it.each([
+    ['with an id', startedAs(2)],
+    ['with no id', started],
+  ])('clears every stored result when a scan starts %s, so no previous number shows', (_name, next) => {
+    const { store, stored } = storeWith(...scanned);
+    store.addHostCounts(counts());
+    store.dispatch(next);
+    expect(stored()).toEqual([]);
+    store.dispatch(found(REPO));
+    // A late result from the scan before.
+    store.addHostCounts(counts());
+    expect(stored()).toEqual([]);
+  });
+
+  it.each<[string, ScanEvent, boolean]>([
+    ['drops a stored result when its entry gets another remote', detailsWith('github.com/acme/new'), false],
+    ['drops a stored result when its entry fails', { type: 'repoError', id: REPO, message: 'boom' }, false],
+    ['keeps a stored result when its entry is read again with the same remote', detailsWith(REMOTE), true],
+  ])('%s', (_name, event, kept) => {
+    const { store, stored } = storeWith(...scanned);
+    store.addHostCounts(counts());
+    store.dispatch(event);
+    expect(stored()).toEqual(kept ? [[REPO, counts()]] : []);
+  });
+
+  it('tells listeners about a kept result only', () => {
+    const { store } = storeWith(...scanned);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.addHostCounts(counts({ scanId: 9 }));
+    expect(listener).not.toHaveBeenCalled();
+    store.addHostCounts(counts());
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 });
 

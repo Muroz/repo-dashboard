@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
+  HostCountsMessage,
   NoteRecord,
   RepoDashboardApi,
   RepoGroup,
@@ -38,11 +39,13 @@ describe('App help dialog', () => {
   });
 });
 
-// Every async call stays pending, so the test sees only the first render.
+// Every async call stays pending, so the test sees only the first render. The
+// counts setting answers, because the list waits for it.
 const api = new Proxy({} as RepoDashboardApi, {
   get: (_target, name) => {
-    if (name === 'onScanEvent') return () => () => {};
+    if (name === 'onScanEvent' || name === 'onHostCounts') return () => () => {};
     if (name === 'startScan') return () => {};
+    if (name === 'getShowHostCounts') return async () => false;
     return () => new Promise(() => {});
   },
 });
@@ -115,6 +118,7 @@ describe('App worktree rows', () => {
           lastCommit: null,
           remoteUrl: null,
           webPageUrl: null,
+          normalizedRemoteUrl: null,
           worktrees: [{ path: tree, branch: 'feature', prunable: false, missing: false }],
           projectTypes: [],
         },
@@ -170,6 +174,7 @@ describe('App web page link', () => {
           lastCommit: null,
           remoteUrl: 'https://github.com/bob/app.git',
           webPageUrl: 'https://github.com/bob/app',
+          normalizedRemoteUrl: 'github.com/bob/app',
           worktrees: [],
           projectTypes: [],
         },
@@ -179,6 +184,110 @@ describe('App web page link', () => {
 
     await act(async () => void fireEvent.click(screen.getByTestId('web-page-link')));
     expect(openRepoWebPage.mock.calls).toEqual([[repo]]);
+  });
+});
+
+describe('App issue and pull request counts', () => {
+  const REPO = '/code/app';
+
+  function renderApp(getShowHostCounts: RepoDashboardApi['getShowHostCounts']) {
+    let send: (event: ScanEvent) => void = () => {};
+    let sendCounts: (message: HostCountsMessage) => void = () => {};
+    const unsubscribeCounts = vi.fn();
+    const answers: Partial<RepoDashboardApi> = {
+      onScanEvent: (listener) => {
+        send = listener;
+        return () => {};
+      },
+      onHostCounts: (callback) => {
+        sendCounts = callback;
+        return unsubscribeCounts;
+      },
+      getShowHostCounts,
+      setShowHostCounts: async (on) => on,
+      listGroups: async () => ({ groups: [], members: [] }),
+      getScanSettings: async () => ({ roots: ['/code'], ignorePatterns: [], skipList: [] }),
+      getFetchOnRefresh: async () => false,
+      getAllowFastForward: async () => false,
+      getTheme: async () => 'system',
+      openRepoHostList: vi.fn(async () => ({ ok: true as const })),
+    };
+    const { unmount } = render(
+      <App api={new Proxy(api, { get: (target, name) => Reflect.get(answers, name) ?? Reflect.get(target, name) })} />,
+    );
+    const scan = (scanId: number) =>
+      act(async () => {
+        send({ type: 'scanStarted', roots: ['/code'], scanId });
+        send({ type: 'repoFound', id: REPO, name: 'app', path: REPO, realpath: REPO, displayPath: REPO, maybeWorktree: false });
+        send({
+          type: 'repoDetails',
+          id: REPO,
+          details: {
+            head: { kind: 'branch', name: 'main' },
+            changes: { staged: 0, modified: 0, untracked: 0 },
+            upstream: null,
+            lastCommit: null,
+            remoteUrl: 'https://github.com/bob/app.git',
+            webPageUrl: 'https://github.com/bob/app',
+            normalizedRemoteUrl: 'github.com/bob/app',
+            worktrees: [],
+            projectTypes: [],
+          },
+        });
+        send({ type: 'scanFinished' });
+      });
+    const counts = (scanId: number) =>
+      act(async () =>
+        sendCounts({ scanId, realpath: REPO, remoteUrl: 'github.com/bob/app', result: { kind: 'OK', issues: 4, pulls: 2 } }),
+      );
+    return { scan, counts, unmount, unsubscribeCounts, openRepoHostList: answers.openRepoHostList };
+  }
+
+  const slot = () => screen.queryByTestId('host-counts');
+
+  it('reach the card from the preload bridge, open through it, and clear when a scan starts', async () => {
+    const { scan, counts, openRepoHostList, unmount, unsubscribeCounts } = renderApp(async () => true);
+    await scan(1);
+    expect(slot()?.textContent).toBe('');
+    await counts(1);
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Issues 4' })));
+    expect(vi.mocked(openRepoHostList!).mock.calls).toEqual([[REPO, 'issues']]);
+
+    await scan(2);
+    expect(slot()?.textContent).toBe('');
+    unmount();
+    expect(unsubscribeCounts).toHaveBeenCalledTimes(1);
+  });
+
+  it('hold the list back until the setting is known, so no slot appears on a shown card', async () => {
+    let answer: (on: boolean) => void = () => {};
+    const { scan } = renderApp(() => new Promise((resolve) => (answer = resolve)));
+    await scan(1);
+    expect(screen.queryByTestId('repo-card')).toBeNull();
+    await act(async () => answer(true));
+    expect(screen.getByTestId('repo-card').contains(slot())).toBe(true);
+  });
+
+  it('have no slot when the setting cannot be read', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { scan } = renderApp(async () => Promise.reject(new Error('ipc down')));
+    await scan(1);
+    expect(screen.getByTestId('repo-card')).toBeTruthy();
+    expect(slot()).toBeNull();
+    error.mockRestore();
+  });
+
+  it('show and hide their slot when the setting changes in Settings', async () => {
+    const { scan } = renderApp(async () => false);
+    await scan(1);
+    expect(slot()).toBeNull();
+    const nav = within(screen.getByRole('navigation', { name: 'Views' }));
+    fireEvent.click(nav.getByRole('button', { name: 'Settings' }));
+    const toggle = screen.getByRole('switch', { name: 'Show issue and pull request counts' });
+    await act(async () => void fireEvent.click(toggle));
+    expect(slot()).not.toBeNull();
+    await act(async () => void fireEvent.click(toggle));
+    expect(slot()).toBeNull();
   });
 });
 

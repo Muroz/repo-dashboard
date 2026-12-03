@@ -24,6 +24,7 @@ function details(branch: string, subject: string): RepoDetails {
     lastCommit: { subject, author: 'Ada', date: '2026-11-01T00:00:00Z' },
     remoteUrl: null,
     webPageUrl: null,
+    normalizedRemoteUrl: null,
     worktrees: [{ path: TREE, branch: 'feature', prunable: false, missing: false }],
     projectTypes: [],
   };
@@ -58,8 +59,10 @@ function fakeApi() {
       if (name === 'startScan') return () => {};
       if (name === 'getWorktreeDetails') return getWorktreeDetails;
       if (name === 'cancelWorktreeDetails') return cancelWorktreeDetails;
-      // The list waits for the first group load before it shows entries.
+      if (name === 'onHostCounts') return () => () => {};
+      // The list waits for the first group load and the counts setting before it shows entries.
       if (name === 'listGroups') return async () => ({ groups: [], members: [] });
+      if (name === 'getShowHostCounts') return async () => false;
       return () => new Promise(() => {});
     },
   });

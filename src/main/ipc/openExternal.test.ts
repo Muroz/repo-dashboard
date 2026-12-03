@@ -79,6 +79,7 @@ function scanWith(remotes: Record<string, string | null>): ScanEvent[] {
           lastCommit: null,
           remoteUrl,
           webPageUrl: null,
+          normalizedRemoteUrl: null,
           worktrees: [],
           projectTypes: [],
         },

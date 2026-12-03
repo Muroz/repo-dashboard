@@ -22,6 +22,7 @@ const details = (id: string, remoteUrl: string | null, worktrees: WorktreeInfo[]
     lastCommit: null,
     remoteUrl,
     webPageUrl: null,
+    normalizedRemoteUrl: null,
     worktrees,
     projectTypes: [],
   } satisfies RepoDetails,

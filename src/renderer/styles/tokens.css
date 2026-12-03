@@ -245,6 +245,8 @@
   /* Fixed control sizes, so a busy state keeps its box (ADR-0019 clause 4). */
   --size-refresh-width: 96px;
   --size-icon-sm: 12px;
+  /* A card's issue and pull request counts, or the empty space for them (ADR-0043 clause 8). */
+  --size-host-counts: 24px;
   /* One card in the Settings theme picker. */
   --size-theme-card: 160px;
 

@@ -32,6 +32,7 @@ function knownPaths() {
         lastCommit: null,
         remoteUrl: null,
         webPageUrl: null,
+        normalizedRemoteUrl: null,
         worktrees: [{ path: WORKTREE, branch: 'feature', prunable: false, missing: false }],
         projectTypes: [],
       },

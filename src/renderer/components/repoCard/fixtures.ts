@@ -13,6 +13,7 @@ const baseDetails: RepoDetails = {
   lastCommit: { subject: 'Add the parser', author: 'Ada Lovelace', date: '2026-11-26T12:00:00Z' },
   remoteUrl: 'https://github.com/bob/app.git',
   webPageUrl: 'https://github.com/bob/app',
+  normalizedRemoteUrl: 'github.com/bob/app',
   worktrees: [],
   projectTypes: ['node'],
 };
@@ -68,9 +69,13 @@ export const noUpstream = entry('no-upstream', { upstream: null });
 
 export const emptyRepo = entry('empty', { lastCommit: null, upstream: null });
 
-export const noRemote = entry('no-remote', { remoteUrl: null, webPageUrl: null });
+export const noRemote = entry('no-remote', { remoteUrl: null, webPageUrl: null, normalizedRemoteUrl: null });
 
-export const fileRemote = entry('file-remote', { remoteUrl: 'file:///srv/git/app.git', webPageUrl: null });
+export const fileRemote = entry('file-remote', {
+  remoteUrl: 'file:///srv/git/app.git',
+  webPageUrl: null,
+  normalizedRemoteUrl: 'file:///srv/git/app.git',
+});
 
 export const noTypes = entry('no-types', { projectTypes: [] }, '/srv/code/no-types');
 

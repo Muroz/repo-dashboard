@@ -2,6 +2,9 @@ import * as stylex from '@stylexjs/stylex';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   PROJECT_TYPE_LABELS,
+  type HostCountsMessage,
+  type HostListKind,
+  type OpenRepoPageResult,
   type RepoDetails as RepoDetailsData,
   type RepoEntry,
   type RepoPageApi,
@@ -23,6 +26,7 @@ import { termLookStyle } from '../termLook';
 import { homeDirFromDisplayPath } from './format';
 
 const mono = termLookStyle('mono');
+const muted = termLookStyle('muted');
 
 const styles = stylex.create({
   card: {
@@ -51,15 +55,27 @@ const styles = stylex.create({
   text: {
     fontSize: 'var(--font-size-md)',
   },
+  hostCounts: {
+    height: 'var(--size-host-counts)',
+  },
 });
 
-// The default lets a card render without a provider; its link then reports STALE.
+// The default lets a card render without a provider; its links then report STALE.
 const RepoPageContext = createContext<RepoPageApi>({
   openRepoWebPage: async () => ({ ok: false, error: 'STALE' }),
+  openRepoHostList: async () => ({ ok: false, error: 'STALE' }),
 });
 
-/** Gives every `RepoCard` below it the bridge call that opens a web page. `App` passes the preload API. */
+/** Gives every `RepoCard` below it the bridge calls that open its pages. `App` passes the preload API. */
 export const RepoPageProvider = RepoPageContext.Provider;
+
+const HostCountsContext = createContext<ReadonlyMap<string, HostCountsMessage> | null>(null);
+
+/**
+ * Gives every `RepoCard` below it the scan's issue and pull request counts,
+ * keyed by realpath. `null` means the setting is off, so cards have no count slot.
+ */
+export const HostCountsProvider = HostCountsContext.Provider;
 
 const STALE_LINK_MESSAGE = 'This link is out of date. Refresh to update it.';
 
@@ -74,11 +90,11 @@ export interface RepoCardProps {
  * reads no IPC. Its open buttons call the bridge from `OpenersProvider`. Its
  * commit lists call the one from `CommitsProvider`, only when opened. Its note
  * saves through `NotesProvider`. Its Update button calls the one from
- * `FastForwardProvider`, only after a confirmation. Its web page link calls the
- * one from `RepoPageProvider`, only when clicked. A worktree row reads its
- * details through `WorktreeRowsProvider`, only when expanded. The card shows
- * the remote URL as received: the main process strips credentials (ADR-0004
- * clause 7).
+ * `FastForwardProvider`, only after a confirmation. Its web page link and count
+ * buttons call the ones from `RepoPageProvider`, only when clicked. A worktree
+ * row reads its details through `WorktreeRowsProvider`, only when expanded. The
+ * card shows the remote URL as received: the main process strips credentials
+ * (ADR-0004 clause 7).
  *
  * Every row has a fixed height, so the card keeps its height from the first
  * render: the git details take the rows `GitDetailsSkeleton` reserved, and
@@ -91,6 +107,8 @@ export function RepoCard({ entry, now }: RepoCardProps) {
   const state = details === undefined ? undefined : upstreamState(details);
   const edge = state === undefined ? null : upstreamEdgeStyle(state);
   const tone = state === undefined ? undefined : upstreamTone(state);
+  const pages = useRepoPages(entry.id, details);
+  const hostCounts = useContext(HostCountsContext);
 
   return (
     <article
@@ -136,9 +154,12 @@ export function RepoCard({ entry, now }: RepoCardProps) {
       {entry.status === 'error' ? (
         <ErrorRows rows={GIT_DETAILS_ROWS} message={entry.error ?? ''} testId="git-details-error" />
       ) : details !== undefined ? (
-        <Details entry={entry} details={details} now={now ?? new Date()} />
+        <Details entry={entry} details={details} now={now ?? new Date()} pages={pages} />
       ) : (
         <GitDetailsSkeleton />
+      )}
+      {hostCounts !== null && (
+        <HostCounts result={hostCounts.get(entry.id)?.result} onOpen={pages.openHostList} />
       )}
       <EntryNote realpath={entry.id} label={entry.name} />
     </article>
@@ -146,10 +167,48 @@ export function RepoCard({ entry, now }: RepoCardProps) {
 }
 
 /**
- * Opens the repo's web page. It sends main only the realpath, and main builds
- * the URL itself (ADR-0042 clause 6). New details clear the error.
+ * The card's issue and pull request counts. The slot keeps its height whatever
+ * it holds (ADR-0043 clause 8). The counts come from the host, so they are only
+ * ever text (ADR-0043 clause 11).
  */
-function useOpenWebPage(realpath: string, details: RepoDetailsData) {
+function HostCounts({
+  result,
+  onOpen,
+}: {
+  result: HostCountsMessage['result'] | undefined;
+  onOpen(kind: HostListKind): void;
+}) {
+  const button = (kind: HostListKind, text: string) => (
+    <button
+      type="button"
+      title={text}
+      onClick={() => onOpen(kind)}
+      {...stylex.props(controlStyles.quiet, controlStyles.link, controlStyles.focusRing, rowStyles.truncate)}
+    >
+      {text}
+    </button>
+  );
+  return (
+    <div data-testid="host-counts" {...stylex.props(rowStyles.row, styles.text, styles.hostCounts)}>
+      {result?.kind === 'UNAVAILABLE' && <span {...stylex.props(muted, rowStyles.truncate)}>Counts unavailable</span>}
+      {result?.kind === 'OK' && (
+        <>
+          {button('issues', `Issues ${result.issues}`)}
+          {button('pulls', `Pull requests ${result.pulls}`)}
+        </>
+      )}
+    </div>
+  );
+}
+
+type RepoPages = ReturnType<typeof useRepoPages>;
+
+/**
+ * Opens the repo's web page and its host's issue and pull request lists. It
+ * sends main the realpath and, for a list, which one to open. Main builds the
+ * URL itself (ADR-0042 clause 6). New details clear the error.
+ */
+function useRepoPages(realpath: string, details: RepoDetailsData | undefined) {
   const api = useContext(RepoPageContext);
   const [error, setError] = useState<string | null>(null);
   const latestRequest = useRef(0);
@@ -159,17 +218,21 @@ function useOpenWebPage(realpath: string, details: RepoDetailsData) {
     setError(null);
   }, [details]);
 
-  const open = () => {
+  const open = (reply: Promise<OpenRepoPageResult>) => {
     const request = ++latestRequest.current;
     const fail = () => {
       if (request === latestRequest.current) setError(STALE_LINK_MESSAGE);
     };
     setError(null);
-    api.openRepoWebPage(realpath).then((result) => {
+    reply.then((result) => {
       if (!result.ok) fail();
     }, fail);
   };
-  return { error, open };
+  return {
+    error,
+    openWebPage: () => open(api.openRepoWebPage(realpath)),
+    openHostList: (kind: HostListKind) => open(api.openRepoHostList(realpath, kind)),
+  };
 }
 
 /**
@@ -178,9 +241,18 @@ function useOpenWebPage(realpath: string, details: RepoDetailsData) {
  * and the worktree heading or an empty row. Only an open commit list or
  * worktree section adds height.
  */
-export function Details({ entry, details, now }: { entry: RepoEntry; details: RepoDetailsData; now: Date }) {
+export function Details({
+  entry,
+  details,
+  now,
+  pages,
+}: {
+  entry: RepoEntry;
+  details: RepoDetailsData;
+  now: Date;
+  pages: RepoPages;
+}) {
   const { remoteUrl, webPageUrl, worktrees } = details;
-  const webPage = useOpenWebPage(entry.id, details);
   // Worktree paths reach the renderer in full. Reuse the home folder the main
   // process abbreviated in `displayPath`, so the renderer needs no `os` call.
   const home = homeDirFromDisplayPath(entry.path, entry.displayPath) ?? '';
@@ -193,7 +265,7 @@ export function Details({ entry, details, now }: { entry: RepoEntry; details: Re
         now={now}
         showUpdate
         update={{ id: entry.id, name: entry.name, details }}
-        webPageError={webPage.error}
+        webPageError={pages.error}
       />
 
       <div {...stylex.props(rowStyles.row, styles.text)}>
@@ -211,7 +283,7 @@ export function Details({ entry, details, now }: { entry: RepoEntry; details: Re
               type="button"
               data-testid="web-page-link"
               title={webPageUrl}
-              onClick={webPage.open}
+              onClick={pages.openWebPage}
               {...stylex.props(controlStyles.quiet, controlStyles.link, controlStyles.focusRing, rowStyles.fixed)}
             >
               Open web page

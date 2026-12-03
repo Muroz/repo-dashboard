@@ -150,6 +150,7 @@ async function readDetails(
     lastCommit,
     remoteUrl: url,
     webPageUrl: url === null ? null : toWebPageUrl(url),
+    normalizedRemoteUrl: url === null ? null : normalizeRemoteUrl(url),
     worktrees: worktrees.map(({ path: p, branch, prunable, missing }) => ({ path: p, branch, prunable, missing })),
     projectTypes: [...projectTypes],
   };
@@ -239,17 +240,17 @@ export async function runScan(
 
   // Runs outside the pool, and nothing awaits it, so a slow host holds up
   // neither the git jobs nor the end of the scan (ADR-0043 clause 7).
-  const requestCounts = async (realpath: string, remote: string | null): Promise<void> => {
+  const requestCounts = async (realpath: string, details: RepoDetails): Promise<void> => {
     if (deps.hostCounts === undefined) return;
     const { getHostCounts, send } = deps.hostCounts;
     let result: HostCountsResult;
     try {
-      result = await getHostCounts(remote);
+      result = await getHostCounts(details.remoteUrl);
     } catch {
       result = { kind: 'UNAVAILABLE' };
     }
     if (result.kind === 'OFF' || scanId !== latestScanId) return;
-    send({ scanId, realpath, remoteUrl: remote === null ? null : normalizeRemoteUrl(remote), result });
+    send({ scanId, realpath, remoteUrl: details.normalizedRemoteUrl, result });
   };
 
   // A linked worktree shares its main repo's remote-tracking refs, so it is
@@ -265,7 +266,7 @@ export async function runScan(
       const entry = entries.get(id);
       if (entry) entry.remoteUrl = details.remoteUrl;
       emit({ type: 'repoDetails', id, details });
-      void requestCounts(id, details.remoteUrl);
+      void requestCounts(id, details);
       // Queued only now, after the repo's own job, because its worktree list
       // comes from that job. A prunable or missing worktree runs no git.
       details.worktrees.forEach((worktree, index) => {

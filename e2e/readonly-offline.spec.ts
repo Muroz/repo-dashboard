@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { _electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { validateGitArgs } from '../src/main/git/allowlist';
+import { blockNetwork } from './blockNetwork';
 import { clickAndTimeScan } from './clickAndTimeScan';
 import {
   FIXTURE_DIRS,
@@ -40,12 +41,15 @@ function makeWorkspace(): Workspace {
   return { base, configDir, userDataDir, gitLog: path.join(logs, 'git.jsonl'), netLog: path.join(logs, 'net.jsonl') };
 }
 
-async function launch(ws: Workspace, root: string): Promise<ElectronApplication> {
-  writeFileSync(path.join(ws.userDataDir, 'settings.json'), JSON.stringify({ roots: [root] }));
+/** Launches with default settings but for the root, or with the counts setting on and the network blocked. */
+async function launch(ws: Workspace, root: string, showHostCounts = false): Promise<ElectronApplication> {
+  const settings = { roots: [root], ...(showHostCounts ? { showHostCounts } : {}) };
+  writeFileSync(path.join(ws.userDataDir, 'settings.json'), JSON.stringify(settings));
+  const blocked = showHostCounts ? blockNetwork(path.join(ws.base, 'home')) : { args: [], env: {} };
   return _electron.launch({
-    args: [APP_DIR, `--user-data-dir=${ws.userDataDir}`],
+    args: [APP_DIR, `--user-data-dir=${ws.userDataDir}`, ...blocked.args],
     cwd: APP_DIR,
-    env: { ...process.env, E2E_GIT_LOG: ws.gitLog, E2E_NET_LOG: ws.netLog },
+    env: { ...process.env, E2E_GIT_LOG: ws.gitLog, E2E_NET_LOG: ws.netLog, ...blocked.env },
   });
 }
 
@@ -335,6 +339,62 @@ test.describe('read-only and offline', () => {
     } finally {
       await app.close();
     }
+  });
+
+  /** The `host-counts-request` lines `src/main/hosts/hostCounts.ts` wrote to the request log. */
+  const countsRequests = (): unknown[] =>
+    readJsonLines<unknown>(ws.netLog).filter((line) => JSON.stringify(line).includes('host-counts-request'));
+
+  test('with counts on and the network blocked, only the github.com card shows Counts unavailable', async () => {
+    // ADR-0043 clause 6.
+    const root = path.join(ws.base, 'repos');
+    buildFixtureTree(root, ws.configDir);
+    const app = await launch(ws, root, true);
+    try {
+      const page = await app.firstWindow();
+      await waitForListing(page, Object.values(FIXTURE_REPOS));
+      for (const name of Object.values(FIXTURE_REPOS)) {
+        const card = page
+          .getByTestId('repo-card')
+          .filter({ has: page.getByTestId('repo-name').getByText(name, { exact: true }) });
+        await expect(card.getByTestId('git-details'), name).toBeVisible();
+        const expected = name === FIXTURE_REPOS.webPage ? 'Counts unavailable' : '';
+        await expect(card.getByTestId('host-counts'), name).toHaveText(expected, { timeout: 30_000 });
+      }
+      // One line per count. This also shows the log works, so the empty one
+      // in the next test means something.
+      expect(countsRequests()).toEqual(['host-counts-request github.com', 'host-counts-request github.com']);
+
+      // The block is real: github.com would also refuse a repo that doesn't exist.
+      const failure = await app.evaluate(({ net }) =>
+        net.fetch('https://api.github.com/').then(
+          () => 'reached the network',
+          (error: unknown) => String(error),
+        ),
+      );
+      expect(failure).toContain('ERR_NAME_NOT_RESOLVED');
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('a scan with default settings requests no counts', async () => {
+    // ADR-0043 clause 3.
+    const root = path.join(ws.base, 'repos');
+    buildFixtureTree(root, ws.configDir);
+    const app = await launch(ws, root);
+    try {
+      const page = await app.firstWindow();
+      await waitForListing(page, Object.values(FIXTURE_REPOS));
+      // A scan ends without waiting for counts, so a second one gives a
+      // request from the first time to reach the log.
+      await refresh(page);
+      await waitForListing(page, Object.values(FIXTURE_REPOS));
+      await expect(page.getByTestId('host-counts')).toHaveCount(0);
+    } finally {
+      await app.close();
+    }
+    expect(countsRequests()).toEqual([]);
   });
 
   test('the git access help opens from Settings without the network', async () => {

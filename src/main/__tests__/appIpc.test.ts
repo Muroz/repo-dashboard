@@ -254,6 +254,7 @@ describe('the worktree details channel', () => {
           lastCommit: null,
           remoteUrl: null,
           webPageUrl: null,
+          normalizedRemoteUrl: null,
           worktrees: [
             { path: tree, branch: 'feature', prunable: false, missing: false },
             { path: gone, branch: 'old', prunable: true, missing: true },
@@ -436,6 +437,7 @@ function scanListing(repo: string, worktrees: WorktreeInfo[], remoteUrl: string 
         lastCommit: null,
         remoteUrl,
         webPageUrl: null,
+        normalizedRemoteUrl: null,
         worktrees,
         projectTypes: [],
       },

@@ -86,6 +86,7 @@ describe('runScan', () => {
           lastCommit: { subject: 'Initial', author: 'Tester', date: '2026-01-01T00:00:00+00:00' },
           remoteUrl: 'https://example.com/r.git',
           webPageUrl: 'https://example.com/r',
+          normalizedRemoteUrl: 'example.com/r',
           worktrees: [],
           projectTypes: [],
         },
@@ -93,7 +94,7 @@ describe('runScan', () => {
     ]);
   });
 
-  it('gives each entry the web page of its remote, or null when there is none or it maps to no page (ADR-0042)', async () => {
+  it('gives each entry its normalized remote and web page, or null when there is none (ADR-0042, ADR-0043)', async () => {
     const github = await fx.repo('github');
     const none = await fx.repo('none');
     const local = await fx.repo('local');
@@ -110,12 +111,15 @@ describe('runScan', () => {
     const { events } = await scan([fx.base]);
 
     const pages = Object.fromEntries(
-      eventsOfType(events, 'repoDetails').map((event) => [event.id, [event.details.remoteUrl, event.details.webPageUrl]]),
+      eventsOfType(events, 'repoDetails').map(({ id, details }) => [
+        id,
+        [details.remoteUrl, details.webPageUrl, details.normalizedRemoteUrl],
+      ]),
     );
     expect(pages).toEqual({
-      [github]: ['git@github.com:o/r.git', 'https://github.com/o/r'],
-      [none]: [null, null],
-      [local]: ['file:///x', null],
+      [github]: ['git@github.com:o/r.git', 'https://github.com/o/r', 'github.com/o/r'],
+      [none]: [null, null, null],
+      [local]: ['file:///x', null, 'file:///x'],
     });
   });
 

@@ -49,6 +49,7 @@ function repo(
         : { subject: 's', author: 'a', date: options.date ?? '2026-01-01T00:00:00Z' },
     remoteUrl: null,
     webPageUrl: null,
+    normalizedRemoteUrl: null,
     worktrees: [],
     projectTypes: options.types ?? [],
   };

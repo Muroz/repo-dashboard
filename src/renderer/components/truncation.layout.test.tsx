@@ -3,7 +3,7 @@
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { OpenersApi, RepoEntry } from '../../shared/types';
+import type { HostCountsMessage, OpenersApi, RepoEntry } from '../../shared/types';
 import type { NotesState } from '../hooks/useNotes';
 import { CommitList } from './CommitListDisclosure';
 import { NotesProvider } from './EntryNote';
@@ -11,7 +11,7 @@ import { FetchHelpProvider } from './FetchHelpDialog';
 import { OpenersProvider } from './OpenActions';
 import { RefreshButton } from './RefreshButton';
 import * as fx from './repoCard/fixtures';
-import { RepoCard } from './repoCard/RepoCard';
+import { HostCountsProvider, RepoCard } from './repoCard/RepoCard';
 import { FastForwardProvider, FILTERS_NOTE } from './UpdateButton';
 
 afterEach(cleanup);
@@ -184,6 +184,46 @@ describe('the web page link on the remote line (ADR-0019 clauses 2 and 5)', () =
     expect(error.clientWidth).toBeGreaterThan(0);
     expect(within(card).getByTestId('upstream-row').getBoundingClientRect().height).toBe(rowHeight());
     expect(card.getBoundingClientRect().height).toBe(height);
+  });
+});
+
+describe('the issue and pull request count slot (ADR-0043 clause 8)', () => {
+  function measure(result: HostCountsMessage['result'] | undefined) {
+    const message = { scanId: 1, realpath: path, remoteUrl: details.normalizedRemoteUrl };
+    render(
+      <FetchHelpProvider>
+        <OpenersProvider value={openers}>
+          <NotesProvider value={notes}>
+            <HostCountsProvider value={new Map(result === undefined ? [] : [[path, { ...message, result }]])}>
+              {/* Narrower than the longest counts, so they have to cut. */}
+              <div style={{ width: 200 }}>
+                <RepoCard entry={entry} now={fx.NOW} />
+              </div>
+            </HostCountsProvider>
+          </NotesProvider>
+        </OpenersProvider>
+      </FetchHelpProvider>,
+    );
+    const slot = screen.getByTestId('host-counts');
+    const buttons = within(slot).queryAllByRole('button');
+    const cut = buttons.filter((button) => button.scrollWidth > button.clientWidth).map((button) => button.title);
+    const inside = buttons.every((button) => button.offsetHeight <= slot.offsetHeight);
+    const heights = [slot.getBoundingClientRect().height, screen.getByTestId('repo-card').getBoundingClientRect().height];
+    cleanup();
+    return { heights, cut, inside };
+  }
+
+  it('takes its height from --size-host-counts, whatever it holds', () => {
+    const token = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--size-host-counts'));
+    const empty = measure(undefined);
+    expect(empty.heights[0]).toBe(token);
+    expect(measure({ kind: 'UNSUPPORTED' }).heights).toEqual(empty.heights);
+    expect(measure({ kind: 'UNAVAILABLE' }).heights).toEqual(empty.heights);
+    expect(measure({ kind: 'OK', issues: 1, pulls: 2 }).heights).toEqual(empty.heights);
+
+    const huge = Number.MAX_SAFE_INTEGER;
+    const longest = measure({ kind: 'OK', issues: huge, pulls: huge });
+    expect(longest).toEqual({ heights: empty.heights, cut: [`Issues ${huge}`, `Pull requests ${huge}`], inside: true });
   });
 });
 

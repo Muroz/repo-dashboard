@@ -22,6 +22,7 @@ function details(worktreePaths: string[]): RepoDetails {
     lastCommit: null,
     remoteUrl: null,
     webPageUrl: null,
+    normalizedRemoteUrl: null,
     worktrees: worktreePaths.map((p) => ({ path: p, branch: 'feature', prunable: false, missing: false })),
     projectTypes: [],
   };

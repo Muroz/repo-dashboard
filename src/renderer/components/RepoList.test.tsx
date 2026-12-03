@@ -116,6 +116,7 @@ function details(date: string | null, dirty = false, projectTypes: ProjectType[]
     lastCommit: date === null ? null : { subject: 'Commit', author: 'Ada', date },
     remoteUrl: null,
     webPageUrl: null,
+    normalizedRemoteUrl: null,
     worktrees: [],
     projectTypes,
   };

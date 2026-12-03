@@ -10,7 +10,7 @@ import { GearIcon } from './components/icons';
 import { LegendDialog } from './components/LegendDialog';
 import { OpenersProvider } from './components/OpenActions';
 import { RefreshButton } from './components/RefreshButton';
-import { RepoPageProvider } from './components/repoCard/RepoCard';
+import { HostCountsProvider, RepoPageProvider } from './components/repoCard/RepoCard';
 import { RepoList } from './components/RepoList';
 import { FastForwardProvider } from './components/UpdateButton';
 import { WorktreeRowsProvider } from './components/WorktreeSection';
@@ -119,9 +119,13 @@ export function App({ api, store: givenStore }: AppProps) {
         setScansFinished((count) => count + 1);
       }
     });
+    const unsubscribeCounts = api.onHostCounts((message) => store.addHostCounts(message));
     // Subscribe first so no event from the launch scan is missed.
     api.startScan();
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      unsubscribeCounts();
+    };
   }, [api, store, worktreeRows]);
 
   // A reattach changes which entry a note shows on, so notes reload then too.
@@ -158,6 +162,24 @@ export function App({ api, store: givenStore }: AppProps) {
       mounted = false;
     };
   }, [api]);
+
+  // `null` until main answers. The list waits for it, so every card has its
+  // count slot on first paint (ADR-0043 clause 8).
+  const [showHostCounts, setShowHostCounts] = useState<boolean | null>(null);
+  useEffect(() => {
+    let mounted = true;
+    api.getShowHostCounts().then(
+      (on) => mounted && setShowHostCounts(on),
+      (error: unknown) => {
+        console.error('Could not read Show issue and pull request counts', error);
+        if (mounted) setShowHostCounts(false);
+      },
+    );
+    return () => {
+      mounted = false;
+    };
+  }, [api]);
+
   // Main reads the repo again after an update (ADR-0009 clause 7); the card
   // takes those details as if a scan had sent them.
   const fastForward = useMemo(
@@ -208,25 +230,27 @@ export function App({ api, store: givenStore }: AppProps) {
                 <FastForwardProvider value={fastForward}>
                   <WorktreeRowsProvider value={worktreeRows}>
                     <RepoPageProvider value={api}>
-                      <RepoList
-                        entries={listedEntries}
-                        foundEntries={entries}
-                        commitTimes={state.commitTimes}
-                        lastFinishedScanRepos={state.lastFinishedScanRepos}
-                        finding={state.discovering && state.listed.size === 0}
-                        groups={groups.groups}
-                        members={groups.members}
-                        groupsLoaded={groups.loaded}
-                        scanning={state.scanning}
-                        rootErrors={rootErrors}
-                        folderErrors={state.folderErrors}
-                        finishedRoots={state.finishedRoots}
-                        scanError={state.scanError}
-                        prefs={listPrefs}
-                        onPrefsChange={updateListPrefs}
-                        onAddRoot={addRoot}
-                        onOpenSettings={openSettings}
-                      />
+                      <HostCountsProvider value={showHostCounts === true ? state.hostCounts : null}>
+                        <RepoList
+                          entries={listedEntries}
+                          foundEntries={entries}
+                          commitTimes={state.commitTimes}
+                          lastFinishedScanRepos={state.lastFinishedScanRepos}
+                          finding={(state.discovering && state.listed.size === 0) || showHostCounts === null}
+                          groups={groups.groups}
+                          members={groups.members}
+                          groupsLoaded={groups.loaded}
+                          scanning={state.scanning}
+                          rootErrors={rootErrors}
+                          folderErrors={state.folderErrors}
+                          finishedRoots={state.finishedRoots}
+                          scanError={state.scanError}
+                          prefs={listPrefs}
+                          onPrefsChange={updateListPrefs}
+                          onAddRoot={addRoot}
+                          onOpenSettings={openSettings}
+                        />
+                      </HostCountsProvider>
                     </RepoPageProvider>
                   </WorktreeRowsProvider>
                 </FastForwardProvider>
@@ -250,6 +274,7 @@ export function App({ api, store: givenStore }: AppProps) {
           groups={groups}
           reloadKey={rootsAdded}
           onAllowFastForwardChange={setAllowFastForward}
+          onShowHostCountsChange={setShowHostCounts}
         />
       </div>
     </main>

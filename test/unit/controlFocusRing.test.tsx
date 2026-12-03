@@ -18,7 +18,7 @@ import { NotesProvider } from '../../src/renderer/components/EntryNote';
 import { FolderErrors } from '../../src/renderer/components/FolderErrors';
 import { OpenersProvider } from '../../src/renderer/components/OpenActions';
 import * as fx from '../../src/renderer/components/repoCard/fixtures';
-import { RepoCard } from '../../src/renderer/components/repoCard/RepoCard';
+import { HostCountsProvider, RepoCard } from '../../src/renderer/components/repoCard/RepoCard';
 import { RepoListEmptyState } from '../../src/renderer/components/RepoListEmptyState';
 import { FastForwardProvider } from '../../src/renderer/components/UpdateButton';
 import { readTokenBlocks, resolveToken, themeTokens } from './helpers/parseTokens';
@@ -105,6 +105,15 @@ describe('focus ring on every in-scope control', () => {
       'card with an ahead commit list and no note',
       () => render(card(fx.aheadOnly, '')),
       ['Commits ahead of origin/main', `Add note for ${fx.aheadOnly.name}`],
+    ],
+    [
+      'card with issue and pull request counts',
+      () => {
+        const { id } = fx.upToDate;
+        const message = { scanId: 1, realpath: id, remoteUrl: null, result: { kind: 'OK', issues: 4, pulls: 2 } } as const;
+        render(<HostCountsProvider value={new Map([[id, message]])}>{card(fx.upToDate, '')}</HostCountsProvider>);
+      },
+      ['Issues 4', 'Pull requests 2'],
     ],
     [
       'card with its worktree section open',

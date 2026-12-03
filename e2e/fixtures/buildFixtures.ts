@@ -124,10 +124,16 @@ export function buildFixtureTree(root: string, configDir: string): void {
   committedRepo(git, noRemote);
   staleIndexEntry(noRemote, 'README.md');
 
-  const webPage = path.join(root, FIXTURE_REPOS.webPage);
-  committedRepo(git, webPage);
+  buildGithubRepo(root, configDir);
+}
+
+/** Builds `FIXTURE_REPOS.webPage` under `root`, a committed repo whose origin is on github.com. */
+export function buildGithubRepo(root: string, configDir: string): void {
+  const git = gitRunner(configDir);
+  const dir = path.join(root, FIXTURE_REPOS.webPage);
+  committedRepo(git, dir);
   // `remote add` only writes the config; nothing fetches from this host.
-  git(webPage, 'remote', 'add', 'origin', 'https://github.com/example/fixture.git');
+  git(dir, 'remote', 'add', 'origin', 'https://github.com/example/fixture.git');
 }
 
 /** The repos `buildLayoutFixture` makes under its root, in name order. */

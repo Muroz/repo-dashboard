@@ -208,6 +208,8 @@ export interface SettingsViewProps {
   reloadKey?: number;
   /** Called with the value main saved, so the repo cards can show or hide Update. */
   onAllowFastForwardChange?(on: boolean): void;
+  /** Called with the value main saved, so the repo cards can show or hide the count slot. */
+  onShowHostCountsChange?(on: boolean): void;
 }
 
 interface SettingSwitchProps {
@@ -323,7 +325,13 @@ function ThemeSetting({ theme, save, onSaved }: ThemeSettingProps) {
   );
 }
 
-export function SettingsView({ api, groups, reloadKey = 0, onAllowFastForwardChange }: SettingsViewProps) {
+export function SettingsView({
+  api,
+  groups,
+  reloadKey = 0,
+  onAllowFastForwardChange,
+  onShowHostCountsChange,
+}: SettingsViewProps) {
   const [settings, setSettings] = useState<ScanSettings | null>(null);
   const [fetchOnRefresh, setFetchOnRefresh] = useState(false);
   const [allowFastForward, setAllowFastForward] = useState(false);
@@ -531,7 +539,10 @@ export function SettingsView({ api, groups, reloadKey = 0, onAllowFastForwardCha
         help="Contacts github.com and gitlab.com for each repo hosted there, using your own git credentials without prompting."
         on={showHostCounts}
         save={(on) => api.setShowHostCounts(on)}
-        onSaved={setShowHostCounts}
+        onSaved={(on) => {
+          setShowHostCounts(on);
+          onShowHostCountsChange?.(on);
+        }}
       />
 
       <ThemeSetting theme={theme} save={(next) => api.setTheme(next)} onSaved={setTheme} />

@@ -4,7 +4,13 @@ import '../../notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OpenersApi, OpenRepoPageResult, RepoEntry, RepoPageApi } from '../../../shared/types';
+import type {
+  HostCountsMessage,
+  OpenersApi,
+  OpenRepoPageResult,
+  RepoEntry,
+  RepoPageApi,
+} from '../../../shared/types';
 import type { NotesState } from '../../hooks/useNotes';
 import { UPSTREAM_COLORS } from '../../repo/upstreamColors';
 import { NotesProvider } from '../EntryNote';
@@ -12,7 +18,7 @@ import { FetchHelpProvider } from '../FetchHelpDialog';
 import { OpenersProvider } from '../OpenActions';
 import { FastForwardProvider } from '../UpdateButton';
 import * as fx from './fixtures';
-import { RepoCard, RepoPageProvider } from './RepoCard';
+import { HostCountsProvider, RepoCard, RepoPageProvider } from './RepoCard';
 
 const bridgeGetter = vi.fn(() => {
   throw new Error('RepoCard must not touch the IPC bridge');
@@ -425,7 +431,7 @@ describe('RepoCard', () => {
         <FetchHelpProvider>
           <OpenersProvider value={openers}>
             <NotesProvider value={notes}>
-              <RepoPageProvider value={{ openRepoWebPage }}>
+              <RepoPageProvider value={{ openRepoWebPage, openRepoHostList: vi.fn() }}>
                 <RepoCard entry={entry} now={fx.NOW} />
               </RepoPageProvider>
             </NotesProvider>
@@ -510,6 +516,86 @@ describe('RepoCard', () => {
       const card = renderCard(fx.upToDate);
       fireEvent.click(within(card).getByTestId('web-page-link'));
       expect((await within(card).findByTestId('web-page-error')).textContent).toBe(STALE_MESSAGE);
+    });
+  });
+
+  describe('the issue and pull request counts (ADR-0043)', () => {
+    const OK: HostCountsMessage['result'] = { kind: 'OK', issues: 12, pulls: 3 };
+
+    function renderWithCounts(
+      result: HostCountsMessage['result'] | undefined,
+      { entry = fx.upToDate, openRepoHostList = vi.fn(async (): Promise<OpenRepoPageResult> => ({ ok: true })) } = {},
+    ) {
+      const { id, details } = entry;
+      const message = { scanId: 1, realpath: id, remoteUrl: details?.normalizedRemoteUrl ?? null };
+      renderWithOpeners(
+        <RepoPageProvider value={{ openRepoWebPage: vi.fn(), openRepoHostList }}>
+          <HostCountsProvider value={new Map(result === undefined ? [] : [[id, { ...message, result }]])}>
+            <RepoCard entry={entry} now={fx.NOW} />
+          </HostCountsProvider>
+        </RepoPageProvider>,
+      );
+      return { slot: screen.getByTestId('host-counts'), openRepoHostList };
+    }
+
+    it('have no slot with the setting off', () => {
+      expect(within(renderCard(fx.upToDate)).queryByTestId('host-counts')).toBeNull();
+    });
+
+    it.each([
+      ['loading', fx.loading],
+      ['loaded', fx.upToDate],
+      ['failed', fx.failed],
+    ])('have an empty slot on a %s card before a result arrives', (_name, entry) => {
+      expect(renderWithCounts(undefined, { entry }).slot.childNodes).toHaveLength(0);
+    });
+
+    it('leave the slot empty for UNSUPPORTED', () => {
+      expect(renderWithCounts({ kind: 'UNSUPPORTED' }).slot.childNodes).toHaveLength(0);
+    });
+
+    it("show 'Counts unavailable' and no button for UNAVAILABLE", () => {
+      const { slot } = renderWithCounts({ kind: 'UNAVAILABLE' });
+      expect(slot.textContent).toBe('Counts unavailable');
+      expect(within(slot).queryByRole('button')).toBeNull();
+    });
+
+    it('show one button per count for OK', () => {
+      const { slot, openRepoHostList } = renderWithCounts(OK);
+      expect(within(slot).getAllByRole('button').map((button) => button.textContent)).toEqual([
+        'Issues 12',
+        'Pull requests 3',
+      ]);
+      expect(openRepoHostList).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['Issues 12', 'issues'],
+      ['Pull requests 3', 'pulls'],
+    ])('open the list by realpath and kind only: %s', async (name, kind) => {
+      const { slot, openRepoHostList } = renderWithCounts(OK);
+      await act(async () => void fireEvent.click(within(slot).getByRole('button', { name })));
+      expect(openRepoHostList.mock.calls).toEqual([[fx.upToDate.id, kind]]);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it("say the link is out of date in the card's error line when main returns STALE", async () => {
+      const openRepoHostList = vi.fn(async (): Promise<OpenRepoPageResult> => ({ ok: false, error: 'STALE' }));
+      const { slot } = renderWithCounts(OK, { openRepoHostList });
+      await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: 'Issues 12' })));
+      const error = within(screen.getByTestId('upstream-row')).getByRole('alert');
+      expect(error.textContent).toBe('This link is out of date. Refresh to update it.');
+    });
+
+    it('report the link as out of date when no RepoPageProvider is set', async () => {
+      const message: HostCountsMessage = { scanId: 1, realpath: fx.upToDate.id, remoteUrl: null, result: OK };
+      renderWithOpeners(
+        <HostCountsProvider value={new Map([[fx.upToDate.id, message]])}>
+          <RepoCard entry={fx.upToDate} now={fx.NOW} />
+        </HostCountsProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Issues 12' }));
+      expect((await screen.findByTestId('web-page-error')).textContent).toContain('out of date');
     });
   });
 
