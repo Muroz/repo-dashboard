@@ -1,6 +1,6 @@
 // The card's Group select and error line, measured in Chromium: neither the
-// groups, a long group name nor an error changes the card's height or the
-// select's box (ADR-0019 clauses 2, 3 and 5).
+// groups, a long group name, the open list nor an error changes the card's
+// height or the select's box (ADR-0019 clauses 2, 3 and 5, ADR-0045 clause 6).
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import type { GroupResult, OpenersApi, OpenResult, RepoEntry } from '../../../sh
 import { NotesProvider } from '../EntryNote';
 import { GroupsProvider, type GroupsProviderProps } from '../GroupsProvider';
 import { INSTALL_CODE_MESSAGE, OpenersProvider } from '../OpenActions';
+import { chooseOption, openSelect } from '../selectTesting';
 import * as fx from './fixtures';
 import { RepoCard } from './RepoCard';
 
@@ -23,24 +24,26 @@ const long = 'long-'.repeat(60);
 const longEntry: RepoEntry = { ...fx.severalTypes, name: long, displayPath: `~/${long}` };
 const work = { id: 'g-work', name: 'Work' };
 
-function renderCard(entry: RepoEntry, groups: GroupsProviderProps['value']['groups'], groupId?: string) {
+function renderCards(entries: RepoEntry[], groups: GroupsProviderProps['value']['groups'], groupId?: string) {
   const value = {
     groups,
-    members: groupId === undefined ? [] : [{ realpath: entry.id, groupId }],
+    members: groupId === undefined ? [] : entries.map((entry) => ({ realpath: entry.id, groupId })),
     moveRepoToGroup: async (): Promise<GroupResult> => ({ ok: false, error: 'unknown-group' }),
   };
   render(
     <OpenersProvider value={openers}>
       <NotesProvider value={{ status: 'ready', texts: new Map(), save: vi.fn() }}>
         <GroupsProvider value={value}>
-          <RepoCard entry={entry} now={fx.NOW} />
+          {entries.map((entry) => (
+            <RepoCard key={entry.id} entry={entry} now={fx.NOW} />
+          ))}
         </GroupsProvider>
       </NotesProvider>
     </OpenersProvider>,
   );
 }
 
-const select = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Group' });
+const select = () => screen.getByRole('combobox', { name: /^Group for / });
 const measure = () => {
   const { x, y, width, height } = select().getBoundingClientRect();
   return { card: screen.getByTestId('repo-card').offsetHeight, select: { x, y, width, height } };
@@ -48,19 +51,40 @@ const measure = () => {
 
 describe('the Group select box', () => {
   it.each([
-    ['a group', [work], work.id],
-    ['a long group name', [{ id: 'g-long', name: long }], 'g-long'],
-  ])('is the same with no groups and with %s', (_name, groups, groupId) => {
-    renderCard(fx.loading, []);
+    ['a 3-character group name', 'Web'],
+    ['a 200-character group name', 'x'.repeat(200)],
+  ])('is the same with no groups and with %s', (_name, name) => {
+    renderCards([fx.loading], []);
     const before = measure();
     cleanup();
-    renderCard(fx.loading, groups, groupId);
+    renderCards([fx.loading], [{ id: 'g-named', name }], 'g-named');
+    expect(select().textContent).toBe(name);
     expect(measure()).toEqual(before);
 
-    const token = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+    const token = (property: string) =>
+      parseFloat(getComputedStyle(document.documentElement).getPropertyValue(property));
     expect(before.select.width).toBe(token('--space-8') * 5);
     expect(before.select.height).toBe(token('--row-height-sm'));
-    expect(getComputedStyle(select()).textOverflow).toBe('ellipsis');
+    expect(getComputedStyle(screen.getByTitle(name)).textOverflow).toBe('ellipsis');
+  });
+});
+
+describe('the open Group list', () => {
+  it('is outside both cards, and opening and closing it changes neither height', async () => {
+    renderCards([fx.cleanWithUpstream, fx.loading], [work]);
+    const cards = screen.getAllByTestId('repo-card');
+    const heights = () => cards.map((card) => card.getBoundingClientRect().height);
+    const before = heights();
+    expect(before).toHaveLength(2);
+
+    const list = await openSelect(screen.getByRole('combobox', { name: `Group for ${fx.cleanWithUpstream.name}` }));
+    expect(list.getBoundingClientRect().height).toBeGreaterThan(0);
+    expect(cards.map((card) => card.contains(list))).toEqual([false, false]);
+    expect(heights()).toEqual(before);
+
+    await act(async () => void fireEvent.keyDown(list, { key: 'Escape' }));
+    expect(document.body.contains(list)).toBe(false);
+    expect(heights()).toEqual(before);
   });
 });
 
@@ -69,11 +93,9 @@ describe("the card's error line", () => {
     ['a short name', fx.cleanWithUpstream],
     ['a long name and path', longEntry],
   ])('shows a whole group error on one line next to %s, and moves nothing', async (_name, entry) => {
-    renderCard(entry, [work]);
+    renderCards([entry], [work]);
     const before = measure();
-    await act(async () => {
-      fireEvent.change(select(), { target: { value: work.id } });
-    });
+    await chooseOption(select(), work.name);
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toBe('That group no longer exists.');
     expect(alert.scrollWidth).toBeLessThanOrEqual(alert.clientWidth);
@@ -82,7 +104,7 @@ describe("the card's error line", () => {
   });
 
   it('cuts a long open error on one line, keeps the buttons whole and puts the full text in title', async () => {
-    renderCard(longEntry, [work]);
+    renderCards([longEntry], [work]);
     const before = measure();
     const widths = () => screen.getAllByRole('button').map((button) => button.offsetWidth);
     const buttons = widths();

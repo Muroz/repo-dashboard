@@ -4221,7 +4221,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-082
-    status: todo
+    status: done
     title: Card Group control uses the shared Select, with a safe Ungrouped value
     description: Replace the native select that moves a repo between groups on each
       card with the shared Select from T-080. Radix doesn't allow an empty option

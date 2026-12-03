@@ -2,7 +2,7 @@
 
 import '../../notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   GroupList,
@@ -22,6 +22,7 @@ import { NotesProvider } from '../EntryNote';
 import { FetchHelpProvider } from '../FetchHelpDialog';
 import { GroupsProvider } from '../GroupsProvider';
 import { OpenersProvider } from '../OpenActions';
+import { chooseOpenOption, chooseOption, openSelect } from '../selectTesting';
 import { FastForwardProvider } from '../UpdateButton';
 import * as fx from './fixtures';
 import { HostCountsProvider, RepoCard, RepoPageProvider } from './RepoCard';
@@ -666,21 +667,30 @@ describe('RepoCard', () => {
     const inGroup = (groupId: string): GroupList['members'] => [{ realpath: entry.id, groupId }];
     const refuse = (error: 'unknown-group' | 'unknown-repo' | 'limit'): GroupResult => ({ ok: false, error });
 
-    const select = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Group' });
-    const optionNames = () => [...select().options].map((option) => option.textContent);
-    const shownGroup = () => select().selectedOptions[0]!.textContent;
+    const select = (repoName = text(screen.getByTestId('repo-card'), 'repo-name')) =>
+      screen.getByRole<HTMLButtonElement>('combobox', { name: `Group for ${repoName}` });
+    /** Opens the list, reads its options and closes it again. */
+    const optionNames = async () => {
+      const list = await openSelect(select());
+      const names = within(list).getAllByRole('option').map((option) => option.textContent);
+      await act(async () => void fireEvent.keyDown(list, { key: 'Escape' }));
+      return names;
+    };
+    const shownGroup = () => select().textContent;
     const alertText = () => screen.queryByRole('alert')?.textContent ?? null;
     const settle = () => act(async () => {});
-    const choose = async (value: string) => {
-      fireEvent.change(select(), { target: { value } });
-      await settle();
-    };
+    const choose = (name: string) => chooseOption(select(), name);
+
+    /** Takes the rendered card out of the page. Each `Card` render sets it. */
+    let removeCard = () => {};
 
     function Card({ api, remountOn }: { api: GroupsApi; remountOn: 'never' | 'groups' }) {
       const groups = useGroups(api);
+      const [removed, setRemoved] = useState(false);
+      removeCard = () => setRemoved(true);
       return (
         <GroupsProvider value={groups}>
-          <RepoCard key={remountOn === 'groups' ? groups.groups.length : 0} entry={entry} now={fx.NOW} />
+          {!removed && <RepoCard key={remountOn === 'groups' ? groups.groups.length : 0} entry={entry} now={fx.NOW} />}
         </GroupsProvider>
       );
     }
@@ -707,13 +717,19 @@ describe('RepoCard', () => {
 
     it('lists Ungrouped, then every group in stored order', async () => {
       await renderGrouped([work, side]);
-      expect(optionNames()).toEqual(['Ungrouped', 'Work', 'A side project']);
+      expect(await optionNames()).toEqual(['Ungrouped', 'Work', 'A side project']);
     });
 
     it("leaves out a stored group that has Ungrouped's own id, as the list does", async () => {
       await renderGrouped([{ id: UNGROUPED_ID, name: 'Clash' }, work], inGroup(UNGROUPED_ID));
-      expect(optionNames()).toEqual(['Ungrouped', 'Work']);
+      expect(await optionNames()).toEqual(['Ungrouped', 'Work']);
       expect(shownGroup()).toBe('Ungrouped');
+    });
+
+    it('takes a group whose id is empty, which a hand-edited settings file can hold', async () => {
+      const { api } = await renderGrouped([{ id: '', name: 'No id' }, work], inGroup(work.id));
+      await choose('No id');
+      expect(api.moveRepoToGroup.mock.calls).toEqual([[entry.id, '']]);
     });
 
     it.each([
@@ -729,49 +745,63 @@ describe('RepoCard', () => {
     it('is disabled with no groups and enabled with one', async () => {
       await renderGrouped([]);
       expect(select().disabled).toBe(true);
-      expect(optionNames()).toEqual(['Ungrouped']);
+      expect(shownGroup()).toBe('Ungrouped');
       cleanup();
       await renderGrouped([work]);
       expect(select().disabled).toBe(false);
     });
 
     it.each([
-      ['a group', [], work.id, work.id, 'Work'],
-      ['Ungrouped', inGroup(work.id), UNGROUPED_ID, null, 'Ungrouped'],
-    ])('choosing %s moves the repo, then shows what main stored', async (_name, before, value, groupId, after) => {
+      ['a group', [], work.id, 'Work'],
+      // `null`, never the `:ungrouped` option value (ADR-0045 clause 8).
+      ['Ungrouped', inGroup(work.id), null, 'Ungrouped'],
+    ])('choosing %s moves the repo, then shows what main stored', async (_name, before, groupId, chosen) => {
       const { api, stored } = await renderGrouped([work, side], before);
       stored.list = { groups: [work, side], members: groupId === null ? [] : inGroup(groupId) };
-      await choose(value);
+      await choose(chosen);
       expect(api.moveRepoToGroup.mock.calls).toEqual([[entry.id, groupId]]);
-      expect(shownGroup()).toBe(after);
+      expect(shownGroup()).toBe(chosen);
       expect(alertText()).toBeNull();
+    });
+
+    it('closes its list and moves nothing when the card is removed while the list is open', async () => {
+      const { api } = await renderGrouped([work, side], inGroup(work.id));
+      const list = await openSelect(select());
+      expect(document.body.contains(list)).toBe(true);
+      await act(async () => removeCard());
+      expect(screen.queryByTestId('repo-card')).toBeNull();
+      expect(document.body.contains(list)).toBe(false);
+      expect(screen.queryByRole('listbox', { hidden: true })).toBeNull();
+      expect(api.moveRepoToGroup).not.toHaveBeenCalled();
     });
 
     it('keeps the stored group until main replies', async () => {
       const { api } = await renderGrouped([work, side], inGroup(work.id));
       api.moveRepoToGroup.mockReturnValueOnce(new Promise(() => {}));
-      await choose(side.id);
+      await choose(side.name);
       expect(shownGroup()).toBe('Work');
     });
 
-    it('says the group no longer exists, reloads the groups and shows the stored group', async () => {
+    it('says a group deleted while the list was open no longer exists, reloads the groups and shows the stored group', async () => {
       const { api, stored } = await renderGrouped([work, side], inGroup(work.id));
+      await openSelect(select());
       api.moveRepoToGroup.mockResolvedValueOnce(refuse('unknown-group'));
       stored.list = { groups: [work], members: inGroup(work.id) };
-      await choose(side.id);
+      await chooseOpenOption(side.name);
+      expect(api.moveRepoToGroup.mock.calls).toEqual([[entry.id, side.id]]);
       expect(within(screen.getByTestId('open-actions')).getByRole('alert').textContent).toBe(
         'That group no longer exists.',
       );
       expect(api.listGroups).toHaveBeenCalledTimes(2);
-      expect(optionNames()).toEqual(['Ungrouped', 'Work']);
       expect(shownGroup()).toBe('Work');
+      expect(await optionNames()).toEqual(['Ungrouped', 'Work']);
     });
 
     it('keeps the message when the reload remounts the card in another section', async () => {
       const { api, stored } = await renderGrouped([work], [], 'groups');
       api.moveRepoToGroup.mockResolvedValueOnce(refuse('unknown-group'));
       stored.list = { groups: [], members: [] };
-      await choose(work.id);
+      await choose(work.name);
       expect(select().disabled).toBe(true);
       expect(alertText()).toBe('That group no longer exists.');
     });
@@ -783,7 +813,7 @@ describe('RepoCard', () => {
     ])('shows a message for %s and keeps the stored group', async (_name, reply, message) => {
       const { api } = await renderGrouped([work, side], inGroup(work.id));
       api.moveRepoToGroup.mockImplementationOnce(reply);
-      await choose(side.id);
+      await choose(side.name);
       expect(alertText()).toBe(message);
       expect(shownGroup()).toBe('Work');
       expect(api.listGroups).toHaveBeenCalledTimes(1);
@@ -792,9 +822,9 @@ describe('RepoCard', () => {
     it('clears the message on the next move', async () => {
       const { api } = await renderGrouped([work, side]);
       api.moveRepoToGroup.mockResolvedValueOnce(refuse('unknown-repo'));
-      await choose(side.id);
+      await choose(side.name);
       expect(alertText()).not.toBeNull();
-      await choose(work.id);
+      await choose(work.name);
       expect(alertText()).toBeNull();
     });
 
@@ -802,8 +832,8 @@ describe('RepoCard', () => {
       const { api } = await renderGrouped([work, side]);
       let replyLate!: (result: GroupResult) => void;
       api.moveRepoToGroup.mockReturnValueOnce(new Promise((resolve) => (replyLate = resolve)));
-      await choose(side.id);
-      await choose(work.id);
+      await choose(side.name);
+      await choose(work.name);
       await act(async () => replyLate(refuse('unknown-repo')));
       expect(alertText()).toBeNull();
     });
@@ -817,7 +847,7 @@ describe('RepoCard', () => {
       expect(alertText()).toBe('Could not open this folder.');
 
       api.moveRepoToGroup.mockResolvedValueOnce(refuse('unknown-repo'));
-      await choose(side.id);
+      await choose(side.name);
       expect(screen.getAllByRole('alert')).toHaveLength(1);
       expect(alertText()).toBe('This repo is no longer in the scan.');
 
@@ -827,11 +857,14 @@ describe('RepoCard', () => {
     });
 
     it('shows a group name as plain text', async () => {
-      const name = '<img src=x> **bold**';
+      const name = '<img src=x>';
       await renderGrouped([{ id: 'g-x', name }], inGroup('g-x'));
       expect(shownGroup()).toBe(name);
-      expect(select().title).toBe(name);
-      expect([...select().selectedOptions[0]!.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+      expect(within(select()).getByTitle(name).textContent).toBe(name);
+      const list = await openSelect(select());
+      const label = within(within(list).getByRole('option', { name })).getByText(name);
+      expect([...label.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+      expect(document.querySelector('img')).toBeNull();
     });
 
     it.each([fx.loading, fx.failed])('is on a card with no details: $status', (shown) => {

@@ -15,6 +15,7 @@ import type {
   WorktreeRef,
 } from '../shared/types';
 import { App } from './App';
+import { chooseOption } from './components/selectTesting';
 
 afterEach(cleanup);
 
@@ -333,7 +334,7 @@ describe('App groups', () => {
     fireEvent.click(nav.getByRole('button', { name: 'Repos' }));
     expect(screen.getByRole('button', { name: 'Work (0)' })).toBeTruthy();
 
-    await act(async () => void fireEvent.change(screen.getByRole('combobox', { name: 'Group' }), { target: { value: 'g1' } }));
+    await chooseOption(screen.getByRole('combobox', { name: 'Group for app' }), 'Work');
     expect(screen.getByRole('button', { name: 'Work (1)' })).toBeTruthy();
   });
 });

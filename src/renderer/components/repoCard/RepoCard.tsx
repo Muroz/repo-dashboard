@@ -11,7 +11,6 @@ import {
 } from '../../../shared/types';
 import { upstreamEdgeStyle, upstreamPillStyle, upstreamTone } from '../../repo/upstreamColors';
 import { upstreamLabel, upstreamState } from '../../repo/upstreamState';
-import { UNGROUPED_ID } from '../../selectors/repoList';
 import { typeColorStyle } from '../../theme/projectTypeColors';
 import { badgeStyles } from '../badgeStyles';
 import { controlStyles } from '../controlStyles';
@@ -20,6 +19,7 @@ import { useRepoGroups } from '../GroupsProvider';
 import { OpenActions } from '../OpenActions';
 import { RepoDetails } from '../RepoDetails';
 import { GIT_DETAILS_ROWS, rowStyles } from '../rowLayout';
+import { Select } from '../Select';
 import { ErrorRows } from '../skeletons/ErrorRows';
 import { GitDetailsSkeleton } from '../skeletons/GitDetailsSkeleton';
 import { TermLabel } from '../TermLabel';
@@ -65,15 +65,10 @@ const styles = stylex.create({
     fontSize: 'var(--font-size-sm)',
     gap: 'var(--space-3)',
   },
-  // A fixed box, so neither the groups loading nor a long name moves the card.
+  // A fixed box that the trigger fills, so neither the groups loading nor a long name moves the card.
   groupSelect: {
-    fontSize: 'var(--font-size-sm)',
+    display: 'flex',
     height: 'var(--row-height-sm)',
-    opacity: {
-      default: null,
-      ':disabled': 0.6,
-    },
-    paddingBlock: 0,
     width: 'calc(var(--space-8) * 5)',
   },
   name: {
@@ -183,7 +178,7 @@ export function RepoCard({ entry, now }: RepoCardProps) {
         <span data-testid="repo-path" title={entry.displayPath} {...stylex.props(mono, rowStyles.truncate)}>
           {entry.displayPath}
         </span>
-        <GroupSelect realpath={entry.id} />
+        <GroupSelect realpath={entry.id} repoName={entry.name} />
       </div>
       {/* An entry with details keeps showing them while a Refresh reads it
           again, so the skeleton shows only before the first result (ADR-0019 clause 5). */}
@@ -202,30 +197,41 @@ export function RepoCard({ entry, now }: RepoCardProps) {
   );
 }
 
+// Radix rejects an empty option value. Every group's option value starts with
+// `GROUP_OPTION_PREFIX`, so none can match this one. Only the dropdown sees it:
+// a move to Ungrouped sends `null` (ADR-0045 clause 8).
+const UNGROUPED_OPTION = ':ungrouped';
+
+// The prefix keeps the value non-empty for a group whose id is empty, which a
+// hand-edited settings file can hold.
+const GROUP_OPTION_PREFIX = 'group:';
+
+const groupOption = (groupId: string) => `${GROUP_OPTION_PREFIX}${groupId}`;
+
 /**
- * Always shows the stored group, so a refused move puts the old choice back.
+ * Always shows the stored group, so a refused move leaves the old choice showing.
  * The user writes group names, so render them as plain text, never as HTML (ADR-0040 clause 10).
  */
-function GroupSelect({ realpath }: { realpath: string }) {
+function GroupSelect({ realpath, repoName }: { realpath: string; repoName: string }) {
   const { groups, groupIds, move } = useRepoGroups();
-  const value = groupIds.get(realpath) ?? UNGROUPED_ID;
+  const groupId = groupIds.get(realpath);
   return (
     <label {...stylex.props(styles.groupLabel)}>
       <span>Group</span>
-      <select
-        value={value}
-        title={groups.find((group) => group.id === value)?.name}
-        disabled={groups.length === 0}
-        onChange={(event) => move(realpath, event.target.value === UNGROUPED_ID ? null : event.target.value)}
-        {...stylex.props(controlStyles.field, controlStyles.focusRing, rowStyles.truncate, styles.groupSelect)}
-      >
-        <option value={UNGROUPED_ID}>Ungrouped</option>
-        {groups.map((group) => (
-          <option key={group.id} value={group.id}>
-            {group.name}
-          </option>
-        ))}
-      </select>
+      <span {...stylex.props(styles.groupSelect)}>
+        <Select
+          label={`Group for ${repoName}`}
+          value={groupId === undefined ? UNGROUPED_OPTION : groupOption(groupId)}
+          options={[
+            { value: UNGROUPED_OPTION, label: 'Ungrouped' },
+            ...groups.map((group) => ({ value: groupOption(group.id), label: group.name })),
+          ]}
+          onChange={(value) =>
+            move(realpath, value === UNGROUPED_OPTION ? null : value.slice(GROUP_OPTION_PREFIX.length))
+          }
+          disabled={groups.length === 0}
+        />
+      </span>
     </label>
   );
 }

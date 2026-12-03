@@ -25,6 +25,7 @@ import type {
 } from '../../shared/types';
 import { App } from '../App';
 import { createScanStore } from '../store/scanStore';
+import { chooseOption } from './selectTesting';
 
 /** A fake preload bridge. `saved` stands in for `settings.json`, so it outlives a remount. */
 function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [] }, savedNotes: NoteRecord[] = []) {
@@ -972,25 +973,23 @@ describe('group sections', () => {
 
   const groupSelectOf = (name: string) =>
     within(screen.getAllByTestId('repo-card').find((card) => within(card).getByTestId('repo-name').textContent === name)!)
-      .getByRole<HTMLSelectElement>('combobox', { name: 'Group' });
+      .getByRole('combobox', { name: `Group for ${name}` });
 
   it("moves a card to the section chosen in its Group select, through the bridge", async () => {
     const { api } = await withGroups(list([work]));
     api.listGroups.mockResolvedValue(list([work], [{ realpath: '/code/beta', groupId: work.id }]));
-    fireEvent.change(groupSelectOf('beta'), { target: { value: work.id } });
-    await settle();
+    await chooseOption(groupSelectOf('beta'), work.name);
     expect(api.moveRepoToGroup.mock.calls).toEqual([['/code/beta', work.id]]);
     expect(sectionNames('Work (1)')).toEqual(['beta']);
-    expect(groupSelectOf('beta').value).toBe(work.id);
+    expect(groupSelectOf('beta').textContent).toBe(work.name);
   });
 
   it('shows a move made during a Refresh in the select at once, and moves the card when the Refresh ends', async () => {
     const { api, emit } = await withGroups(list([work]));
     emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/alpha'), found('/code/beta'), found('/code/gamma'));
     api.listGroups.mockResolvedValue(list([work], [{ realpath: '/code/beta', groupId: work.id }]));
-    fireEvent.change(groupSelectOf('beta'), { target: { value: work.id } });
-    await settle();
-    expect(groupSelectOf('beta').value).toBe(work.id);
+    await chooseOption(groupSelectOf('beta'), work.name);
+    expect(groupSelectOf('beta').textContent).toBe(work.name);
     expect(sectionNames('Work (0)')).toEqual([]);
 
     emit({ type: 'scanFinished' });
