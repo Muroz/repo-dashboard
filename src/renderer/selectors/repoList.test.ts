@@ -16,9 +16,11 @@ import {
   matchesTypes,
   selectAvailableTypes,
   selectLegendTypes,
+  selectSections,
   selectSizingTypes,
   selectVisibleEntries,
   type ListView,
+  type RepoSection,
 } from './repoList';
 
 afterEach(cleanup);
@@ -359,6 +361,113 @@ describe('type filter saved through useListPrefs', () => {
       sort: prefs.sort,
     };
     expect(names(select(entries, restored).visible)).toEqual(['engine']);
+  });
+});
+
+describe('selectSections', () => {
+  const work = { id: 'g-work', name: 'Work' };
+  const side = { id: 'g-side', name: 'Side' };
+  const at = (name: string) => `/Users/bob/Coding/${name}`;
+  const member = (name: string, groupId: string) => ({ realpath: at(name), groupId });
+  const shape = (sections: readonly RepoSection[]) =>
+    sections.map(({ id, name, header, entries }) => ({ id, name, header, repos: names(entries) }));
+
+  const entries = [
+    repo('delta', { date: '2025-03-01T00:00:00Z', dirty: true }),
+    repo('alpha', { date: '2025-01-01T00:00:00Z' }),
+    repo('echo', { date: '2026-01-01T00:00:00Z', dirty: true }),
+    repo('bravo', { date: '2025-06-01T00:00:00Z' }),
+    repo('charlie', { date: '2025-09-01T00:00:00Z' }),
+  ];
+  const members = [member('delta', work.id), member('alpha', work.id), member('echo', side.id)];
+
+  it('returns one section per group in groups order, then Ungrouped, each in the sorted order', () => {
+    expect(shape(selectSections(entries, view, [side, work], members))).toEqual([
+      { id: 'g-side', name: 'Side', header: true, repos: ['echo'] },
+      { id: 'g-work', name: 'Work', header: true, repos: ['alpha', 'delta'] },
+      { id: 'ungrouped', name: 'Ungrouped', header: true, repos: ['bravo', 'charlie'] },
+    ]);
+    const byCommit = selectSections(entries, { ...view, sort: 'lastCommit' }, [work, side], members, timesOf(entries));
+    expect(shape(byCommit)).toEqual([
+      { id: 'g-work', name: 'Work', header: true, repos: ['delta', 'alpha'] },
+      { id: 'g-side', name: 'Side', header: true, repos: ['echo'] },
+      { id: 'ungrouped', name: 'Ungrouped', header: true, repos: ['charlie', 'bravo'] },
+    ]);
+  });
+
+  it('applies search and filters before splitting, and keeps a section that ends up empty', () => {
+    expect(shape(selectSections(entries, { ...view, dirtyOnly: true }, [work, side], members))).toEqual([
+      { id: 'g-work', name: 'Work', header: true, repos: ['delta'] },
+      { id: 'g-side', name: 'Side', header: true, repos: ['echo'] },
+      { id: 'ungrouped', name: 'Ungrouped', header: true, repos: [] },
+    ]);
+    expect(shape(selectSections(entries, { ...view, query: 'char' }, [work, side], members))).toEqual([
+      { id: 'g-work', name: 'Work', header: true, repos: [] },
+      { id: 'g-side', name: 'Side', header: true, repos: [] },
+      { id: 'ungrouped', name: 'Ungrouped', header: true, repos: ['charlie'] },
+    ]);
+  });
+
+  it('puts a repo whose member names a group not in groups under Ungrouped, and no other section', () => {
+    const sections = selectSections(entries, view, [work], [member('alpha', 'g-gone'), member('delta', work.id)]);
+    expect(shape(sections)).toEqual([
+      { id: 'g-work', name: 'Work', header: true, repos: ['delta'] },
+      { id: 'ungrouped', name: 'Ungrouped', header: true, repos: ['alpha', 'bravo', 'charlie', 'echo'] },
+    ]);
+  });
+
+  it('puts no repo in a group for a member whose realpath matches no repo', () => {
+    const sections = selectSections(entries, view, [work], [{ realpath: '/Users/bob/Coding/gone', groupId: work.id }]);
+    expect(shape(sections)).toEqual([
+      { id: 'g-work', name: 'Work', header: true, repos: [] },
+      { id: 'ungrouped', name: 'Ungrouped', header: true, repos: ['alpha', 'bravo', 'charlie', 'delta', 'echo'] },
+    ]);
+  });
+
+  it('matches members by realpath only, not by path or name', () => {
+    const linked = { ...repo('alpha', { path: '/Users/bob/link/alpha' }), id: '/Volumes/real/alpha' };
+    const sections = selectSections([linked], view, [work], [{ realpath: '/Users/bob/link/alpha', groupId: work.id }]);
+    expect(shape(sections).map((section) => section.repos)).toEqual([[], ['alpha']]);
+    const byId = selectSections([linked], view, [work], [{ realpath: '/Volumes/real/alpha', groupId: work.id }]);
+    expect(shape(byId).map((section) => section.repos)).toEqual([['alpha'], []]);
+  });
+
+  it('keeps the first member when two name the same realpath', () => {
+    const sections = selectSections(entries, view, [work, side], [member('alpha', side.id), member('alpha', work.id)]);
+    expect(shape(sections).map((section) => section.repos)).toEqual([[], ['alpha'], ['bravo', 'charlie', 'delta', 'echo']]);
+  });
+
+  it('puts tagged repos with no group only under Ungrouped and makes no section per tag', () => {
+    const tagged = entries.map((entry) => ({ ...entry, tags: ['client', 'urgent'] }));
+    const sections = selectSections(tagged, view, [work], [member('alpha', work.id)]);
+    expect(sections.map((section) => section.id)).toEqual(['g-work', 'ungrouped']);
+    expect(shape(sections)).toEqual([
+      { id: 'g-work', name: 'Work', header: true, repos: ['alpha'] },
+      { id: 'ungrouped', name: 'Ungrouped', header: true, repos: ['bravo', 'charlie', 'delta', 'echo'] },
+    ]);
+  });
+
+  it('returns one section with no header when there are no groups, whatever the members', () => {
+    expect(shape(selectSections(entries, view, [], members))).toEqual([
+      { id: 'ungrouped', name: 'Ungrouped', header: false, repos: ['alpha', 'bravo', 'charlie', 'delta', 'echo'] },
+    ]);
+    expect(shape(selectSections([], view, [], []))).toEqual([{ id: 'ungrouped', name: 'Ungrouped', header: false, repos: [] }]);
+  });
+
+  it('keeps the repos of a group whose id is ungrouped in the Ungrouped section', () => {
+    const clash = { id: 'ungrouped', name: 'Mine' };
+    expect(shape(selectSections(entries, view, [clash], [member('alpha', 'ungrouped')]))).toEqual([
+      { id: 'ungrouped', name: 'Ungrouped', header: false, repos: ['alpha', 'bravo', 'charlie', 'delta', 'echo'] },
+    ]);
+    expect(shape(selectSections(entries, view, [clash, work], [member('alpha', 'ungrouped')]))).toEqual([
+      { id: 'g-work', name: 'Work', header: true, repos: [] },
+      { id: 'ungrouped', name: 'Ungrouped', header: true, repos: ['alpha', 'bravo', 'charlie', 'delta', 'echo'] },
+    ]);
+  });
+
+  it('shows a group name exactly as given', () => {
+    const hostile = { id: 'g-x', name: '<img src=x onerror=alert(1)>' };
+    expect(selectSections(entries, view, [hostile], [])[0]!.name).toBe('<img src=x onerror=alert(1)>');
   });
 });
 

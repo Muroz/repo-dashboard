@@ -761,6 +761,12 @@ export type NotesApi = Pick<RepoDashboardApi, 'getNotes' | 'saveNote'>;
 /** The part of `RepoDashboardApi` that opens links in a note. */
 export type NoteLinksApi = Pick<RepoDashboardApi, 'openNoteLink'>;
 
+/** The part of `RepoDashboardApi` that lists and changes repo groups. */
+export type GroupsApi = Pick<
+  RepoDashboardApi,
+  'listGroups' | 'createGroup' | 'renameGroup' | 'deleteGroup' | 'moveRepoToGroup'
+>;
+
 /** The part of `RepoDashboardApi` the Orphaned notes view uses. */
 export type OrphansApi = Pick<RepoDashboardApi, 'listOrphanedNotes' | 'reattachNote' | 'deleteOrphanedNote'>;
 

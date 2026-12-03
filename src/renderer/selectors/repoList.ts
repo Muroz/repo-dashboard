@@ -1,11 +1,19 @@
 // Pure functions that turn the scanned entries into the list the user sees:
-// search, the "Has changes" filter, the type filter and the sort order.
+// search, the "Has changes" filter, the type filter, the sort order and the
+// group sections.
 //
 // This is the only renderer file that reads `ALL_PROJECT_TYPES` (ADR-0041
 // clause 5, enforced by `pnpm run lint:renderer`). Other renderer code takes
 // every list of project types from the functions below.
 
-import { ALL_PROJECT_TYPES, type ProjectType, type RepoEntry, type SortOrder } from '../../shared/types';
+import {
+  ALL_PROJECT_TYPES,
+  type GroupList,
+  type ProjectType,
+  type RepoEntry,
+  type RepoGroup,
+  type SortOrder,
+} from '../../shared/types';
 
 /** One toggle the type filter shows. `present` is false for a saved type that no scanned repo has. */
 export interface AvailableType {
@@ -136,4 +144,55 @@ export function selectVisibleEntries(
     )
     .sort((a, b) => (view.sort === 'lastCommit' ? compareByLastCommit(a, b, commitTimes) : compareByName(a, b)));
   return { visible, total: entries.length };
+}
+
+/** The section id, and collapse-state key, of the repos in no group. */
+export const UNGROUPED_ID = 'ungrouped';
+
+/**
+ * One block of the list. `header` is false only for the single section shown
+ * when there are no groups. `name` of a group section is text the user wrote:
+ * render it only as text (ADR-0040 clause 10).
+ */
+export interface RepoSection {
+  id: string;
+  name: string;
+  header: boolean;
+  entries: RepoEntry[];
+}
+
+/**
+ * Applies search, filters and sort first, then splits the result into one
+ * section per group, in `groups` order, and an Ungrouped section last. Each
+ * section keeps the sorted order (ADR-0040 clause 8). Only groups make
+ * sections, never tags (ADR-0040 clause 9). A member whose group is not in
+ * `groups` leaves its repo Ungrouped (ADR-0040 clause 7).
+ */
+export function selectSections(
+  repos: readonly RepoEntry[],
+  view: ListView,
+  groups: readonly RepoGroup[],
+  members: GroupList['members'],
+  commitTimes: ReadonlyMap<string, number> = new Map(),
+): RepoSection[] {
+  const { visible } = selectVisibleEntries(repos, view, commitTimes);
+  // A hand-edited settings file could name a group `ungrouped`; its repos
+  // stay Ungrouped so the two sections never share an id.
+  const shownGroups = groups.filter((group) => group.id !== UNGROUPED_ID);
+  if (shownGroups.length === 0) return [{ id: UNGROUPED_ID, name: 'Ungrouped', header: false, entries: visible }];
+
+  const sections = new Map<string, RepoSection>(
+    shownGroups.map((group) => [group.id, { id: group.id, name: group.name, header: true, entries: [] }]),
+  );
+  // Realpaths are only compared, as the keys `id` and `member.realpath`.
+  const groupOf = new Map<string, string>();
+  for (const member of members) {
+    if (sections.has(member.groupId) && !groupOf.has(member.realpath)) groupOf.set(member.realpath, member.groupId);
+  }
+  const ungrouped: RepoSection = { id: UNGROUPED_ID, name: 'Ungrouped', header: true, entries: [] };
+  for (const entry of visible) {
+    const groupId = groupOf.get(entry.id);
+    (groupId === undefined ? ungrouped : sections.get(groupId)!).entries.push(entry);
+  }
+  return [...sections.values(), ungrouped];
 }

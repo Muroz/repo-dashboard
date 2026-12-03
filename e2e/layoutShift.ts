@@ -17,7 +17,10 @@ export interface LayoutSample {
   /** How many git-details skeletons the list shows. */
   loading: number;
   refresh: Box;
-  /** Every list entry, top to bottom, by repo name. */
+  /**
+   * Every list entry, top to bottom, by repo name, then every group section
+   * header as `section <id>`.
+   */
   entries: { name: string; box: Box }[];
 }
 
@@ -131,16 +134,25 @@ export function recordLayout(): void {
   const read = (): void => {
     const list = document.querySelector('ul[aria-label="Repositories"]');
     const refresh = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Refresh');
-    if (list === null || refresh === undefined || list.children.length === 0) return;
+    if (list === null || refresh === undefined) return;
+    const cards = [...list.querySelectorAll('[data-testid="repo-entry"]')];
+    if (cards.length === 0) return;
+    const headers = [...list.querySelectorAll('[data-testid="repo-section"]')].map((section) => ({
+      name: `section ${section.getAttribute('data-section-id') ?? ''}`,
+      box: boxOf(section.querySelector('button[aria-expanded]') ?? section),
+    }));
     samples.push({
       phase: page.__layoutPhase ?? 'scan',
       busy: refresh.getAttribute('aria-busy') === 'true',
       loading: list.querySelectorAll('[role="status"][aria-label="Loading details"]').length,
       refresh: boxOf(refresh),
-      entries: [...list.children].map((entry) => ({
-        name: entry.querySelector('[data-testid="repo-name"]')?.textContent ?? '',
-        box: boxOf(entry),
-      })),
+      entries: [
+        ...cards.map((entry) => ({
+          name: entry.querySelector('[data-testid="repo-name"]')?.textContent ?? '',
+          box: boxOf(entry),
+        })),
+        ...headers,
+      ],
     });
   };
   // `document`, not `documentElement`: an init script runs before the parser

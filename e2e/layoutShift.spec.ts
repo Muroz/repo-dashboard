@@ -1,7 +1,8 @@
 // Records the boxes of every list entry and the Refresh control from the first
 // entry render through a scan, then through a Refresh. Fails if any of those
-// boxes changes by more than 0.5px (ADR-0019 clause 8). A second case records
-// the type filter's toggles through a Refresh (ADR-0041 clause 6).
+// boxes changes by more than 0.5px (ADR-0019 clause 8), first with no groups,
+// then with group section headers. A last case records the type filter's
+// toggles through a Refresh (ADR-0041 clause 6).
 // `layoutShift.ts` holds the recorders and the rules.
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -62,14 +63,19 @@ test.describe('layout shift', () => {
     rmSync(base, { recursive: true, force: true });
   });
 
-  test('no list entry or the Refresh control moves during a scan and a Refresh', async () => {
+  /**
+   * Scans the layout fixture, reloads with the recorder, then clicks Refresh.
+   * `groups` builds extra `settings.json` fields from the fixture root.
+   * Returns every sample after checking the recorder saw a scan and a Refresh.
+   */
+  async function recordScanAndRefresh(groups: (root: string) => object = () => ({})): Promise<LayoutSample[]> {
     const root = path.join(base, 'repos');
     const configDir = path.join(base, 'config');
     const userDataDir = path.join(base, 'userData');
     mkdirSync(configDir);
     mkdirSync(userDataDir);
     buildLayoutFixture(root, path.join(base, 'worktrees'), configDir);
-    writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ roots: [root] }));
+    writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ roots: [root], ...groups(root) }));
 
     const app = await _electron.launch({
       args: [APP_DIR, `--user-data-dir=${userDataDir}`],
@@ -109,16 +115,39 @@ test.describe('layout shift', () => {
       // The recorder saw what the test claims to check.
       expect(scan.length, 'samples during the scan').toBeGreaterThan(0);
       expect(scan.some((sample) => sample.loading > 0), 'a skeleton during the scan').toBe(true);
-      expect(scan.at(-1)!.entries.map((entry) => entry.name)).toEqual([...LAYOUT_REPOS]);
       expect(refresh.some((sample) => sample.busy), 'a busy Refresh').toBe(true);
       expect(refresh.at(-1)!.busy).toBe(false);
       // ADR-0019 clause 5: a card with details shows no skeleton again.
       expect(refresh.filter((sample) => sample.loading > 0)).toEqual([]);
-
-      expect(findLayoutShifts(samples)).toEqual([]);
+      return samples;
     } finally {
       await app.close();
     }
+  }
+
+  const names = (sample: LayoutSample | undefined): string[] => sample?.entries.map((entry) => entry.name) ?? [];
+
+  test('no list entry or the Refresh control moves during a scan and a Refresh', async () => {
+    const samples = await recordScanAndRefresh();
+    expect(names(samples.filter((sample) => sample.phase === 'scan').at(-1))).toEqual([...LAYOUT_REPOS]);
+    expect(findLayoutShifts(samples)).toEqual([]);
+  });
+
+  // The section headers are there from the first entry render, and the group
+  // reload at each scan end moves nothing (ADR-0022 clause 2).
+  test('no list entry, section header or the Refresh control moves with groups', async () => {
+    const samples = await recordScanAndRefresh((root) => ({
+      groups: [
+        { id: 'g-web', name: 'Web' },
+        { id: 'g-empty', name: 'Empty' },
+      ],
+      groupMembers: ['bravo', 'echo'].map((name) => ({ realpath: path.join(root, name), originUrl: null, groupId: 'g-web' })),
+    }));
+    const sections = ['section g-web', 'section g-empty', 'section ungrouped'];
+    const expected = ['bravo', 'echo', 'alpha', 'charlie', 'delta', 'foxtrot', ...sections];
+    expect(names(samples[0]), 'sections on the first entry render').toEqual(expected);
+    expect(names(samples.at(-1))).toEqual(expected);
+    expect(findLayoutShifts(samples)).toEqual([]);
   });
 
   // ADR-0041 clause 6: the type filter lists the types of the last finished

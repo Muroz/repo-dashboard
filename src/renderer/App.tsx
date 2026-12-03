@@ -13,6 +13,7 @@ import { RefreshButton } from './components/RefreshButton';
 import { RepoList } from './components/RepoList';
 import { FastForwardProvider } from './components/UpdateButton';
 import { WorktreeRowsProvider } from './components/WorktreeSection';
+import { useGroups } from './hooks/useGroups';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';
@@ -128,6 +129,7 @@ export function App({ api, store: givenStore }: AppProps) {
 
   const [listPrefs, updateListPrefs] = useListPrefs(api);
   const notes = useNotes(api, `${scansFinished}:${notesChanged}`);
+  const groups = useGroups(api, scansFinished);
   const entries = useMemo(() => [...state.entries.values()], [state.entries]);
   const listedEntries = useMemo(() => selectListedEntries(state), [state]);
   const rootErrors = useMemo(() => Object.values(state.rootErrors), [state.rootErrors]);
@@ -210,6 +212,10 @@ export function App({ api, store: givenStore }: AppProps) {
                       commitTimes={state.commitTimes}
                       lastFinishedScanRepos={state.lastFinishedScanRepos}
                       finding={state.discovering && state.listed.size === 0}
+                      groups={groups.groups}
+                      members={groups.members}
+                      groupsLoaded={groups.loaded}
+                      scanning={state.scanning}
                       rootErrors={rootErrors}
                       folderErrors={state.folderErrors}
                       finishedRoots={state.finishedRoots}

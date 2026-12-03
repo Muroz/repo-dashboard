@@ -57,6 +57,8 @@ function fakeApi() {
       if (name === 'startScan') return () => {};
       if (name === 'getWorktreeDetails') return getWorktreeDetails;
       if (name === 'cancelWorktreeDetails') return cancelWorktreeDetails;
+      // The list waits for the first group load before it shows entries.
+      if (name === 'listGroups') return async () => ({ groups: [], members: [] });
       return () => new Promise(() => {});
     },
   });
@@ -67,14 +69,20 @@ function fakeApi() {
   return { api, emit, replies, getWorktreeDetails, cancelWorktreeDetails };
 }
 
+/** Renders App and lets the first group load settle. */
+async function renderApp(api: RepoDashboardApi) {
+  render(<App api={api} />);
+  await act(async () => {});
+}
+
 const card = (name: string) =>
   screen.getAllByTestId('repo-card').find((c) => within(c).getByTestId('repo-name').textContent === name)!;
 const skeletons = (name: string) => within(card(name)).queryAllByRole('status', { name: 'Loading details' });
 
 describe('a Refresh of a card that is already shown', () => {
-  it('keeps its values in the same slots, with no skeleton, until the new result replaces them', () => {
+  it('keeps its values in the same slots, with no skeleton, until the new result replaces them', async () => {
     const { api, emit } = fakeApi();
-    render(<App api={api} />);
+    await renderApp(api);
     emit(
       { type: 'scanStarted', roots: ['/code'] },
       found(REPO),
@@ -104,9 +112,9 @@ describe('a Refresh of a card that is already shown', () => {
     expect(skeletons('other')).toHaveLength(1);
   });
 
-  it('replaces its values with the error when the Refresh fails for it', () => {
+  it('replaces its values with the error when the Refresh fails for it', async () => {
     const { api, emit } = fakeApi();
-    render(<App api={api} />);
+    await renderApp(api);
     emit(
       { type: 'scanStarted', roots: ['/code'] },
       found(REPO),
@@ -126,7 +134,7 @@ describe('a Refresh of a card that is already shown', () => {
 
   it('keeps an open worktree row showing its details until the new read arrives', async () => {
     const { api, emit, replies, getWorktreeDetails } = fakeApi();
-    render(<App api={api} />);
+    await renderApp(api);
     const summary = (modified: number): ScanEvent => ({
       type: 'worktreeSummary',
       repoId: REPO,
@@ -172,9 +180,9 @@ describe('a Refresh of a card that is already shown', () => {
     expect(within(row()).getByTestId('branch').textContent).toBe('feature-2');
   });
 
-  it("keeps a worktree row's summary, with no skeleton, until the Refresh sends a new one", () => {
+  it("keeps a worktree row's summary, with no skeleton, until the Refresh sends a new one", async () => {
     const { api, emit } = fakeApi();
-    render(<App api={api} />);
+    await renderApp(api);
     const summary = (untracked: number): ScanEvent => ({
       type: 'worktreeSummary',
       repoId: REPO,
@@ -218,9 +226,9 @@ describe('a Refresh that finds no linked worktrees (ADR-0028)', () => {
     summary: { head: { kind: 'branch', name: 'feature' }, changes: { staged: 0, modified: 0, untracked: 0 }, upstream: null },
   };
 
-  it('cancels the open row read when the scan ends, and shows the section closed when worktrees return', () => {
+  it('cancels the open row read when the scan ends, and shows the section closed when worktrees return', async () => {
     const { api, emit, cancelWorktreeDetails } = fakeApi();
-    render(<App api={api} />);
+    await renderApp(api);
     const scan = (trees: boolean, ...more: ScanEvent[]) =>
       emit(
         { type: 'scanStarted', roots: ['/code'] },

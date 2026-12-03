@@ -3168,7 +3168,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-064
-    status: todo
+    status: done
     title: Collapsible group sections and an Ungrouped section in the repo list
     description: Splits the searched, filtered and sorted list into one section per
       group plus an Ungrouped section, each with a header that collapses and

@@ -9,6 +9,7 @@ import type {
   CommitsBetweenResult,
   FastForwardRequest,
   FastForwardResult,
+  GroupList,
   ListPrefs,
   NoteDeleteResult,
   NoteReattachRequest,
@@ -86,7 +87,7 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
     ),
     getWorktreeDetails: vi.fn(async () => ({ ok: false as const, code: 'FAILED' as const, message: 'not stubbed' })),
     cancelWorktreeDetails: vi.fn(async () => {}),
-    listGroups: vi.fn(async () => ({ groups: [], members: [] })),
+    listGroups: vi.fn(async (): Promise<GroupList> => ({ groups: [], members: [] })),
     createGroup: vi.fn(async () => ({ ok: true as const })),
     renameGroup: vi.fn(async () => ({ ok: true as const })),
     deleteGroup: vi.fn(async () => ({ ok: true as const })),
@@ -296,6 +297,7 @@ describe('App', () => {
   it('passes the bridge to the commit list, which asks for commits only when it opens', async () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);
+    await settle();
     emit(
       { type: 'scanStarted', roots: ['/code'] },
       found('/code/alpha'),
@@ -350,9 +352,10 @@ describe('App', () => {
     expect(api.startScan).toHaveBeenCalledTimes(1);
   });
 
-  it('shows a loading placeholder, then details or an inline error, for each entry', () => {
+  it('shows a loading placeholder, then details or an inline error, for each entry', async () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);
+    await settle();
     emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/b'));
     // Until discovery ends, placeholder rows stand in for the list, so a later
     // find can't push a shown entry down (R-22).
@@ -371,9 +374,10 @@ describe('App', () => {
     expect(within(list).queryByText('/code/a')).not.toBeNull();
   });
 
-  it('shows a root error inline and still lists the other entries', () => {
+  it('shows a root error inline and still lists the other entries', async () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);
+    await settle();
     emit(
       { type: 'scanStarted', roots: ['/missing', '/code'] },
       { type: 'rootError', path: '/missing', code: 'ENOENT', message: 'no such folder' },
@@ -387,9 +391,10 @@ describe('App', () => {
     expect(within(screen.getByRole('list', { name: 'Repositories' })).getByTestId('repo-name').textContent).toBe('a');
   });
 
-  it('shows a missing git once for the scan, not on each card', () => {
+  it('shows a missing git once for the scan, not on each card', async () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);
+    await settle();
     const message = 'git was not found. Install it with `xcode-select --install` or `brew install git`, then refresh.';
     emit(
       { type: 'scanStarted', roots: ['/code'] },
@@ -777,6 +782,195 @@ describe('list toolbar', () => {
     expect(sortSelect().value).toBe('lastCommit');
     expect(listedNames()).toEqual(['beta', 'gamma', 'alpha']);
     expect(error).toHaveBeenCalledWith('Could not save the list sort and filter', expect.any(Error));
+  });
+});
+
+describe('group sections', () => {
+  const work = { id: 'g-work', name: 'Work' };
+  const side = { id: 'g-side', name: 'Side' };
+  const list = (groups: GroupList['groups'], members: GroupList['members'] = []): GroupList => ({ groups, members });
+  const header = (name: string) => screen.getByRole('button', { name });
+  const regionOf = (button: HTMLElement) => document.getElementById(button.getAttribute('aria-controls')!)!;
+  const sectionNames = (name: string) =>
+    within(regionOf(header(name)))
+      .queryAllByTestId('repo-name')
+      .map((element) => element.textContent);
+
+  /** Renders App, lets the groups load and runs a scan of alpha, beta and gamma. */
+  async function withGroups(groups: GroupList) {
+    const fake = fakeApi();
+    fake.api.listGroups.mockResolvedValue(groups);
+    render(<App api={fake.api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(fake.emit);
+    await settle();
+    return fake;
+  }
+
+  it('shows the list with no section header when there are no groups', async () => {
+    const { api } = await withGroups(list([], [{ realpath: '/code/beta', groupId: 'g-gone' }]));
+    expect(api.listGroups).toHaveBeenCalled();
+    expect(screen.queryAllByTestId('repo-section')).toEqual([]);
+    expect(screen.queryByRole('button', { name: /^Ungrouped/ })).toBeNull();
+    expect(screen.queryByText('No repos')).toBeNull();
+    expect(listedNames()).toEqual(['alpha', 'beta', 'gamma']);
+  });
+
+  it('loads the groups on mount and again after each scan, and shows what main returned last', async () => {
+    const { api, emit } = await withGroups(list([work], [{ realpath: '/code/beta', groupId: work.id }]));
+    expect(api.listGroups).toHaveBeenCalledTimes(2);
+    expect(sectionNames('Work (1)')).toEqual(['beta']);
+
+    // Main moved beta to Side while reconciling after this scan.
+    api.listGroups.mockResolvedValue(list([work, side], [{ realpath: '/code/beta', groupId: side.id }]));
+    scanThreeRepos(emit);
+    await settle();
+    expect(api.listGroups).toHaveBeenCalledTimes(3);
+    expect(sectionNames('Work (0)')).toEqual([]);
+    expect(sectionNames('Side (1)')).toEqual(['beta']);
+  });
+
+  it("titles each header 'Name (n)' and the last 'Ungrouped (n)', each an expanded button", async () => {
+    await withGroups(list([side, work], [{ realpath: '/code/beta', groupId: work.id }, { realpath: '/code/gamma', groupId: side.id }]));
+    const headers = screen.getAllByTestId('repo-section').map((section) => within(section).getAllByRole('button')[0]!);
+    expect(headers.map((button) => button.textContent)).toEqual(['Side (1)', 'Work (1)', 'Ungrouped (1)']);
+    for (const button of headers) {
+      expect(button.tagName).toBe('BUTTON');
+      expect(button.getAttribute('aria-expanded')).toBe('true');
+    }
+    expect(sectionNames('Side (1)')).toEqual(['gamma']);
+    expect(sectionNames('Work (1)')).toEqual(['beta']);
+    expect(sectionNames('Ungrouped (1)')).toEqual(['alpha']);
+    expect(listedNames()).toEqual(['gamma', 'beta', 'alpha']);
+  });
+
+  it("shows 'No repos' under a section with no shown repos", async () => {
+    await withGroups(list([work, side], [{ realpath: '/code/beta', groupId: work.id }]));
+    expect(within(regionOf(header('Side (0)'))).getByText('No repos')).toBeTruthy();
+    expect(within(regionOf(header('Work (1)'))).queryByText('No repos')).toBeNull();
+
+    fireEvent.change(searchBox(), { target: { value: 'gamma' } });
+    expect(within(regionOf(header('Work (0)'))).getByText('No repos')).toBeTruthy();
+    expect(within(regionOf(header('Ungrouped (1)'))).queryByText('No repos')).toBeNull();
+  });
+
+  it("toggles aria-expanded on a click and hides or shows only that section's cards", async () => {
+    await withGroups(list([work], [{ realpath: '/code/beta', groupId: work.id }]));
+    const button = header('Work (1)');
+    const region = regionOf(button);
+    expect(region.hasAttribute('inert')).toBe(false);
+    expect(region.hasAttribute('data-open')).toBe(true);
+
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(region.hasAttribute('inert')).toBe(true);
+    expect(region.hasAttribute('data-open')).toBe(false);
+    expect(within(region).getByTestId('repo-name').textContent).toBe('beta');
+    expect(header('Ungrouped (2)').getAttribute('aria-expanded')).toBe('true');
+    expect(regionOf(header('Ungrouped (2)')).hasAttribute('inert')).toBe(false);
+
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(region.hasAttribute('inert')).toBe(false);
+  });
+
+  it('keeps collapse state across reloads, and drops it for a group that is deleted', async () => {
+    const both = list([work, side]);
+    const { api, emit } = await withGroups(both);
+    fireEvent.click(header('Work (0)'));
+    fireEvent.click(header('Side (0)'));
+    fireEvent.click(header('Ungrouped (3)'));
+
+    api.listGroups.mockResolvedValue(list([work]));
+    scanThreeRepos(emit);
+    await settle();
+    expect(screen.queryByRole('button', { name: /^Side/ })).toBeNull();
+    expect(header('Work (0)').getAttribute('aria-expanded')).toBe('false');
+
+    // The same id coming back starts open, as a new group would.
+    api.listGroups.mockResolvedValue(both);
+    scanThreeRepos(emit);
+    await settle();
+    expect(header('Side (0)').getAttribute('aria-expanded')).toBe('true');
+    expect(header('Work (0)').getAttribute('aria-expanded')).toBe('false');
+    expect(header('Ungrouped (3)').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it.each([
+    {
+      outcome: 'succeeds',
+      finish: (load: { resolve(value: GroupList): void }) =>
+        load.resolve(list([work], [{ realpath: '/code/beta', groupId: work.id }])),
+      headers: ['Work (1)', 'Ungrouped (2)'],
+      names: ['beta', 'alpha', 'gamma'],
+    },
+    {
+      outcome: 'fails',
+      finish: (load: { reject(error: unknown): void }) => load.reject(new Error('ipc down')),
+      headers: [],
+      names: ['alpha', 'beta', 'gamma'],
+    },
+  ])('keeps the skeleton rows until the first group load $outcome, even mid-scan', async ({ finish, headers, names }) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { api, emit } = fakeApi();
+    let load!: { resolve(value: GroupList): void; reject(error: unknown): void };
+    api.listGroups.mockImplementationOnce(() => new Promise((resolve, reject) => (load = { resolve, reject })));
+    render(<App api={api} store={createScanStore()} />);
+    await settle();
+    emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/alpha'), found('/code/beta'), found('/code/gamma'), {
+      type: 'discoveryFinished',
+    });
+    expect(screen.getByRole('status', { name: 'Finding repositories' })).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Repositories' })).toBeNull();
+
+    // The scan is still running when the load settles.
+    await act(async () => finish(load));
+    expect(screen.queryByRole('status', { name: 'Finding repositories' })).toBeNull();
+    expect(
+      screen.queryAllByTestId('repo-section').map((section) => within(section).getAllByRole('button')[0]!.textContent),
+    ).toEqual(headers);
+    expect(listedNames()).toEqual(names);
+  });
+
+  it('holds a group change that arrives during a Refresh until the Refresh ends', async () => {
+    const before = list([work], [{ realpath: '/code/beta', groupId: work.id }]);
+    const after = list([work, side], [{ realpath: '/code/beta', groupId: side.id }]);
+    const { api, emit } = await withGroups(before);
+    let resolveLate!: (value: GroupList) => void;
+    api.listGroups.mockImplementationOnce(() => new Promise((resolve) => (resolveLate = resolve)));
+    scanThreeRepos(emit);
+
+    // The reload from that scan's end replies only after a Refresh has started.
+    emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/alpha'), found('/code/beta'), found('/code/gamma'));
+    await act(async () => resolveLate(after));
+    expect(sectionNames('Work (1)')).toEqual(['beta']);
+    expect(screen.queryByRole('button', { name: /^Side/ })).toBeNull();
+
+    api.listGroups.mockResolvedValue(after);
+    emit({ type: 'scanFinished' });
+    expect(sectionNames('Work (0)')).toEqual([]);
+    expect(sectionNames('Side (1)')).toEqual(['beta']);
+  });
+
+  it('renders a group name as literal text, with no element made from it', async () => {
+    const name = '<img src=x onerror=alert(1)>';
+    await withGroups(list([{ id: 'g-x', name }], [{ realpath: '/code/alpha', groupId: 'g-x' }]));
+    expect(header(`${name} (1)`).textContent).toBe(`${name} (1)`);
+    expect(document.querySelector('img')).toBeNull();
+  });
+
+  it('counts the shown repos across every section, collapsed or not', async () => {
+    await withGroups(list([work, side], [{ realpath: '/code/beta', groupId: work.id }, { realpath: '/code/gamma', groupId: side.id }]));
+    expect(counter()).toBe('3 of 3 repos');
+    fireEvent.click(header('Work (1)'));
+    expect(counter()).toBe('3 of 3 repos');
+
+    fireEvent.change(searchBox(), { target: { value: 'a' } });
+    fireEvent.click(changesBox());
+    expect(counter()).toBe('1 of 3 repos');
+    expect(header('Work (1)')).toBeTruthy();
+    expect(header('Side (0)')).toBeTruthy();
+    expect(header('Ungrouped (0)')).toBeTruthy();
   });
 });
 
