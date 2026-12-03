@@ -2959,7 +2959,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-060
-    status: todo
+    status: done
     title: Fetch on refresh hint and help link in Settings, with an offline e2e check
     description: Adds a short hint under the Fetch on refresh setting saying that
       the fetch uses the user's own git credentials without prompting, followed by
