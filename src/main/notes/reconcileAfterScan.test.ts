@@ -200,6 +200,7 @@ describe('the scan and notes wiring', () => {
             upstream: null,
             lastCommit: null,
             remoteUrl: otherRemote,
+            webPageUrl: null,
             worktrees: [],
             projectTypes: [],
           },

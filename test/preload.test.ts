@@ -278,6 +278,31 @@ describe('preload groups bridge', () => {
   });
 });
 
+describe('preload repo page bridge (ADR-0042 clause 6)', () => {
+  it.each([
+    {
+      method: 'openRepoWebPage',
+      call: () => api.openRepoWebPage('/code/app'),
+      args: ['repo:openWebPage', { realpath: '/code/app' }],
+    },
+    {
+      method: 'openRepoHostList with issues',
+      call: () => api.openRepoHostList('/code/app', 'issues'),
+      args: ['repo:openHostList', { realpath: '/code/app', kind: 'issues' }],
+    },
+    {
+      method: 'openRepoHostList with pulls',
+      call: () => api.openRepoHostList('/code/app', 'pulls'),
+      args: ['repo:openHostList', { realpath: '/code/app', kind: 'pulls' }],
+    },
+  ])('$method invokes $args.0 with the realpath only and returns what main resolves', async ({ call, args }) => {
+    const reply = { ok: false, error: 'STALE' };
+    electron.invoke.mockResolvedValueOnce(reply);
+    await expect(call()).resolves.toBe(reply);
+    expect(electron.invoke.mock.calls).toEqual([args]);
+  });
+});
+
 describe('preload open bridge', () => {
   it.each([
     { method: 'openInVSCode', open: (t: OpenTarget) => api.openInVSCode(t), channel: 'open:vscode' },

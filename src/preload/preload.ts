@@ -145,6 +145,12 @@ const api: RepoDashboardApi = {
   moveRepoToGroup(realpath, groupId) {
     return ipcRenderer.invoke(IPC_CHANNELS.groupsMove, realpath, groupId);
   },
+  openRepoWebPage(realpath) {
+    return ipcRenderer.invoke(IPC_CHANNELS.repoOpenWebPage, { realpath });
+  },
+  openRepoHostList(realpath, kind) {
+    return ipcRenderer.invoke(IPC_CHANNELS.repoOpenHostList, { realpath, kind });
+  },
 };
 
 contextBridge.exposeInMainWorld('repoDashboard', api);

@@ -84,11 +84,38 @@ describe('runScan', () => {
           upstream: null,
           lastCommit: { subject: 'Initial', author: 'Tester', date: '2026-01-01T00:00:00+00:00' },
           remoteUrl: 'https://example.com/r.git',
+          webPageUrl: 'https://example.com/r',
           worktrees: [],
           projectTypes: [],
         },
       },
     ]);
+  });
+
+  it('gives each entry the web page of its remote, or null when there is none or it maps to no page (ADR-0042)', async () => {
+    const github = await fx.repo('github');
+    const none = await fx.repo('none');
+    const local = await fx.repo('local');
+    runGitMock.mockImplementation(
+      fakeGit({
+        remotes: new Map([
+          [github, 'git@github.com:o/r.git'],
+          [local, 'file:///x'],
+        ]),
+        noRemote: new Set([none]),
+      }),
+    );
+
+    const { events } = await scan([fx.base]);
+
+    const pages = Object.fromEntries(
+      eventsOfType(events, 'repoDetails').map((event) => [event.id, [event.details.remoteUrl, event.details.webPageUrl]]),
+    );
+    expect(pages).toEqual({
+      [github]: ['git@github.com:o/r.git', 'https://github.com/o/r'],
+      [none]: [null, null],
+      [local]: ['file:///x', null],
+    });
   });
 
   it("reports the project types whose markers the walk found in each repo's top folder", async () => {

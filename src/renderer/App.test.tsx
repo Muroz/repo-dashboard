@@ -105,6 +105,7 @@ describe('App worktree rows', () => {
           upstream: null,
           lastCommit: null,
           remoteUrl: null,
+          webPageUrl: null,
           worktrees: [{ path: tree, branch: 'feature', prunable: false, missing: false }],
           projectTypes: [],
         },

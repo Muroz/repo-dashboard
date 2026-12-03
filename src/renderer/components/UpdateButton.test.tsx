@@ -11,6 +11,7 @@ const behind = (patch: Partial<RepoDetails> = {}): RepoDetails => ({
   upstream: { name: 'upstream/feature', ahead: 0, behind: 1 },
   lastCommit: null,
   remoteUrl: null,
+  webPageUrl: null,
   worktrees: [],
   projectTypes: [],
   ...patch,

@@ -17,6 +17,7 @@ const DETAILS: RepoDetails = {
   upstream: null,
   lastCommit: null,
   remoteUrl: null,
+  webPageUrl: null,
   worktrees: [],
   projectTypes: [],
 };

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  httpsOnly,
   normalizeRemoteUrl,
+  toHostListUrl,
   stripCredentials,
   toHostedRepo,
   toIssuesListUrl,
@@ -241,6 +243,7 @@ describe('toHostedRepo', () => {
     ['a segment holding +', 'https://github.com/o/r+x'],
     ['a non-ASCII segment', 'https://gitlab.com/g/ré'],
     ['a remote with no web page', 'https://github.com/o/../r'],
+    ["a gitlab.com path holding GitLab's reserved - segment", 'https://gitlab.com/g/-/r'],
   ])('returns null for %s', (_shape, input) => {
     expect(toHostedRepo(input)).toBeNull();
   });
@@ -257,5 +260,33 @@ describe('list URLs', () => {
   ])('builds the issue and pull request lists for %o', (repo, issues, pulls) => {
     expect(toIssuesListUrl(repo)).toBe(issues);
     expect(toPullRequestsListUrl(repo)).toBe(pulls);
+  });
+
+  it.each<[string, string, string | null, string | null]>([
+    ['a github.com remote', 'git@github.com:o/r.git', 'https://github.com/o/r/issues', 'https://github.com/o/r/pulls'],
+    [
+      'a gitlab.com remote',
+      'git@gitlab.com:g/sub/r.git',
+      'https://gitlab.com/g/sub/r/-/issues',
+      'https://gitlab.com/g/sub/r/-/merge_requests',
+    ],
+    ['a self-hosted remote', 'git@git.example.com:o/r.git', null, null],
+    ['a local remote', 'file:///x', null, null],
+  ])('toHostListUrl maps %s', (_shape, remote, issues, pulls) => {
+    expect(toHostListUrl(remote, 'issues')).toBe(issues);
+    expect(toHostListUrl(remote, 'pulls')).toBe(pulls);
+  });
+});
+
+describe('httpsOnly', () => {
+  it.each([
+    ['https://github.com/o/r', 'https://github.com/o/r'],
+    ['HTTPS://GitHub.com/o/r', 'https://github.com/o/r'],
+  ])('passes the https URL %s as %s', (input, expected) => {
+    expect(httpsOnly(input)).toBe(expected);
+  });
+
+  it.each(['http://x', 'javascript:x', 'file:///x', 'mailto:a@b.c', 'not a url', ''])('refuses %j', (input) => {
+    expect(httpsOnly(input)).toBeNull();
   });
 });

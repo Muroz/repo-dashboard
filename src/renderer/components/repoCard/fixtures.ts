@@ -12,6 +12,7 @@ const baseDetails: RepoDetails = {
   upstream: { name: 'origin/main', ahead: 0, behind: 0 },
   lastCommit: { subject: 'Add the parser', author: 'Ada Lovelace', date: '2026-11-26T12:00:00Z' },
   remoteUrl: 'https://github.com/bob/app.git',
+  webPageUrl: 'https://github.com/bob/app',
   worktrees: [],
   projectTypes: ['node'],
 };
@@ -46,6 +47,7 @@ export const fetchFailed = entry('fetch-failed', {
 
 export const fetchSshKey = entry('fetch-ssh-key', {
   remoteUrl: 'git@github.com:bob/app.git',
+  webPageUrl: 'https://github.com/bob/app',
   fetchSshKeyFailure: {
     kind: 'SSH_KEY',
     stderrLines: ['git@github.com: Permission denied (publickey).', 'fatal: Could not read from remote repository.'],

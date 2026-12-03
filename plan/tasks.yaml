@@ -3653,7 +3653,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-073
-    status: todo
+    status: done
     title: Scan entries carry the web page URL, and main opens a repo's page or host
       lists by realpath only
     description: Adds `webPageUrl` to each scan entry for display. It also adds IPC

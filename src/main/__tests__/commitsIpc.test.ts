@@ -31,6 +31,7 @@ function knownPaths() {
         upstream: { name: 'origin/main', ahead: 1, behind: 2 },
         lastCommit: null,
         remoteUrl: null,
+        webPageUrl: null,
         worktrees: [{ path: WORKTREE, branch: 'feature', prunable: false, missing: false }],
         projectTypes: [],
       },

@@ -23,6 +23,13 @@ export interface ScannedRepos {
   observe(event: ScanEvent): void;
   get(realpath: unknown): ScannedRepo | undefined;
   /**
+   * The remote URL `get` reports, with credentials stripped. `undefined` when
+   * the realpath is in neither the current nor the last finished scan, or no
+   * scan has read its remote; `null` when the repo has no remote. A finished
+   * scan replaces every remote of the scan before it.
+   */
+  getLatestRemote(realpath: unknown): string | null | undefined;
+  /**
    * True when `p`, after `path.resolve`, is a linked worktree that a repo in
    * the current or last scan lists.
    */
@@ -35,7 +42,7 @@ export function createScannedRepos(): ScannedRepos {
   let finished = new Map<string, ScannedRepo>();
   let current = new Map<string, ScannedRepo>();
 
-  return {
+  const repos: ScannedRepos = {
     observe(event) {
       switch (event.type) {
         case 'scanStarted':
@@ -78,6 +85,9 @@ export function createScannedRepos(): ScannedRepos {
         projectTypes: now.projectTypes ?? before?.projectTypes,
       };
     },
+    getLatestRemote(realpath) {
+      return repos.get(realpath)?.remoteUrl;
+    },
     isListedWorktree(p) {
       const target = path.resolve(p);
       return [finished, current].some((repos) =>
@@ -85,4 +95,5 @@ export function createScannedRepos(): ScannedRepos {
       );
     },
   };
+  return repos;
 }

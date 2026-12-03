@@ -91,6 +91,8 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
     renameGroup: vi.fn(async () => ({ ok: true as const })),
     deleteGroup: vi.fn(async () => ({ ok: true as const })),
     moveRepoToGroup: vi.fn(async () => ({ ok: true as const })),
+    openRepoWebPage: vi.fn(async () => ({ ok: true as const })),
+    openRepoHostList: vi.fn(async () => ({ ok: true as const })),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {
@@ -111,6 +113,7 @@ function details(date: string | null, dirty = false, projectTypes: ProjectType[]
     upstream: null,
     lastCommit: date === null ? null : { subject: 'Commit', author: 'Ada', date },
     remoteUrl: null,
+    webPageUrl: null,
     worktrees: [],
     projectTypes,
   };

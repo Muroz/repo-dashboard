@@ -11,6 +11,7 @@ import { canFastForward } from '../../shared/canFastForward';
 import { worktreeState, type ProjectType, type RepoDetails, type ScanEvent, type WorktreeInfo } from '../../shared/types';
 import { fetchRemote } from '../git/fetch';
 import { getRemote } from '../git/remote';
+import { toWebPageUrl } from '../git/remoteUrl';
 import { getRepoDetails, getStatusFacts, unwrapGit as unwrap } from '../git/repoDetails';
 import { GitNotFoundError, findFilterNames, locateGit, runGit } from '../git/runGit';
 import { checkWorktreePath, getWorktrees, isLinkedWorktree } from '../git/worktrees';
@@ -128,6 +129,7 @@ async function readDetails(
     ...facts,
     lastCommit,
     remoteUrl: url,
+    webPageUrl: url === null ? null : toWebPageUrl(url),
     worktrees: worktrees.map(({ path: p, branch, prunable, missing }) => ({ path: p, branch, prunable, missing })),
     projectTypes: [...projectTypes],
   };

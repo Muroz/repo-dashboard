@@ -63,6 +63,7 @@ function scanned(worktrees: WorktreeInfo[]) {
         upstream: null,
         lastCommit: null,
         remoteUrl: null,
+        webPageUrl: null,
         worktrees,
         projectTypes: [],
       },

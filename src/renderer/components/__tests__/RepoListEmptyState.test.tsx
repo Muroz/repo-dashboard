@@ -55,6 +55,8 @@ function fakeApi() {
     renameGroup: vi.fn(async () => ({ ok: true as const })),
     deleteGroup: vi.fn(async () => ({ ok: true as const })),
     moveRepoToGroup: vi.fn(async () => ({ ok: true as const })),
+    openRepoWebPage: vi.fn(async () => ({ ok: true as const })),
+    openRepoHostList: vi.fn(async () => ({ ok: true as const })),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {

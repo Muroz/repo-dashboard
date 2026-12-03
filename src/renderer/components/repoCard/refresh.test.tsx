@@ -23,6 +23,7 @@ function details(branch: string, subject: string): RepoDetails {
     upstream: null,
     lastCommit: { subject, author: 'Ada', date: '2026-11-01T00:00:00Z' },
     remoteUrl: null,
+    webPageUrl: null,
     worktrees: [{ path: TREE, branch: 'feature', prunable: false, missing: false }],
     projectTypes: [],
   };

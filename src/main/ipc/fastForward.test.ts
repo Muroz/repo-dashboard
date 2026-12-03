@@ -26,6 +26,7 @@ const FRESH: RepoDetails = {
   upstream: { name: 'origin/main', ahead: 0, behind: 0 },
   lastCommit: null,
   remoteUrl: null,
+  webPageUrl: null,
   worktrees: [],
   projectTypes: [],
 };

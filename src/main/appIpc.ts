@@ -6,7 +6,7 @@
 
 import { registerCommitsIpc } from './commitsIpc';
 import { registerFastForwardIpc } from './ipc/fastForward';
-import { registerOpenExternalIpc } from './ipc/openExternal';
+import { registerOpenExternalIpc, registerRepoPageIpc } from './ipc/openExternal';
 import { registerWorktreeDetailsIpc } from './ipc/worktreeDetails';
 import type { ScanEventTarget } from './scan/ipc';
 import { registerOpenIpc, type OpenIpcDeps } from './openIpc';
@@ -56,6 +56,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
   });
   registerCommitsIpc({ ipcMain, knownPaths: scan.knownPaths });
   registerOpenExternalIpc({ ipcMain });
+  registerRepoPageIpc({ ipcMain, scannedRepos: scan.scannedRepos });
   // Only repos, not the worktree paths `knownPaths` also holds: the app never
   // updates a worktree (ADR-0020 clause 7).
   registerFastForwardIpc({

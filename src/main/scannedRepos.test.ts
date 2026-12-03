@@ -21,6 +21,7 @@ const details = (id: string, remoteUrl: string | null, worktrees: WorktreeInfo[]
     upstream: null,
     lastCommit: null,
     remoteUrl,
+    webPageUrl: null,
     worktrees,
     projectTypes: [],
   } satisfies RepoDetails,
@@ -140,6 +141,42 @@ describe('scannedRepos', () => {
     const repos = scanned({ type: 'scanStarted', roots: ['/code'] }, found('/code/app'));
     expect(repos.get(undefined)).toBeUndefined();
     expect(repos.get({ toString: () => '/code/app' })).toBeUndefined();
+  });
+
+  describe('getLatestRemote', () => {
+    const scanOf = (...repos: [string, string | null][]): ScanEvent[] => [
+      { type: 'scanStarted', roots: ['/code'] },
+      ...repos.flatMap(([realpath, remote]) => [found(realpath), details(realpath, remote)]),
+      { type: 'scanFinished' },
+    ];
+
+    it('gives each repo the remote its scan read, and undefined for a realpath no scan found', () => {
+      const repos = scanned(...scanOf(['/code/app', 'git@github.com:o/r.git'], ['/code/bare', null]));
+      expect(repos.getLatestRemote('/code/app')).toBe('git@github.com:o/r.git');
+      expect(repos.getLatestRemote('/code/bare')).toBeNull();
+      expect(repos.getLatestRemote('/code/other')).toBeUndefined();
+      expect(repos.getLatestRemote(undefined)).toBeUndefined();
+    });
+
+    it("replaces the last scan's remotes when the next scan ends", () => {
+      const repos = scanned(
+        ...scanOf(['/code/app', 'git@github.com:o/r.git'], ['/code/gone', 'git@github.com:o/gone.git']),
+      );
+      for (const event of scanOf(['/code/app', 'git@github.com:o/moved.git'])) repos.observe(event);
+      expect(repos.getLatestRemote('/code/app')).toBe('git@github.com:o/moved.git');
+      expect(repos.getLatestRemote('/code/gone')).toBeUndefined();
+    });
+
+    it('has no remote for a repo whose details failed in the latest scan', () => {
+      const repos = scanned(
+        ...scanOf(['/code/app', 'git@github.com:o/r.git']),
+        { type: 'scanStarted', roots: ['/code'] },
+        found('/code/app'),
+        { type: 'repoError', id: '/code/app', message: 'git failed' },
+        { type: 'scanFinished' },
+      );
+      expect(repos.getLatestRemote('/code/app')).toBeUndefined();
+    });
   });
 
   it('returns a copy, so a caller cannot change what it stores', () => {

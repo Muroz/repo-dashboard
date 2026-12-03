@@ -21,6 +21,8 @@ export interface FakeGitOptions {
   linked?: ReadonlyMap<string, string>;
   /** Makes `git remote -v` print nothing for these repo paths. */
   noRemote?: ReadonlySet<string>;
+  /** Gives `origin` this fetch URL for these repo paths, in place of `https://example.com/r.git`. */
+  remotes?: ReadonlyMap<string, string>;
   /** Makes `git fetch` fail with this result's error for these repo paths. */
   failFetch?: ReadonlyMap<string, GitResult & { ok: false }>;
   onCall?: (repoPath: string, args: readonly string[]) => void;
@@ -58,9 +60,11 @@ export function fakeGit(options: FakeGitOptions = {}) {
       }
       case 'log':
         return ok('Initial\0Tester\x002026-01-01T00:00:00+00:00\n');
-      case 'remote':
+      case 'remote': {
         if (options.noRemote?.has(repoPath)) return ok('');
-        return ok('origin\thttps://example.com/r.git (fetch)\norigin\thttps://example.com/r.git (push)\n');
+        const url = options.remotes?.get(repoPath) ?? 'https://example.com/r.git';
+        return ok(`origin\t${url} (fetch)\norigin\t${url} (push)\n`);
+      }
       case 'fetch':
         return options.failFetch?.get(repoPath) ?? ok('');
       case 'worktree': {

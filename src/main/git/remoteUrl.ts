@@ -7,6 +7,7 @@
 // repo (ADR-0004 clauses 4 and 5). Saved notes hold its output, so any change
 // to what it returns orphans those notes. Treat its output as a stored format.
 
+import type { HostListKind } from '../../shared/types';
 import { isCredentialLookupUrl } from './allowlist';
 
 // A remote URL can carry a token or password, and ADR-0004 clause 4 forbids
@@ -217,7 +218,9 @@ export function toHostedRepo(remote: string): HostedRepo | null {
   // `toWebPageUrl` has already refused `.` and `..` segments.
   if (!segments.every((s) => HOSTED_SEGMENT.test(s))) return null;
   if (host === 'github.com' && segments.length === 2) return { host, path };
-  if (host === 'gitlab.com' && segments.length >= 2) return { host, path };
+  // GitLab reserves a `-` segment to start its own routes, such as
+  // `/-/issues`, so a path holding one names no project.
+  if (host === 'gitlab.com' && segments.length >= 2 && !segments.includes('-')) return { host, path };
   return null;
 }
 
@@ -231,4 +234,26 @@ export function toPullRequestsListUrl(repo: HostedRepo): string {
   return repo.host === 'github.com'
     ? `https://github.com/${repo.path}/pulls`
     : `https://gitlab.com/${repo.path}/-/merge_requests`;
+}
+
+/** The issue or pull request list of a github.com or gitlab.com remote, or null for any other remote. */
+export function toHostListUrl(remote: string, kind: HostListKind): string | null {
+  const repo = toHostedRepo(remote);
+  if (repo === null) return null;
+  return kind === 'issues' ? toIssuesListUrl(repo) : toPullRequestsListUrl(repo);
+}
+
+/**
+ * The last check before `shell.openExternal` (ADR-0042 clause 5): returns the
+ * URL as WHATWG `URL` serializes it when its scheme is `https:`, or null for
+ * any other scheme or a string `URL` cannot parse. The builders above only
+ * return https URLs; this guards against a future change to them.
+ */
+export function httpsOnly(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
 }

@@ -30,6 +30,7 @@ function entryWithTypes(projectTypes: ProjectType[]): RepoEntry {
       upstream: null,
       lastCommit: null,
       remoteUrl: null,
+      webPageUrl: null,
       worktrees: [],
       projectTypes,
     },

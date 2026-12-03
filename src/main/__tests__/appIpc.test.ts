@@ -213,6 +213,7 @@ describe('the worktree details channel', () => {
           upstream: null,
           lastCommit: null,
           remoteUrl: null,
+          webPageUrl: null,
           worktrees: [
             { path: tree, branch: 'feature', prunable: false, missing: false },
             { path: gone, branch: 'old', prunable: true, missing: true },
@@ -310,6 +311,28 @@ describe('the fast-forward channel with a worktree', () => {
   });
 });
 
+describe('the repo page channels (ADR-0042 clause 6)', () => {
+  it("open the page and lists of the scan's remote for a realpath, and answer STALE for any other", async () => {
+    const repo = path.join(base, 'app');
+    const app = await launch(scanListing(repo, [], 'git@github.com:acme/app.git'));
+    app.startScan();
+    await app.scan.idle();
+    shell.openExternal.mockClear();
+
+    const open = (channel: string, request: unknown) => app.handlers.get(channel)!({}, request);
+    await expect(open(IPC_CHANNELS.repoOpenWebPage, { realpath: repo })).resolves.toEqual({ ok: true });
+    await expect(open(IPC_CHANNELS.repoOpenHostList, { realpath: repo, kind: 'issues' })).resolves.toEqual({ ok: true });
+    await expect(open(IPC_CHANNELS.repoOpenWebPage, { realpath: path.join(base, 'other') })).resolves.toEqual({
+      ok: false,
+      error: 'STALE',
+    });
+    expect(shell.openExternal.mock.calls).toEqual([
+      ['https://github.com/acme/app'],
+      ['https://github.com/acme/app/issues'],
+    ]);
+  });
+});
+
 describe('the group channels (ADR-0040)', () => {
   it('move only a repo the scan found, storing the scan remote without credentials', async () => {
     const repo = path.join(base, 'app');
@@ -350,6 +373,7 @@ function scanListing(repo: string, worktrees: WorktreeInfo[], remoteUrl: string 
         upstream: null,
         lastCommit: null,
         remoteUrl,
+        webPageUrl: null,
         worktrees,
         projectTypes: [],
       },

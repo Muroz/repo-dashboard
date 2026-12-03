@@ -141,6 +141,14 @@ export interface RepoDetails {
   lastCommit: LastCommit | null;
   /** Origin, or the first remote by name, with credentials removed. */
   remoteUrl: string | null;
+  /**
+   * The repo's web page, built by `toWebPageUrl` in
+   * `src/main/git/remoteUrl.ts` from `remoteUrl`. `null` when the repo has no
+   * remote or the remote maps to no https page (ADR-0042 clauses 1 to 3). For
+   * display only: to open it, the renderer sends the realpath to
+   * `repo:openWebPage`, never this URL.
+   */
+  webPageUrl: string | null;
   /** Linked worktrees only; the main working tree is the entry itself. */
   worktrees: WorktreeInfo[];
   projectTypes: ProjectType[];
@@ -570,6 +578,18 @@ export const IPC_CHANNELS = {
    * remote from its own scan results.
    */
   groupsMove: 'groups:move',
+  /**
+   * Renderer to main, invoke. Takes `{ realpath }`; resolves to an
+   * `OpenRepoPageResult`. Main rebuilds the page URL from its own scan state
+   * and opens it only when it is https (ADR-0042 clauses 5 and 6).
+   */
+  repoOpenWebPage: 'repo:openWebPage',
+  /**
+   * Renderer to main, invoke. Takes `{ realpath, kind }` with a `HostListKind`;
+   * resolves to an `OpenRepoPageResult`. Opens the github.com or gitlab.com
+   * issue or pull request list the same way (ADR-0043 clause 9).
+   */
+  repoOpenHostList: 'repo:openHostList',
 } as const;
 
 /**
@@ -594,6 +614,17 @@ export type OpenResult = { ok: true } | { ok: false; code: 'ENOENT' | 'UNKNOWN_P
  * system could not open it.
  */
 export type OpenLinkResult = { ok: true } | { ok: false; code: 'REFUSED' | 'FAILED' };
+
+/** Which list `repo:openHostList` opens: open issues, or open pull (merge) requests. */
+export type HostListKind = 'issues' | 'pulls';
+
+/**
+ * The result of opening a repo's web page or host list. `STALE` means main
+ * opened nothing: the realpath is not in the latest scan, its remote maps to
+ * no https URL, the request was malformed, or the system could not open the
+ * page.
+ */
+export type OpenRepoPageResult = { ok: true } | { ok: false; error: 'STALE' };
 
 /** Which count's commits to list: `ahead` is in HEAD but not its upstream, `behind` the reverse. */
 export type CommitSide = 'ahead' | 'behind';
@@ -744,6 +775,10 @@ export interface RepoDashboardApi {
   deleteGroup(id: string): Promise<GroupResult>;
   /** Moves a repo, named by its entry `id`, into a group, or to Ungrouped with `null`. */
   moveRepoToGroup(realpath: string, groupId: string | null): Promise<GroupResult>;
+  /** Opens the web page of a repo, named by its entry `id`, in the default browser. */
+  openRepoWebPage(realpath: string): Promise<OpenRepoPageResult>;
+  /** Opens a github.com or gitlab.com repo's issue or pull request list in the default browser. */
+  openRepoHostList(realpath: string, kind: HostListKind): Promise<OpenRepoPageResult>;
 }
 
 /** The part of `RepoDashboardApi` the worktree rows use. */
