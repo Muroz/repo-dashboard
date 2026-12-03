@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
+  GroupList,
   HostCountsMessage,
   NoteRecord,
   RepoDashboardApi,
@@ -292,9 +293,10 @@ describe('App issue and pull request counts', () => {
 });
 
 describe('App groups', () => {
-  it('shows a group added in Settings as a section of the repo list', async () => {
+  it('shows a group added in Settings as a section, and moves a repo into it from its card', async () => {
     let send: (event: ScanEvent) => void = () => {};
     const groups: RepoGroup[] = [];
+    let members: GroupList['members'] = [];
     const answers: Partial<RepoDashboardApi> = {
       onScanEvent: (listener) => {
         send = listener;
@@ -305,9 +307,13 @@ describe('App groups', () => {
       getAllowFastForward: async () => false,
       getShowHostCounts: async () => false,
       getTheme: async () => 'system',
-      listGroups: async () => ({ groups: [...groups], members: [] }),
+      listGroups: async () => ({ groups: [...groups], members }),
       createGroup: async (name) => {
         groups.push({ id: 'g1', name });
+        return { ok: true };
+      },
+      moveRepoToGroup: async (realpath, groupId) => {
+        members = groupId === null ? [] : [{ realpath, groupId }];
         return { ok: true };
       },
     };
@@ -326,6 +332,9 @@ describe('App groups', () => {
 
     fireEvent.click(nav.getByRole('button', { name: 'Repos' }));
     expect(screen.getByRole('button', { name: 'Work (0)' })).toBeTruthy();
+
+    await act(async () => void fireEvent.change(screen.getByRole('combobox', { name: 'Group' }), { target: { value: 'g1' } }));
+    expect(screen.getByRole('button', { name: 'Work (1)' })).toBeTruthy();
   });
 });
 

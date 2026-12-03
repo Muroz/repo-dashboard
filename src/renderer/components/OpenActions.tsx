@@ -1,9 +1,10 @@
 import * as stylex from '@stylexjs/stylex';
-import { createContext, useContext, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { OpenResult, OpenTarget, OpenersApi } from '../../shared/types';
 import { controlStyles } from './controlStyles';
 import { IconButton } from './IconButton';
 import { FolderOpenIcon, TerminalIcon } from './icons';
+import { rowStyles } from './rowLayout';
 
 const styles = stylex.create({
   actions: {
@@ -11,6 +12,12 @@ const styles = stylex.create({
     display: 'flex',
     flexWrap: 'wrap',
     gap: 'var(--space-3)',
+  },
+  // The card header is one fixed-height row, so a long message cuts there
+  // instead of wrapping over the row below (ADR-0019 clause 2).
+  oneLine: {
+    flexWrap: 'nowrap',
+    minWidth: 0,
   },
   message: {
     color: 'var(--color-status-error-fg)',
@@ -47,14 +54,22 @@ export interface OpenActionsProps {
   /** The Finder and Terminal icon buttons: `md` (32px) on a repo card, `sm` (28px) on a worktree row. */
   size: 'md' | 'sm';
   disabled?: boolean | undefined;
+  /** An error from another control that shares this error line. The newest error shows. */
+  error?: string | undefined;
+  /** Called when an open action starts, which clears the error line. */
+  onClearError?: () => void;
 }
 
 /** Shows the Open in VS Code, Reveal in Finder and Open Terminal buttons for one folder. */
-export function OpenActions({ target, label, size, disabled }: OpenActionsProps) {
+export function OpenActions({ target, label, size, disabled, error, onClearError }: OpenActionsProps) {
   const openers = useContext(OpenersContext);
   if (openers === null) throw new Error('OpenActions needs an OpenersProvider');
   const [message, setMessage] = useState<string | null>(null);
   const latestRequest = useRef(0);
+  useEffect(() => {
+    if (error !== undefined) setMessage(null);
+  }, [error]);
+  const shown = message ?? error;
 
   const run = (open: (t: OpenTarget) => Promise<OpenResult>) => {
     const request = ++latestRequest.current;
@@ -63,6 +78,7 @@ export function OpenActions({ target, label, size, disabled }: OpenActionsProps)
       if (request === latestRequest.current) setMessage(text);
     };
     setMessage(null);
+    onClearError?.();
     open(target).then(
       (result) => show(result.ok ? null : FAILURE_MESSAGES[result.code]),
       () => show(FAILURE_MESSAGES.FAILED),
@@ -70,7 +86,7 @@ export function OpenActions({ target, label, size, disabled }: OpenActionsProps)
   };
 
   return (
-    <div data-testid="open-actions" {...stylex.props(styles.actions)}>
+    <div data-testid="open-actions" {...stylex.props(styles.actions, size === 'md' && styles.oneLine)}>
       <button
         type="button"
         aria-label={`Open ${label} in VS Code`}
@@ -96,9 +112,13 @@ export function OpenActions({ target, label, size, disabled }: OpenActionsProps)
         disabled={disabled ?? false}
         onClick={() => run((t) => openers.openTerminal(t))}
       />
-      {message !== null && (
-        <span role="alert" {...stylex.props(styles.message)}>
-          {message}
+      {shown !== undefined && (
+        <span
+          role="alert"
+          title={shown}
+          {...stylex.props(styles.message, size === 'md' && rowStyles.fit, size === 'md' && rowStyles.truncate)}
+        >
+          {shown}
         </span>
       )}
     </div>

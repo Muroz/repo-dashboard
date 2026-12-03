@@ -92,7 +92,7 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
     createGroup: vi.fn(async () => ({ ok: true as const })),
     renameGroup: vi.fn(async () => ({ ok: true as const })),
     deleteGroup: vi.fn(async () => ({ ok: true as const })),
-    moveRepoToGroup: vi.fn(async () => ({ ok: true as const })),
+    moveRepoToGroup: vi.fn(async (_realpath: string, _groupId: string | null) => ({ ok: true as const })),
     openRepoWebPage: vi.fn(async () => ({ ok: true as const })),
     openRepoHostList: vi.fn(async () => ({ ok: true as const })),
   } satisfies RepoDashboardApi;
@@ -968,6 +968,33 @@ describe('group sections', () => {
     emit({ type: 'scanFinished' });
     expect(sectionNames('Work (0)')).toEqual([]);
     expect(sectionNames('Side (1)')).toEqual(['beta']);
+  });
+
+  const groupSelectOf = (name: string) =>
+    within(screen.getAllByTestId('repo-card').find((card) => within(card).getByTestId('repo-name').textContent === name)!)
+      .getByRole<HTMLSelectElement>('combobox', { name: 'Group' });
+
+  it("moves a card to the section chosen in its Group select, through the bridge", async () => {
+    const { api } = await withGroups(list([work]));
+    api.listGroups.mockResolvedValue(list([work], [{ realpath: '/code/beta', groupId: work.id }]));
+    fireEvent.change(groupSelectOf('beta'), { target: { value: work.id } });
+    await settle();
+    expect(api.moveRepoToGroup.mock.calls).toEqual([['/code/beta', work.id]]);
+    expect(sectionNames('Work (1)')).toEqual(['beta']);
+    expect(groupSelectOf('beta').value).toBe(work.id);
+  });
+
+  it('shows a move made during a Refresh in the select at once, and moves the card when the Refresh ends', async () => {
+    const { api, emit } = await withGroups(list([work]));
+    emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/alpha'), found('/code/beta'), found('/code/gamma'));
+    api.listGroups.mockResolvedValue(list([work], [{ realpath: '/code/beta', groupId: work.id }]));
+    fireEvent.change(groupSelectOf('beta'), { target: { value: work.id } });
+    await settle();
+    expect(groupSelectOf('beta').value).toBe(work.id);
+    expect(sectionNames('Work (0)')).toEqual([]);
+
+    emit({ type: 'scanFinished' });
+    expect(sectionNames('Work (1)')).toEqual(['beta']);
   });
 
   it('renders a group name as literal text, with no element made from it', async () => {

@@ -3266,7 +3266,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-066
-    status: todo
+    status: done
     title: Card control to move a repo into or out of a group
     description: Adds a 'Group' select to each repo card that lists Ungrouped and
       every group, so the user can move the repo into a group or back to

@@ -5,6 +5,7 @@ import { CommitsProvider } from './components/CommitListDisclosure';
 import { controlStyles } from './components/controlStyles';
 import { NotesProvider } from './components/EntryNote';
 import { FetchHelpProvider } from './components/FetchHelpDialog';
+import { GroupsProvider } from './components/GroupsProvider';
 import { IconButton } from './components/IconButton';
 import { GearIcon } from './components/icons';
 import { LegendDialog } from './components/LegendDialog';
@@ -231,25 +232,27 @@ export function App({ api, store: givenStore }: AppProps) {
                   <WorktreeRowsProvider value={worktreeRows}>
                     <RepoPageProvider value={api}>
                       <HostCountsProvider value={showHostCounts === true ? state.hostCounts : null}>
-                        <RepoList
-                          entries={listedEntries}
-                          foundEntries={entries}
-                          commitTimes={state.commitTimes}
-                          lastFinishedScanRepos={state.lastFinishedScanRepos}
-                          finding={(state.discovering && state.listed.size === 0) || showHostCounts === null}
-                          groups={groups.groups}
-                          members={groups.members}
-                          groupsLoaded={groups.loaded}
-                          scanning={state.scanning}
-                          rootErrors={rootErrors}
-                          folderErrors={state.folderErrors}
-                          finishedRoots={state.finishedRoots}
-                          scanError={state.scanError}
-                          prefs={listPrefs}
-                          onPrefsChange={updateListPrefs}
-                          onAddRoot={addRoot}
-                          onOpenSettings={openSettings}
-                        />
+                        <GroupsProvider value={groups}>
+                          <RepoList
+                            entries={listedEntries}
+                            foundEntries={entries}
+                            commitTimes={state.commitTimes}
+                            lastFinishedScanRepos={state.lastFinishedScanRepos}
+                            finding={(state.discovering && state.listed.size === 0) || showHostCounts === null}
+                            groups={groups.groups}
+                            members={groups.members}
+                            groupsLoaded={groups.loaded}
+                            scanning={state.scanning}
+                            rootErrors={rootErrors}
+                            folderErrors={state.folderErrors}
+                            finishedRoots={state.finishedRoots}
+                            scanError={state.scanError}
+                            prefs={listPrefs}
+                            onPrefsChange={updateListPrefs}
+                            onAddRoot={addRoot}
+                            onOpenSettings={openSettings}
+                          />
+                        </GroupsProvider>
                       </HostCountsProvider>
                     </RepoPageProvider>
                   </WorktreeRowsProvider>

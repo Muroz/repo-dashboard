@@ -19,7 +19,8 @@ const EMPTY: GroupList = { groups: [], members: [] };
 
 /**
  * Loads the repo groups and their members on mount, after each change that
- * main accepts, and each time `scansFinished` changes. Main reconciles
+ * main accepts, after a move into a group main no longer has, and each time
+ * `scansFinished` changes. Main reconciles
  * membership before it sends `scanFinished` (ADR-0040 clause 6), so a reload
  * then picks up repos that moved.
  */
@@ -70,7 +71,12 @@ export function useGroups(api: GroupsApi, scansFinished = 0): GroupsState {
       createGroup: (name) => reloadIfOk(api.createGroup(name)),
       renameGroup: (id, name) => reloadIfOk(api.renameGroup(id, name)),
       deleteGroup: (id) => reloadIfOk(api.deleteGroup(id)),
-      moveRepoToGroup: (realpath, groupId) => reloadIfOk(api.moveRepoToGroup(realpath, groupId)),
+      moveRepoToGroup: async (realpath, groupId) => {
+        const result = await reloadIfOk(api.moveRepoToGroup(realpath, groupId));
+        // The user picked the group from `list`, so `list` is out of date.
+        if (!result.ok && result.error === 'unknown-group') reload();
+        return result;
+      },
     }),
     [api, list, loaded, reload, reloadIfOk],
   );
