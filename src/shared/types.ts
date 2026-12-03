@@ -656,9 +656,15 @@ export type HostListKind = 'issues' | 'pulls';
 
 /**
  * The result of opening a repo's web page or host list. `STALE` means main
- * opened nothing: the realpath is not in the latest scan, its remote maps to
- * no https URL, the request was malformed, or the system could not open the
- * page.
+ * opened nothing, because:
+ *
+ * - the realpath is not in the latest scan;
+ * - the repo has no remote, or no scan has read its remote yet;
+ * - its remote maps to no https URL;
+ * - for `repo:openHostList` only, the remote names no github.com or
+ *   gitlab.com repo, which covers other hosts and unsupported path shapes;
+ * - the request was malformed, including an unknown `kind`;
+ * - or the system could not open the page.
  */
 export type OpenRepoPageResult = { ok: true } | { ok: false; error: 'STALE' };
 

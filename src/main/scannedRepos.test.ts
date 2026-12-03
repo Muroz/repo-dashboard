@@ -168,6 +168,24 @@ describe('scannedRepos', () => {
       expect(repos.getLatestRemote('/code/gone')).toBeUndefined();
     });
 
+    it("keeps the last scan's remotes while a newer scan runs, until its details arrive", () => {
+      const repos = scanned(
+        ...scanOf(['/code/app', 'git@github.com:o/a.git'], ['/code/other', 'git@github.com:o/other.git']),
+        { type: 'scanStarted', roots: ['/code'] },
+        found('/code/app'),
+      );
+      expect(repos.getLatestRemote('/code/app')).toBe('git@github.com:o/a.git');
+      expect(repos.getLatestRemote('/code/other')).toBe('git@github.com:o/other.git');
+
+      repos.observe(details('/code/app', 'git@github.com:o/b.git'));
+      expect(repos.getLatestRemote('/code/app')).toBe('git@github.com:o/b.git');
+      expect(repos.getLatestRemote('/code/other')).toBe('git@github.com:o/other.git');
+
+      repos.observe({ type: 'scanFinished' });
+      expect(repos.getLatestRemote('/code/app')).toBe('git@github.com:o/b.git');
+      expect(repos.getLatestRemote('/code/other')).toBeUndefined();
+    });
+
     it('has no remote for a repo whose details failed in the latest scan', () => {
       const repos = scanned(
         ...scanOf(['/code/app', 'git@github.com:o/r.git']),
