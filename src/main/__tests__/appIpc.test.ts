@@ -5,14 +5,22 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IPC_CHANNELS, type ScanEvent, type Settings, type WorktreeInfo } from '../../shared/types';
+import {
+  IPC_CHANNELS,
+  type HostCountsMessage,
+  type ScanEvent,
+  type Settings,
+  type WorktreeInfo,
+} from '../../shared/types';
 import { registerAppIpc } from '../appIpc';
 import { runGit } from '../git/runGit';
+import { getHostCounts } from '../hosts/hostCounts';
 import type { FolderPickResult } from '../ipc/settingsHandlers';
 import { createNotesStore } from '../persistence/notesStore';
 import { createSettingsStore } from '../persistence/settingsStore';
 import type { ScanEventTarget } from '../scan/ipc';
-import type { ScanRequest, ScanResult } from '../scan/orchestrator';
+import { runScan as realRunScan, type ScanRequest, type ScanResult } from '../scan/orchestrator';
+import { fakeGit } from '../scan/__tests__/fakeGit';
 
 const shell = vi.hoisted(() => ({ openPath: vi.fn(async (_p: string) => ''), openExternal: vi.fn(async () => {}) }));
 // `openers.test.ts` covers what the Finder opener starts; here it only records
@@ -24,7 +32,8 @@ vi.mock('../openers', async (importOriginal) => ({
 }));
 const nativeTheme = vi.hoisted(() => ({ themeSource: 'system' }));
 vi.mock('electron', () => ({ shell, nativeTheme }));
-// The scans here are fakes, so the only git call is the commit list's.
+vi.mock('../hosts/hostCounts', () => ({ getHostCounts: vi.fn() }));
+// No test here runs real git. Most scans are fakes that run none at all.
 vi.mock('../git/runGit', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../git/runGit')>()),
   runGit: vi.fn(async () => ({ ok: true, stdout: '' })),
@@ -54,7 +63,7 @@ const emptyResult = (roots: readonly string[]): ScanResult => ({
   dirErrors: [],
 });
 
-async function launch(runScan?: (request: ScanRequest, emit: (event: ScanEvent) => void) => Promise<ScanResult>) {
+async function launch(runScan?: typeof realRunScan) {
   const dirs = { userDataDir, homeDir };
   const settings = createSettingsStore(dirs);
   const notes = createNotesStore(dirs);
@@ -76,10 +85,18 @@ async function launch(runScan?: (request: ScanRequest, emit: (event: ScanEvent) 
     ...(runScan === undefined ? {} : { runScan }),
   });
   const sent: ScanEvent[] = [];
-  const sender: ScanEventTarget = { send: (_channel, event) => sent.push(event), isDestroyed: () => false };
+  const sentCounts: HostCountsMessage[] = [];
+  const sender: ScanEventTarget = {
+    send: (channel, message) => {
+      if (channel === 'scan:hostCounts') sentCounts.push(message as HostCountsMessage);
+      else sent.push(message as ScanEvent);
+    },
+    isDestroyed: () => false,
+  };
   return {
     scan,
     sent,
+    sentCounts,
     handlers,
     showOpenDialog,
     settings,
@@ -118,6 +135,29 @@ describe('the issue and pull request counts setting (ADR-0043 clause 1)', () => 
     await expect(app.setShowHostCounts('true')).resolves.toBe(false);
     await expect(app.setShowHostCounts(true)).resolves.toBe(true);
     expect(app.getSettings().showHostCounts).toBe(true);
+  });
+
+  it('wires getHostCounts into the scan and its results to the window that asked', async () => {
+    const repo = path.join(homeDir, 'Coding', 'app');
+    mkdirSync(path.join(repo, '.git'), { recursive: true });
+    const git = fakeGit({ remotes: new Map([[repo, 'git@github.com:acme/app.git']]) });
+    vi.mocked(getHostCounts).mockResolvedValueOnce({ kind: 'OK', issues: 3, pulls: 1 });
+    const app = await launch((request, emit, deps) => {
+      runGitMock.mockImplementation(git);
+      return realRunScan(request, emit, { ...deps, locateGit: () => '/usr/bin/git' });
+    });
+
+    app.startScan();
+    await app.scan.idle();
+    runGitMock.mockImplementation(async () => ({ ok: true, stdout: '' }));
+
+    await vi.waitFor(() => expect(app.sentCounts).toHaveLength(1));
+    expect(app.sentCounts[0]).toMatchObject({
+      realpath: repo,
+      remoteUrl: 'github.com/acme/app',
+      result: { kind: 'OK', issues: 3, pulls: 1 },
+    });
+    expect(vi.mocked(getHostCounts).mock.calls).toEqual([['git@github.com:acme/app.git']]);
   });
 });
 
@@ -423,7 +463,7 @@ describe('first launch', () => {
 
     const coding = path.join(homeDir, 'Coding');
     expect(app.sent).toEqual([
-      { type: 'scanStarted', roots: [coding] },
+      { type: 'scanStarted', roots: [coding], scanId: expect.any(Number) },
       { type: 'rootError', path: coding, code: 'ENOENT', message: expect.any(String) },
       { type: 'discoveryFinished' },
       { type: 'scanFinished' },

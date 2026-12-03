@@ -172,7 +172,7 @@ describe('the scan and notes wiring', () => {
       const seen: { type: ScanEvent['type']; notes: NoteRecord[] }[] = [];
       const getAll = () => handlers.get(IPC_CHANNELS.notesGetAll)!({}) as NoteRecord[];
       const sender: ScanEventTarget = {
-        send: (_channel, event) => seen.push({ type: event.type, notes: getAll() }),
+        send: (_channel, event) => seen.push({ type: (event as ScanEvent).type, notes: getAll() }),
         isDestroyed: () => false,
       };
       return {
@@ -384,8 +384,9 @@ describe('the scan wiring and group membership', () => {
     const onDiskAtSend: Partial<Record<ScanEvent['type'], GroupMember[]>> = {};
     const sender: ScanEventTarget = {
       send: (_channel, event) => {
-        queueLog.push(`send ${event.type}`);
-        onDiskAtSend[event.type] = membersOnDisk();
+        const { type } = event as ScanEvent;
+        queueLog.push(`send ${type}`);
+        onDiskAtSend[type] = membersOnDisk();
       },
       isDestroyed: () => false,
     };

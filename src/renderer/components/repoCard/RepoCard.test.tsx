@@ -4,7 +4,15 @@ import '../../notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GroupList, GroupResult, GroupsApi, OpenersApi, RepoEntry } from '../../../shared/types';
+import type {
+  GroupList,
+  GroupResult,
+  GroupsApi,
+  OpenersApi,
+  OpenRepoPageResult,
+  RepoEntry,
+  RepoPageApi,
+} from '../../../shared/types';
 import { useGroups } from '../../hooks/useGroups';
 import type { NotesState } from '../../hooks/useNotes';
 import { UPSTREAM_COLORS } from '../../repo/upstreamColors';
@@ -15,7 +23,7 @@ import { GroupsProvider } from '../GroupsProvider';
 import { OpenersProvider } from '../OpenActions';
 import { FastForwardProvider } from '../UpdateButton';
 import * as fx from './fixtures';
-import { RepoCard } from './RepoCard';
+import { RepoCard, RepoPageProvider } from './RepoCard';
 
 const bridgeGetter = vi.fn(() => {
   throw new Error('RepoCard must not touch the IPC bridge');
@@ -415,7 +423,105 @@ describe('RepoCard', () => {
   });
 
   it('shows the remote URL exactly as received', () => {
-    expect(text(renderCard(fx.cleanWithUpstream), 'remote')).toBe('https://github.com/bob/app.git');
+    const remote = within(renderCard(fx.cleanWithUpstream)).getByTestId('remote');
+    expect(remote.querySelector('[data-term="remote"]')!.textContent).toBe('https://github.com/bob/app.git');
+  });
+
+  describe('the web page link (ADR-0042)', () => {
+    const STALE_MESSAGE = 'This link is out of date. Refresh to update it.';
+    const STALE: OpenRepoPageResult = { ok: false, error: 'STALE' };
+
+    function renderWithPage(openRepoWebPage: RepoPageApi['openRepoWebPage']) {
+      const ui = (entry: RepoEntry) => (
+        <FetchHelpProvider>
+          <OpenersProvider value={openers}>
+            <NotesProvider value={notes}>
+              <RepoPageProvider value={{ openRepoWebPage }}>
+                <RepoCard entry={entry} now={fx.NOW} />
+              </RepoPageProvider>
+            </NotesProvider>
+          </OpenersProvider>
+        </FetchHelpProvider>
+      );
+      const { rerender } = render(ui(fx.upToDate));
+      return {
+        click: () => act(async () => void fireEvent.click(screen.getByTestId('web-page-link'))),
+        // A Refresh sends new details for the same repo.
+        refresh: () => rerender(ui({ ...fx.upToDate, details: { ...fx.upToDate.details! } })),
+      };
+    }
+
+    it('is a button in the same element as the remote URL, with the page URL as its title', () => {
+      const card = renderCard(fx.cleanWithUpstream);
+      const link = within(card).getByTestId('web-page-link');
+      expect(link.tagName).toBe('BUTTON');
+      expect(link.textContent).toBe('Open web page');
+      expect(link.title).toBe('https://github.com/bob/app');
+      const remote = within(card).getByTestId('remote');
+      expect(link.parentElement).toBe(remote);
+      expect(remote.contains(within(card).getByText('https://github.com/bob/app.git'))).toBe(true);
+    });
+
+    it.each([
+      ['no remote', fx.noRemote, 'No remote'],
+      ['a file:// remote', fx.fileRemote, 'file:///srv/git/app.git'],
+    ])('shows no link and no placeholder for %s', (_name, entry, shown) => {
+      const card = renderCard(entry);
+      expect(within(card).queryByTestId('web-page-link')).toBeNull();
+      const remote = within(card).getByTestId('remote');
+      expect(remote.textContent).toBe(shown);
+      expect(remote.childElementCount).toBe(1);
+    });
+
+    it('opens the page by realpath only, and shows no error when it opens', async () => {
+      const open = vi.fn(async (): Promise<OpenRepoPageResult> => ({ ok: true }));
+      const { click } = renderWithPage(open);
+      expect(open).not.toHaveBeenCalled();
+      await click();
+      expect(open.mock.calls).toEqual([[fx.upToDate.id]]);
+      expect(screen.queryByTestId('web-page-error')).toBeNull();
+    });
+
+    it.each<[string, RepoPageApi['openRepoWebPage']]>([
+      ['main returns STALE', async () => STALE],
+      ['the call fails', async () => Promise.reject(new Error('no handler'))],
+    ])('says the link is out of date in the upstream row when %s, until a Refresh', async (_name, open) => {
+      const { click, refresh } = renderWithPage(open);
+      await click();
+      const error = within(screen.getByTestId('upstream-row')).getByRole('alert');
+      expect(error.textContent).toBe(STALE_MESSAGE);
+      expect(error.title).toBe(STALE_MESSAGE);
+      refresh();
+      expect(screen.queryByText(STALE_MESSAGE)).toBeNull();
+    });
+
+    it('clears the message on the next click', async () => {
+      const open = vi.fn(async (): Promise<OpenRepoPageResult> => ({ ok: true })).mockResolvedValueOnce(STALE);
+      const { click } = renderWithPage(open);
+      await click();
+      expect(screen.queryByText(STALE_MESSAGE)).not.toBeNull();
+      await click();
+      expect(screen.queryByText(STALE_MESSAGE)).toBeNull();
+    });
+
+    it.each(['a Refresh', 'a newer click'])('ignores a late STALE from before %s', async (later) => {
+      let reply: (result: OpenRepoPageResult) => void = () => {};
+      const open = vi
+        .fn(async (): Promise<OpenRepoPageResult> => ({ ok: true }))
+        .mockReturnValueOnce(new Promise((resolve) => (reply = resolve)));
+      const { click, refresh } = renderWithPage(open);
+      await click();
+      if (later === 'a Refresh') refresh();
+      else await click();
+      await act(async () => reply(STALE));
+      expect(screen.queryByText(STALE_MESSAGE)).toBeNull();
+    });
+
+    it('reports the link as out of date when no RepoPageProvider is set', async () => {
+      const card = renderCard(fx.upToDate);
+      fireEvent.click(within(card).getByTestId('web-page-link'));
+      expect((await within(card).findByTestId('web-page-error')).textContent).toBe(STALE_MESSAGE);
+    });
   });
 
   it('shows No remote when there is none', () => {

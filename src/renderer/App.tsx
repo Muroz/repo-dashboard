@@ -11,6 +11,7 @@ import { GearIcon } from './components/icons';
 import { LegendDialog } from './components/LegendDialog';
 import { OpenersProvider } from './components/OpenActions';
 import { RefreshButton } from './components/RefreshButton';
+import { RepoPageProvider } from './components/repoCard/RepoCard';
 import { RepoList } from './components/RepoList';
 import { FastForwardProvider } from './components/UpdateButton';
 import { WorktreeRowsProvider } from './components/WorktreeSection';
@@ -207,27 +208,29 @@ export function App({ api, store: givenStore }: AppProps) {
               <NotesProvider value={notes}>
                 <FastForwardProvider value={fastForward}>
                   <WorktreeRowsProvider value={worktreeRows}>
-                    <GroupsProvider value={groups}>
-                      <RepoList
-                        entries={listedEntries}
-                        foundEntries={entries}
-                        commitTimes={state.commitTimes}
-                        lastFinishedScanRepos={state.lastFinishedScanRepos}
-                        finding={state.discovering && state.listed.size === 0}
-                        groups={groups.groups}
-                        members={groups.members}
-                        groupsLoaded={groups.loaded}
-                        scanning={state.scanning}
-                        rootErrors={rootErrors}
-                        folderErrors={state.folderErrors}
-                        finishedRoots={state.finishedRoots}
-                        scanError={state.scanError}
-                        prefs={listPrefs}
-                        onPrefsChange={updateListPrefs}
-                        onAddRoot={addRoot}
-                        onOpenSettings={openSettings}
-                      />
-                    </GroupsProvider>
+                    <RepoPageProvider value={api}>
+                      <GroupsProvider value={groups}>
+                        <RepoList
+                          entries={listedEntries}
+                          foundEntries={entries}
+                          commitTimes={state.commitTimes}
+                          lastFinishedScanRepos={state.lastFinishedScanRepos}
+                          finding={state.discovering && state.listed.size === 0}
+                          groups={groups.groups}
+                          members={groups.members}
+                          groupsLoaded={groups.loaded}
+                          scanning={state.scanning}
+                          rootErrors={rootErrors}
+                          folderErrors={state.folderErrors}
+                          finishedRoots={state.finishedRoots}
+                          scanError={state.scanError}
+                          prefs={listPrefs}
+                          onPrefsChange={updateListPrefs}
+                          onAddRoot={addRoot}
+                          onOpenSettings={openSettings}
+                        />
+                      </GroupsProvider>
+                    </RepoPageProvider>
                   </WorktreeRowsProvider>
                 </FastForwardProvider>
               </NotesProvider>

@@ -8,10 +8,18 @@
 import os from 'node:os';
 import path from 'node:path';
 import { canFastForward } from '../../shared/canFastForward';
-import { worktreeState, type ProjectType, type RepoDetails, type ScanEvent, type WorktreeInfo } from '../../shared/types';
+import {
+  worktreeState,
+  type HostCountsMessage,
+  type HostCountsResult,
+  type ProjectType,
+  type RepoDetails,
+  type ScanEvent,
+  type WorktreeInfo,
+} from '../../shared/types';
 import { fetchRemote } from '../git/fetch';
 import { getRemote } from '../git/remote';
-import { toWebPageUrl } from '../git/remoteUrl';
+import { normalizeRemoteUrl, toWebPageUrl } from '../git/remoteUrl';
 import { getRepoDetails, getStatusFacts, unwrapGit as unwrap } from '../git/repoDetails';
 import { GitNotFoundError, findFilterNames, locateGit, runGit } from '../git/runGit';
 import { checkWorktreePath, getWorktrees, isLinkedWorktree } from '../git/worktrees';
@@ -31,7 +39,19 @@ export interface ScanDeps {
   homeDir?: string;
   /** Finds the git binary before any job is queued. */
   locateGit?: () => string | null;
+  /**
+   * Requests each repo's issue and pull request counts and sends the results
+   * (ADR-0043). Leave out for no counts. `appIpc.ts` passes the real
+   * `getHostCounts`, because its module imports Electron and this one doesn't.
+   */
+  hostCounts?: {
+    getHostCounts: GetHostCounts;
+    send(message: HostCountsMessage): void;
+  };
 }
+
+/** `getHostCounts` in `src/main/hosts/hostCounts.ts`. */
+export type GetHostCounts = (remote: string | null) => Promise<HostCountsResult>;
 
 export interface ScannedRepo {
   id: string;
@@ -142,9 +162,14 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// Counts can arrive after their scan ends, so each scan needs an id that
+// outlives it to tell whether a newer scan has started.
+let latestScanId = 0;
+
 /**
  * Runs one scan and streams its events through `emit`. Resolves after
- * `scanFinished`; it never rejects for a filesystem or git failure.
+ * `scanFinished`, without waiting for host counts; it never rejects for a
+ * filesystem or git failure.
  */
 export async function runScan(
   request: ScanRequest,
@@ -156,7 +181,9 @@ export async function runScan(
   const pool = createPool(deps.concurrency ?? DEFAULT_CONCURRENCY);
   const fetchOnRefresh = request.fetchOnRefresh === true;
 
-  emit({ type: 'scanStarted', roots: [...request.roots] });
+  const scanId = ++latestScanId;
+
+  emit({ type: 'scanStarted', roots: [...request.roots], scanId });
 
   // A missing git would fail every repo the same way, so the scan reports it
   // once and runs no more git jobs. The walk still lists every repo.
@@ -210,6 +237,21 @@ export async function runScan(
     }
   };
 
+  // Runs outside the pool, and nothing awaits it, so a slow host holds up
+  // neither the git jobs nor the end of the scan (ADR-0043 clause 7).
+  const requestCounts = async (realpath: string, remote: string | null): Promise<void> => {
+    if (deps.hostCounts === undefined) return;
+    const { getHostCounts, send } = deps.hostCounts;
+    let result: HostCountsResult;
+    try {
+      result = await getHostCounts(remote);
+    } catch {
+      result = { kind: 'UNAVAILABLE' };
+    }
+    if (result.kind === 'OFF' || scanId !== latestScanId) return;
+    send({ scanId, realpath, remoteUrl: remote === null ? null : normalizeRemoteUrl(remote), result });
+  };
+
   // A linked worktree shares its main repo's remote-tracking refs, so it is
   // never fetched on its own.
   const fillDetails = async (
@@ -223,6 +265,7 @@ export async function runScan(
       const entry = entries.get(id);
       if (entry) entry.remoteUrl = details.remoteUrl;
       emit({ type: 'repoDetails', id, details });
+      void requestCounts(id, details.remoteUrl);
       // Queued only now, after the repo's own job, because its worktree list
       // comes from that job. A prunable or missing worktree runs no git.
       details.worktrees.forEach((worktree, index) => {

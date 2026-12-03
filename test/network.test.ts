@@ -1,10 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { GITHUB_API, GITLAB_API } from '../src/main/hosts/hostCounts';
 import {
   APP_SCHEME,
   installNetworkLockdown,
   isAllowedUrl,
   type LockdownSession,
+  type RequestDetails,
 } from '../src/main/network';
+
+const stores = vi.hoisted(() => ({ getSettingsStore: vi.fn() }));
+vi.mock('../src/main/persistence/stores', () => stores);
+vi.mock('electron', () => ({ net: {} }));
 
 type Listener = Parameters<LockdownSession['webRequest']['onBeforeRequest']>[0];
 
@@ -91,6 +97,79 @@ describe('installNetworkLockdown with onBlocked', () => {
     expect(request(`${APP_SCHEME}://bundle/index.html`)).toEqual({ cancel: false });
     expect(request('file:///x.html')).toEqual({ cancel: false });
     expect(blocked).toEqual([]);
+  });
+});
+
+describe('installNetworkLockdown and the host counts setting (ADR-0043)', () => {
+  const GITHUB = 'https://api.github.com/search/issues?q=x';
+  const GITLAB = 'https://gitlab.com/api/v4/projects/o%2Fr/issues_statistics?scope=all';
+
+  function cancels(details: RequestDetails, showHostCounts: boolean): boolean | undefined {
+    stores.getSettingsStore.mockReturnValue({ get: () => ({ showHostCounts }) });
+    return cancelsNow(details);
+  }
+  function cancelsNow(details: RequestDetails): boolean | undefined {
+    const { session, listeners } = fakeSession();
+    installNetworkLockdown(session);
+    const callback = vi.fn<(response: { cancel?: boolean }) => void>();
+    listeners[0]!(details, callback);
+    expect(callback).toHaveBeenCalledOnce();
+    return callback.mock.calls[0]![0].cancel;
+  }
+
+  it.each([
+    { url: GITHUB, on: false, off: true },
+    { url: GITLAB, on: false, off: true },
+    { url: 'https://example.com/', on: true, off: true },
+  ])('answers $url with cancel $on when the setting is on and $off when it is off', ({ url, on, off }) => {
+    expect(cancels({ url }, true)).toBe(on);
+    expect(cancels({ url }, false)).toBe(off);
+  });
+
+  it.each([
+    'https://api.github.com.example.com/search',
+    'https://api.github.com@example.com/',
+    'http://api.github.com/search/issues',
+    'https://github.com/o/r',
+    'https://gitlab.com/o/r',
+    'https://gitlab.com/api/v4evil',
+    'https://example.com/?u=https://api.github.com/',
+  ])('cancels %s with the setting on', (url) => {
+    expect(cancels({ url }, true)).toBe(true);
+  });
+
+  // Electron gives a page's request both fields, and a shared worker's only the origin.
+  it.each([
+    { name: 'a page', from: { webContentsId: 1, initiatorOrigin: 'app://bundle' } },
+    { name: 'web contents with no origin', from: { webContentsId: 1 } },
+    { name: 'a shared worker', from: { initiatorOrigin: 'app://bundle' } },
+  ])('cancels an API request from $name with the setting on', ({ from }) => {
+    expect(cancels({ url: GITHUB, ...from }, true)).toBe(true);
+    expect(cancels({ url: GITLAB, ...from }, true)).toBe(true);
+  });
+
+  it('reads the setting on each request', () => {
+    const { session, request } = fakeSession();
+    installNetworkLockdown(session);
+    const settings = { showHostCounts: false };
+    stores.getSettingsStore.mockReturnValue({ get: () => settings });
+    expect(request(GITHUB)).toEqual({ cancel: true });
+    settings.showHostCounts = true;
+    expect(request(GITHUB)).toEqual({ cancel: false });
+    settings.showHostCounts = false;
+    expect(request(GITHUB)).toEqual({ cancel: true });
+  });
+
+  it('cancels an API request made before the settings load', () => {
+    stores.getSettingsStore.mockImplementation(() => {
+      throw new Error('Stores not initialised');
+    });
+    expect(cancelsNow({ url: GITHUB })).toBe(true);
+  });
+
+  it('lets through the API bases hostCounts.ts requests', () => {
+    expect(cancels({ url: `${GITHUB_API}/x` }, true)).toBe(false);
+    expect(cancels({ url: `${GITLAB_API}/x` }, true)).toBe(false);
   });
 });
 

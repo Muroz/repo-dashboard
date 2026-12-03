@@ -68,7 +68,9 @@ export const noUpstream = entry('no-upstream', { upstream: null });
 
 export const emptyRepo = entry('empty', { lastCommit: null, upstream: null });
 
-export const noRemote = entry('no-remote', { remoteUrl: null });
+export const noRemote = entry('no-remote', { remoteUrl: null, webPageUrl: null });
+
+export const fileRemote = entry('file-remote', { remoteUrl: 'file:///srv/git/app.git', webPageUrl: null });
 
 export const noTypes = entry('no-types', { projectTypes: [] }, '/srv/code/no-types');
 

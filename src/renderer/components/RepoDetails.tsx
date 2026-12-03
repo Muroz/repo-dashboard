@@ -77,6 +77,8 @@ export type RepoDetailsProps = {
       update: UpdateTarget;
       /** The repo path exactly as the scan sent it, for the commit lists. */
       path: string;
+      /** Why the repo's web page did not open, or `null`. */
+      webPageError: string | null;
     }
   // A worktree row never offers a fast-forward (ADR-0020 clause 7). It lists
   // no commits either: the commit-list read takes a path, and a worktree row
@@ -118,6 +120,16 @@ export function RepoDetails(props: RepoDetailsProps) {
         {props.showUpdate && (
           <div {...stylex.props(rowStyles.shrink, rowStyles.fit)}>
             <UpdateButton id={props.update.id} name={props.update.name} details={props.update.details} />
+            {props.webPageError !== null && (
+              <span
+                role="alert"
+                data-testid="web-page-error"
+                title={props.webPageError}
+                {...stylex.props(styles.error, rowStyles.truncate)}
+              >
+                {props.webPageError}
+              </span>
+            )}
             {/* The link shows because the fetch failed, whatever the message says (ADR-0039 clause 2). */}
             {fetchMessage !== undefined && (
               <div data-testid="fetch-error-box" {...stylex.props(rowStyles.shrink, rowStyles.lineHeight)}>

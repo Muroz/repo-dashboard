@@ -1,6 +1,6 @@
-// The one module that makes network requests (ADR-0043 clause 2). It asks
-// github.com or gitlab.com for a repo's open issue and pull request counts,
-// and only while the user has turned on `showHostCounts`.
+// The one module that makes the app's own network requests (ADR-0043 clause 2).
+// It asks github.com or gitlab.com for a repo's open issue and pull request
+// counts, and only while the user has turned on `showHostCounts`.
 //
 // Every response is hostile (ADR-0043 clause 11): the code reads one
 // non-negative safe integer from each and nothing else. The credential comes
@@ -8,6 +8,7 @@
 // memory (ADR-0044 clause 5).
 
 import { net } from 'electron';
+import type { HostCountsResult } from '../../shared/types';
 import { E2E_NET_LOG, e2eLogger } from '../e2eLog';
 import { fillCredential as gitFillCredential, type Credential, type CredentialHost } from '../git/credentialFill';
 import { toHostedRepo } from '../git/remoteUrl';
@@ -22,12 +23,6 @@ const API_BASES: Readonly<Record<CredentialHost, string>> = { [GITHUB_HOST]: GIT
 
 export const MAX_IN_FLIGHT = 4;
 export const REQUEST_TIMEOUT_MS = 10_000;
-
-export type HostCountsResult =
-  | { kind: 'OFF' }
-  | { kind: 'UNSUPPORTED' }
-  | { kind: 'UNAVAILABLE' }
-  | { kind: 'OK'; issues: number; pulls: number };
 
 /** The parts of a fetch `Response` this module reads. */
 export interface HostResponse {

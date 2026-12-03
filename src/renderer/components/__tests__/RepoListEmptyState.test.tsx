@@ -42,6 +42,7 @@ function fakeApi() {
     getCommitsBetween: vi.fn(async () => ({ ok: true as const, commits: [] })),
     getAllowFastForward: vi.fn(async () => false),
     setAllowFastForward: vi.fn(async (on: boolean) => on),
+    onHostCounts: vi.fn(() => () => {}),
     getShowHostCounts: vi.fn(async () => false),
     setShowHostCounts: vi.fn(async (on: boolean) => on),
     getTheme: vi.fn(async () => 'system' as const),

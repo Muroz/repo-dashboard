@@ -3,11 +3,13 @@ import type { ListPrefs, OpenTarget, RepoDashboardApi, Settings, WorktreeRef } f
 
 const electron = vi.hoisted(() => ({
   invoke: vi.fn(),
+  on: vi.fn(),
+  removeListener: vi.fn(),
   exposeInMainWorld: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
-  ipcRenderer: { invoke: electron.invoke, send: vi.fn(), on: vi.fn(), removeListener: vi.fn() },
+  ipcRenderer: { invoke: electron.invoke, send: vi.fn(), on: electron.on, removeListener: electron.removeListener },
   contextBridge: { exposeInMainWorld: electron.exposeInMainWorld },
 }));
 
@@ -22,6 +24,22 @@ beforeAll(async () => {
 
 beforeEach(() => {
   electron.invoke.mockReset();
+});
+
+describe('preload host counts bridge', () => {
+  it('onHostCounts subscribes to scan:hostCounts, passes on only the message, and unsubscribes', () => {
+    const callback = vi.fn();
+    const unsubscribe = api.onHostCounts(callback);
+    expect(electron.on.mock.calls).toEqual([['scan:hostCounts', expect.any(Function)]]);
+
+    const handler = electron.on.mock.calls[0]![1] as (event: unknown, message: unknown) => void;
+    const message = { scanId: 1, realpath: '/code/app', remoteUrl: null, result: { kind: 'UNSUPPORTED' } };
+    handler({ sender: {} }, message);
+    expect(callback.mock.calls).toEqual([[message]]);
+
+    unsubscribe();
+    expect(electron.removeListener.mock.calls).toEqual([['scan:hostCounts', handler]]);
+  });
 });
 
 describe('preload list prefs bridge', () => {

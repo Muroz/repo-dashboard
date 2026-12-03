@@ -23,8 +23,8 @@ function setup(getSettings = () => ({ roots: ['/root'], skipList: ['node_modules
   const sender: ScanEventTarget = {
     send: (channel, event) => {
       expect(channel).toBe(IPC_CHANNELS.scanEvent);
-      sent.push(event);
-      log.push(event.type);
+      sent.push(event as ScanEvent);
+      log.push((event as ScanEvent).type);
     },
     isDestroyed: () => false,
   };
@@ -194,7 +194,7 @@ describe('scan:start', () => {
         }),
       onScanResult,
     });
-    listener!({ sender: { send: (_channel, event) => sent.push(event), isDestroyed: () => false } });
+    listener!({ sender: { send: (_channel, event) => sent.push(event as ScanEvent), isDestroyed: () => false } });
     await ipc.idle();
 
     expect(onScanResult).not.toHaveBeenCalled();
