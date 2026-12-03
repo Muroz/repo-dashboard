@@ -4172,7 +4172,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-081
-    status: todo
+    status: done
     title: Toolbar Sort control uses the shared Select
     description: Replace the native select in
       `src/renderer/components/ListToolbar.tsx` with the shared Select from T-080,
