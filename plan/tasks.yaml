@@ -3868,7 +3868,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-077
-    status: todo
+    status: done
     title: "hostCounts.ts: request open issue and pull request counts from
       github.com or gitlab.com, only while the setting is on"
     description: Creates src/main/hosts/hostCounts.ts, the only module allowed to
