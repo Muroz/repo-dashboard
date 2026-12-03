@@ -55,6 +55,63 @@ export function findLayoutShifts(samples: readonly LayoutSample[], tolerance = 0
   return shifts;
 }
 
+export interface ToggleSample {
+  /** The Refresh control's `aria-busy`, which is true from scan start until scan end. */
+  busy: boolean;
+  /** Every type toggle, left to right, by type. */
+  toggles: { type: string; box: Box }[];
+}
+
+/**
+ * Compares each sample with `before`, the toggles as the last scan left them,
+ * and returns the first change: a toggle added, removed or reordered, or a box
+ * that moved or resized (ADR-0041 clause 6). Pass only the samples taken while
+ * a scan runs.
+ */
+export function findToggleChanges(
+  before: ToggleSample,
+  during: readonly ToggleSample[],
+  tolerance = 0.5,
+): string[] {
+  const types = (sample: ToggleSample): string => sample.toggles.map((toggle) => toggle.type).join(',');
+  for (const [i, sample] of during.entries()) {
+    if (types(sample) !== types(before)) {
+      return [`sample ${i}: toggles changed from [${types(before)}] to [${types(sample)}]`];
+    }
+    const shifted = sample.toggles.find((toggle, j) => moved(before.toggles[j]!.box, toggle.box, tolerance));
+    if (shifted !== undefined) return [`sample ${i}: ${shifted.type} moved to ${JSON.stringify(shifted.box)}`];
+  }
+  return [];
+}
+
+/**
+ * Starts recording `ToggleSample`s into `window.__toggleSamples`, one now and
+ * one after every DOM change and on every animation frame. The spec runs it
+ * in the page as a string, like `recordLayout`.
+ */
+export function recordTypeToggles(): void {
+  const page = window as Window & { __toggleSamples?: ToggleSample[] };
+  const samples: ToggleSample[] = [];
+  page.__toggleSamples = samples;
+  const read = (): void => {
+    const refresh = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Refresh');
+    samples.push({
+      busy: refresh?.getAttribute('aria-busy') === 'true',
+      toggles: [...document.querySelectorAll('[data-testid^="type-toggle-"]')].map((toggle) => {
+        const { x, y, width, height } = toggle.getBoundingClientRect();
+        return { type: toggle.getAttribute('data-testid')!.slice('type-toggle-'.length), box: { x, y, width, height } };
+      }),
+    });
+  };
+  read();
+  new MutationObserver(read).observe(document, { attributes: true, characterData: true, childList: true, subtree: true });
+  const frame = (): void => {
+    read();
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
 /**
  * Starts recording `LayoutSample`s into `window.__layoutSamples`. The spec
  * adds it as a string with `app.context().addInitScript`, so it runs before

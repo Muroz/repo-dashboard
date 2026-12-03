@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { RepoDetails, ScanEvent } from '../../shared/types';
+import type { ProjectType, RepoDetails, ScanEvent } from '../../shared/types';
+import { selectAvailableTypes } from '../selectors/repoList';
 import {
   createScanStore,
   initialScanState,
@@ -45,6 +46,74 @@ function groupsOf(state: ScanState): Record<string, string[]> {
   }
   return groups;
 }
+
+describe('lastFinishedScanRepos', () => {
+  const typed = (id: string, projectTypes: RepoDetails['projectTypes']): ScanEvent => ({
+    type: 'repoDetails',
+    id,
+    details: { ...DETAILS, projectTypes },
+  });
+  const available = (state: ScanState, saved: ProjectType[] = []) =>
+    selectAvailableTypes(state.lastFinishedScanRepos, saved).map(({ type }) => type);
+
+  it('lists only saved types before the first scan ends, however many entries stream in', () => {
+    const states = [
+      initialScanState,
+      apply([started]),
+      apply([started, found('/code/a')]),
+      apply([started, found('/code/a'), typed('/code/a', ['node'])]),
+      apply([started, found('/code/a'), typed('/code/a', ['node']), { type: 'discoveryFinished' }]),
+    ];
+    for (const state of states) {
+      expect(state.lastFinishedScanRepos).toEqual([]);
+      expect(available(state)).toEqual([]);
+      expect(available(state, ['ruby'])).toEqual(['ruby']);
+    }
+  });
+
+  it('takes the entries at scan end', () => {
+    const state = apply([started, found('/code/a'), found('/code/b'), typed('/code/a', ['rust']), typed('/code/b', ['node']), finished]);
+    expect(state.lastFinishedScanRepos.map((entry) => entry.id).sort()).toEqual(['/code/a', '/code/b']);
+    expect(available(state)).toEqual(['node', 'rust']);
+  });
+
+  it('keeps the list of the last finished scan while a new scan streams entries, and replaces it at scan end', () => {
+    const first = apply([started, found('/code/a'), typed('/code/a', ['rust']), finished]);
+    const kept = first.lastFinishedScanRepos;
+
+    const streaming: ScanEvent[] = [
+      started,
+      found('/code/a'),
+      found('/code/b'),
+      found('/code/c'),
+      { type: 'repoError', id: '/code/c', message: 'boom' },
+      typed('/code/a', ['go']),
+      typed('/code/b', ['python']),
+      { type: 'repoGrouped', id: '/code/c', mainId: '/code/a' },
+      { type: 'discoveryFinished' },
+      dirError('/code/locked'),
+    ];
+    let state = first;
+    for (const event of streaming) {
+      state = reduceScan(state, event);
+      expect(state.lastFinishedScanRepos).toBe(kept);
+      expect(available(state)).toEqual(['rust']);
+    }
+
+    const ended = reduceScan(state, finished);
+    expect(ended.lastFinishedScanRepos.map((entry) => entry.id).sort()).toEqual(['/code/a', '/code/b']);
+    expect(available(ended)).toEqual(['python', 'go']);
+    // The next scan starting does not touch it either.
+    expect(reduceScan(ended, started).lastFinishedScanRepos).toBe(ended.lastFinishedScanRepos);
+  });
+
+  it('drops a repo the new scan no longer finds at scan end', () => {
+    const first = apply([started, found('/code/a'), found('/code/b'), typed('/code/a', ['rust']), typed('/code/b', ['node']), finished]);
+    const second = apply([started, found('/code/a'), typed('/code/a', ['rust']), finished], first);
+    expect(second.lastFinishedScanRepos.map((entry) => entry.id)).toEqual(['/code/a']);
+    expect(available(second)).toEqual(['rust']);
+  });
+});
 
 describe('worktree summaries', () => {
   const REPO = '/code/app';

@@ -62,6 +62,8 @@ export interface RepoListProps {
   scanError?: string | null;
   /** Last commit times as of the last finished scan; see `ScanState.commitTimes`. */
   commitTimes?: ReadonlyMap<string, number>;
+  /** The type filter's source; see `ScanState.lastFinishedScanRepos`. */
+  lastFinishedScanRepos: readonly RepoEntry[];
   /**
    * Every entry the store holds, listed or not; defaults to `entries`. The
    * empty states read this, so repos found before a first list shows keep
@@ -83,6 +85,7 @@ export function RepoList({
   finishedRoots,
   scanError = null,
   commitTimes = NO_COMMIT_TIMES,
+  lastFinishedScanRepos,
   foundEntries = entries,
   finding = false,
   prefs,
@@ -145,6 +148,7 @@ export function RepoList({
         onPrefsChange={onPrefsChange}
         shown={visible.length}
         total={total}
+        lastFinishedScanRepos={lastFinishedScanRepos}
       />
       {finding ? (
         <SkeletonRows rows={FINDING_ROWS} label="Finding repositories" />

@@ -6,8 +6,9 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import * as stylex from '@stylexjs/stylex';
 import { useRef, useState } from 'react';
-import { ALL_PROJECT_TYPES, PROJECT_TYPE_LABELS } from '../../shared/types';
+import { PROJECT_TYPE_LABELS } from '../../shared/types';
 import { glossary, TERMS } from '../glossary';
+import { selectLegendTypes } from '../selectors/repoList';
 import { upstreamPillStyle, upstreamTone } from '../repo/upstreamColors';
 import { upstreamLabel, type UpstreamInput, type UpstreamState } from '../repo/upstreamState';
 import { typeColorStyle } from '../theme/projectTypeColors';
@@ -104,7 +105,7 @@ export function LegendDialog() {
               })}
             </dl>
             <ul aria-label="Project type" {...stylex.props(styles.swatches)}>
-              {ALL_PROJECT_TYPES.map((type) => (
+              {selectLegendTypes().map((type) => (
                 <li
                   key={type}
                   data-testid="legend-type-swatch"
