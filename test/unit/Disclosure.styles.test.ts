@@ -58,7 +58,14 @@ function styleDeclarations(source: string): Declaration[] {
 
 const DURATION = /(^|[^\w-])(\d*\.)?\d+m?s\b/;
 const EASING = /cubic-bezier|steps\(|(^|[^\w-])(ease(-in|-out|-in-out)?|linear|step-start|step-end)\b/;
-const ALLOWED = new Set(['transitionDuration=var(--motion-duration-medium)', 'transitionTimingFunction=var(--motion-easing-standard)']);
+// The content's clip lifts once the height transition ends, so its delay is
+// the same medium duration token.
+const ALLOWED = new Set([
+  'transitionDuration=var(--motion-duration-medium)',
+  'transitionTimingFunction=var(--motion-easing-standard)',
+  'transitionDelay=var(--motion-duration-medium)',
+  'transitionBehavior=allow-discrete',
+]);
 
 /** Each motion value other than the two allowed tokens, as `property=value`. */
 function strayMotion(declarations: readonly Declaration[]): string[] {
@@ -110,6 +117,7 @@ describe('Disclosure stylesheet', () => {
       ["transition: 'opacity var(--motion-duration-medium)'", 'transition=opacity var(--motion-duration-medium)'],
       ["animationName: 'spin'", 'animationName=spin'],
       ["transitionDelay: '0.1s'", 'transitionDelay=0.1s'],
+      ["transitionDelay: 'var(--motion-duration-fast)'", 'transitionDelay=var(--motion-duration-fast)'],
       ["opacity: { default: null, ':hover': 'cubic-bezier(0, 0, 1, 1)' }", 'opacity=cubic-bezier(0, 0, 1, 1)'],
       ["animationTimingFunction: 'linear'", 'animationTimingFunction=linear'],
     ])('flags %s', (body, expected) => {
@@ -120,6 +128,8 @@ describe('Disclosure stylesheet', () => {
       "transitionDuration: 'var(--motion-duration-medium)'",
       "transitionTimingFunction: 'var(--motion-easing-standard)'",
       "transitionProperty: 'grid-template-rows'",
+      "transitionDelay: 'var(--motion-duration-medium)'",
+      "transitionBehavior: 'allow-discrete'",
       "outlineWidth: 'var(--focus-ring-width)'",
       "gridTemplateRows: '0fr'",
     ])('allows %s', (body) => {

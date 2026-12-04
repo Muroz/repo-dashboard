@@ -46,11 +46,22 @@ const styles = stylex.create({
   open: {
     gridTemplateRows: '1fr',
   },
-  // `min-height: 0` lets the 0fr row shrink below the content.
+  // `min-height: 0` lets the 0fr row shrink below the content, and the clip
+  // hides what doesn't fit while the row is shorter than the content.
   content: {
     minHeight: 0,
     minWidth: 0,
     overflow: 'hidden',
+  },
+  // Once open, the content may draw outside the region, as a tooltip under
+  // the last card of a group does. The clip lifts only after the height
+  // transition ends, and comes back at once on close, so the animation
+  // never shows content outside the region.
+  contentOpen: {
+    overflow: 'visible',
+    transitionBehavior: 'allow-discrete',
+    transitionDelay: 'var(--motion-duration-medium)',
+    transitionProperty: 'overflow',
   },
 });
 
@@ -129,7 +140,7 @@ export function Disclosure({
         inert={!open}
         {...stylex.props(styles.region, open && styles.open, regionStyle)}
       >
-        <div {...stylex.props(styles.content)}>{children}</div>
+        <div {...stylex.props(styles.content, open && styles.contentOpen)}>{children}</div>
       </div>
     </>
   );
