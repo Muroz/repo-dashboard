@@ -5,7 +5,8 @@
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import * as stylex from '@stylexjs/stylex';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   BadgePrimitive,
@@ -14,6 +15,8 @@ import type {
   TablePrimitive,
 } from '../../src/shared/pluginViews';
 import { Badge } from '../../src/renderer/plugins/Badge';
+import { CodeBlock, COPIED_LABEL, COPIED_MS, COPY_LABEL } from '../../src/renderer/plugins/CodeBlock';
+import { DiffView, diffLineKind, diffLineKinds, diffLines, type DiffLineKind } from '../../src/renderer/plugins/DiffView';
 import { List } from '../../src/renderer/plugins/List';
 import { PLUGIN_ERROR_TITLES } from '../../src/renderer/plugins/PluginErrorCard';
 import {
@@ -29,6 +32,7 @@ import { readTokenBlocks } from './helpers/parseTokens';
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -175,6 +179,274 @@ describe('Table', () => {
   });
 });
 
+/** Replaces `navigator.clipboard` with one whose `writeText` is `writeText`. */
+function mockClipboard(writeText: unknown): void {
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+}
+
+/** The attributes that set a button's box: its classes, inline style, width and height. */
+function boxAttributes(element: Element): (string | null)[] {
+  return ['class', 'style', 'width', 'height'].map((name) => element.getAttribute(name));
+}
+
+describe('CodeBlock', () => {
+  const CODE = 'line one\n\tindented  \n<b>not bold</b>\n';
+
+  it('copies the exact code text when the copy button is clicked', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    mockClipboard(writeText);
+    render(<CodeBlock code={CODE} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: COPY_LABEL }));
+    });
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith(CODE);
+  });
+
+  it('shows the code in a pre and code element, with its title and language as text', () => {
+    const { container } = render(<CodeBlock code={CODE} title="Build script" language="sh" />);
+    expect(container.querySelector('pre > code')?.textContent).toBe(CODE);
+    expect(screen.getByText('Build script')).toBeTruthy();
+    expect(screen.getByText('sh')).toBeTruthy();
+  });
+
+  it('draws no title or language when the plugin gives none', () => {
+    const { container } = render(<CodeBlock code="x" />);
+    expect(container.querySelector('p')).toBeNull();
+    // The labels row holds only the title and language.
+    expect(container.querySelector('button')!.closest('div')!.firstElementChild!.childElementCount).toBe(0);
+  });
+
+  it('keeps the copy button the same size after a click, and only its label and icon change', async () => {
+    vi.useFakeTimers();
+    mockClipboard(vi.fn().mockResolvedValue(undefined));
+    render(<CodeBlock code={CODE} />);
+    const button = screen.getByRole('button', { name: COPY_LABEL });
+    const before = boxAttributes(button);
+    const iconBefore = button.innerHTML;
+
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(screen.getByRole('button', { name: COPIED_LABEL })).toBe(button);
+    expect(boxAttributes(button)).toEqual(before);
+    expect(button.innerHTML).not.toBe(iconBefore);
+
+    act(() => {
+      vi.advanceTimersByTime(COPIED_MS - 1);
+    });
+    expect(button.getAttribute('aria-label')).toBe(COPIED_LABEL);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(button.getAttribute('aria-label')).toBe(COPY_LABEL);
+    expect(boxAttributes(button)).toEqual(before);
+    expect(button.innerHTML).toBe(iconBefore);
+  });
+
+  it('shows the check mark for the full time again after a repeated copy', async () => {
+    vi.useFakeTimers();
+    mockClipboard(vi.fn().mockResolvedValue(undefined));
+    render(<CodeBlock code={CODE} />);
+    const button = screen.getByRole('button', { name: COPY_LABEL });
+
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    act(() => {
+      vi.advanceTimersByTime(COPIED_MS - 1);
+    });
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    act(() => {
+      vi.advanceTimersByTime(COPIED_MS - 1);
+    });
+    expect(button.getAttribute('aria-label')).toBe(COPIED_LABEL);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(button.getAttribute('aria-label')).toBe(COPY_LABEL);
+  });
+
+  it.each([
+    ['rejects', () => vi.fn().mockRejectedValue(new Error('denied'))],
+    ['throws', () => vi.fn(() => { throw new Error('denied'); })],
+  ])('keeps offering to copy when the clipboard %s', async (_name, makeWriteText) => {
+    const writeText = makeWriteText();
+    mockClipboard(writeText);
+    render(<CodeBlock code={CODE} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: COPY_LABEL }));
+    });
+    expect(writeText).toHaveBeenCalledWith(CODE);
+    expect(screen.getByRole('button', { name: COPY_LABEL })).toBeTruthy();
+  });
+});
+
+describe('DiffView', () => {
+  it.each<[string, DiffLineKind]>([
+    ['+++ b/src/app.ts', 'header'],
+    ['--- a/src/app.ts', 'header'],
+    ['+++', 'header'],
+    ['---', 'header'],
+    ['@@ -1,3 +1,4 @@', 'hunk'],
+    ['+added', 'added'],
+    ['++ two pluses', 'added'],
+    ['+', 'added'],
+    ['-removed', 'removed'],
+    ['-- two dashes', 'removed'],
+    ['-', 'removed'],
+    [' context', 'context'],
+    ['', 'context'],
+    ['\\ No newline at end of file', 'context'],
+    ['diff --git a/x b/x', 'context'],
+    ['@ one at sign', 'context'],
+  ])('classifies %j as %s', (line, kind) => {
+    expect(diffLineKind(line)).toBe(kind);
+  });
+
+  // Each row is [line, kind] pairs. The hunk counts decide where a body ends.
+  it.each<[string, [string, DiffLineKind][]]>([
+    ['an ordinary file diff', [
+      ['--- a/f', 'header'], ['+++ b/f', 'header'], ['@@ -1,2 +1,2 @@', 'hunk'],
+      [' same', 'context'], ['-old', 'removed'], ['+new', 'added'],
+    ]],
+    ['a removed line that reads like a header', [
+      ['@@ -1,2 +1,1 @@', 'hunk'], ['--- comment', 'removed'], ['-x', 'removed'], ['+y', 'added'],
+    ]],
+    ['an added line that reads like a header', [
+      ['@@ -1 +1,2 @@', 'hunk'], ['-a', 'removed'], ['+++i', 'added'], ['+++ b/f', 'added'],
+    ]],
+    ['a second file after a finished hunk', [
+      ['--- a/one', 'header'], ['+++ b/one', 'header'], ['@@ -1,1 +1,1 @@', 'hunk'],
+      ['-a', 'removed'], ['+b', 'added'],
+      ['--- a/two', 'header'], ['+++ b/two', 'header'], ['@@ -0,0 +1 @@', 'hunk'], ['+c', 'added'],
+    ]],
+    ['omitted counts, which mean one line each', [
+      ['@@ -3 +3 @@', 'hunk'], ['-a', 'removed'], ['+b', 'added'], ['--- a/next', 'header'],
+    ]],
+    ['context lines, including an empty one, which use both counts', [
+      ['@@ -1,2 +1,2 @@', 'hunk'], [' a', 'context'], ['', 'context'], ['--- a/next', 'header'],
+    ]],
+    ['a no-newline marker, which uses no count', [
+      ['@@ -1 +1 @@', 'hunk'], ['-a', 'removed'], ['\\ No newline at end of file', 'context'],
+      ['+++ b', 'added'],
+    ]],
+    ['a count too large, ended by a line no body line starts with', [
+      ['@@ -1,99 +1,99 @@', 'hunk'], ['-a', 'removed'],
+      ['diff --git a/n b/n', 'context'], ['--- a/n', 'header'], ['+++ b/n', 'header'],
+    ]],
+    ['a count too small, which leaves later lines classified outside a hunk', [
+      ['@@ -1,0 +1,1 @@', 'hunk'], ['+a', 'added'], ['+b', 'added'], ['---', 'header'],
+    ]],
+    ['more of one side than its count allows', [
+      ['@@ -1,1 +1,2 @@', 'hunk'], ['-a', 'removed'], ['-b', 'removed'], ['+c', 'added'],
+      ['+d', 'added'], ['--- e', 'header'],
+    ]],
+    ['a new hunk before the last one is used up', [
+      ['@@ -1,5 +1,5 @@', 'hunk'], [' a', 'context'], ['@@ -9 +9 @@', 'hunk'],
+      ['-b', 'removed'], ['+c', 'added'], ['--- d', 'header'],
+    ]],
+    ['a hunk line with no counts it can read', [
+      ['@@ garbage @@', 'hunk'], ['--- a/f', 'header'], ['-x', 'removed'],
+    ]],
+    ['a body line before any hunk', [
+      ['--- a/f', 'header'], ['-x', 'removed'], [' y', 'context'],
+    ]],
+  ])('classifies each line of %s', (_name, rows) => {
+    expect(diffLineKinds(rows.map(([line]) => line))).toEqual(rows.map(([, kind]) => kind));
+  });
+
+  it('draws a header-like line inside a hunk with the hunk body kind', () => {
+    const { container } = render(<DiffView diff={'@@ -1 +1 @@\n--- a\n+++ b\n--- c'} />);
+    const kinds = [...container.querySelectorAll('[data-line-kind]')].map((line) => line.getAttribute('data-line-kind'));
+    expect(kinds).toEqual(['hunk', 'removed', 'added', 'header']);
+  });
+
+  it.each([
+    ['a final newline', 'a\nb\n', ['a', 'b']],
+    ['no final newline', 'a\nb', ['a', 'b']],
+    ['an empty line in the middle', 'a\n\nb', ['a', '', 'b']],
+    ['two final newlines', 'a\n\n', ['a', '']],
+    ['an empty diff', '', ['']],
+  ])('splits a diff with %s', (_name, diff, lines) => {
+    expect(diffLines(diff)).toEqual(lines);
+  });
+
+  // jsdom applies no StyleX CSS, so the token checks look for the atomic
+  // classes StyleX names after each property and value.
+  const expected = stylex.create({
+    header: { color: 'var(--color-diff-header-fg)' },
+    hunk: { backgroundColor: 'var(--color-diff-hunk-bg)', color: 'var(--color-diff-hunk-fg)' },
+    added: { backgroundColor: 'var(--color-diff-added-bg)', color: 'var(--color-diff-added-fg)' },
+    removed: { backgroundColor: 'var(--color-diff-removed-bg)', color: 'var(--color-diff-removed-fg)' },
+    context: { color: 'var(--color-diff-context-fg)' },
+  });
+  const tokenClasses = (kind: DiffLineKind) =>
+    (stylex.props(expected[kind]).className ?? '').split(' ').filter(Boolean);
+
+  const DIFF = [
+    '--- a/app.ts',
+    '+++ b/app.ts',
+    '@@ -1,2 +1,2 @@',
+    ' same',
+    '-old',
+    '+new',
+    '',
+  ].join('\n');
+
+  it('draws each line as text with its kind and that kind’s colour tokens', () => {
+    const { container } = render(<DiffView diff={DIFF} title="app.ts" />);
+    expect(screen.getByText('app.ts')).toBeTruthy();
+    const lines = [...container.querySelectorAll('pre [data-line-kind]')];
+    expect(lines.map((line) => [line.textContent, line.getAttribute('data-line-kind')])).toEqual([
+      ['--- a/app.ts', 'header'],
+      ['+++ b/app.ts', 'header'],
+      ['@@ -1,2 +1,2 @@', 'hunk'],
+      [' same', 'context'],
+      ['-old', 'removed'],
+      ['+new', 'added'],
+    ]);
+    for (const line of lines) {
+      const kind = line.getAttribute('data-line-kind') as DiffLineKind;
+      const classes = tokenClasses(kind);
+      expect(classes.length).toBeGreaterThan(0);
+      for (const name of classes) expect(line.classList.contains(name), `${kind} has ${name}`).toBe(true);
+    }
+  });
+
+  it('gives added, removed, hunk and context lines four distinct styles', () => {
+    const { container } = render(<DiffView diff={DIFF} />);
+    const classOf = (kind: DiffLineKind) => container.querySelector(`[data-line-kind="${kind}"]`)!.className;
+    const styles = (['added', 'removed', 'hunk', 'context'] as const).map(classOf);
+    expect(new Set(styles).size).toBe(4);
+    expect(styles).not.toContain(classOf('header'));
+  });
+
+  it('draws no title when the plugin gives none', () => {
+    const { container } = render(<DiffView diff="+a" />);
+    expect(container.querySelector('p')).toBeNull();
+  });
+});
+
+describe('hostile code and diff lines render as text', () => {
+  const SCRIPT = '<script>x</script>';
+
+  it.each([
+    ['a code block', <CodeBlock code={SCRIPT} />],
+    ['a code block title', <CodeBlock code="x" title={SCRIPT} />],
+    ['a code block language', <CodeBlock code="x" language={SCRIPT} />],
+    ['a diff context line', <DiffView diff={SCRIPT} />],
+    ['an added diff line', <DiffView diff={`+${SCRIPT}`} />],
+    ['a diff title', <DiffView diff="+a" title={SCRIPT} />],
+  ])('shows %s verbatim and makes no script element', (_name, element) => {
+    const { container } = render(element);
+    expect(container.textContent).toContain(SCRIPT);
+    expect(container.querySelector('script')).toBeNull();
+  });
+});
+
 describe('hostile plugin strings render as text', () => {
   it.each([
     ['a badge label', <Badge primitive={{ type: 'badge', label: HOSTILE, tone: 'error' }} />],
@@ -235,6 +507,8 @@ describe('PluginView', () => {
           { type: 'stats', items: [{ label: 'Count', value: 2 }] },
           { type: 'list', groups: [{ items: [{ title: 'Item' }] }] },
           table,
+          { type: 'code', title: 'Code title', language: 'ts', text: 'const a = 1;\n' },
+          { type: 'diff', title: 'Diff title', text: '@@ -1 +1 @@\n-a\n+b\n' },
         ]}
       />,
     );
@@ -242,7 +516,28 @@ describe('PluginView', () => {
     expect(container.querySelector('dt')?.textContent).toBe('Count');
     expect(container.querySelector('li')?.textContent).toBe('Item');
     expect(container.querySelector('td')?.textContent).toBe('cell');
+    const [code, diff] = [...container.querySelectorAll('pre')];
+    expect(code!.textContent).toBe('const a = 1;\n');
+    expect(screen.getByText('Code title')).toBeTruthy();
+    expect(screen.getByText('ts')).toBeTruthy();
+    expect(screen.getByRole('button', { name: COPY_LABEL })).toBeTruthy();
+    expect([...diff!.querySelectorAll('[data-line-kind]')].map((line) => line.getAttribute('data-line-kind'))).toEqual([
+      'hunk',
+      'removed',
+      'added',
+    ]);
+    expect(screen.getByText('Diff title')).toBeTruthy();
     expect(screen.queryByRole('group')).toBeNull();
+  });
+
+  it('copies the text of a code entry exactly as the plugin gave it', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    mockClipboard(writeText);
+    render(<PluginView primitives={[{ type: 'code', text: '  a\r\n\tb\n' }]} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: COPY_LABEL }));
+    });
+    expect(writeText).toHaveBeenCalledWith('  a\r\n\tb\n');
   });
 
   it.each([
@@ -251,6 +546,8 @@ describe('PluginView', () => {
     ['a badge whose tone is an inherited key', { type: 'badge', label: 'x', tone: 'toString' }],
     ['a list item with an unknown tone', { type: 'list', groups: [{ items: [{ title: 'x', tone: 'nope' }] }] }],
     ['a table cell that is an object', { type: 'table', columns: ['a'], rows: [[{ html: HOSTILE }]] }],
+    ['a code entry whose text is an object', { type: 'code', text: { html: HOSTILE } }],
+    ['a diff entry whose text is not a string', { type: 'diff', text: 5 }],
   ])('draws %s as an error card and keeps the others', (_name, entry) => {
     silenceReactErrors();
     const { container } = render(<PluginView primitives={[badge, entry, table]} />);

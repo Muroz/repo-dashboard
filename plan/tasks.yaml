@@ -4867,7 +4867,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-094
-    status: todo
+    status: done
     title: Code and diff primitives
     description: This task adds src/renderer/plugins/CodeBlock.tsx, which shows
       monospace text with a copy button, and src/renderer/plugins/DiffView.tsx,

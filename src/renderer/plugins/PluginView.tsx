@@ -9,12 +9,21 @@ import * as stylex from '@stylexjs/stylex';
 import { Component, type ReactNode } from 'react';
 import type { PluginPrimitive } from '../../shared/pluginViews';
 import { Badge } from './Badge';
+import { CodeBlock } from './CodeBlock';
+import { DiffView } from './DiffView';
 import { List } from './List';
 import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
 import { Stats } from './Stats';
 import { Table } from './Table';
 
-const KNOWN_TYPES: ReadonlySet<string> = new Set<PluginPrimitive['type']>(['badge', 'stats', 'list', 'table']);
+const KNOWN_TYPES: ReadonlySet<string> = new Set<PluginPrimitive['type']>([
+  'badge',
+  'stats',
+  'list',
+  'table',
+  'code',
+  'diff',
+]);
 
 // Fixed messages: neither repeats the entry's `type` or any other plugin text.
 export const UNKNOWN_PRIMITIVE_MESSAGE = 'This part of the plugin view has a type the app cannot draw.';
@@ -38,6 +47,10 @@ function Primitive({ primitive }: { primitive: PluginPrimitive }) {
       return <List primitive={primitive} />;
     case 'table':
       return <Table primitive={primitive} />;
+    case 'code':
+      return <CodeBlock code={primitive.text} title={primitive.title} language={primitive.language} />;
+    case 'diff':
+      return <DiffView diff={primitive.text} title={primitive.title} />;
   }
 }
 

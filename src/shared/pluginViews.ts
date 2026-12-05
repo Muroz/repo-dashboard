@@ -4,7 +4,7 @@
 // `protocol/schemas/primitives/*.schema.json`. These are compile-time shapes
 // only: nothing here checks a value at runtime, so a renderer that receives
 // plugin output must still treat every field as hostile (ADR-0049 clause 16).
-// Code, diff and document primitives are not typed here yet.
+// The document primitive is not typed here yet.
 
 /** The badge schema's `tone` enum. The list schema's item `tone` uses the same five. */
 export type BadgeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'error';
@@ -53,4 +53,24 @@ export interface TablePrimitive {
   rows: TableCell[][];
 }
 
-export type PluginPrimitive = BadgePrimitive | StatsPrimitive | ListPrimitive | TablePrimitive;
+export interface CodePrimitive {
+  type: 'code';
+  title?: string;
+  language?: string;
+  text: string;
+}
+
+/** `text` is one unified diff, lines separated by `\n`. */
+export interface DiffPrimitive {
+  type: 'diff';
+  title?: string;
+  text: string;
+}
+
+export type PluginPrimitive =
+  | BadgePrimitive
+  | StatsPrimitive
+  | ListPrimitive
+  | TablePrimitive
+  | CodePrimitive
+  | DiffPrimitive;

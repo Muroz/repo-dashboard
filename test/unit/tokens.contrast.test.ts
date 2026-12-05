@@ -41,6 +41,12 @@ const pairs: Pair[] = [
   ['--color-link', '--color-surface-hover'],
   ['--color-text', '--color-accent-subtle'],
   ['--color-text-muted', '--color-surface-hover'],
+  // Plugin diff lines, on the code block's surface.
+  ['--color-diff-added-fg', '--color-diff-added-bg'],
+  ['--color-diff-removed-fg', '--color-diff-removed-bg'],
+  ['--color-diff-hunk-fg', '--color-diff-hunk-bg'],
+  ['--color-diff-context-fg', '--color-surface'],
+  ['--color-diff-header-fg', '--color-surface'],
 ];
 
 describe('tokens.css contrast', () => {
