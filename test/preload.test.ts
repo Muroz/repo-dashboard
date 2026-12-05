@@ -322,6 +322,42 @@ describe('preload repo page bridge (ADR-0042 clause 6)', () => {
   });
 });
 
+describe('preload plugins bridge', () => {
+  it.each([
+    { method: 'list', call: () => api.plugins.list(), args: ['plugins:list'] },
+    { method: 'pick', call: () => api.plugins.pick(), args: ['plugins:pick'] },
+    { method: 'review', call: () => api.plugins.review('/p/lint'), args: ['plugins:review', '/p/lint'] },
+    {
+      method: 'confirmWarning',
+      call: () => api.plugins.confirmWarning('/p/size'),
+      args: ['plugins:confirmWarning', '/p/size'],
+    },
+    {
+      method: 'approve for a folder',
+      call: () => api.plugins.approve('/p/lint', { command: 'c1', manifest: 'm1' }),
+      args: ['plugins:approve', '/p/lint', { command: 'c1', manifest: 'm1' }],
+    },
+    {
+      method: 'approve for an executable, with extra hash fields dropped',
+      call: () => api.plugins.approve('/p/size', { command: 'c2', extra: 'x' } as { command: string }),
+      args: ['plugins:approve', '/p/size', { command: 'c2' }],
+    },
+    { method: 'disable', call: () => api.plugins.disable('/p/lint'), args: ['plugins:disable', '/p/lint'] },
+    { method: 'remove', call: () => api.plugins.remove('/p/lint'), args: ['plugins:remove', '/p/lint'] },
+  ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
+    const reply = { ok: false, error: 'STALE', message: 'gone' };
+    electron.invoke.mockResolvedValueOnce(reply);
+    await expect(call()).resolves.toBe(reply);
+    expect(electron.invoke.mock.calls).toEqual([args]);
+  });
+
+  it('exposes exactly the seven plugin calls', () => {
+    expect(Object.keys(api.plugins).sort()).toEqual(
+      ['approve', 'confirmWarning', 'disable', 'list', 'pick', 'remove', 'review'].sort(),
+    );
+  });
+});
+
 describe('preload open bridge', () => {
   it.each([
     { method: 'openInVSCode', open: (t: OpenTarget) => api.openInVSCode(t), channel: 'open:vscode' },
