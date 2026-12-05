@@ -4731,7 +4731,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-091
-    status: todo
+    status: done
     title: "PluginErrorCard: one plain-text error card for every failed plugin result"
     description: Adds `src/renderer/plugins/PluginErrorCard.tsx`, which shows a
       failed `PluginRunResult` in place of the plugin's content, so a failing
