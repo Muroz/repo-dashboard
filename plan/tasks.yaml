@@ -4897,7 +4897,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-095
-    status: todo
+    status: done
     title: Feed the scanner's top-folder names to contributionApplies for `when` rules
     description: "T-089 defines `contributionApplies(contribution, topLevelNames)`
       in src/main/plugins/registry.ts, which reads the contribution's `when.files`

@@ -39,15 +39,25 @@ function markerType(name: string): ProjectType | undefined {
   return SUFFIX_MARKERS.find(([suffix]) => name.length > suffix.length && name.endsWith(suffix))?.[1];
 }
 
+export interface DetectedProject {
+  /** Every type with a marker, once each and in `ALL_PROJECT_TYPES` order. No marker gives `[]`. */
+  types: ProjectType[];
+  /**
+   * A copy of `entryNames`, in the same order. Plugin `when` rules match
+   * against these, so they need no second `readdir` (ADR-0049 clause 13).
+   */
+  topLevelNames: string[];
+}
+
 /**
- * Returns every type with a marker among `entryNames`, the names in a repo's
- * top folder, once each and in `ALL_PROJECT_TYPES` order. No marker gives `[]`.
+ * Detects project types from `entryNames`, the names the scanner's `readdir`
+ * returned for a repo's top folder, and hands those names back with them.
  */
-export function detectProjectTypes(entryNames: string[]): ProjectType[] {
+export function detectProjectTypes(entryNames: readonly string[]): DetectedProject {
   const found = new Set<ProjectType>();
   for (const name of entryNames) {
     const type = markerType(name);
     if (type !== undefined) found.add(type);
   }
-  return ALL_PROJECT_TYPES.filter((type) => found.has(type));
+  return { types: ALL_PROJECT_TYPES.filter((type) => found.has(type)), topLevelNames: [...entryNames] };
 }

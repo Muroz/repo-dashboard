@@ -347,7 +347,7 @@ export async function runScan(
     });
     // Queue only after `repoFound`, so no git command runs before the UI
     // knows the repo (ADR-0003 clause 5).
-    const projectTypes = detectProjectTypes(repo.entryNames);
+    const projectTypes = detectProjectTypes(repo.entryNames).types;
     jobs.set(
       id,
       repo.gitKind === 'file' ? groupOrFill(id, repo.path, projectTypes) : fillDetails(id, repo.path, projectTypes),

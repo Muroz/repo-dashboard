@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -12,21 +12,26 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { createSettingsStore, type SettingsStore } from '../../src/main/persistence/settingsStore';
 import { MANIFEST_FILE } from '../../src/main/plugins/pluginHash';
 import {
   contributionApplies,
   createPluginRegistry,
   MANIFEST_MAX_BYTES,
+  type ContributionWhen,
   type PluginRegistryDeps,
   type PluginReview,
 } from '../../src/main/plugins/registry';
 import { ensureShellEnv } from '../../src/main/plugins/shellEnv';
+import { detectProjectTypes } from '../../src/main/project/detectProjectTypes';
 import { runScan } from '../../src/main/scan/orchestrator';
+import { walkRoots, type FoundRepo } from '../../src/main/scan/walker';
 import type { PluginRecord, ScanEvent } from '../../src/shared/types';
 import { createFixture } from '../main/scan/fixtures';
 import { SCRIPT_TEST_TIMEOUT_MS } from '../scriptTimeout';
@@ -574,9 +579,120 @@ describe('contributionApplies', () => {
       names: ['package.json'],
       expected: false,
     },
+    {
+      name: 'true when names include .flows.yaml',
+      contribution: { when: { files: ['.flows.yaml'] } },
+      names: ['README.md', '.flows.yaml', 'src'],
+      expected: true,
+    },
+    {
+      name: 'false when names lack .flows.yaml',
+      contribution: { when: { files: ['.flows.yaml'] } },
+      names: ['README.md', 'src'],
+      expected: false,
+    },
+    {
+      name: 'false for .Flows.yaml against .flows.yaml',
+      contribution: { when: { files: ['.flows.yaml'] } },
+      names: ['.Flows.yaml'],
+      expected: false,
+    },
+    {
+      name: 'false for flows.yaml against .flows.yaml',
+      contribution: { when: { files: ['.flows.yaml'] } },
+      names: ['flows.yaml'],
+      expected: false,
+    },
+    {
+      name: 'true for a contribution with no when and arbitrary names',
+      contribution: {},
+      names: ['anything', '.hidden', 'Cargo.toml'],
+      expected: true,
+    },
   ])('returns $name', ({ contribution, names, expected }) => {
     const whole = { kind: 'repo.card', id: 'card', title: 'Card', ...contribution };
     expect(contributionApplies(whole, names)).toBe(expected);
+  });
+
+  describe('file system use', () => {
+    const SYNC_AND_CALLBACK = [
+      'readFile',
+      'readFileSync',
+      'readdir',
+      'readdirSync',
+      'open',
+      'openSync',
+      'opendir',
+      'opendirSync',
+      'stat',
+      'statSync',
+      'lstat',
+      'lstatSync',
+      'realpath',
+      'realpathSync',
+      'createReadStream',
+    ] as const;
+    const PROMISES = ['readFile', 'readdir', 'open', 'opendir', 'stat', 'lstat', 'realpath'] as const;
+
+    let spies: { name: string; spy: MockInstance }[] = [];
+
+    // Named ESM imports of a Node builtin, such as the walker's `readdir`, see
+    // a spy on the builtin's object only after `syncBuiltinESMExports`.
+    beforeEach(() => {
+      spies = [
+        ...SYNC_AND_CALLBACK.map((name) => ({ name: `fs.${name}`, spy: vi.spyOn(fs, name) as MockInstance })),
+        ...PROMISES.map((name) => ({ name: `fs/promises.${name}`, spy: vi.spyOn(fsPromises, name) as MockInstance })),
+      ];
+      syncBuiltinESMExports();
+    });
+
+    afterEach(() => {
+      for (const { spy } of spies) spy.mockRestore();
+      syncBuiltinESMExports();
+    });
+
+    const callCounts = () => Object.fromEntries(spies.map(({ name, spy }) => [name, spy.mock.calls.length]));
+    const noCalls = () => Object.fromEntries(spies.map(({ name }) => [name, 0]));
+
+    it('reads no file and lists no folder', () => {
+      const flows = { kind: 'repo.card', id: 'card', title: 'Card', when: { files: ['.flows.yaml'] } };
+      const always: ContributionWhen & { kind: string; id: string; title: string } = {
+        kind: 'repo.card',
+        id: 'card',
+        title: 'Card',
+      };
+      expect(contributionApplies(flows, ['.flows.yaml'])).toBe(true);
+      expect(contributionApplies(flows, ['.Flows.yaml', 'README.md'])).toBe(false);
+      expect(contributionApplies(always, [])).toBe(true);
+      expect(callCounts()).toEqual(noCalls());
+    });
+
+    it("matches against the scanner's one readdir of the repo's top folder", async () => {
+      const fixture = await createFixture();
+      try {
+        const repo = await fixture.repo('proj');
+        writeFileSync(path.join(repo, '.flows.yaml'), 'steps: []\n');
+        writeFileSync(path.join(repo, 'package.json'), '{}');
+        for (const { spy } of spies) spy.mockClear();
+
+        const found: FoundRepo[] = [];
+        await walkRoots([repo], { skipList: [], ignorePatterns: [] }, (repoFound) => found.push(repoFound), () => {});
+        const readdirCalls = spies.filter(({ name }) => name.endsWith('.readdir')).flatMap(({ spy }) => spy.mock.calls);
+        expect(readdirCalls).toEqual([[repo, { withFileTypes: true }]]);
+        expect(found).toHaveLength(1);
+
+        for (const { spy } of spies) spy.mockClear();
+        const { types, topLevelNames } = detectProjectTypes(found[0]!.entryNames);
+        const flows = { kind: 'repo.card', id: 'card', title: 'Card', when: { files: ['.flows.yaml'] } };
+        const gemfile = { kind: 'repo.card', id: 'card', title: 'Card', when: { files: ['Gemfile'] } };
+        expect(types).toEqual(['node']);
+        expect(contributionApplies(flows, topLevelNames)).toBe(true);
+        expect(contributionApplies(gemfile, topLevelNames)).toBe(false);
+        expect(callCounts()).toEqual(noCalls());
+      } finally {
+        await fixture.cleanup();
+      }
+    });
   });
 });
 
