@@ -1,0 +1,12 @@
+{
+  "id": "flows",
+  "name": "Flows",
+  "version": "1.2.0",
+  "protocolVersion": 0,
+  "contributions": [
+    { "kind": "repo.page", "id": "flow-detail", "title": "Flow detail", "view": "detail" },
+    { "kind": "nav.page", "id": "flow-detail", "title": "All flows", "view": "overview" }
+  ],
+  "settingsFields": [],
+  "capabilities": { "writesFiles": false, "usesNetwork": false, "runsCommandsInRepos": false }
+}

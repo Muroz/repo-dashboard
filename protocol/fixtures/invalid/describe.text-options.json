@@ -1,0 +1,9 @@
+{
+  "id": "flows",
+  "name": "Flows",
+  "version": "1.2.0",
+  "protocolVersion": 0,
+  "contributions": [{ "kind": "settings.section", "id": "flow-settings", "title": "Flows" }],
+  "settingsFields": [{ "id": "flows-root", "label": "Flows folder", "type": "text", "options": ["runs"] }],
+  "capabilities": { "writesFiles": false, "usesNetwork": false, "runsCommandsInRepos": false }
+}

@@ -1,0 +1,9 @@
+{
+  "protocolVersion": 0,
+  "primitives": [{ "type": "badge", "label": "3 running", "tone": "accent" }],
+  "actions": [
+    { "label": "Open flow", "target": { "page": "flow-detail" } },
+    { "label": "All flows", "target": { "page": "all-flows" } },
+    { "label": "History", "target": { "page": "flow-history" } }
+  ]
+}

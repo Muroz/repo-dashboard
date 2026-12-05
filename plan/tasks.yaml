@@ -4380,7 +4380,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-085
-    status: todo
+    status: done
     title: Protocol v0 schemas, valid and invalid fixtures, SPEC.md and the schema
       fixture test
     description: Writes the prose spec, one JSON Schema each for `describe`,

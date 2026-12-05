@@ -1,0 +1,5 @@
+{
+  "protocolVersion": 0,
+  "primitives": [{ "type": "badge", "label": "3 running", "tone": "accent" }],
+  "actions": [{ "label": "Open site", "target": { "url": "https://example.com" } }]
+}

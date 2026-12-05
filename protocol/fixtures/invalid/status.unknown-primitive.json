@@ -1,0 +1,4 @@
+{
+  "protocolVersion": 0,
+  "primitives": [{ "type": "html", "html": "<img src=x onerror=alert(1)>" }]
+}

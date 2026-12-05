@@ -1,0 +1,4 @@
+{
+  "protocolVersion": 0,
+  "primitives": [{ "type": "badge", "label": "3 running", "tone": "pink" }]
+}

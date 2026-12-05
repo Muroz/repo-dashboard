@@ -48,6 +48,7 @@ const keywordRows: { keyword: string; schema: unknown; valid: unknown; invalid: 
     invalid: true,
   },
   { keyword: '$ref', schema: { $ref: 'badge.schema.json' }, valid: { tone: 'success' }, invalid: { tone: 'pink' } },
+  { keyword: 'uniqueBy', schema: { uniqueBy: 'id' }, valid: [{ id: 'a' }, { id: 'b' }], invalid: [{ id: 'a' }, { id: 'a' }] },
 ];
 
 describe('createValidator keywords', () => {
@@ -106,6 +107,8 @@ describe('createValidator schema checks', () => {
     { name: 'a oneOf that is not an array', schema: { oneOf: {} }, message: '"oneOf"' },
     { name: 'a $ref to a missing file', schema: { $ref: 'gone.schema.json' }, message: 'gone.schema.json' },
     { name: 'a $ref that is not a string', schema: { $ref: 1 }, message: '"$ref"' },
+    { name: 'a uniqueBy that is not a string', schema: { uniqueBy: ['id'] }, message: '"uniqueBy"' },
+    { name: 'an empty uniqueBy', schema: { uniqueBy: '' }, message: '"uniqueBy"' },
   ];
 
   for (const row of bad) {
@@ -254,6 +257,31 @@ describe('validate results', () => {
     expect(errors).toEqual([
       { path: '/label', message: 'is required' },
       { path: '/tone', message: 'must be one of ["success","warning"]' },
+    ]);
+  });
+
+  it('reports each repeat under uniqueBy at its key, naming the first item with that value', () => {
+    const items = [{ id: 'a' }, { id: 'b' }, { id: 'a' }, { id: 'b' }, { id: 'a' }];
+    expect(errorsFor({ uniqueBy: 'id' }, items)).toEqual([
+      { path: '/2/id', message: 'must be unique, but item 0 has the same value' },
+      { path: '/3/id', message: 'must be unique, but item 1 has the same value' },
+      { path: '/4/id', message: 'must be unique, but item 0 has the same value' },
+    ]);
+  });
+
+  it('compares uniqueBy values by JSON value, so 1 and "1" differ', () => {
+    expect(errorsFor({ uniqueBy: 'id' }, [{ id: 1 }, { id: '1' }])).toEqual([]);
+    expect(errorsFor({ uniqueBy: 'id' }, [{ id: 1 }, { id: 1 }])).toHaveLength(1);
+  });
+
+  it('skips uniqueBy items that are not objects or lack the key, and non-array values', () => {
+    expect(errorsFor({ uniqueBy: 'id' }, [{}, {}, 'a', 'a', null, null, [1], [1], { id: 'a' }])).toEqual([]);
+    expect(errorsFor({ uniqueBy: 'id' }, { id: 'a' })).toEqual([]);
+  });
+
+  it('escapes the uniqueBy key in the error path', () => {
+    expect(errorsFor({ uniqueBy: 'a/b' }, [{ 'a/b': 1 }, { 'a/b': 1 }])).toEqual([
+      { path: '/1/a~1b', message: 'must be unique, but item 0 has the same value' },
     ]);
   });
 

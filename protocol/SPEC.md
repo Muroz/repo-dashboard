@@ -1,0 +1,185 @@
+# Repo Dashboard plugin protocol
+
+This is version 0 of the protocol between Repo Dashboard and its plugins. `protocol/version.json` holds the version number, and no other file defines it. The protocol version is separate from the app version in `package.json` ([ADR-0046](../docs/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md)).
+
+A plugin is any executable that answers two verbs, `describe` and `status`, as a short-lived process that prints one JSON value. A plugin returns data, never UI. The app draws that data with its own components ([ADR-0049](../docs/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)).
+
+The JSON Schemas in `schemas/` are the contract. Where this prose and a schema disagree, the schema wins. `validate.mjs` checks output against them, and ADR-0046 clause 4 makes it the one validator for both the app and `plugin-check`.
+
+## Files
+
+| Path | What it holds |
+| --- | --- |
+| `version.json` | The protocol version, `0`. |
+| `schemas/describe.schema.json` | The output of `describe`. |
+| `schemas/status.schema.json` | The output of `status`. |
+| `schemas/manifest.schema.json` | The `dashboard-plugin.json` file of a folder plugin. |
+| `schemas/primitives/*.schema.json` | One schema per view primitive. |
+| `fixtures/valid/`, `fixtures/invalid/` | Example outputs that must pass or fail their schema. |
+| `validate.mjs` | The validator. It imports only Node built-ins. |
+
+A fixture file is named `<schema>.<case>.json`. For example, `fixtures/invalid/badge.tone.json` is a badge with a tone the schema doesn't allow. `test/unit/protocolSchemas.test.ts` checks that every schema has at least one valid and one invalid fixture, that each valid fixture passes and that each invalid fixture fails.
+
+## Verbs
+
+The app starts the plugin with an argv array and no shell, so arguments reach the plugin exactly as listed here ([ADR-0047](../docs/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 10).
+
+### `describe`
+
+```
+<command> describe
+```
+
+Prints what the plugin is and where it appears: its id, name, version, protocol version, contributions, settings fields and capabilities. The output must match `describe.schema.json`. See [Describe output](#describe-output).
+
+### `status`
+
+```
+<command> status --view <view-id>
+<command> status --view <view-id> --repo <realpath>
+```
+
+Prints the primitives and actions for one view. `<view-id>` is the `view` of one of the plugin's own contributions. The app adds `--repo` for a view shown for one repo, with the repo's real path from the latest scan as a single argument. The output must match `status.schema.json`. See [Status output](#status-output).
+
+## Exit code and output
+
+- **Success.** The plugin exits with code 0 and prints exactly one JSON value on stdout, which matches the verb's schema.
+- **Failure.** A non-zero exit code is an error, and so is stdout that isn't JSON or JSON that fails the schema. The app then draws an error card in place of the view and draws none of the output.
+- **Limits.** The app kills a run that takes more than 10 seconds, or that prints more than 1,048,576 bytes on stdout and stderr combined, and treats it as an error ([ADR-0047](../docs/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 10).
+- **stderr.** Free text for people. The app shows at most 4096 characters of it, as plain text in the error card.
+
+Treat every run as independent. The app calls a plugin only at launch, on Refresh and when you open one of its pages, never on a timer ([ADR-0047](../docs/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 13).
+
+## Describe output
+
+| Field | Type | Rule |
+| --- | --- | --- |
+| `id` | string | Matches `^[a-z0-9][a-z0-9-]*$`, at most 64 characters. |
+| `name` | string | Not empty. |
+| `version` | string | The plugin's own version. Not empty. |
+| `protocolVersion` | number | Exactly `0`. |
+| `contributions` | array | See [Contributions](#contributions). May be empty. |
+| `settingsFields` | array | See [Settings fields](#settings-fields). May be empty. |
+| `capabilities` | object | See [Capabilities](#capabilities). |
+
+All seven fields are required. Other top-level keys pass the schema and carry no meaning in version 0.
+
+### Contributions
+
+A contribution is one place in the app where the plugin appears. Each has these fields, and no others:
+
+- **`kind`** (required): one of the four kinds below.
+- **`id`** (required): unique among the plugin's contributions, matching `^[a-z0-9][a-z0-9-]*$`, at most 64 characters. An action opens a page by this id.
+- **`title`** (required): the text the app shows for the contribution.
+- **`view`**: the view id the app passes to `status --view`. Same pattern as `id`, so it can never start with `-` and be read as an option.
+- **`statusOnRefresh`**: a boolean. See [statusOnRefresh](#statusonrefresh).
+- **`when`**: an object with a `files` list. See [when](#when).
+
+The four kinds:
+
+| Kind | Where it appears |
+| --- | --- |
+| `repo.card` | A fixed-height slot on each repo card. It shows the first badge and at most two actions of the view's status. |
+| `repo.page` | A full page for one repo, opened from its card. |
+| `nav.page` | A top-level page in the app's navigation, with a toolbar. |
+| `settings.section` | A section in Settings that draws the plugin's settings fields. |
+
+The `repo.card` slot keeps the same height whatever the plugin returns, including errors and loading ([ADR-0049](../docs/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clause 9).
+
+### when
+
+`when.files` lists file or folder names, such as `.flows.yaml` or `package.json`. The contribution shows only on repos whose top folder holds at least one of them. The list needs at least one entry.
+
+Each entry is a bare name that matches `^[^/]+$`, so it holds no `/`. The app compares the entries only with the names that the scanner's `fs.readdir` returns for the repo's top folder. It never opens or reads a file to apply `when` ([ADR-0049](../docs/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clause 13).
+
+A contribution with no `when` applies to every repo.
+
+### statusOnRefresh
+
+By default the app calls `status` for a view at launch and on Refresh. A contribution with `statusOnRefresh: false` is never called then. The app calls it only when you open its page, and keeps the last result in memory for the rest of the session ([ADR-0047](../docs/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clauses 14 and 15). Use it for slow views.
+
+### Settings fields
+
+Each settings field has these fields, and no others:
+
+- **`id`** (required): unique among the plugin's settings fields, matching `^[a-z0-9][a-z0-9-]*$`, at most 64 characters.
+- **`label`** (required): the text next to the input. Not empty.
+- **`type`** (required): exactly one of `text`, `boolean`, `number` and `select`.
+- **`description`**: help text under the input.
+- **`options`**: the choices for a `select` field, at least one string. Required on a `select` field and not allowed on any other type.
+
+Version 0 has no secret field type. The app stores field values in its plain settings file, so a plugin that needs a credential must keep it itself ([ADR-0049](../docs/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clause 12).
+
+### Capabilities
+
+`capabilities` requires three booleans, and allows no other keys: `writesFiles`, `usesNetwork` and `runsCommandsInRepos`. The review screen shows them before you enable the plugin. The app can't enforce them, so they describe what the plugin claims to do.
+
+## Status output
+
+| Field | Type | Rule |
+| --- | --- | --- |
+| `protocolVersion` | number | Exactly `0`. Required. |
+| `primitives` | array | Required. Each item matches exactly one primitive schema. May be empty. |
+| `actions` | array | Optional. At most 2 items. |
+
+No other top-level keys are allowed.
+
+### Actions
+
+Each action has a `label` (a non-empty string) and a `target`. In version 0 the target has exactly one key, `page`, which names the `id` of a `repo.page` or `nav.page` contribution from the same plugin's `describe`:
+
+```json
+{ "label": "Open flow", "target": { "page": "flow-detail" } }
+```
+
+Any other target fails the schema, such as `{"url": "https://example.com"}` or `{"command": "ls"}`. The schema checks only the shape. The app's plugin runner also checks that the page id exists in the plugin's latest `describe` ([ADR-0049](../docs/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clause 11).
+
+### Primitives
+
+Every primitive has a `type` that names it. The app draws every string as plain text, never as HTML or markup, except the Markdown in a `document`. No primitive accepts keys beyond those listed here.
+
+| `type` | Required | Optional | What the app draws |
+| --- | --- | --- | --- |
+| `badge` | `label`, `tone` | | A short label, at most 80 characters, in a status tone. |
+| `stats` | `items` | `title` | Label and value pairs. Each item has a string `label` and a string or number `value`. At least one item. |
+| `list` | `groups` | `title` | Groups of items. A group has `items` and an optional `title`. An item has a `title` and an optional `tone`, `detail` and `meta`. |
+| `table` | `columns`, `rows` | `title` | `columns` is a list of heading strings, at least one. Each row is a list of string or number cells. Give one cell per column; the schema doesn't check the count. |
+| `code` | `text` | `title`, `language` | Monospace text with a copy button. |
+| `diff` | `text` | `title` | A unified diff, as one string. |
+| `document` | `markdown` | `title` | Restricted Markdown. See below. |
+
+A tone is one of `neutral`, `accent`, `success`, `warning` and `error`, the same status tones the app uses for its own badges.
+
+The `document` primitive supports headings, paragraphs, lists, code blocks, tables, bold, italics, block quotes, links and `mermaid` code blocks. The app shows raw HTML as text and drops images. A link opens only if it uses `https:`, and only after you confirm the full URL. Mermaid diagrams render in strict mode, and a diagram that fails to parse shows as its source ([ADR-0049](../docs/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clauses 4 to 8).
+
+## Folder plugins and the manifest
+
+A plugin is either a single executable or a folder that holds a `dashboard-plugin.json` manifest. The manifest holds every [describe field](#describe-output) plus `command`, the path of the executable to run. `command` is relative to the folder, so it must not start with `/`. It must resolve to a file inside the folder, or the app refuses the plugin ([ADR-0047](../docs/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 4).
+
+```json
+{
+  "id": "flows",
+  "name": "Flows",
+  "version": "1.2.0",
+  "protocolVersion": 0,
+  "command": "bin/flows-plugin",
+  "contributions": [{ "kind": "repo.card", "id": "flow-badge", "title": "Flow", "view": "summary" }],
+  "settingsFields": [],
+  "capabilities": { "writesFiles": false, "usesNetwork": true, "runsCommandsInRepos": false }
+}
+```
+
+The app reads the manifest as data and validates it against `manifest.schema.json` before it shows the review screen. It never acts on a `dashboard-plugin.json` that a scanned repo happens to contain.
+
+## Changing the protocol
+
+When a change makes a fixture that used to pass now fail, or removes a field, it is a breaking change. It must do both of these ([ADR-0046](../docs/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md) clause 8):
+
+1. Raise `protocolVersion` in `version.json`, and the `const` in `describe.schema.json` and `status.schema.json` with it.
+2. Add a note to the changelog below that names the version and says what an existing plugin must change.
+
+A change that only accepts more, such as a new optional field, keeps the version. A reviewer decides whether a change breaks compatibility.
+
+## Changelog
+
+No changes since version 0.

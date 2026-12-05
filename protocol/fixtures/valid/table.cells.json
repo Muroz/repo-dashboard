@@ -1,0 +1,1 @@
+{ "type": "table", "title": "Branches", "columns": ["Branch", "Ahead"], "rows": [["main", 0], ["feature", 3]] }

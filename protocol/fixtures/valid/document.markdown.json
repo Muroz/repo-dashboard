@@ -1,0 +1,4 @@
+{
+  "type": "document",
+  "markdown": "## Plan\n\n- Write schemas\n- Write spec\n\n```mermaid\ngraph TD\n  A --> B\n```\n"
+}

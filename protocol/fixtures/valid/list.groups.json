@@ -1,0 +1,7 @@
+{
+  "type": "list",
+  "groups": [
+    { "title": "Failing", "items": [{ "title": "lint", "tone": "error", "detail": "2 errors", "meta": "main" }] },
+    { "title": "Passing", "items": [] }
+  ]
+}

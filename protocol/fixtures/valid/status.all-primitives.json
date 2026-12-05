@@ -1,0 +1,26 @@
+{
+  "protocolVersion": 0,
+  "primitives": [
+    { "type": "badge", "label": "3 running", "tone": "accent" },
+    { "type": "stats", "title": "Today", "items": [{ "label": "Done", "value": 12 }, { "label": "State", "value": "idle" }] },
+    {
+      "type": "list",
+      "title": "Tasks",
+      "groups": [
+        {
+          "title": "Running",
+          "items": [{ "title": "Add schemas", "tone": "warning", "detail": "Review pending", "meta": "2 min ago" }]
+        },
+        { "items": [{ "title": "Write spec" }] }
+      ]
+    },
+    { "type": "table", "columns": ["Task", "Tokens"], "rows": [["Add schemas", 1200], ["Write spec", "n/a"]] },
+    { "type": "code", "title": "Log", "language": "text", "text": "ok 1 - schemas load\n" },
+    { "type": "diff", "text": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n" },
+    { "type": "document", "title": "Notes", "markdown": "# Notes\n\nSome **bold** text.\n" }
+  ],
+  "actions": [
+    { "label": "Open flow", "target": { "page": "flow-detail" } },
+    { "label": "All flows", "target": { "page": "all-flows" } }
+  ]
+}

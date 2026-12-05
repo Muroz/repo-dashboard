@@ -1,0 +1,26 @@
+{
+  "id": "flows",
+  "name": "Flows",
+  "version": "1.2.0",
+  "protocolVersion": 0,
+  "contributions": [
+    {
+      "kind": "repo.card",
+      "id": "flow-badge",
+      "title": "Flow",
+      "view": "summary",
+      "statusOnRefresh": true,
+      "when": { "files": [".flows.yaml"] }
+    },
+    { "kind": "repo.page", "id": "flow-detail", "title": "Flow detail", "view": "detail", "statusOnRefresh": false },
+    { "kind": "nav.page", "id": "all-flows", "title": "All flows", "view": "overview" },
+    { "kind": "settings.section", "id": "flow-settings", "title": "Flows" }
+  ],
+  "settingsFields": [
+    { "id": "flows-root", "label": "Flows folder", "type": "text", "description": "Where runs are kept." },
+    { "id": "show-done", "label": "Show finished flows", "type": "boolean" },
+    { "id": "max-runs", "label": "Runs to show", "type": "number" },
+    { "id": "sort", "label": "Sort by", "type": "select", "options": ["name", "updated"] }
+  ],
+  "capabilities": { "writesFiles": false, "usesNetwork": false, "runsCommandsInRepos": true }
+}

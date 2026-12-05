@@ -1,7 +1,7 @@
 // The one JSON Schema validator that the app and plugin-check share
 // (ADR-0046 clause 4). It imports only Node built-ins (ADR-0046 clause 5), so
-// it supports a fixed subset of JSON Schema. To use a new keyword in a schema,
-// add it here first.
+// it supports a fixed subset of JSON Schema, plus `uniqueBy`, which JSON
+// Schema lacks. To use a new keyword in a schema, add it here first.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,6 +21,9 @@ const KEYWORDS = new Set([
   'maxLength',
   'oneOf',
   '$ref',
+  // Not JSON Schema: `"uniqueBy": "id"` rejects an array in which two object
+  // items hold the same `id` value.
+  'uniqueBy',
 ]);
 
 // Annotations that change nothing about what a value must look like.
@@ -153,6 +156,11 @@ function checkSchema(schema, file, at, schemas) {
         }
         arg.forEach((sub, index) => checkSchema(sub, file, `${here}/${index}`, schemas));
         break;
+      case 'uniqueBy':
+        if (typeof arg !== 'string' || arg === '') {
+          throw new Error(`${where}: "uniqueBy" must be a non-empty string`);
+        }
+        break;
       case '$ref':
         if (typeof arg !== 'string' || !Object.hasOwn(schemas, arg)) {
           throw new Error(`${where}: "$ref" names no loaded schema: ${String(arg)}`);
@@ -222,6 +230,9 @@ function validateSchema(schemas, schema, value, path, errors) {
         validateSchema(schemas, schema.items, item, `${path}/${index}`, errors);
       });
     }
+    if ('uniqueBy' in schema) {
+      checkUniqueBy(value, schema.uniqueBy, path, fail);
+    }
   }
 
   if (isPlainObject(value)) {
@@ -253,6 +264,21 @@ function validateSchema(schemas, schema, value, path, errors) {
   if ('$ref' in schema) {
     validateSchema(schemas, schemas[schema.$ref], value, path, errors);
   }
+}
+
+// Keys a Map by each value's JSON text, so the check stays linear on a long
+// array. Items that aren't objects or lack `key` are skipped.
+function checkUniqueBy(items, key, path, fail) {
+  const first = new Map();
+  items.forEach((item, index) => {
+    if (!isPlainObject(item) || !Object.hasOwn(item, key)) return;
+    const text = JSON.stringify(item[key]);
+    if (first.has(text)) {
+      fail(`${path}/${index}/${escapePointer(key)}`, `must be unique, but item ${first.get(text)} has the same value`);
+    } else {
+      first.set(text, index);
+    }
+  });
 }
 
 function hasType(value, type) {

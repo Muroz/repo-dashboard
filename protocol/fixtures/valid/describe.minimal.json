@@ -1,0 +1,9 @@
+{
+  "id": "0-minimal",
+  "name": "Minimal",
+  "version": "0.0.1",
+  "protocolVersion": 0,
+  "contributions": [],
+  "settingsFields": [],
+  "capabilities": { "writesFiles": false, "usesNetwork": false, "runsCommandsInRepos": false }
+}
