@@ -28,10 +28,11 @@ const TITLES: [PluginRunErrorKind, string][] = [
   ['SPAWN', 'Plugin could not start'],
   ['STALE', 'Plugin view is out of date'],
   ['NEEDS_REVIEW', 'Plugin changed — review it in Settings'],
+  ['REFUSED', 'Plugin could not be reviewed'],
 ];
 
 describe('PluginErrorCard', () => {
-  it('lists a title for all eight kinds and no other', () => {
+  it('lists a title for all nine kinds and no other', () => {
     expect(Object.keys(PLUGIN_ERROR_TITLES).sort()).toEqual(TITLES.map(([kind]) => kind).sort());
   });
 

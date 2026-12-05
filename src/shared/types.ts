@@ -415,6 +415,9 @@ export const PLUGIN_STDERR_CAP_CHARS = 4096;
  *   not in the latest `describe` or scan. Main started nothing.
  * - `NEEDS_REVIEW`: a plugin file is missing or changed since approval. Main
  *   disabled the plugin and started nothing (ADR-0047 clause 7).
+ * - `REFUSED`: the plugin's files can't be reviewed, for example a missing
+ *   command file. Main started nothing. Only the Settings review flow shows it,
+ *   for a `refused` review stage.
  */
 export type PluginRunErrorKind =
   | 'TIMEOUT'
@@ -424,7 +427,8 @@ export type PluginRunErrorKind =
   | 'SCHEMA'
   | 'SPAWN'
   | 'STALE'
-  | 'NEEDS_REVIEW';
+  | 'NEEDS_REVIEW'
+  | 'REFUSED';
 
 /**
  * The outcome of one plugin call. `value` has passed schema validation. On an
@@ -1040,4 +1044,5 @@ export type SettingsApi = Pick<
   | 'setShowHostCounts'
   | 'getTheme'
   | 'setTheme'
+  | 'plugins'
 >;

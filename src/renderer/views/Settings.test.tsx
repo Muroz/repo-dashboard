@@ -7,11 +7,21 @@ import type {
   GroupResult,
   GroupsApi,
   ListEditResult,
+  PluginApprovedHashes,
+  PluginChangeResult,
+  PluginDescribe,
+  PluginKind,
+  PluginPickResult,
+  PluginRecord,
+  PluginReview,
+  PluginsApi,
   RepoGroup,
   ScanSettings,
   SettingsApi,
   Theme,
 } from '../../shared/types';
+import { PLUGIN_ERROR_TITLES } from '../plugins/PluginErrorCard';
+import { FULL_RIGHTS_WARNING, HASHES_NOTE, RUNS_COMMANDS_NOTE } from './settings/PluginsSection';
 import { FetchHelpProvider } from '../components/FetchHelpDialog';
 import { useGroups } from '../hooks/useGroups';
 import { SettingsView, type SettingsViewProps } from './Settings';
@@ -19,6 +29,65 @@ import { SettingsView, type SettingsViewProps } from './Settings';
 const DEFAULTS = ['node_modules', 'dist'];
 
 type Api = SettingsApi & GroupsApi;
+
+const EXE = '/Users/me/bin/flows-plugin';
+const FOLDER = '/Users/me/plugins/flows';
+
+// `PluginDescribe` types only what the runner reads. Real contributions also
+// carry `title`, so these are built apart from the literal they go into.
+const CONTRIBUTIONS = [
+  { kind: 'repo.card', id: 'flow-badge', title: 'Flow badge', view: 'summary' },
+  { kind: 'nav.page', id: 'all-flows', title: 'All flows', view: 'overview' },
+];
+
+const DESCRIBE: PluginDescribe = {
+  id: 'flows',
+  name: 'Flows',
+  version: '1.2.0',
+  protocolVersion: 0,
+  contributions: CONTRIBUTIONS,
+  settingsFields: [],
+  capabilities: { writesFiles: false, usesNetwork: true, runsCommandsInRepos: true },
+};
+
+const reviewOf = (path: string, kind: PluginKind, describe: PluginDescribe = DESCRIBE): PluginReview => ({
+  stage: 'review',
+  path,
+  kind,
+  commandPath: kind === 'folder' ? `${path}/plugin.mjs` : path,
+  result: { ok: true, value: describe },
+  hashes: kind === 'folder' ? { command: 'c'.repeat(64), manifest: 'm'.repeat(64) } : { command: 'e'.repeat(64) },
+});
+
+/** A fake `window.repoDashboard.plugins` that stores records and answers like main's registry. */
+function fakePlugins(initial: PluginRecord[] = []) {
+  let records = structuredClone(initial);
+  const find = (path: string) => records.find((record) => record.path === path);
+  const plugins = {
+    records: () => records,
+    setRecords: (next: PluginRecord[]) => (records = structuredClone(next)),
+    list: vi.fn(async () => structuredClone(records)),
+    pick: vi.fn(async (): Promise<PluginPickResult> => ({ canceled: true })),
+    review: vi.fn(async (path: string): Promise<PluginReview> => {
+      const record = find(path);
+      if (record === undefined) return { stage: 'refused', path, error: 'STALE', message: 'Not stored.' };
+      return record.kind === 'executable' ? { stage: 'warning', path } : reviewOf(path, 'folder');
+    }),
+    confirmWarning: vi.fn(async (path: string): Promise<PluginReview> => reviewOf(path, 'executable')),
+    approve: vi.fn(async (path: string, hashes: PluginApprovedHashes): Promise<PluginChangeResult> => {
+      records = records.map((record) =>
+        record.path === path ? { ...record, enabled: true, approvedHashes: hashes } : record,
+      );
+      return { ok: true };
+    }),
+    disable: vi.fn(async (path: string): Promise<PluginChangeResult> => {
+      records = records.map((record) => (record.path === path ? { ...record, enabled: false } : record));
+      return { ok: true };
+    }),
+    remove: vi.fn(async (): Promise<PluginChangeResult> => ({ ok: true })),
+  };
+  return plugins satisfies PluginsApi;
+}
 
 function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [], skipList: [...DEFAULTS] }) {
   const saved = {
@@ -70,6 +139,7 @@ function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [],
     }),
     removeSkipEntry: vi.fn(async (entry: string) => (saved.skipList = saved.skipList.filter((e) => e !== entry))),
     resetSkipList: vi.fn(async () => (saved.skipList = [...DEFAULTS])),
+    plugins: fakePlugins(),
   } satisfies Api;
   return { api, saved };
 }
@@ -757,6 +827,433 @@ describe('Settings view', () => {
       await settle();
       expect(within(section('Skip list')).getByRole('alert').textContent).toMatch(/Could not save/);
       error.mockRestore();
+    });
+  });
+
+  describe('Plugins (ADR-0047 clauses 1, 5 and 6, ADR-0048 clause 5)', () => {
+    const area = () => within(section('Plugins'));
+    const click = async (name: string) => {
+      fireEvent.click(area().getByRole('button', { name }));
+      await settle();
+    };
+    const rows = () =>
+      area()
+        .queryAllByRole('listitem')
+        .map((item) => item.textContent);
+    const rowOf = (path: string) => {
+      const row = area()
+        .queryAllByRole('listitem')
+        .find((item) => item.querySelector('span')?.textContent === path);
+      if (row === undefined) throw new Error(`no row for ${path}`);
+      return within(row);
+    };
+    const needsReview = (path: string, kind: PluginKind): PluginRecord => ({
+      path,
+      kind,
+      enabled: false,
+      approvedHashes: null,
+    });
+
+    async function withPlugins(records: PluginRecord[] = []) {
+      const fake = fakeApi();
+      fake.api.plugins.setRecords(records);
+      await renderView(fake.api);
+      return fake.api.plugins;
+    }
+
+    /** Makes `pick` store `record` and return it, as main does. */
+    function picks(plugins: ReturnType<typeof fakePlugins>, record: PluginRecord) {
+      plugins.pick.mockImplementationOnce(async () => {
+        plugins.setRecords([...plugins.records(), record]);
+        return { ok: true, plugin: record };
+      });
+    }
+
+    const FORBIDDEN = /sandbox|limit|block|restrict|isolat|contain|protect|safe|monitor|filter|check|enforces/i;
+
+    it('lists each stored path with its status, a Disable or Review button, and no enable control', async () => {
+      await withPlugins([
+        { path: EXE, kind: 'executable', enabled: true, approvedHashes: { command: 'e'.repeat(64) } },
+        { path: FOLDER, kind: 'folder', enabled: false, approvedHashes: { command: 'c'.repeat(64), manifest: 'm' } },
+        needsReview('/Users/me/new-plugin', 'executable'),
+      ]);
+      expect(rows()).toEqual([
+        `${EXE}EnabledDisable`,
+        `${FOLDER}DisabledReview`,
+        '/Users/me/new-pluginNeeds reviewReview',
+      ]);
+      expect(area().queryByRole('checkbox')).toBeNull();
+      expect(area().queryByRole('switch')).toBeNull();
+      expect(area().queryByRole('button', { name: /enable/i })).toBeNull();
+      expect(section('Plugins').querySelector('input')).toBeNull();
+      // Buttons name their row by the path, through a reference rather than an attribute holding plugin text.
+      const disable = rowOf(EXE).getByRole('button', { name: 'Disable' });
+      expect(document.getElementById(disable.getAttribute('aria-describedby')!)?.textContent).toBe(EXE);
+    });
+
+    it('says there are no plugins, and reports a list failure', async () => {
+      await withPlugins();
+      expect(area().getByText('No plugins yet.')).toBeTruthy();
+      cleanup();
+
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = fakeApi();
+      api.plugins.list.mockRejectedValueOnce(new Error('ipc down'));
+      await renderView(api);
+      expect(area().getByRole('alert').textContent).toBe('Could not reach the app. Try again.');
+      error.mockRestore();
+    });
+
+    it('clears a list failure once a later reload succeeds', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const plugins = await withPlugins();
+      picks(plugins, needsReview(EXE, 'executable'));
+      // The reload after the pick fails, and the one after Cancel succeeds.
+      plugins.list.mockRejectedValueOnce(new Error('ipc down'));
+      await click('Add plugin…');
+      await click('Cancel');
+      expect(area().queryByRole('alert')).toBeNull();
+      expect(rows()).toEqual([`${EXE}Needs reviewReview`]);
+      error.mockRestore();
+    });
+
+    it('takes an executable from the warning to review without running it first, then enables it', async () => {
+      const plugins = await withPlugins();
+      picks(plugins, needsReview(EXE, 'executable'));
+      await click('Add plugin…');
+      expect(plugins.pick).toHaveBeenCalledTimes(1);
+
+      // The warning screen: only the path and the full-rights text, and nothing has run.
+      const warning = area().getByRole('group', { name: 'Before this plugin runs' });
+      expect(within(warning).getByTestId('plugin-warning-path').textContent).toBe(EXE);
+      expect(within(warning).getByText(FULL_RIGHTS_WARNING)).toBeTruthy();
+      expect(warning.textContent).toBe(`Before this plugin runs${EXE}${FULL_RIGHTS_WARNING}ContinueCancel`);
+      expect(FULL_RIGHTS_WARNING).toBe(
+        "This plugin runs with your full user rights. Repo Dashboard can't enforce anything it claims.",
+      );
+      expect(plugins.confirmWarning).not.toHaveBeenCalled();
+      expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
+
+      await click('Continue');
+      expect(plugins.confirmWarning.mock.calls).toEqual([[EXE]]);
+
+      const review = within(area().getByRole('group', { name: 'Review plugin' }));
+      expect(review.getByTestId('plugin-review-path').textContent).toBe(EXE);
+      expect(review.getByTestId('plugin-review-name').textContent).toBe('Flows');
+      expect(review.getByTestId('plugin-review-version').textContent).toBe('1.2.0');
+      expect(
+        Array.from(review.getByRole('list', { name: 'Where it appears' }).querySelectorAll('li'), (li) => li.textContent),
+      ).toEqual(['repo.card: Flow badge', 'nav.page: All flows']);
+      expect(review.getByText(FULL_RIGHTS_WARNING)).toBeTruthy();
+      expect(review.getByTestId('plugin-capability-writesFiles').textContent).toBe('No');
+      expect(review.getByTestId('plugin-capability-usesNetwork').textContent).toBe('Yes');
+      expect(review.getByTestId('plugin-capability-runsCommandsInRepos').textContent).toBe('Yes');
+      expect(review.getByText('Writes files')).toBeTruthy();
+      expect(review.getByText('Uses the network')).toBeTruthy();
+      expect(review.getByText('Runs commands in your repos')).toBeTruthy();
+      expect(review.getByText(HASHES_NOTE)).toBeTruthy();
+
+      await click('Enable');
+      expect(plugins.approve.mock.calls).toEqual([[EXE, { command: 'e'.repeat(64) }]]);
+      expect(rows()).toEqual([`${EXE}EnabledDisable`]);
+    });
+
+    it.each([
+      { claim: 'true', capabilities: { runsCommandsInRepos: true }, row: 'Yes' },
+      { claim: 'false', capabilities: { runsCommandsInRepos: false }, row: 'No' },
+      { claim: 'missing', capabilities: {}, row: 'No' },
+      { claim: 'no capabilities at all', capabilities: undefined, row: 'No' },
+    ])('says the plugin may run commands in your repos when its claim is $claim', async ({ capabilities, row }) => {
+      const plugins = await withPlugins([needsReview(FOLDER, 'folder')]);
+      plugins.review.mockResolvedValueOnce(reviewOf(FOLDER, 'folder', { ...DESCRIBE, capabilities }));
+      fireEvent.click(rowOf(FOLDER).getByRole('button', { name: 'Review' }));
+      await settle();
+      const review = within(area().getByRole('group', { name: 'Review plugin' }));
+      expect(review.getByText(RUNS_COMMANDS_NOTE)).toBeTruthy();
+      expect(RUNS_COMMANDS_NOTE).toMatch(/may run commands in your repos/);
+      // The declared capability stays a separate row under the plugin's own claims.
+      expect(review.getByTestId('plugin-capability-runsCommandsInRepos').textContent).toBe(row);
+      expect(
+        review.getByTestId('plugin-capability-runsCommandsInRepos').closest('dl')?.getAttribute('aria-label'),
+      ).toBe('What the plugin says it does');
+    });
+
+    it('says the hashes cover only the command file and the manifest, and only between reviews', () => {
+      expect(HASHES_NOTE).toMatch(/SHA-256 hash of the command file and, for a folder plugin, of dashboard-plugin\.json/);
+      expect(HASHES_NOTE).toMatch(/No other file the plugin loads is hashed/);
+      expect(HASHES_NOTE).toMatch(/between one review and the next/);
+      expect(HASHES_NOTE).toMatch(/not a file swapped just before a run/);
+    });
+
+    it('drops back to the list from the warning with Cancel, and runs nothing', async () => {
+      const plugins = await withPlugins();
+      picks(plugins, needsReview(EXE, 'executable'));
+      await click('Add plugin…');
+      await click('Cancel');
+      expect(plugins.confirmWarning).not.toHaveBeenCalled();
+      expect(plugins.approve).not.toHaveBeenCalled();
+      expect(rows()).toEqual([`${EXE}Needs reviewReview`]);
+    });
+
+    it('takes a folder straight to review with the describe data main validated, and enables it with both hashes', async () => {
+      const plugins = await withPlugins();
+      picks(plugins, needsReview(FOLDER, 'folder'));
+      await click('Add plugin…');
+      expect(plugins.review.mock.calls).toEqual([[FOLDER]]);
+      expect(plugins.confirmWarning).not.toHaveBeenCalled();
+      expect(area().queryByRole('group', { name: 'Before this plugin runs' })).toBeNull();
+      const review = within(area().getByRole('group', { name: 'Review plugin' }));
+      expect(review.getByTestId('plugin-review-name').textContent).toBe('Flows');
+
+      await click('Enable');
+      expect(plugins.approve.mock.calls).toEqual([[FOLDER, { command: 'c'.repeat(64), manifest: 'm'.repeat(64) }]]);
+      expect(rows()).toEqual([`${FOLDER}EnabledDisable`]);
+    });
+
+    it('opens the review from a row’s Review button and goes back with Cancel', async () => {
+      const plugins = await withPlugins([needsReview(FOLDER, 'folder')]);
+      fireEvent.click(rowOf(FOLDER).getByRole('button', { name: 'Review' }));
+      await settle();
+      expect(plugins.review.mock.calls).toEqual([[FOLDER]]);
+      expect(area().getByRole('group', { name: 'Review plugin' })).toBeTruthy();
+      await click('Cancel');
+      expect(plugins.approve).not.toHaveBeenCalled();
+      expect(rows()).toEqual([`${FOLDER}Needs reviewReview`]);
+    });
+
+    it('shows the error card and keeps the plugin off when approve returns NEEDS_REVIEW', async () => {
+      const plugins = await withPlugins([needsReview(FOLDER, 'folder')]);
+      plugins.approve.mockResolvedValueOnce({
+        ok: false,
+        error: 'NEEDS_REVIEW',
+        message: 'The plugin files are missing or changed since the review. Review the plugin again.',
+      });
+      fireEvent.click(rowOf(FOLDER).getByRole('button', { name: 'Review' }));
+      await settle();
+      await click('Enable');
+
+      const card = area().getByRole('group', { name: PLUGIN_ERROR_TITLES.NEEDS_REVIEW });
+      expect(card.getAttribute('data-kind')).toBe('NEEDS_REVIEW');
+      expect(card.textContent).toMatch(/changed since the review/);
+      expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
+      expect(area().queryByText('Enabled')).toBeNull();
+      expect(plugins.list).toHaveBeenCalledTimes(2);
+
+      await click('Back to plugins');
+      expect(rows()).toEqual([`${FOLDER}Needs reviewReview`]);
+    });
+
+    it('shows the error card for a STALE approve', async () => {
+      const plugins = await withPlugins([needsReview(FOLDER, 'folder')]);
+      plugins.approve.mockResolvedValueOnce({ ok: false, error: 'STALE', message: 'Not stored.' });
+      fireEvent.click(rowOf(FOLDER).getByRole('button', { name: 'Review' }));
+      await settle();
+      await click('Enable');
+      expect(area().getByRole('group', { name: PLUGIN_ERROR_TITLES.STALE })).toBeTruthy();
+    });
+
+    it('shows the error card with no Enable when describe fails after the warning', async () => {
+      const plugins = await withPlugins([needsReview(EXE, 'executable')]);
+      plugins.confirmWarning.mockResolvedValueOnce({
+        stage: 'review',
+        path: EXE,
+        kind: 'executable',
+        commandPath: EXE,
+        result: { ok: false, kind: 'EXIT', message: 'The plugin exited with code 2.', stderr: 'boom' },
+        hashes: { command: 'e'.repeat(64) },
+      });
+      fireEvent.click(rowOf(EXE).getByRole('button', { name: 'Review' }));
+      await settle();
+      await click('Continue');
+
+      const card = area().getByRole('group', { name: PLUGIN_ERROR_TITLES.EXIT });
+      expect(card.textContent).toMatch(/exited with code 2/);
+      expect(area().getByTestId('plugin-failed-path').textContent).toBe(EXE);
+      expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
+      expect(plugins.approve).not.toHaveBeenCalled();
+      await click('Back to plugins');
+      expect(rows()).toEqual([`${EXE}Needs reviewReview`]);
+    });
+
+    it.each([
+      { call: 'confirmWarning', error: 'REFUSED', message: 'The plugin file is missing or is not an executable file.' },
+      { call: 'confirmWarning', error: 'STALE', message: 'That plugin is no longer stored.' },
+      { call: 'review', error: 'REFUSED', message: 'The manifest names a command outside the folder.' },
+      { call: 'review', error: 'STALE', message: 'That plugin is no longer stored.' },
+    ] as const)('shows the error card and keeps the plugin off when $call refuses with $error', async ({ call, error, message }) => {
+      const path = call === 'confirmWarning' ? EXE : FOLDER;
+      const plugins = await withPlugins([needsReview(path, call === 'confirmWarning' ? 'executable' : 'folder')]);
+      plugins[call].mockResolvedValueOnce({ stage: 'refused', path, error, message });
+      fireEvent.click(rowOf(path).getByRole('button', { name: 'Review' }));
+      await settle();
+      if (call === 'confirmWarning') await click('Continue');
+
+      const card = area().getByRole('group', { name: PLUGIN_ERROR_TITLES[error] });
+      expect(card.getAttribute('data-kind')).toBe(error);
+      expect(card.textContent).toContain(message);
+      expect(area().getByTestId('plugin-failed-path').textContent).toBe(path);
+      expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
+      expect(plugins.approve).not.toHaveBeenCalled();
+      await click('Back to plugins');
+      expect(rows()).toEqual([`${path}Needs reviewReview`]);
+    });
+
+    it('says so when a call to main throws', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const plugins = await withPlugins([needsReview(EXE, 'executable')]);
+      plugins.confirmWarning.mockRejectedValueOnce(new Error('ipc down'));
+      fireEvent.click(rowOf(EXE).getByRole('button', { name: 'Review' }));
+      await settle();
+      await click('Continue');
+      expect(area().getByRole('alert').textContent).toBe('Could not reach the app. Try again.');
+      expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
+      error.mockRestore();
+    });
+
+    it('shows a refused pick and changes nothing on a cancelled one', async () => {
+      const plugins = await withPlugins();
+      await click('Add plugin…');
+      expect(rows()).toEqual([]);
+      expect(area().queryByRole('alert')).toBeNull();
+      expect(plugins.review).not.toHaveBeenCalled();
+
+      plugins.pick.mockResolvedValueOnce({ ok: false, message: 'That plugin is already added.' });
+      await click('Add plugin…');
+      expect(area().getByRole('alert').textContent).toBe('That plugin is already added.');
+      expect(plugins.review).not.toHaveBeenCalled();
+    });
+
+    it('reports a pick that throws in the list', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const plugins = await withPlugins();
+      plugins.pick.mockRejectedValueOnce(new Error('ipc down'));
+      await click('Add plugin…');
+      expect(area().getByRole('alert').textContent).toBe('Could not reach the app. Try again.');
+      error.mockRestore();
+    });
+
+    it('ignores a second Add while the first pick is open', async () => {
+      const plugins = await withPlugins();
+      let resolve!: (result: PluginPickResult) => void;
+      plugins.pick.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+      await click('Add plugin…');
+      expect(area().getByRole<HTMLButtonElement>('button', { name: 'Add plugin…' }).disabled).toBe(true);
+      await act(async () => resolve({ canceled: true }));
+      expect(area().getByRole<HTMLButtonElement>('button', { name: 'Add plugin…' }).disabled).toBe(false);
+      expect(plugins.pick).toHaveBeenCalledTimes(1);
+    });
+
+    it('disables an enabled plugin from its row', async () => {
+      const plugins = await withPlugins([
+        { path: EXE, kind: 'executable', enabled: true, approvedHashes: { command: 'e'.repeat(64) } },
+      ]);
+      fireEvent.click(rowOf(EXE).getByRole('button', { name: 'Disable' }));
+      await settle();
+      expect(plugins.disable.mock.calls).toEqual([[EXE]]);
+      expect(rows()).toEqual([`${EXE}DisabledReview`]);
+    });
+
+    it('shows main’s message when a disable is refused', async () => {
+      const plugins = await withPlugins([
+        { path: EXE, kind: 'executable', enabled: true, approvedHashes: { command: 'e'.repeat(64) } },
+      ]);
+      plugins.disable.mockResolvedValueOnce({ ok: false, error: 'STALE', message: 'That plugin is no longer stored.' });
+      fireEvent.click(rowOf(EXE).getByRole('button', { name: 'Disable' }));
+      await settle();
+      expect(area().getByRole('alert').textContent).toBe('That plugin is no longer stored.');
+    });
+
+    it('renders hostile plugin text as literal text', async () => {
+      const hostile = '<img src=x onerror="alert(1)">';
+      const path = `/Users/me/${hostile}`;
+      const plugins = await withPlugins([needsReview(path, 'folder')]);
+      plugins.review.mockResolvedValueOnce(
+        reviewOf(path, 'folder', {
+          ...DESCRIBE,
+          name: hostile,
+          version: `<b>1</b>`,
+          contributions: [{ kind: '<i>repo.card</i>', id: 'x', title: hostile } as PluginDescribe['contributions'][0]],
+        }),
+      );
+      expect(rowOf(path)).toBeTruthy();
+      fireEvent.click(rowOf(path).getByRole('button', { name: 'Review' }));
+      await settle();
+      const review = within(area().getByRole('group', { name: 'Review plugin' }));
+      expect(review.getByTestId('plugin-review-path').textContent).toBe(path);
+      expect(review.getByTestId('plugin-review-name').textContent).toBe(hostile);
+      expect(review.getByTestId('plugin-review-version').textContent).toBe('<b>1</b>');
+      expect(review.getByRole('list', { name: 'Where it appears' }).textContent).toBe(`<i>repo.card</i>: ${hostile}`);
+      expect(section('Plugins').querySelector('img, b, i')).toBeNull();
+    });
+
+    it.each([
+      { failure: 'a failed describe after the warning', kind: 'executable', stderr: true },
+      { failure: 'a refusal after the warning', kind: 'executable', stderr: false },
+      { failure: 'a refused review', kind: 'folder', stderr: false },
+      { failure: 'a refused approve', kind: 'folder', stderr: false },
+    ] as const)('renders hostile text on the failure screen as literal text, for $failure', async ({ failure, kind, stderr }) => {
+      const hostile = '<img src=x onerror="alert(1)"><b>x</b><i>y</i>';
+      const path = `/Users/me/${hostile}`;
+      const plugins = await withPlugins([needsReview(path, kind)]);
+      if (failure === 'a failed describe after the warning') {
+        plugins.confirmWarning.mockResolvedValueOnce({
+          stage: 'review',
+          path,
+          kind,
+          commandPath: path,
+          result: { ok: false, kind: 'EXIT', message: hostile, stderr: hostile },
+          hashes: { command: 'e'.repeat(64) },
+        });
+      } else if (failure === 'a refusal after the warning') {
+        plugins.confirmWarning.mockResolvedValueOnce({ stage: 'refused', path, error: 'REFUSED', message: hostile });
+      } else if (failure === 'a refused review') {
+        plugins.review.mockResolvedValueOnce({ stage: 'refused', path, error: 'REFUSED', message: hostile });
+      } else {
+        plugins.approve.mockResolvedValueOnce({ ok: false, error: 'NEEDS_REVIEW', message: hostile });
+      }
+      fireEvent.click(rowOf(path).getByRole('button', { name: 'Review' }));
+      await settle();
+      if (kind === 'executable') await click('Continue');
+      if (failure === 'a refused approve') await click('Enable');
+      if (stderr) await click('Plugin stderr');
+
+      expect(area().getByTestId('plugin-failed-path').textContent).toBe(path);
+      const card = area().getByRole('group', { name: /^Plugin / });
+      expect(within(card).getByText(hostile, { selector: 'p' }).textContent).toBe(hostile);
+      if (stderr) expect(card.querySelector('pre')?.textContent).toBe(hostile);
+      expect(section('Plugins').querySelector('img, b, i')).toBeNull();
+    });
+
+    it('shows a missing or non-string field as blank and a missing capability as No', async () => {
+      const plugins = await withPlugins([needsReview(FOLDER, 'folder')]);
+      plugins.review.mockResolvedValueOnce(
+        reviewOf(FOLDER, 'folder', { contributions: [], name: 7, capabilities: { usesNetwork: 'yes' } }),
+      );
+      fireEvent.click(rowOf(FOLDER).getByRole('button', { name: 'Review' }));
+      await settle();
+      const review = within(area().getByRole('group', { name: 'Review plugin' }));
+      expect(review.getByTestId('plugin-review-name').textContent).toBe('');
+      expect(review.getByTestId('plugin-capability-usesNetwork').textContent).toBe('No');
+      expect(review.getByText('Nothing.')).toBeTruthy();
+    });
+
+    it('never says the app limits, sandboxes or checks what a plugin does, on any screen', async () => {
+      const plugins = await withPlugins([
+        { path: FOLDER, kind: 'folder', enabled: true, approvedHashes: { command: 'c'.repeat(64), manifest: 'm' } },
+      ]);
+      const texts = [section('Plugins').textContent];
+      picks(plugins, needsReview(EXE, 'executable'));
+      await click('Add plugin…');
+      texts.push(section('Plugins').textContent);
+      await click('Continue');
+      texts.push(section('Plugins').textContent);
+      plugins.approve.mockResolvedValueOnce({ ok: false, error: 'NEEDS_REVIEW', message: 'Review it again.' });
+      await click('Enable');
+      texts.push(section('Plugins').textContent);
+      for (const text of texts) {
+        // The fixed warning says the app can't enforce claims, which is the opposite of a claim.
+        expect(text!.replaceAll("can't enforce", '')).not.toMatch(FORBIDDEN);
+      }
     });
   });
 });

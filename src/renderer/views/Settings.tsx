@@ -1,5 +1,5 @@
 // Edits the roots, ignore patterns, skip list, repo groups, Fetch on refresh,
-// Allow fast-forward, Show issue and pull request counts and Theme in
+// Allow fast-forward, Show issue and pull request counts, Theme and Plugins in
 // `settings.json`. Main checks and saves every change, and this view then shows
 // what main saved. Theme and group changes need no scan. The other changes
 // apply from the next scan, automatic or Refresh. Adding a root through the
@@ -13,6 +13,7 @@ import { FetchHelpLink } from '../components/FetchHelpLink';
 import { GroupsEditor } from '../components/GroupsEditor';
 import { ThemePicker } from '../components/ThemePicker';
 import type { GroupsState } from '../hooks/useGroups';
+import { PluginsSection } from './settings/PluginsSection';
 
 const styles = stylex.create({
   view: {
@@ -546,6 +547,8 @@ export function SettingsView({
       />
 
       <ThemeSetting theme={theme} save={(next) => api.setTheme(next)} onSaved={setTheme} />
+
+      <PluginsSection api={api.plugins} />
     </div>
   );
 }

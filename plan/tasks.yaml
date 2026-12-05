@@ -4767,7 +4767,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-092
-    status: todo
+    status: done
     title: "Settings Plugins section: add by hand, warning, review screen, enable
       and disable"
     description: Adds a Plugins section to `src/renderer/views/Settings.tsx`, where
