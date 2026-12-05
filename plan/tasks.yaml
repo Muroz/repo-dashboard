@@ -5647,7 +5647,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-113
-    status: todo
+    status: done
     title: The 100-repo listing e2e check fails only above 4 s and warns between 3
       and 4 s, using shared constants
     description: Adds the exported constants `LIST_TARGET_MS = 3000` and

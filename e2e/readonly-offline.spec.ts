@@ -11,7 +11,7 @@ import path from 'node:path';
 import { _electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { validateGitArgs } from '../src/main/git/allowlist';
 import { blockNetwork } from './blockNetwork';
-import { clickAndTimeScan } from './clickAndTimeScan';
+import { classifyListingTime, clickAndTimeScan } from './clickAndTimeScan';
 import {
   FIXTURE_DIRS,
   FIXTURE_REPOS,
@@ -443,8 +443,11 @@ test.describe('read-only and offline', () => {
       await waitForListing(page, names);
       console.log(`100 repos: launch to listed ${launchToListedMs} ms, refresh ${Math.round(refreshMs)} ms`);
 
-      // A miss is the ADR-0005 clause 2 trigger. Report it; don't optimize here.
-      expect(refreshMs, 'refresh of 100 repos (ADR-0005 clause 2 trigger)').toBeLessThan(3000);
+      // Missing the target is the ADR-0005 clause 2 trigger: report it, don't
+      // optimize here. Only the higher limit fails the test (ADR-0050).
+      const result = classifyListingTime(refreshMs);
+      if (result.verdict === 'warn') console.warn(result.message);
+      if (result.verdict === 'fail') throw new Error(result.message);
     } finally {
       await app.close();
     }
