@@ -3,7 +3,7 @@
 Date: 2026-12-05
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Related to [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md)

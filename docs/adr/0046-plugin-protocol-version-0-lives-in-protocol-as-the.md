@@ -3,7 +3,7 @@
 Date: 2026-12-05
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Related to [ADR-0047](0047-plugins-are-added-only-by-hand-start-disabled-run-.md)

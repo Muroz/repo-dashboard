@@ -3,7 +3,7 @@
 Date: 2026-12-05
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0002](0002-the-app-makes-no-network-requests-any-future-fetch.md) clauses 1, 2

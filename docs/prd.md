@@ -120,6 +120,12 @@ One user: me, a developer on macOS. No accounts, no sharing, no network sync. Th
 - R-112: An example plugin under `protocol/examples/` exercises every phase 1 view primitive and contribution point. The app's e2e tests and `plugin-check` run against it, with no dependency on flow-engine or dev-env.
 - R-113: A new ADR amends ADR-0002 so its lockdown covers the app's own main and renderer processes, and the network lockdown and offline e2e tests stay unchanged. An enabled plugin is a separate program that may use the network, as its review screen shows.
 
+## From feedback-2026-12-05-scan-timing.md, 2026-12-05
+- R-114: A committed benchmark script, created under scripts/ by the scanner upgrade task, runs a refresh of the 100-repo fixture built by e2e/fixtures/buildFixtures.ts. It times the walk and name-streaming phase separately from the git details phase and prints a breakdown of where the refresh spent its time. It is not run by pnpm test.
+- R-115: After the scanner upgrade, with the 100-repo fixture, repo names and paths are listed within 2 seconds of the scan starting, under the same background load as the failing e2e runs. Only the walk and name streaming are timed, not git details. The upgrade keeps the read-only git rules (R-19, ADR-0001), the placeholder and no-movement rules (R-22) and the layout rules (R-54).
+- R-116: The upgrade may change the scanner design that ADR-0003 fixes, for example by moving the walk to a worker thread or starting git details before the walk ends. It may do so only if the benchmark (R-114) shows the walk or main-thread contention is the cost, and only under a new ADR that amends ADR-0003. Otherwise the upgrade tunes the scanner within the current design.
+- R-117: The e2e test "lists 100 repos within 3 seconds" fails only when listing takes more than 4 seconds, both before and after the scanner upgrade. A run between 3 and 4 seconds passes but prints a warning that names the ADR-0005 trigger. A new ADR amending ADR-0005 clause 2 records the 4-second check limit and why it was chosen, and keeps 3 seconds as the target that triggers ADR-0005.
+
 ## Later, not the first release
 
 - File watching so entries update without a manual refresh.

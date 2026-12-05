@@ -4819,7 +4819,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-093
-    status: done
+    status: todo
     title: Plugin view types, tone tokens, and badge, stats, list and table
       primitives behind one PluginView
     description: This task adds src/shared/pluginViews.ts, with TypeScript types
@@ -4897,7 +4897,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-095
-    status: done
+    status: todo
     title: Feed the scanner's top-folder names to contributionApplies for `when` rules
     description: "T-089 defines `contributionApplies(contribution, topLevelNames)`
       in src/main/plugins/registry.ts, which reads the contribution's `when.files`
@@ -5646,3 +5646,221 @@ tasks:
         its plugin cases."
     risk: medium
     estimate: S
+  - id: T-113
+    status: todo
+    title: The 100-repo listing e2e check fails only above 4 s and warns between 3
+      and 4 s, using shared constants
+    description: Adds the exported constants `LIST_TARGET_MS = 3000` and
+      `LIST_FAIL_MS = 4000` and one exported function, `classifyListingTime(ms)`,
+      to `e2e/clickAndTimeScan.ts`. The e2e test "lists 100 repos within 3
+      seconds" in `e2e/readonly-offline.spec.ts` then fails only above 4000 ms and
+      prints a warning between 3000 and 4000 ms. Today the check fails on a loaded
+      machine and costs a delivery round even on tasks that never touch the
+      scanner, while 3000 ms stays the ADR-0005 clause 2 trigger. The task assumes
+      the refresh measurement taken by `clickAndTimeScan` is correct and leaves it
+      unchanged.
+    requirementIds:
+      - R-117
+    adrRefs:
+      - ADR-0050
+      - ADR-0005
+      - ADR-0022
+    dependsOn: []
+    acceptanceCriteria:
+      - "`e2e/clickAndTimeScan.ts` exports `LIST_TARGET_MS` with the value 3000
+        and `LIST_FAIL_MS` with the value 4000."
+      - "`e2e/clickAndTimeScan.ts` exports `classifyListingTime(ms: number)`. It
+        returns `{ verdict: 'pass' }`, `{ verdict: 'warn', message: string }` or
+        `{ verdict: 'fail', message: string }`, and its only thresholds are
+        `LIST_TARGET_MS` and `LIST_FAIL_MS`."
+      - "`test/clickAndTimeScan.test.ts` has table rows asserting that 3000 gives
+        `pass`, 3001 gives `warn`, 4000 gives `warn` and 4001 gives `fail`."
+      - "`test/clickAndTimeScan.test.ts` has a row asserting that the `warn`
+        message for 3001 contains `3001`, `ADR-0005` and `3-second target`. It
+        also asserts that the `fail` message for 4001 contains `4001` and `4000`."
+      - "`test/clickAndTimeScan.test.ts` asserts that
+        `clickAndTimeScan.toString()` contains none of `LIST_TARGET_MS`,
+        `LIST_FAIL_MS` or `classifyListingTime`, because `page.evaluate` runs that
+        function's source in the page. The cases already in that file pass
+        unchanged."
+      - In `e2e/readonly-offline.spec.ts`, the test keeps the title `lists 100
+        repos within 3 seconds` and passes `refreshMs` to `classifyListingTime`.
+        On `warn` it calls `console.warn` with the returned message, and on `fail`
+        the test fails with the returned message. The test body in this diff holds
+        no numeric literal 3000 or 4000.
+      - The ADR-0005 file in `docs/adr/` gains exactly one line in its Relations
+        section, `Amended by ADR-0050`, using the id that ADR-0050 is assigned.
+        The diff leaves its Context, Decision and Consequences sections unchanged.
+      - "`pnpm test` and `pnpm run test:e2e` pass."
+    outOfScope:
+      - "Making the scanner faster: T-115."
+      - "The benchmark script: T-114."
+      - Changing what the e2e refresh time measures. It still runs from the
+        Refresh click to scanFinished, and no task changes that.
+      - Setting `LIST_FAIL_MS` back to 3000 after the upgrade, which ADR-0050
+        clause 5 rules out without a new ADR.
+      - The 3000 ms limit in `src/main/scan/__tests__/orchestrator.bench.test.ts`,
+        which mocks git and stays as it is.
+    risk: low
+    estimate: S
+  - id: T-114
+    status: todo
+    title: Committed scan benchmark `bench:scan` with a walk vs git-details
+      breakdown, and a lint rule banning worker_threads in src/main/scan
+    description: "This is the first step of the scanner upgrade: measure before
+      changing anything. It adds `src/main/scan/scanTimings.ts`, a pure function
+      that turns timed scan events into a phase breakdown. It also adds
+      `scripts/bench-scan.mts`, run as `pnpm run bench:scan`, which builds the
+      100-repo fixture with `e2e/fixtures/buildFixtures.ts` in a temporary folder,
+      runs `runScan` from `src/main/scan/orchestrator.ts` with real git through
+      `runGit`, and prints where the refresh spent its time, including main-thread
+      event-loop delay. It adds the parsed-import rule from ADR-0051 clause 6 to
+      `scripts/check-git-boundaries.mts`, and it trusts the fixture builder while
+      treating the fixture repos as hostile scanned repos."
+    requirementIds:
+      - R-114
+      - R-116
+    adrRefs:
+      - ADR-0051
+      - ADR-0001
+      - ADR-0003
+      - ADR-0005
+      - ADR-0006
+    dependsOn: []
+    acceptanceCriteria:
+      - "`src/main/scan/scanTimings.ts` exports `summarizeScanTimings(events)`.
+        Each event has a `type` (`scanStarted`, `repoFound`, `repoDetails`,
+        `repoError` or `scanFinished`), an `at` time in ms and an optional
+        `realpath`. The function returns `repoCount`, `firstNameMs`, `lastNameMs`
+        (the last `repoFound` minus `scanStarted`), `detailsEndMs` (the last
+        `repoDetails` or `repoError` minus `scanStarted`), `totalMs`, and the gap
+        from each repo's `repoFound` to its details as `p50Ms`, `p95Ms` and
+        `maxMs`."
+      - "`src/main/scan/__tests__/scanTimings.test.ts` checks
+        `summarizeScanTimings` against a hand-built event list with known times
+        and asserts every returned field."
+      - "`src/main/scan/__tests__/scanTimings.test.ts` has a case where a repo
+        ends in `repoError`, and asserts that this repo counts toward
+        `detailsEndMs` and the gap stats."
+      - "`src/main/scan/__tests__/scanTimings.test.ts` has an empty-scan case:
+        `scanStarted` then `scanFinished` gives `repoCount` 0 and null for the
+        name and gap fields."
+      - "`scripts/bench-scan.mts` builds the fixture with the fixture builder in
+        `e2e/fixtures/buildFixtures.ts`, in a new `mkdtemp` folder under
+        `os.tmpdir()`. It calls `runScan` with that folder as the only root, with
+        fetch off and counts off, and removes the folder in a `finally` block. It
+        never reads the user's settings or roots."
+      - "`scripts/bench-scan.mts` accepts `--count <n>` (default 100), `--runs
+        <n>` (default 5) and `--load <n>` (default 0). `--load` starts n child
+        `node -e` busy-loop processes before the first run and kills them in a
+        `finally` block."
+      - For each run, `scripts/bench-scan.mts` prints the fields from
+        `summarizeScanTimings`, plus the `perf_hooks.monitorEventLoopDelay` p99
+        and max between `scanStarted` and the last `repoFound`. After the runs it
+        prints the median and the max of `lastNameMs` across runs.
+      - "`scripts/bench-scan.mts` contains no `child_process` call that runs git.
+        Apart from fixture building, every git command it causes goes through
+        `runScan`. `pnpm run lint:git` passes with no exemption naming
+        `scripts/bench-scan.mts`."
+      - '`package.json` gains `"bench:scan": "tsx scripts/bench-scan.mts"`.
+        `test/benchScan.test.ts` reads `package.json` and asserts that neither the
+        `test` script nor the `test:e2e` script contains `bench:scan` or
+        `bench-scan`.'
+      - "`docs/perf/scan-100.md` is created with a Baseline section. It holds the
+        output of `pnpm run bench:scan` and of `pnpm run bench:scan -- --load 4`
+        on the current scanner, plus the machine's CPU model and core count."
+      - "`scripts/check-git-boundaries.mts` reports a violation for any file under
+        `src/main/scan/` that names `worker_threads` or `node:worker_threads` in a
+        static import, an `export ... from`, a dynamic `import()` or a `require()`
+        call. It uses the module-specifier walk that already parses files with
+        TypeScript."
+      - "`test/git-boundaries.test.ts` has a sample case for each of the four
+        import forms in a `src/main/scan/` file, asserting that it is reported. It
+        also asserts that none of these is reported: the same import in
+        `src/main/git/sample.ts`, a comment naming `worker_threads` under
+        `src/main/scan/`, and a string literal naming it there."
+      - "`pnpm test` passes."
+    outOfScope:
+      - "Making the scan faster: T-115."
+      - "Changing the e2e timing check: T-113."
+      - Running the benchmark in `pnpm test` or `pnpm run test:e2e`, which
+        ADR-0051 clause 2 forbids.
+      - Timing each git command inside `runGit`, and any change to `src/main/git/`.
+      - Moving the walk to a worker thread. That needs a new ADR amending ADR-0003
+        (R-116), and that ADR lifts this task's import rule.
+    risk: high
+    estimate: M
+  - id: T-115
+    status: todo
+    title: Tune the scanner within ADR-0003 so 100 repo names list within 2 s under load
+    description: "Uses the T-114 baseline to make the 100-repo walk and name
+      streaming finish within 2000 ms under `--load 4`. It stays inside ADR-0003's
+      design and uses only the tuning that ADR-0051 clause 4 allows: bounded
+      concurrent `fs.readdir` in `src/main/scan/walker.ts`, fewer `stat`, `lstat`
+      and `realpath` calls, cheaper matching in `src/main/scan/ignorePatterns.ts`,
+      and a pool size of at most 8 in `src/main/scan/pool.ts`. It trusts the
+      benchmark from T-114 and the timing check from T-113, and it does not change
+      how git runs."
+    requirementIds:
+      - R-115
+      - R-116
+    adrRefs:
+      - ADR-0051
+      - ADR-0003
+      - ADR-0007
+      - ADR-0001
+      - ADR-0006
+      - ADR-0005
+      - ADR-0019
+      - ADR-0022
+    dependsOn:
+      - T-113
+      - T-114
+    acceptanceCriteria:
+      - "`docs/perf/scan-100.md` gains an After section with the output of `pnpm
+        run bench:scan -- --load 4` on the changed scanner, from the same machine
+        as the Baseline. The max of `lastNameMs` it prints across the 5 runs is at
+        most 2000."
+      - "`src/main/scan/walker.ts` exports `WALK_CONCURRENCY`, a number from 2 to
+        32. A new case in `test/main/scan/walker.test.ts` spies on `readdir` and
+        asserts that the number of `readdir` calls in flight never exceeds
+        `WALK_CONCURRENCY` on a fixture with 3 levels and 30 repos."
+      - A new case in `test/main/scan/walker.test.ts` asserts that a 3-level,
+        30-repo fixture yields exactly the expected set of repo realpaths and
+        folder errors. The order of emission is not asserted.
+      - The existing cases in `test/main/scan/walker.test.ts` pass unchanged,
+        including the cases that check symlinks below the root are not followed
+        and that repos are deduped by realpath.
+      - "`DEFAULT_CONCURRENCY` in `src/main/scan/pool.ts` is at most 8. The case
+        'never has more than 8 git detail jobs in flight' in
+        `src/main/scan/__tests__/orchestrator.test.ts` passes unchanged."
+      - The case 'emits repoFound for a repo before any git command runs for it'
+        in `src/main/scan/__tests__/orchestrator.test.ts` passes unchanged.
+      - "`test/git-allowlist.test.ts`, `test/run-git.test.ts`,
+        `test/unit/allowlistUnchanged.test.ts` and
+        `src/renderer/selectors/repoList.test.ts` pass unchanged."
+      - "`pnpm run lint:git` passes, so no file under `src/main/scan/` imports
+        `worker_threads`."
+      - In `pnpm run test:e2e`, `e2e/layoutShift.spec.ts` passes unchanged, and
+        the test 'lists 100 repos within 3 seconds' in
+        `e2e/readonly-offline.spec.ts` passes.
+    outOfScope:
+      - Changes to `src/main/git/`, the git allowlist or `runGit`. ADR-0001 and
+        ADR-0006 stay as they are, and `test/git-allowlist.test.ts`,
+        `test/run-git.test.ts` and `test/unit/allowlistUnchanged.test.ts` guard
+        them.
+      - Renderer changes under `src/renderer/`. Skeleton and layout behaviour is
+        guarded by `e2e/layoutShift.spec.ts`, and no task changes the renderer for
+        this upgrade.
+      - Moving the walk off the main thread, starting git details before the walk
+        ends, or any other change to an ADR-0003 clause. If the T-114 baseline
+        shows that main-thread contention is the cost, that needs a new ADR
+        amending ADR-0003 and a new task (R-116).
+      - Making git details, fetch or host counts faster. T-114 profiles them, but
+        they are not part of the 2000 ms time.
+      - "Changing the e2e check limits: T-113 and ADR-0050 clause 5."
+      - Changing the 3000 ms limit in
+        `src/main/scan/__tests__/orchestrator.bench.test.ts`.
+      - "Plugin jobs in the pool: T-096."
+    risk: high
+    estimate: M
