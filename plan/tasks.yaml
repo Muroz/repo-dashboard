@@ -4692,7 +4692,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-090
-    status: todo
+    status: done
     title: Plugin IPC handlers, file-or-folder picker and preload API
     description: Adds `src/main/plugins/pluginIpc.ts`, which exposes list, pick,
       review, confirm-warning, approve, disable and remove to the renderer, and

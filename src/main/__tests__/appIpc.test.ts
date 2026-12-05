@@ -1,7 +1,7 @@
 // Drives the real IPC wiring from `appIpc.ts` against stores in a fresh temp
 // userData folder and a temp HOME, as on a first launch.
 
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -126,6 +126,46 @@ describe('the settings update channel and the theme', () => {
       expect(app.settings.get().theme).toBe(theme);
     },
   );
+});
+
+describe('the plugin channels', () => {
+  it('registers all seven channels', async () => {
+    const app = await launch();
+    const channels = [...app.handlers.keys()].filter((channel) => channel.startsWith('plugins:')).sort();
+    expect(channels).toEqual(
+      [
+        'plugins:approve',
+        'plugins:confirmWarning',
+        'plugins:disable',
+        'plugins:list',
+        'plugins:pick',
+        'plugins:remove',
+        'plugins:review',
+      ].sort(),
+    );
+  });
+
+  it('stores a picked executable as a disabled plugin in settings.json, then removes it', async () => {
+    const app = await launch();
+    const plugin = path.join(base, 'size-plugin');
+    writeFileSync(plugin, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const sender = { id: 'window' };
+    app.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [plugin] });
+
+    const record = { path: plugin, kind: 'executable', enabled: false, approvedHashes: null };
+    await expect(app.handlers.get(IPC_CHANNELS.pluginsPick)!({ sender })).resolves.toEqual({ ok: true, plugin: record });
+    expect(app.showOpenDialog.mock.calls).toEqual([[{ sender }, { properties: ['openFile', 'openDirectory'] }]]);
+    expect(app.settings.get().plugins).toEqual([record]);
+    expect(await app.handlers.get(IPC_CHANNELS.pluginsList)!({ sender })).toEqual([record]);
+    // An executable's review stops at the warning, so nothing runs here.
+    await expect(app.handlers.get(IPC_CHANNELS.pluginsReview)!({ sender }, plugin)).resolves.toEqual({
+      stage: 'warning',
+      path: plugin,
+    });
+
+    await expect(app.handlers.get(IPC_CHANNELS.pluginsRemove)!({ sender }, plugin)).resolves.toEqual({ ok: true });
+    expect(app.settings.get().plugins).toEqual([]);
+  });
 });
 
 describe('the issue and pull request counts setting (ADR-0043 clause 1)', () => {

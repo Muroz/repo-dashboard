@@ -159,6 +159,33 @@ const api: RepoDashboardApi = {
   openRepoHostList(realpath, kind) {
     return ipcRenderer.invoke(IPC_CHANNELS.repoOpenHostList, { realpath, kind });
   },
+  plugins: {
+    list() {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginsList);
+    },
+    pick() {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginsPick);
+    },
+    review(path) {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginsReview, path);
+    },
+    confirmWarning(path) {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginsConfirmWarning, path);
+    },
+    approve(path, { command, manifest }) {
+      return ipcRenderer.invoke(
+        IPC_CHANNELS.pluginsApprove,
+        path,
+        manifest === undefined ? { command } : { command, manifest },
+      );
+    },
+    disable(path) {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginsDisable, path);
+    },
+    remove(path) {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginsRemove, path);
+    },
+  },
 };
 
 contextBridge.exposeInMainWorld('repoDashboard', api);

@@ -14,6 +14,8 @@ import { registerOpenIpc, type OpenIpcDeps } from './openIpc';
 import type { NotesStore } from './persistence/notesStore';
 import { registerSettingsIpc } from './persistence/settingsIpc';
 import type { SettingsStore } from './persistence/settingsStore';
+import { registerPluginIpc } from './plugins/pluginIpc';
+import { createPluginRegistry } from './plugins/registry';
 import { registerSettingsHandlers, type SettingsHandlersDeps } from './ipc/settingsHandlers';
 import { registerScanAndNotesIpc, type ScanAndNotesIpcDeps } from './scanAndNotesIpc';
 import { applyTheme } from './theme';
@@ -68,5 +70,11 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     getSettings: () => deps.getSettingsStore().get(),
   });
   registerWorktreeDetailsIpc({ ipcMain, scannedRepos: scan.scannedRepos });
+  registerPluginIpc({
+    ipcMain,
+    showOpenDialog: deps.showOpenDialog,
+    registry: createPluginRegistry({ getStore: deps.getSettingsStore }),
+    listPlugins: () => deps.getSettingsStore().get().plugins,
+  });
   return scan;
 }
