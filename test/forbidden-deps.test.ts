@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { findForbidden, isForbiddenPackage } from '../scripts/check-forbidden-deps.mts';
+
+const root = path.resolve(__dirname, '..');
 
 describe('findForbidden', () => {
   it.each([
@@ -91,6 +95,36 @@ describe('findForbidden', () => {
   it('does not read source strings such as test ids as icon packages', () => {
     const text = `<span data-testid="refresh-icon" />; const h = 'var(--size-icon-sm)'; const f = 'icons/Gear';`;
     expect(findForbidden({}, [{ file: 'src/x.tsx', text }])).toEqual([]);
+  });
+
+  // ADR-0049 clause 5: plugin documents use the app's own restricted parser.
+  it.each([
+    'marked',
+    'markdown-it',
+    'react-markdown',
+    'showdown',
+    'commonmark',
+    'remark',
+    'remark-gfm',
+    'micromark',
+    'micromark-extension-gfm',
+  ])('flags the Markdown package %s in every dependency field', (name) => {
+    for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+      expect(findForbidden({ [field]: { [name]: '1.0.0' } }, [])).toEqual([`package.json ${field}: ${name}`]);
+    }
+  });
+
+  it.each(['tiptap-markdown', 'markedjs-extra', 'remarkable', 'micromarkdown', '@types/marked-x', 'unified'])(
+    'allows %s, which the anchored Markdown names do not match',
+    (name) => {
+      expect(findForbidden({ dependencies: { [name]: '1' } }, [])).toEqual([]);
+    },
+  );
+
+  it('passes the dependencies in this repo’s package.json', () => {
+    const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as Record<string, unknown>;
+    expect(pkg.dependencies).toHaveProperty('tiptap-markdown');
+    expect(findForbidden(pkg, [])).toEqual([]);
   });
 
   it('passes clean inputs', () => {

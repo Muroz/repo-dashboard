@@ -1,6 +1,8 @@
 // Fails when package.json or src/ references an auto-updater, crash reporter,
 // telemetry or analytics package, which ADR-0002 bars, or an icon package,
-// which ADR-0034 clause 3 bars because the icons are vendored inline SVG.
+// which ADR-0034 clause 3 bars because the icons are vendored inline SVG. It
+// also fails when package.json lists a Markdown parser, which ADR-0049 clause 5
+// bars because plugin documents go through the app's own restricted parser.
 
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -48,6 +50,9 @@ const ANALYTICS_VENDORS = new Set([
 // strings such as `'refresh-icon'` would match too.
 const ICON_FAMILY = /(?:^|[/@-])(?:icons?|lucide|heroicons|octicons|fontawesome|font-awesome|feather|iconify)(?:$|[/-])/;
 
+// Anchored at both ends, so the editor's `tiptap-markdown` stays allowed.
+const MARKDOWN_PACKAGE = /^(?:marked|markdown-it|react-markdown|showdown|commonmark|remark(?:-.*)?|micromark(?:-.*)?)$/;
+
 // Packages that match the patterns above but send nothing or draw no icons.
 const ALLOWED_PACKAGES = new Set<string>();
 
@@ -90,7 +95,10 @@ export function isForbiddenPackage(name: string): boolean {
 }
 
 export function isForbiddenDependency(name: string): boolean {
-  return isForbiddenPackage(name) || (!ALLOWED_PACKAGES.has(name) && ICON_FAMILY.test(name.toLowerCase()));
+  if (isForbiddenPackage(name)) return true;
+  if (ALLOWED_PACKAGES.has(name)) return false;
+  const lower = name.toLowerCase();
+  return ICON_FAMILY.test(lower) || MARKDOWN_PACKAGE.test(lower);
 }
 
 /** Returns one message per violation. */
@@ -141,7 +149,7 @@ async function main(): Promise<void> {
   >;
   const problems = findForbidden(packageJson, await readSources('src'));
   if (problems.length > 0) {
-    console.error('Forbidden dependencies or APIs found (see ADR-0002 and ADR-0034):');
+    console.error('Forbidden dependencies or APIs found (see ADR-0002, ADR-0034 and ADR-0049):');
     for (const problem of problems) console.error(`  ${problem}`);
     process.exit(1);
   }

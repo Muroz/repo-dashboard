@@ -5406,7 +5406,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-107
-    status: todo
+    status: done
     title: "Lint rules for plugin views: no HTML sinks, Mermaid only in
       MermaidBlock, no Markdown packages"
     description: Adds the parsed-code checks that the plugin view tasks rely on,

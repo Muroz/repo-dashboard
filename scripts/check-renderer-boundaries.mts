@@ -9,7 +9,11 @@
 // not name `openPath`, `openExternal` or a web address at all. Only
 // `selectors/repoList.ts` may import `ALL_PROJECT_TYPES`, and only
 // `components/Select.tsx` may import `@radix-ui/react-select` or contain a native
-// `<select>` element. The rules are in:
+// `<select>` element. No file under `plugins/` may insert markup through
+// `dangerouslySetInnerHTML`, `innerHTML`, `outerHTML` or `insertAdjacentHTML`,
+// except that `plugins/MermaidBlock.tsx` may use `dangerouslySetInnerHTML` for
+// the SVG Mermaid draws. Only that file may import `mermaid`, and no file may
+// import a module from a URL. The rules are in:
 // - ADR-0025, docs/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md
 // - ADR-0024 clause 2, docs/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md
 // - ADR-0034 clauses 1, 2 and 4, docs/adr/0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md
@@ -18,6 +22,7 @@
 // - ADR-0038 clause 4
 // - ADR-0041 clause 5
 // - ADR-0045 clauses 1 and 2
+// - ADR-0049 clauses 2 and 7
 //
 // Usage: tsx scripts/check-renderer-boundaries.mts [folder]   (default: src/renderer)
 //
@@ -28,7 +33,9 @@
 // rule parses only .ts/.tsx files (not tests) and .css files, and the opening
 // and project-type rules only .ts/.tsx files (not tests). The Radix Select rule
 // parses every .ts/.tsx file and the native select rule every .tsx file, tests
-// included. None of these six reads comments.
+// included. The markup rule parses every .ts/.tsx file under `plugins/`, and the
+// Mermaid and URL import rules every .ts/.tsx file, tests included. None of
+// these parsing rules reads comments.
 //
 // The main process picks the theme by setting `nativeTheme.themeSource`, and
 // Chromium then applies `@media (prefers-color-scheme: dark)` in `tokens.css`
@@ -320,6 +327,104 @@ function nativeSelectHits(text: string, file: string): Hit[] {
   return hits;
 }
 
+/** The subfolder of the scanned folder that holds the plugin view components. */
+const PLUGINS_FOLDER = 'plugins/';
+
+/** The one plugin view that may import Mermaid and insert the SVG it returns. */
+const MERMAID_FILE = `${PLUGINS_FOLDER}MermaidBlock.tsx`;
+
+const SET_INNER_HTML = 'dangerouslySetInnerHTML';
+const HTML_PROPERTIES = new Set(['innerHTML', 'outerHTML']);
+const INSERT_HTML = 'insertAdjacentHTML';
+const markupMessage = (what: string): string =>
+  `${what} in a plugin view; render plugin values as text (ADR-0049 clause 2)`;
+
+/** The text of a property name written as `a`, `'a'` or `['a']`, or undefined for any other name. */
+function propertyNameText(name: ts.PropertyName): string | undefined {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
+  if (ts.isComputedPropertyName(name) && ts.isStringLiteralLike(name.expression)) return name.expression.text;
+  return undefined;
+}
+
+/**
+ * ADR-0049 clause 2, for one .ts/.tsx file under `plugins/`: a
+ * `dangerouslySetInnerHTML` JSX attribute or object property outside
+ * `MermaidBlock.tsx`, any assignment to `innerHTML` or `outerHTML`, and any
+ * `insertAdjacentHTML` access, called or not.
+ */
+function markupHits(text: string, file: string): Hit[] {
+  const source = parseScript(text, file);
+  const hits: Hit[] = [];
+  const add = (node: ts.Node, what: string): void => {
+    hits.push({ offset: node.getStart(source), message: markupMessage(what) });
+  };
+  const visit = (node: ts.Node): void => {
+    if (file !== MERMAID_FILE) {
+      if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && node.name.text === SET_INNER_HTML) {
+        add(node, SET_INNER_HTML);
+      }
+      // Props passed as an object, as in `<div {...{ dangerouslySetInnerHTML }} />` or `createElement`.
+      if (
+        (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
+        propertyNameText(node.name) === SET_INNER_HTML
+      ) {
+        add(node, SET_INNER_HTML);
+      }
+    }
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    ) {
+      let left: ts.Expression = node.left;
+      while (ts.isParenthesizedExpression(left)) left = left.expression;
+      const target = member(left);
+      if (target && HTML_PROPERTIES.has(target.name)) add(node, `assignment to ${target.name}`);
+    }
+    if (member(node)?.name === INSERT_HTML) add(node, INSERT_HTML);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return hits;
+}
+
+const MERMAID_MODULE = /^mermaid(?:\/|$)/;
+
+// A scheme such as `https:` or `data:`, or a protocol-relative `//host`.
+// `node:` names a Node built-in, not a place to download code from.
+const URL_MODULE = /^(?:[a-z][a-z\d+.-]*:|\/\/)/i;
+const NODE_BUILTIN = /^node:/;
+
+/**
+ * ADR-0049 clause 7, for one .ts/.tsx file: an import, re-export, import type
+ * or `import()` of `mermaid` or `mermaid/…` outside `plugins/MermaidBlock.tsx`,
+ * and of any URL in every file.
+ */
+function moduleSourceHits(text: string, file: string): Hit[] {
+  const source = parseScript(text, file);
+  const hits: Hit[] = [];
+  const visit = (node: ts.Node): void => {
+    const module = importedModule(node);
+    if (module && ts.isStringLiteralLike(module)) {
+      if (MERMAID_MODULE.test(module.text) && file !== MERMAID_FILE) {
+        hits.push({
+          offset: node.getStart(source),
+          message: `import of ${module.text} outside ${MERMAID_FILE}; only that file loads Mermaid (ADR-0049 clause 7)`,
+        });
+      }
+      if (URL_MODULE.test(module.text) && !NODE_BUILTIN.test(module.text)) {
+        hits.push({
+          offset: node.getStart(source),
+          message: `import of the URL ${module.text}; the renderer loads only bundled code (ADR-0049 clause 7)`,
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return hits;
+}
+
 const previewTokenMessage =`${PREVIEW_TOKEN}* token outside the theme picker (ADR-0035)`;
 
 /** ADR-0035 clause 3, for one .css file. */
@@ -453,6 +558,14 @@ export const RULES: readonly Rule[] = [
     // ADR-0045 clause 1.
     find: (text, file) => (file.endsWith('.tsx') && file !== SELECT_FILE ? nativeSelectHits(text, file) : []),
   },
+  {
+    // ADR-0049 clause 2.
+    find: (text, file) => (file.startsWith(PLUGINS_FOLDER) && SCRIPT_FILE.test(file) ? markupHits(text, file) : []),
+  },
+  {
+    // ADR-0049 clause 7.
+    find: (text, file) => (SCRIPT_FILE.test(file) ? moduleSourceHits(text, file) : []),
+  },
 ];
 
 function lineAt(text: string, offset: number): number {
@@ -500,14 +613,14 @@ function main(): void {
   const violations = findViolations(readSources(folder), folder);
   if (violations.length > 0) {
     console.error(
-      `Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035, ADR-0038, ADR-0041, ADR-0042 and ADR-0045):`,
+      `Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035, ADR-0038, ADR-0041, ADR-0042, ADR-0045 and ADR-0049):`,
     );
     for (const { file, line, message } of violations) console.error(`${file}:${line}: ${message}`);
     process.exitCode = 1;
     return;
   }
   console.log(
-    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell, ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE}, ${SELECT_PACKAGE} and native <select> only in ${SELECT_FILE}, under ${folder}.`,
+    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell, ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE}, ${SELECT_PACKAGE} and native <select> only in ${SELECT_FILE}, no markup sinks in ${PLUGINS_FOLDER}, mermaid only in ${MERMAID_FILE}, no URL imports, under ${folder}.`,
   );
 }
 

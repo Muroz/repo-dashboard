@@ -636,6 +636,195 @@ describe('findViolations: native select elements', () => {
   });
 });
 
+// ADR-0049 clause 2. The scanned folder is src/renderer, as in `pnpm run lint:renderer`.
+describe('findViolations: markup in plugin views', () => {
+  const report = (text: string, file = 'src/renderer/plugins/Table.tsx'): string[] =>
+    findViolations([{ file, text }], 'src/renderer').map((v) => `${v.line}: ${v.message}`);
+  const hit = (line: number, what: string): string =>
+    `${line}: ${what} in a plugin view; render plugin values as text (ADR-0049 clause 2)`;
+
+  it.each([
+    ['a dangerouslySetInnerHTML attribute', 'x;\nconst e = <div dangerouslySetInnerHTML={{ __html: s }} />;', 'dangerouslySetInnerHTML'],
+    ['dangerouslySetInnerHTML in spread props', 'x;\nconst e = <div {...{ dangerouslySetInnerHTML: h }} />;', 'dangerouslySetInnerHTML'],
+    ['a shorthand dangerouslySetInnerHTML prop', "x;\ncreateElement('div', { dangerouslySetInnerHTML });", 'dangerouslySetInnerHTML'],
+    ['a quoted dangerouslySetInnerHTML key', "x;\nconst p = { 'dangerouslySetInnerHTML': h };", 'dangerouslySetInnerHTML'],
+    ['a computed dangerouslySetInnerHTML key', "x;\nconst p = { ['dangerouslySetInnerHTML']: h };", 'dangerouslySetInnerHTML'],
+    ['an innerHTML assignment', 'x;\nel.innerHTML = s;', 'assignment to innerHTML'],
+    ['an outerHTML assignment', 'x;\nel.outerHTML = s;', 'assignment to outerHTML'],
+    ['an innerHTML += assignment', 'x;\nel.innerHTML += s;', 'assignment to innerHTML'],
+    ['an innerHTML ??= assignment in parentheses', 'x;\n(el.innerHTML) ??= s;', 'assignment to innerHTML'],
+    ["an el['innerHTML'] assignment", "x;\nel['innerHTML'] = s;", 'assignment to innerHTML'],
+    ["an el['outerHTML'] assignment", "x;\nel['outerHTML'] = s;", 'assignment to outerHTML'],
+    ['an insertAdjacentHTML call', "x;\nel.insertAdjacentHTML('beforeend', s);", 'insertAdjacentHTML'],
+    ["an el['insertAdjacentHTML'] call", "x;\nel['insertAdjacentHTML']('beforeend', s);", 'insertAdjacentHTML'],
+    ['an insertAdjacentHTML read', 'x;\nconst f = el.insertAdjacentHTML;', 'insertAdjacentHTML'],
+  ])('reports %s', (_name, text, what) => {
+    expect(report(text)).toEqual([hit(2, what)]);
+  });
+
+  it.each([
+    ['reads of innerHTML and outerHTML', "const a = el.innerHTML;\nconst b = el['outerHTML'];\nif (el.innerHTML === s) f();"],
+    ['the names in comments and strings', "// el.innerHTML = s\nconst s = 'dangerouslySetInnerHTML insertAdjacentHTML';"],
+    ['other properties', "el.textContent = s;\nel['innerText'] = s;\nel.insertAdjacentText('beforeend', s);"],
+    ['an element access with a variable key', 'el[key] = s;'],
+  ])('ignores %s', (_name, text) => {
+    expect(report(text)).toEqual([]);
+  });
+
+  it('allows dangerouslySetInnerHTML only in src/renderer/plugins/MermaidBlock.tsx', () => {
+    const text = 'const e = <div dangerouslySetInnerHTML={{ __html: svg }} />;';
+    expect(report(text, 'src/renderer/plugins/MermaidBlock.tsx')).toEqual([]);
+    for (const file of [
+      'src/renderer/plugins/nested/MermaidBlock.tsx',
+      'src/renderer/plugins/MermaidBlock.test.tsx',
+      'src/renderer/plugins/Document.tsx',
+    ]) {
+      expect(report(text, file)).toEqual([hit(1, 'dangerouslySetInnerHTML')]);
+    }
+  });
+
+  it('reports innerHTML and insertAdjacentHTML in MermaidBlock.tsx too', () => {
+    const text = "el.innerHTML = svg;\nel.insertAdjacentHTML('beforeend', svg);";
+    expect(report(text, 'src/renderer/plugins/MermaidBlock.tsx')).toEqual([
+      hit(1, 'assignment to innerHTML'),
+      hit(2, 'insertAdjacentHTML'),
+    ]);
+  });
+
+  it.each([
+    ['a file outside plugins/', 'src/renderer/components/Card.tsx'],
+    ['a plugins/ folder deeper down', 'src/renderer/views/plugins/Card.tsx'],
+    ['a file that is not .ts or .tsx', 'src/renderer/plugins/notes.md'],
+  ])('does not apply to %s', (_name, file) => {
+    expect(report('el.innerHTML = s;', file)).toEqual([]);
+  });
+
+  it('reads a .ts file under plugins/ too', () => {
+    expect(report('el.outerHTML = s;', 'src/renderer/plugins/documentBlocks.ts')).toEqual([hit(1, 'assignment to outerHTML')]);
+  });
+
+  it.each([
+    ['dangerouslySetInnerHTML', 'export const e = <div dangerouslySetInnerHTML={{ __html: s }} />;', 'dangerouslySetInnerHTML'],
+    ['an innerHTML assignment', 'el.innerHTML = s;', 'assignment to innerHTML'],
+    ['an outerHTML assignment', 'el.outerHTML = s;', 'assignment to outerHTML'],
+    ['an insertAdjacentHTML call', "el.insertAdjacentHTML('beforeend', s);", 'insertAdjacentHTML'],
+    ["an el['innerHTML'] assignment", "el['innerHTML'] = s;", 'assignment to innerHTML'],
+    ["an el['outerHTML'] assignment", "el['outerHTML'] = s;", 'assignment to outerHTML'],
+    ["an el['insertAdjacentHTML'] call", "el['insertAdjacentHTML']('beforeend', s);", 'insertAdjacentHTML'],
+  ])('fails the script on %s in a plugin view, naming file and line', (_name, line, what) => {
+    const dir = fixture({ 'plugins/Table.tsx': `export const x = 1;\n${line}\n` });
+    const { status, output } = check(dir);
+    expect(status).toBe(1);
+    expect(output).toContain(`plugins/Table.tsx:2: ${what} in a plugin view`);
+  });
+
+  it('passes the script on dangerouslySetInnerHTML and a mermaid import in plugins/MermaidBlock.tsx', () => {
+    const dir = fixture({
+      'plugins/MermaidBlock.tsx': [
+        "import mermaid from 'mermaid';",
+        "const load = () => import('mermaid');",
+        'export const e = <div dangerouslySetInnerHTML={{ __html: svg }} />;',
+        '',
+      ].join('\n'),
+    });
+    const { status, output } = check(dir);
+    expect(output).toContain('lint:renderer');
+    expect(status).toBe(0);
+  });
+
+  it('fails the script on window.open and shell in a plugin view, naming file and line', () => {
+    const dir = fixture({
+      'plugins/Link.tsx': "import { shell } from 'electron';\nwindow.open(u);\nshell.openExternal(u);\n",
+    });
+    const { status, output } = check(dir);
+    expect(status).toBe(1);
+    expect(output).toMatch(/plugins\/Link\.tsx:1: shell imported from 'electron' in the renderer/);
+    expect(output).toMatch(/plugins\/Link\.tsx:2: window\.open in the renderer/);
+    expect(output).toMatch(/plugins\/Link\.tsx:3: shell\.openExternal in the renderer/);
+  });
+});
+
+// ADR-0049 clause 7. The scanned folder is src/renderer, as in `pnpm run lint:renderer`.
+describe('findViolations: where code may load from', () => {
+  const report = (text: string, file = 'src/renderer/plugins/Document.tsx'): string[] =>
+    findViolations([{ file, text }], 'src/renderer').map((v) => `${v.line}: ${v.message}`);
+  const mermaidHit = (line: number, module = 'mermaid'): string =>
+    `${line}: import of ${module} outside plugins/MermaidBlock.tsx; only that file loads Mermaid (ADR-0049 clause 7)`;
+  const urlHit = (line: number, url: string): string =>
+    `${line}: import of the URL ${url}; the renderer loads only bundled code (ADR-0049 clause 7)`;
+
+  it.each([
+    ['a static import', "x;\nimport mermaid from 'mermaid';", 'mermaid'],
+    ['a side-effect import', "x;\nimport 'mermaid';", 'mermaid'],
+    ['a dynamic import', "x;\nconst load = () => import('mermaid');", 'mermaid'],
+    ['a dynamic import of a plain template', 'x;\nconst load = () => import(`mermaid`);', 'mermaid'],
+    ['a subpath import', "x;\nimport m from 'mermaid/dist/mermaid.esm.mjs';", 'mermaid/dist/mermaid.esm.mjs'],
+    ['a re-export', "x;\nexport { default } from 'mermaid';", 'mermaid'],
+    ['an import type', "x;\ntype M = import('mermaid').Mermaid;", 'mermaid'],
+  ])('reports %s of mermaid outside MermaidBlock.tsx', (_name, text, module) => {
+    expect(report(text)).toEqual([mermaidHit(2, module)]);
+  });
+
+  it.each(['src/renderer/components/Card.tsx', 'src/renderer/plugins/MermaidBlock.test.tsx', 'src/renderer/plugins/nested/MermaidBlock.tsx'])(
+    'reports a mermaid import in %s',
+    (file) => {
+      expect(report("import mermaid from 'mermaid';", file)).toEqual([mermaidHit(1)]);
+    },
+  );
+
+  it('allows a mermaid import only in src/renderer/plugins/MermaidBlock.tsx', () => {
+    const text = "import mermaid from 'mermaid';\nconst load = () => import('mermaid');";
+    expect(report(text, 'src/renderer/plugins/MermaidBlock.tsx')).toEqual([]);
+  });
+
+  it.each([
+    ['modules whose names start with mermaid', "import a from 'mermaid-lite';\nimport b from './mermaid';"],
+    ['mermaid in a comment or string', "// import('mermaid')\nconst s = 'mermaid';\nload('mermaid');"],
+    ['a Node built-in', "import { readFileSync } from 'node:fs';\nconst p = import('node:path');"],
+    ['relative and package imports', "import a from './a';\nimport b from '../b';\nconst c = import('@scope/c');"],
+  ])('ignores %s', (_name, text) => {
+    expect(report(text)).toEqual([]);
+  });
+
+  it.each([
+    ['https://cdn.example/mermaid.js'],
+    ['http://cdn.example/mermaid.js'],
+    ['//cdn.example/mermaid.js'],
+    ['HTTPS://cdn.example/x.js'],
+    ['data:text/javascript,export default 1'],
+    ['blob:https://app/1234'],
+  ])('reports an import() of %s', (url) => {
+    expect(report(`x;\nconst load = () => import('${url}');`)).toEqual([urlHit(2, url)]);
+  });
+
+  it('reports a URL import in MermaidBlock.tsx and a static URL import elsewhere', () => {
+    const url = 'https://cdn.example/mermaid.js';
+    expect(report(`const m = import('${url}');`, 'src/renderer/plugins/MermaidBlock.tsx')).toEqual([urlHit(1, url)]);
+    expect(report(`import m from '${url}';`, 'src/renderer/App.tsx')).toEqual([urlHit(1, url)]);
+  });
+
+  it('ignores files that are not .ts or .tsx', () => {
+    expect(report("import('https://cdn.example/mermaid.js'); import 'mermaid';", 'src/renderer/notes.md')).toEqual([]);
+  });
+
+  it('fails the script on a mermaid import and import() outside MermaidBlock.tsx, naming file and line', () => {
+    const dir = fixture({
+      'plugins/Document.tsx': "import mermaid from 'mermaid';\nconst load = () => import('mermaid');\n",
+    });
+    const { status, output } = check(dir);
+    expect(status).toBe(1);
+    expect(output).toContain('plugins/Document.tsx:1: import of mermaid outside plugins/MermaidBlock.tsx');
+    expect(output).toContain('plugins/Document.tsx:2: import of mermaid outside plugins/MermaidBlock.tsx');
+  });
+
+  it('fails the script on an import() of a URL, naming file and line', () => {
+    const dir = fixture({ 'views/Repo.tsx': "export const x = 1;\nconst m = import('https://cdn.example/mermaid.js');\n" });
+    const { status, output } = check(dir);
+    expect(status).toBe(1);
+    expect(output).toContain('views/Repo.tsx:2: import of the URL https://cdn.example/mermaid.js');
+  });
+});
+
 describe('package.json wiring', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
     scripts: Record<string, string>;
