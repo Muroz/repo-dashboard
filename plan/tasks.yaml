@@ -5213,7 +5213,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-103
-    status: todo
+    status: done
     title: Mark ADR-0001 and ADR-0002 as amended and describe plugins in the README
     description: This task adds an `Amended by ADR-0048` line to the Relations
       sections of the ADR-0001 and ADR-0002 files in docs/adr/ and changes nothing
