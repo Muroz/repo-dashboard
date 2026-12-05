@@ -4508,8 +4508,13 @@ tasks:
     acceptanceCriteria:
       - "`shellEnv.ts` exports `ensureShellEnv()`, which spawns the shell from
         `os.userInfo().shell` (or `/bin/zsh` when that path is not absolute) with
-        argv `['-l', '-c', '/usr/bin/env -0']`, `shell: false` and the home folder
-        as `cwd`, and parses the NUL-separated output into an object."
+        argv `['-ilc', <command>]`, where the command prints a random marker,
+        runs `/usr/bin/env -0` and prints the marker again, with `shell: false`
+        and the home folder as `cwd`. The interactive login shell loads
+        `.zshrc`, where pnpm, nvm and fnm usually set PATH."
+      - "`ensureShellEnv()` parses only the NUL-separated output between the two
+        markers, so banner text an interactive shell prints before or after
+        doesn't reach the environment, and a missing marker counts as a failure."
       - Calls to `ensureShellEnv()` share one promise, so the shell is spawned at
         most once per session.
       - "`shellEnv.ts` exports `SHELL_ENV_TIMEOUT_MS = 5000` and
@@ -4521,8 +4526,9 @@ tasks:
       - "`src/main/startup.ts` calls `ensureShellEnv()` at launch only when the
         stored settings have at least one plugin with `enabled: true`."
       - "`test/unit/pluginShellEnv.test.ts` mocks `node:child_process` and asserts
-        the argv, a single spawn across three calls, the fallback on a timeout and
-        on a non-zero exit, and that launch spawns nothing when only disabled
+        the argv, a single spawn across three calls, the fallback on a timeout, on a
+        non-zero exit and on a missing marker, output with banner text before and
+        after the markers, and that launch spawns nothing when only disabled
         plugins are stored."
       - "`scripts/check-git-boundaries.mts` adds `src/main/plugins/shellEnv.ts`
         and `test/unit/pluginShellEnv.test.ts` to `CHILD_PROCESS_ALLOWED`, and
