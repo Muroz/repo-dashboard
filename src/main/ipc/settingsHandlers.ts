@@ -37,6 +37,11 @@ export interface FolderPickResult {
   filePaths: string[];
 }
 
+/** The part of Electron's `OpenDialogOptions` the app's pickers set. */
+export interface OpenDialogOptions {
+  properties: ('openFile' | 'openDirectory')[];
+}
+
 export interface SettingsHandlersDeps {
   ipcMain: SettingsHandlersIpcMain;
   getStore(): SettingsStore;
@@ -44,7 +49,7 @@ export interface SettingsHandlersDeps {
    * `dialog.showOpenDialog`, given the IPC event so `main.ts` can attach the
    * dialog to the window that asked.
    */
-  showOpenDialog(event: unknown, options: { properties: ['openDirectory'] }): Promise<FolderPickResult>;
+  showOpenDialog(event: unknown, options: OpenDialogOptions): Promise<FolderPickResult>;
   /**
    * Starts a scan that streams to the window that sent `event`. The scan IPC
    * ignores it while a scan runs (ADR-0003 clause 7).

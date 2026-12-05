@@ -58,6 +58,15 @@ function fakeApi() {
     moveRepoToGroup: vi.fn(async () => ({ ok: true as const })),
     openRepoWebPage: vi.fn(async () => ({ ok: true as const })),
     openRepoHostList: vi.fn(async () => ({ ok: true as const })),
+    plugins: {
+      list: vi.fn(async () => []),
+      pick: vi.fn(async () => ({ canceled: true as const })),
+      review: vi.fn(async (path: string) => ({ stage: 'warning' as const, path })),
+      confirmWarning: vi.fn(async (path: string) => ({ stage: 'warning' as const, path })),
+      approve: vi.fn(async () => ({ ok: true as const })),
+      disable: vi.fn(async () => ({ ok: true as const })),
+      remove: vi.fn(async () => ({ ok: true as const })),
+    },
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {

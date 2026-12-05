@@ -7,18 +7,27 @@
 // Until the user approves it, every plugin file is hostile (ADR-0047
 // clause 18). A folder plugin's `dashboard-plugin.json` is read only as JSON
 // data, and a bare executable runs only from `confirmWarning`, which the caller
-// invokes once the user confirms the full-rights warning.
+// invokes once the user confirms the full-rights warning: the screen that shows
+// the executable's path and says it runs with the user's rights (ADR-0047
+// clause 5).
 
 import { createHash } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
 import { open, readFile, realpath, stat, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { createValidator } from '../../../protocol/validate.mjs';
-import type { PluginApprovedHashes, PluginKind, PluginRecord, PluginRunResult } from '../../shared/types';
+import type {
+  PluginApprovedHashes,
+  PluginChangeResult,
+  PluginDescribe,
+  PluginKind,
+  PluginRecord,
+  PluginReview,
+} from '../../shared/types';
 import type { SettingsStore } from '../persistence/settingsStore';
 import { MANIFEST_FILE } from './pluginHash';
 import { PROTOCOL_SCHEMAS } from './protocolSchemas';
-import { describeForReview, type PluginDescribe } from './runner';
+import { describeForReview } from './runner';
 import { ensureShellEnv } from './shellEnv';
 
 /** The largest `dashboard-plugin.json` the registry reads, in bytes. */
@@ -30,32 +39,7 @@ const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).dig
 
 export type AddPluginResult = { ok: true; kind: PluginKind } | { ok: false; message: string };
 
-/**
- * What the review screen shows for a stored plugin:
- * - `warning`: a bare executable. Show the full-rights warning and the path,
- *   then call `confirmWarning`. Nothing has run.
- * - `review`: the plugin's describe data, or for an executable the error its
- *   `describe` run gave. `hashes` are SHA-256 hashes taken when the data was
- *   read: for a folder, the manifest's from the bytes that were parsed, and
- *   for an executable, the file's just before `describe` ran. Pass them to
- *   `approve`.
- * - `refused`: `STALE` when the path is not stored as a plugin of the right
- *   kind, `REFUSED` when its files can't be reviewed. `message` says why.
- */
-export type PluginReview =
-  | { stage: 'warning'; path: string }
-  | {
-      stage: 'review';
-      path: string;
-      kind: PluginKind;
-      /** For a folder, the realpath of the command its manifest names. For an executable, the stored path. */
-      commandPath: string;
-      result: PluginRunResult<PluginDescribe>;
-      hashes: PluginApprovedHashes;
-    }
-  | { stage: 'refused'; path: string; error: 'STALE' | 'REFUSED'; message: string };
-
-export type PluginChangeResult = { ok: true } | { ok: false; error: 'STALE' | 'NEEDS_REVIEW'; message: string };
+export type { PluginChangeResult, PluginReview };
 
 export interface PluginRegistryDeps {
   getStore(): Pick<SettingsStore, 'get' | 'addPlugin' | 'updatePlugin' | 'removePlugin'>;

@@ -14,6 +14,7 @@ import path from 'node:path';
 import { createValidator } from '../../../protocol/validate.mjs';
 import {
   PLUGIN_STDERR_CAP_CHARS,
+  type PluginDescribe,
   type PluginRecord,
   type PluginRunErrorKind,
   type PluginRunResult,
@@ -36,11 +37,7 @@ const PAGE_KINDS = new Set(['repo.page', 'nav.page']);
 
 const validate = createValidator(PROTOCOL_SCHEMAS);
 
-/** The parts of a valid `describe` output the runner reads. */
-export interface PluginDescribe {
-  contributions: { kind: string; id: string; view?: string }[];
-  [key: string]: unknown;
-}
+export type { PluginDescribe };
 
 /** A valid `status` output. */
 export interface PluginStatus {

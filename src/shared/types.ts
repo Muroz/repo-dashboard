@@ -447,6 +447,68 @@ export type PluginResult =
   | { ok: true }
   | { ok: false; error: 'invalid-path' | 'invalid-kind' | 'duplicate-path' | 'unknown-plugin' };
 
+/** The parts of a valid `describe` output the runner reads. */
+export interface PluginDescribe {
+  contributions: { kind: string; id: string; view?: string }[];
+  [key: string]: unknown;
+}
+
+/**
+ * What the review screen shows for a stored plugin:
+ * - `warning`: a bare executable. Show the full-rights warning, which says the
+ *   plugin runs with the user's rights, and the path. Then call
+ *   `confirmWarning`. Nothing has run.
+ * - `review`: the plugin's describe data, or for an executable the error its
+ *   `describe` run gave. `hashes` are SHA-256 hashes taken when the data was
+ *   read: for a folder, the command file's and the manifest's, the manifest's
+ *   from the bytes that were parsed; for an executable, the file's just before
+ *   `describe` ran. Pass them to `approve`.
+ * - `refused`: `STALE` when the path is not stored as a plugin of the right
+ *   kind, `REFUSED` when its files can't be reviewed. `message` says why.
+ */
+export type PluginReview =
+  | { stage: 'warning'; path: string }
+  | {
+      stage: 'review';
+      path: string;
+      kind: PluginKind;
+      /** For a folder, the realpath of the command its manifest names. For an executable, the stored path. */
+      commandPath: string;
+      result: PluginRunResult<PluginDescribe>;
+      hashes: PluginApprovedHashes;
+    }
+  | { stage: 'refused'; path: string; error: 'STALE' | 'REFUSED'; message: string };
+
+/** The result of approving, disabling or removing a plugin. Main changed nothing when `ok` is `false`. */
+export type PluginChangeResult = { ok: true } | { ok: false; error: 'STALE' | 'NEEDS_REVIEW'; message: string };
+
+/**
+ * The result of `plugins:pick`. `canceled` means the user closed the picker
+ * and main stored nothing. On a refusal, `message` says why, and main stored
+ * nothing.
+ */
+export type PluginPickResult = { canceled: true } | { ok: true; plugin: PluginRecord } | { ok: false; message: string };
+
+/**
+ * The plugin calls the preload exposes as `window.repoDashboard.plugins`. Each
+ * call that takes a path returns `STALE` and does nothing when the path is not
+ * a stored plugin (ADR-0047 clause 8).
+ */
+export interface PluginsApi {
+  /** Every stored plugin. */
+  list(): Promise<PluginRecord[]>;
+  /** Opens a file-or-folder picker and stores the chosen path as a disabled plugin. */
+  pick(): Promise<PluginPickResult>;
+  /** The review data for a folder, or the warning stage for an executable. Never runs the plugin. */
+  review(path: string): Promise<PluginReview>;
+  /** Runs `describe` for a stored executable. Call it only after the user confirms the full-rights warning. */
+  confirmWarning(path: string): Promise<PluginReview>;
+  /** Enables the plugin when its files still match `hashes` from the review. */
+  approve(path: string, hashes: PluginApprovedHashes): Promise<PluginChangeResult>;
+  disable(path: string): Promise<PluginChangeResult>;
+  remove(path: string): Promise<PluginChangeResult>;
+}
+
 /** The settings the repo list toolbar reads and changes over IPC. */
 export type ListPrefs = Pick<Settings, 'sort' | 'filter' | 'typeFilter'>;
 
@@ -708,6 +770,24 @@ export const IPC_CHANNELS = {
    * issue or pull request list the same way (ADR-0043 clause 9).
    */
   repoOpenHostList: 'repo:openHostList',
+  /** Renderer to main, invoke. Resolves to the stored `PluginRecord`s. */
+  pluginsList: 'plugins:list',
+  /**
+   * Renderer to main, invoke. Opens main's file-or-folder picker; resolves to
+   * a `PluginPickResult`. The only channel that adds a plugin path (ADR-0047
+   * clause 1).
+   */
+  pluginsPick: 'plugins:pick',
+  /** Renderer to main, invoke. Takes a plugin path; resolves to a `PluginReview`. */
+  pluginsReview: 'plugins:review',
+  /** Renderer to main, invoke. Takes a plugin path; resolves to a `PluginReview`. */
+  pluginsConfirmWarning: 'plugins:confirmWarning',
+  /** Renderer to main, invoke. Takes a plugin path and its reviewed hashes; resolves to a `PluginChangeResult`. */
+  pluginsApprove: 'plugins:approve',
+  /** Renderer to main, invoke. Takes a plugin path; resolves to a `PluginChangeResult`. */
+  pluginsDisable: 'plugins:disable',
+  /** Renderer to main, invoke. Takes a plugin path; resolves to a `PluginChangeResult`. */
+  pluginsRemove: 'plugins:remove',
 } as const;
 
 /**
@@ -905,6 +985,7 @@ export interface RepoDashboardApi {
   openRepoWebPage(realpath: string): Promise<OpenRepoPageResult>;
   /** Opens a github.com or gitlab.com repo's issue or pull request list in the default browser. */
   openRepoHostList(realpath: string, kind: HostListKind): Promise<OpenRepoPageResult>;
+  plugins: PluginsApi;
 }
 
 /** The part of `RepoDashboardApi` the worktree rows use. */
