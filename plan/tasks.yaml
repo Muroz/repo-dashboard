@@ -5575,7 +5575,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-111
-    status: todo
+    status: done
     title: "E2E harness: seed the example plugin as an approved, enabled plugin"
     description: Adds a helper to e2e/fixtures/buildFixtures.ts that writes a
       settings file recording the example plugin from protocol/examples/ as
