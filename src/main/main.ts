@@ -62,6 +62,7 @@ app.whenReady().then(async () => {
     dirs: { userDataDir: app.getPath('userData'), homeDir: os.homedir() },
     initStores,
     getTheme: () => getSettingsStore().get().theme,
+    getPlugins: () => getSettingsStore().get().plugins,
     applyTheme,
     createWindow,
     showErrorBox: (title, content) => dialog.showErrorBox(title, content),

@@ -1,14 +1,17 @@
 // The part of startup that runs after Electron's `ready` event. It takes its
 // Electron calls as arguments so a test can drive it without Electron.
 
-import type { Theme } from '../shared/types';
+import type { PluginRecord, Theme } from '../shared/types';
 import type { StoreDirs } from './persistence/paths';
+import { ensureShellEnv } from './plugins/shellEnv';
 
 export interface StartupDeps {
   dirs: StoreDirs;
   initStores(dirs: StoreDirs): Promise<void>;
   /** The saved theme. Called only after `initStores` resolves. */
   getTheme(): Theme;
+  /** The saved plugins. Called only after `initStores` resolves. */
+  getPlugins(): PluginRecord[];
   applyTheme(theme: Theme): void;
   createWindow(): void;
   showErrorBox(title: string, content: string): void;
@@ -30,6 +33,9 @@ export async function openWhenStoresLoad(deps: StartupDeps): Promise<boolean> {
     deps.quit();
     return false;
   }
+  // Not awaited: the window shouldn't wait on a slow shell. With no plugin
+  // enabled, the shell never starts (ADR-0047 clauses 12 and 16).
+  if (deps.getPlugins().some((plugin) => plugin.enabled)) void ensureShellEnv();
   // Before the window exists, so its first paint already uses the saved
   // theme (ADR-0017 clause 9).
   deps.applyTheme(deps.getTheme());

@@ -87,9 +87,16 @@ vi.mock('electron', () => {
 const initStores = vi.hoisted(() => vi.fn((_dirs: { userDataDir: string }) => Promise.resolve()));
 vi.mock('../src/main/persistence/stores', () => ({
   initStores,
-  getSettingsStore: () => ({ get: () => ({ theme: 'dark' }) }),
+  getSettingsStore: () => ({
+    get: () => ({
+      theme: 'dark',
+      plugins: [{ path: '/plugins/size', kind: 'executable', enabled: true, approvedHashes: { command: 'c' } }],
+    }),
+  }),
   getNotesStore: vi.fn(),
 }));
+const ensureShellEnv = vi.hoisted(() => vi.fn(() => Promise.resolve({})));
+vi.mock('../src/main/plugins/shellEnv', () => ({ ensureShellEnv }));
 vi.mock('../src/main/sessionLockdown', () => ({ lockDownSession: vi.fn() }));
 vi.mock('../src/main/appIpc', () => ({ registerAppIpc: vi.fn() }));
 
@@ -107,6 +114,9 @@ describe('main entry', () => {
     // The stores load from the folder they used before the rename.
     expect(initStores).toHaveBeenCalledOnce();
     expect(initStores.mock.calls[0]![0].userDataDir).toBe(path.join(APP_DATA, 'repo-dashboard'));
+    // The stored settings hold an enabled plugin, so launch reads the login
+    // shell environment (ADR-0047 clause 12).
+    expect(ensureShellEnv).toHaveBeenCalledOnce();
 
     // ADR-0017 clause 9: the saved theme is set once, before the window
     // exists, so before any show or ready-to-show handling.

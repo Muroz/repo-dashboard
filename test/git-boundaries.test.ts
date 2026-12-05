@@ -58,6 +58,18 @@ describe('findGitBoundaryViolations', () => {
     expect(findGitBoundaryViolations({}, [{ file: 'src/main/git/runGit.ts', text }])).toEqual([]);
   });
 
+  it('allows child_process in src/main/plugins/shellEnv.ts', () => {
+    const text = "import { spawn } from 'node:child_process';";
+    expect(findGitBoundaryViolations({}, [{ file: 'src/main/plugins/shellEnv.ts', text }])).toEqual([]);
+  });
+
+  it('flags child_process in another file under src/main/plugins/', () => {
+    const text = "import { spawn } from 'node:child_process';";
+    expect(findGitBoundaryViolations({}, [{ file: 'src/main/plugins/other.ts', text }])).toEqual([
+      'src/main/plugins/other.ts: imports child_process; run git through runGit instead',
+    ]);
+  });
+
   it('passes on this repo', () => {
     const output = execFileSync(
       process.execPath,
@@ -286,6 +298,14 @@ describe('check-git-boundaries.mts on a temporary tree', () => {
     const result = run({ 'src/main/links.ts': '\nnew URL(x);\n' }, []);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('src/main/links.ts:2: new URL(');
+  });
+
+  it('fails on child_process in an unlisted file under src/main/plugins/', () => {
+    const spawnImport = "import { spawn } from 'node:child_process';\n";
+    const result = run({ 'src/main/plugins/shellEnv.ts': spawnImport, 'src/main/plugins/other.ts': spawnImport }, []);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('src/main/plugins/other.ts: imports child_process');
+    expect(result.stderr).not.toContain('src/main/plugins/shellEnv.ts');
   });
 
   it('passes on new URL( in an allowlisted file', () => {

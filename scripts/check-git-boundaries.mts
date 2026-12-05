@@ -26,6 +26,10 @@ const CHILD_PROCESS_ALLOWED = new Set([
   // Starts VS Code and Terminal, never git. Its test asserts that.
   'src/main/openers.ts',
   'src/main/__tests__/openers.test.ts',
+  // Starts the user's login shell to read its environment, never git.
+  'src/main/plugins/shellEnv.ts',
+  // Mocks child_process to check how shellEnv.ts starts the shell.
+  'test/unit/pluginShellEnv.test.ts',
   // Builds a fixture repo with real git, which needs commands runGit refuses.
   'test/run-git.test.ts',
   'src/main/git/getStatus.integration.test.ts',

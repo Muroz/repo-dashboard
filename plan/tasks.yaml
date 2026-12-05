@@ -4490,7 +4490,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-087
-    status: todo
+    status: done
     title: Read the login shell environment once, and only when a plugin is enabled
     description: Adds `src/main/plugins/shellEnv.ts`, which runs the user's login
       shell once per session to capture its environment for plugin processes, so

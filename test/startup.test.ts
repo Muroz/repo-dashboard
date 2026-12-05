@@ -28,6 +28,7 @@ async function deps(): Promise<StartupDeps> {
     dirs: { userDataDir, homeDir },
     initStores,
     getTheme: vi.fn(() => getSettingsStore().get().theme),
+    getPlugins: vi.fn(() => getSettingsStore().get().plugins),
     applyTheme: vi.fn(),
     createWindow: vi.fn(),
     showErrorBox: vi.fn(),
