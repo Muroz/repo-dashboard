@@ -55,6 +55,8 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'test/renderer-boundaries.test.ts',
   // Runs scripts/check-network-boundaries.mts with node, never git.
   'test/network-boundaries.test.ts',
+  // Runs the example plugin under protocol/examples/, never git.
+  'test/unit/examplePlugin.test.ts',
 ]);
 const CHILD_PROCESS = /['"`](?:node:)?child_process['"`]/;
 

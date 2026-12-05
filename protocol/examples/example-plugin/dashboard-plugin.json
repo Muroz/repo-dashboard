@@ -1,0 +1,26 @@
+{
+  "id": "example",
+  "name": "Example",
+  "version": "0.1.0",
+  "protocolVersion": 0,
+  "command": "plugin.mjs",
+  "contributions": [
+    {
+      "kind": "repo.card",
+      "id": "example-card",
+      "title": "Example",
+      "view": "card",
+      "when": { "files": [".flows.yaml"] }
+    },
+    { "kind": "repo.page", "id": "example-page", "title": "Example detail", "view": "page" },
+    { "kind": "nav.page", "id": "example-nav", "title": "Example overview", "view": "nav", "statusOnRefresh": false },
+    { "kind": "settings.section", "id": "example-settings", "title": "Example" }
+  ],
+  "settingsFields": [
+    { "id": "label", "label": "Label", "type": "text", "description": "Any text. The example plugin never reads it." },
+    { "id": "enabled", "label": "Show extra rows", "type": "boolean" },
+    { "id": "limit", "label": "Rows to show", "type": "number" },
+    { "id": "sort", "label": "Sort by", "type": "select", "options": ["name", "updated"] }
+  ],
+  "capabilities": { "writesFiles": false, "usesNetwork": false, "runsCommandsInRepos": false }
+}

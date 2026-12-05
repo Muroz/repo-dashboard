@@ -5304,7 +5304,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-105
-    status: todo
+    status: done
     title: Example plugin under protocol/examples/ that uses every primitive and
       contribution point
     description: Adds a small Node plugin with a `dashboard-plugin.json`. It answers
