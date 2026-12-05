@@ -106,6 +106,7 @@ describe('preload settings bridge', () => {
     allowFastForward: true,
     showHostCounts: true,
     theme: 'dark',
+    plugins: [],
   };
 
   it('getFetchOnRefresh reads settings:get and returns only that field', async () => {

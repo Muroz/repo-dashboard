@@ -1,16 +1,26 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import type { PluginRecord } from '../../shared/types';
 import type { ReconcileScan } from '../notes/reconcile';
 import { defaultJsonFs, type JsonFs } from './atomicJson';
+import { defaultSettings } from './defaultSettings';
 import {
   DEFAULT_SKIP_LIST,
   SETTINGS_LIST_CAP,
   SettingsListCapError,
   createSettingsStore,
+  type NewPlugin,
   type SettingsStore,
 } from './settingsStore';
+import { createWriteQueue } from './writeQueue';
+
+// The real queue, wrapped so a test can see each task the store hands it.
+vi.mock('./writeQueue', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./writeQueue')>();
+  return { createWriteQueue: vi.fn(() => vi.fn(actual.createWriteQueue())) };
+});
 
 const crypto = vi.hoisted(() => ({ randomUUID: vi.fn<() => string>() }));
 vi.mock('node:crypto', async (importOriginal) => {
@@ -273,6 +283,329 @@ describe('the settings list cap (ADR-0030)', () => {
   });
 });
 
+describe('plugin records (ADR-0047 clause 1)', () => {
+  const lint: PluginRecord = {
+    path: '/plugins/lint',
+    kind: 'folder',
+    enabled: true,
+    approvedHashes: { command: 'c1', manifest: 'm1' },
+  };
+  const size: PluginRecord = { path: '/plugins/size', kind: 'executable', enabled: false, approvedHashes: null };
+
+  const writeFile = (contents: Record<string, unknown>) => {
+    mkdirSync(userDataDir, { recursive: true });
+    writeFileSync(settingsFile(), JSON.stringify({ roots: ['/a'], ...contents }));
+  };
+
+  const loadFile = (contents: Record<string, unknown>) => {
+    writeFile(contents);
+    return createSettingsStore({ userDataDir, homeDir }).load();
+  };
+
+  // The queue of the store created last, wrapped by the mock above.
+  const queueOf = () => vi.mocked(createWriteQueue).mock.results.at(-1)!.value as Mock;
+
+  async function storeWith(plugins: PluginRecord[]) {
+    writeFile({ plugins });
+    return loadedStore();
+  }
+
+  describe('defaults and loading', () => {
+    it('defaults to no plugins and saves plugins [] on first launch', async () => {
+      expect(defaultSettings(homeDir).plugins).toEqual([]);
+      const store = await loadedStore();
+      expect(store.get().plugins).toEqual([]);
+      expect(onDisk().plugins).toEqual([]);
+    });
+
+    it('loads a settings file with no plugins key as plugins [], keeping the other fields', async () => {
+      const result = await loadFile({});
+      expect(result.source).toBe('file');
+      expect(result.settings.plugins).toEqual([]);
+      expect(result.settings.roots).toEqual(['/a']);
+    });
+
+    it.each([null, 'x', { path: '/p' }])('loads a plugins value of %j as plugins []', async (plugins) => {
+      const result = await loadFile({ plugins });
+      expect(result.source).toBe('file');
+      expect(result.settings.plugins).toEqual([]);
+    });
+
+    it('round-trips typed plugin records through a new store instance', async () => {
+      const result = await loadFile({ plugins: [lint, size] });
+      expect(result.settings.plugins).toEqual([lint, size]);
+    });
+
+    it('drops an entry with a relative path, an unknown kind or a non-boolean enabled, and keeps the rest', async () => {
+      const result = await loadFile({
+        plugins: [
+          lint,
+          { ...size, path: 'plugins/relative' },
+          { ...size, path: './here' },
+          { ...size, path: 42 },
+          { ...size, path: '/plugins/script', kind: 'script' },
+          { ...size, path: '/plugins/yes', enabled: 'true' },
+          { ...size, path: '/plugins/missing', enabled: undefined },
+          'not a record',
+          null,
+          size,
+        ],
+      });
+      expect(result.source).toBe('file');
+      expect(result.settings.plugins).toEqual([lint, size]);
+      expect(result.settings.roots).toEqual(['/a']);
+    });
+
+    it('keeps the first of two entries with the same path', async () => {
+      const result = await loadFile({ plugins: [lint, { ...lint, kind: 'executable' }] });
+      expect(result.settings.plugins).toEqual([lint]);
+    });
+
+    it.each([
+      { name: 'a string', approvedHashes: 'abc' },
+      { name: 'no command', approvedHashes: { manifest: 'm1' } },
+      { name: 'a number command', approvedHashes: { command: 1 } },
+      { name: 'a number manifest', approvedHashes: { command: 'c1', manifest: 2 } },
+      { name: 'a missing key', approvedHashes: undefined },
+    ])('loads approvedHashes holding $name as null and disables the plugin', async ({ approvedHashes }) => {
+      const result = await loadFile({ plugins: [{ ...lint, approvedHashes }] });
+      expect(result.settings.plugins).toEqual([{ ...lint, enabled: false, approvedHashes: null }]);
+    });
+
+    it('keeps approved hashes without a manifest, and drops unknown keys from a record', async () => {
+      const result = await loadFile({
+        plugins: [{ ...size, enabled: true, approvedHashes: { command: 'c2', extra: 1 }, extra: true }],
+      });
+      expect(result.settings.plugins).toEqual([{ ...size, enabled: true, approvedHashes: { command: 'c2' } }]);
+    });
+  });
+
+  describe('addPlugin', () => {
+    it('stores the plugin by its path and kind, disabled and unapproved', async () => {
+      const store = await loadedStore();
+      await expect(store.addPlugin({ path: '/plugins/size', kind: 'executable' })).resolves.toEqual({ ok: true });
+      expect(store.get().plugins).toEqual([size]);
+      expect(onDisk().plugins).toEqual([size]);
+    });
+
+    it('stores enabled false and approvedHashes null whatever the caller passes', async () => {
+      const store = await loadedStore();
+      const sneaky = { ...lint } as unknown as NewPlugin;
+      await expect(store.addPlugin(sneaky)).resolves.toEqual({ ok: true });
+      expect(onDisk().plugins).toEqual([{ path: lint.path, kind: 'folder', enabled: false, approvedHashes: null }]);
+    });
+
+    it.each(['plugins/relative', './plugin', '', 42])(
+      'rejects the path %j and leaves the file unchanged',
+      async (pluginPath) => {
+        const store = await storeWith([size]);
+        const before = readFileSync(settingsFile(), 'utf8');
+        await expect(
+          store.addPlugin({ path: pluginPath as string, kind: 'executable' }),
+        ).resolves.toEqual({ ok: false, error: 'invalid-path' });
+        expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+        expect(store.get().plugins).toEqual([size]);
+      },
+    );
+
+    it('rejects a path already stored and leaves the file unchanged', async () => {
+      const store = await storeWith([size]);
+      const before = readFileSync(settingsFile(), 'utf8');
+      await expect(store.addPlugin({ path: size.path, kind: 'folder' })).resolves.toEqual({
+        ok: false,
+        error: 'duplicate-path',
+      });
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+    });
+
+    it('rejects an unknown kind and leaves the file unchanged', async () => {
+      const store = await storeWith([size]);
+      const before = readFileSync(settingsFile(), 'utf8');
+      await expect(store.addPlugin({ path: '/plugins/new', kind: 'script' as 'folder' })).resolves.toEqual({
+        ok: false,
+        error: 'invalid-kind',
+      });
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+    });
+
+    it('runs in the write queue', async () => {
+      const store = await loadedStore();
+      const queue = queueOf();
+      queue.mockClear();
+      await store.addPlugin({ path: '/plugins/size', kind: 'executable' });
+      expect(queue).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps both plugins when two adds arrive together', async () => {
+      const store = await loadedStore();
+      await Promise.all([
+        store.addPlugin({ path: '/plugins/size', kind: 'executable' }),
+        store.addPlugin({ path: '/plugins/lint', kind: 'folder' }),
+      ]);
+      expect(onDisk().plugins.map((plugin: PluginRecord) => plugin.path)).toEqual(['/plugins/size', '/plugins/lint']);
+    });
+
+    it('lets only one of two adds of the same path that arrive together succeed', async () => {
+      const store = await loadedStore();
+      const results = await Promise.all([
+        store.addPlugin({ path: '/plugins/size', kind: 'executable' }),
+        store.addPlugin({ path: '/plugins/size', kind: 'folder' }),
+      ]);
+      expect(results).toEqual([{ ok: true }, { ok: false, error: 'duplicate-path' }]);
+      expect(onDisk().plugins).toEqual([size]);
+    });
+  });
+
+  describe('the list cap (ADR-0030)', () => {
+    const plugins = (count: number, prefix: string): PluginRecord[] =>
+      Array.from({ length: count }, (_, i) => ({ ...size, path: `/${prefix}/${i}` }));
+
+    it('lets only one of two adds started together fill the last slot', async () => {
+      const store = await storeWith(plugins(SETTINGS_LIST_CAP - 1, 'p'));
+
+      // Neither call awaits the other, so both are queued before either runs.
+      const results = await Promise.allSettled([
+        store.addPlugin({ path: '/first', kind: 'executable' }),
+        store.addPlugin({ path: '/second', kind: 'executable' }),
+      ]);
+
+      expect(results[0]).toEqual({ status: 'fulfilled', value: { ok: true } });
+      expect(results[1]).toEqual({ status: 'rejected', reason: expect.any(SettingsListCapError) });
+      expect(onDisk().plugins).toHaveLength(SETTINGS_LIST_CAP);
+      expect(store.get().plugins.at(-1)?.path).toBe('/first');
+    });
+
+    it('rejects an add on a full list and leaves the file unchanged', async () => {
+      const full = plugins(SETTINGS_LIST_CAP, 'p');
+      const store = await storeWith(full);
+      const before = readFileSync(settingsFile(), 'utf8');
+
+      await expect(store.addPlugin({ path: '/one-more', kind: 'folder' })).rejects.toThrow(SettingsListCapError);
+
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+      expect(store.get().plugins).toEqual(full);
+    });
+
+    it('checks the list as the queued write sees it, not as it was when the add was called', async () => {
+      const store = await storeWith(plugins(SETTINGS_LIST_CAP - 1, 'p'));
+
+      // The list has room when the add is called; an earlier queued write fills it.
+      const fill = store.update((s) => ({ ...s, plugins: plugins(SETTINGS_LIST_CAP, 'other') }));
+      const add = store.addPlugin({ path: '/late', kind: 'folder' });
+
+      await fill;
+      await expect(add).rejects.toThrow(SettingsListCapError);
+      expect(onDisk().plugins).toEqual(plugins(SETTINGS_LIST_CAP, 'other'));
+    });
+  });
+
+  describe('updatePlugin', () => {
+    it('sets enabled and approvedHashes and keeps the path and kind', async () => {
+      const store = await storeWith([size, lint]);
+      const hashes = { command: 'c9' };
+      await expect(store.updatePlugin(size.path, { enabled: true, approvedHashes: hashes })).resolves.toEqual({
+        ok: true,
+      });
+      expect(onDisk().plugins).toEqual([{ ...size, enabled: true, approvedHashes: hashes }, lint]);
+    });
+
+    it('changes only the fields the patch holds', async () => {
+      const store = await storeWith([lint]);
+      await store.updatePlugin(lint.path, { enabled: false });
+      expect(onDisk().plugins).toEqual([{ ...lint, enabled: false }]);
+      await store.updatePlugin(lint.path, { approvedHashes: null });
+      expect(onDisk().plugins).toEqual([{ ...lint, enabled: false, approvedHashes: null }]);
+    });
+
+    it('never changes the path or kind, even when the patch holds them', async () => {
+      const store = await storeWith([size]);
+      const patch = { path: '/elsewhere', kind: 'folder', enabled: true } as unknown as { enabled: boolean };
+      await expect(store.updatePlugin(size.path, patch)).resolves.toEqual({ ok: true });
+      expect(onDisk().plugins).toEqual([{ ...size, enabled: true }]);
+    });
+
+    it('returns unknown-plugin for a path not stored and leaves the file unchanged', async () => {
+      const store = await storeWith([size]);
+      const before = readFileSync(settingsFile(), 'utf8');
+      await expect(store.updatePlugin('/plugins/gone', { enabled: true })).resolves.toEqual({
+        ok: false,
+        error: 'unknown-plugin',
+      });
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+    });
+
+    it('rejects a patch with a bad value and leaves the file unchanged', async () => {
+      const store = await storeWith([size]);
+      const before = readFileSync(settingsFile(), 'utf8');
+      const patch = { approvedHashes: { command: 7 } } as unknown as { enabled: boolean };
+      await expect(store.updatePlugin(size.path, patch)).rejects.toThrow('Invalid settings');
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+      expect(store.get().plugins).toEqual([size]);
+    });
+
+    it('runs in the write queue, so it sees a plugin whose add was queued just before', async () => {
+      const store = await loadedStore();
+      const queue = queueOf();
+      queue.mockClear();
+      const add = store.addPlugin({ path: size.path, kind: 'executable' });
+      const enable = store.updatePlugin(size.path, { enabled: true });
+      await expect(Promise.all([add, enable])).resolves.toEqual([{ ok: true }, { ok: true }]);
+      expect(queue).toHaveBeenCalledTimes(2);
+      expect(onDisk().plugins).toEqual([{ ...size, enabled: true }]);
+    });
+  });
+
+  describe('removePlugin', () => {
+    it('removes only the plugin at that path', async () => {
+      const store = await storeWith([size, lint]);
+      await expect(store.removePlugin(size.path)).resolves.toEqual({ ok: true });
+      expect(onDisk().plugins).toEqual([lint]);
+    });
+
+    it('returns unknown-plugin for a path not stored and leaves the file unchanged', async () => {
+      const store = await storeWith([size]);
+      const before = readFileSync(settingsFile(), 'utf8');
+      await expect(store.removePlugin('/plugins/gone')).resolves.toEqual({ ok: false, error: 'unknown-plugin' });
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+    });
+
+    it('runs in the write queue, so an update queued just after it finds nothing', async () => {
+      const store = await storeWith([size]);
+      const queue = queueOf();
+      queue.mockClear();
+      const remove = store.removePlugin(size.path);
+      const enable = store.updatePlugin(size.path, { enabled: true });
+      await expect(Promise.all([remove, enable])).resolves.toEqual([
+        { ok: true },
+        { ok: false, error: 'unknown-plugin' },
+      ]);
+      expect(queue).toHaveBeenCalledTimes(2);
+      expect(onDisk().plugins).toEqual([]);
+    });
+  });
+
+  it('keeps plugin edits and other settings edits that arrive together', async () => {
+    const store = await loadedStore();
+    await Promise.all([store.addRoot('/work'), store.addPlugin({ path: size.path, kind: 'executable' })]);
+    expect(onDisk()).toMatchObject({ roots: [path.join(homeDir, 'Coding'), '/work'], plugins: [size] });
+  });
+
+  it.each([
+    { name: 'a relative path', plugins: [{ ...size, path: 'relative' }] },
+    { name: 'an unknown kind', plugins: [{ ...size, kind: 'script' }] },
+    { name: 'a non-boolean enabled', plugins: [{ ...size, enabled: 1 }] },
+    { name: 'malformed hashes', plugins: [{ ...size, approvedHashes: { manifest: 'm1' } }] },
+    { name: 'a repeated path', plugins: [size, size] },
+    { name: 'a non-list', plugins: {} },
+  ])('rejects a save whose plugins hold $name and writes nothing', async ({ plugins }) => {
+    const store = await loadedStore();
+    const before = readFileSync(settingsFile(), 'utf8');
+    const settings = { ...store.get(), plugins: plugins as PluginRecord[] };
+    await expect(store.save(settings)).rejects.toThrow('Invalid settings');
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+  });
+});
+
 describe('first launch', () => {
   it('saves exactly HOME/Coding as the only root and never creates that folder', async () => {
     const { settings, source } = await createSettingsStore({ userDataDir, homeDir }).load();
@@ -330,6 +663,7 @@ describe('loading a file with missing fields', () => {
       allowFastForward: false,
       showHostCounts: false,
       theme: 'system',
+      plugins: [],
     });
   });
 
@@ -354,6 +688,7 @@ describe('loading a file with missing fields', () => {
       allowFastForward: false,
       showHostCounts: false,
       theme: 'system',
+      plugins: [],
     });
   });
 

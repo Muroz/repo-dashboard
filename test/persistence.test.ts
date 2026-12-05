@@ -144,6 +144,7 @@ describe('settings store', () => {
       allowFastForward: false,
       showHostCounts: false,
       theme: 'system',
+      plugins: [],
     });
     expect(settings.roots).toHaveLength(1);
     // A first launch saves the defaults, and only that file.
@@ -423,6 +424,10 @@ describe('relaunch', () => {
       allowFastForward: true,
       showHostCounts: true,
       theme: 'dark',
+      plugins: [
+        { path: '/plugins/lint', kind: 'folder', enabled: true, approvedHashes: { command: 'c1', manifest: 'm1' } },
+        { path: '/plugins/size', kind: 'executable', enabled: false, approvedHashes: null },
+      ],
     };
     const notes = [note('a'), note('b', { text: 'multi\nline "quoted" ünïcode' })];
 

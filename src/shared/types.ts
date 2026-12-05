@@ -363,7 +363,51 @@ export interface Settings {
   showHostCounts: boolean;
   /** Defaults to `system`, also when the file holds an unknown value (ADR-0017 clause 8). */
   theme: Theme;
+  /** Plugins the user added by hand (ADR-0047 clause 1). Defaults to `[]`. */
+  plugins: PluginRecord[];
 }
+
+/** Every plugin kind. */
+export const PLUGIN_KINDS = ['executable', 'folder'] as const;
+
+/**
+ * How a plugin ships: one executable file, or a folder holding
+ * `dashboard-plugin.json` and the command it names.
+ */
+export type PluginKind = (typeof PLUGIN_KINDS)[number];
+
+/**
+ * The SHA-256 hashes the user approved in the review screen (ADR-0047
+ * clause 7). `manifest` is the hash of `dashboard-plugin.json`, so only a
+ * folder plugin has one.
+ */
+export interface PluginApprovedHashes {
+  command: string;
+  manifest?: string;
+}
+
+/**
+ * One plugin stored in `settings.json`. A plugin is identified by its
+ * absolute `path` (ADR-0047 clause 8). It is stored with `enabled: false` and
+ * `approvedHashes: null` until the user approves it.
+ */
+export interface PluginRecord {
+  path: string;
+  kind: PluginKind;
+  enabled: boolean;
+  approvedHashes: PluginApprovedHashes | null;
+}
+
+/**
+ * The result of a plugin change. Main saves nothing when `ok` is `false`:
+ * - `invalid-path`: the path is not an absolute path string.
+ * - `invalid-kind`: the kind is not one of `PLUGIN_KINDS`.
+ * - `duplicate-path`: a plugin with that path is already stored.
+ * - `unknown-plugin`: no stored plugin has that path.
+ */
+export type PluginResult =
+  | { ok: true }
+  | { ok: false; error: 'invalid-path' | 'invalid-kind' | 'duplicate-path' | 'unknown-plugin' };
 
 /** The settings the repo list toolbar reads and changes over IPC. */
 export type ListPrefs = Pick<Settings, 'sort' | 'filter' | 'typeFilter'>;

@@ -34,5 +34,7 @@ export function defaultSettings(homeDir: string): Settings {
     // (ADR-0043 clause 1, ADR-0002 clause 3).
     showHostCounts: false,
     theme: 'system',
+    // The user adds each plugin by hand (ADR-0047 clause 1).
+    plugins: [],
   };
 }

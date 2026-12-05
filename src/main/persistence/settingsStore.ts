@@ -2,8 +2,8 @@
 // out. A missing file, or one with a bad value, gets the defaults for every
 // field. On first launch, when `settings.json` is missing, `load()` writes the
 // defaults to it. A saved field is used as written, apart from dropping
-// repeated list items, so a user who removes every root gets no roots after
-// relaunch, not ~/Coding.
+// repeated list items and bad plugin entries, so a user who removes every root
+// gets no roots after relaunch, not ~/Coding.
 //
 // The same file holds repo groups and their members (ADR-0040 clause 1). They
 // stay out of `Settings`, so `settings:get` never sends stored realpaths and
@@ -12,14 +12,20 @@
 
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import {
   ALL_PROJECT_TYPES,
   MAX_GROUPS,
   MAX_GROUP_NAME_LENGTH,
+  PLUGIN_KINDS,
   THEMES,
   type GroupMember,
   type GroupResult,
   type ListFilter,
+  type PluginApprovedHashes,
+  type PluginKind,
+  type PluginRecord,
+  type PluginResult,
   type ProjectType,
   type RepoGroup,
   type Settings,
@@ -46,6 +52,30 @@ export const isProjectTypeList = (value: unknown): value is ProjectType[] =>
 
 export const isTheme = (value: unknown): value is Theme => THEMES.includes(value as Theme);
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isPluginPath = (value: unknown): value is string => typeof value === 'string' && isAbsolute(value);
+
+const isPluginKind = (value: unknown): value is PluginKind => PLUGIN_KINDS.includes(value as PluginKind);
+
+const isApprovedHashes = (value: unknown): value is PluginApprovedHashes =>
+  isPlainObject(value) &&
+  typeof value.command === 'string' &&
+  (value.manifest === undefined || typeof value.manifest === 'string');
+
+const isPluginRecord = (value: unknown): value is PluginRecord =>
+  isPlainObject(value) &&
+  isPluginPath(value.path) &&
+  isPluginKind(value.kind) &&
+  typeof value.enabled === 'boolean' &&
+  (value.approvedHashes === null || isApprovedHashes(value.approvedHashes));
+
+const isPluginList = (value: unknown): value is PluginRecord[] =>
+  Array.isArray(value) &&
+  value.every(isPluginRecord) &&
+  new Set(value.map((plugin: PluginRecord) => plugin.path)).size === value.length;
+
 const FIELD_CHECKS: { [K in keyof Settings]: (value: unknown) => boolean } = {
   roots: isStringArray,
   ignorePatterns: isStringArray,
@@ -57,6 +87,7 @@ const FIELD_CHECKS: { [K in keyof Settings]: (value: unknown) => boolean } = {
   allowFastForward: (value) => typeof value === 'boolean',
   showHostCounts: (value) => typeof value === 'boolean',
   theme: isTheme,
+  plugins: isPluginList,
 };
 
 // Fields where a bad value takes the default instead of making the whole file
@@ -67,24 +98,53 @@ const LENIENT_FIELDS: ReadonlySet<keyof Settings> = new Set(['theme', 'showHostC
 
 const FIELDS = Object.keys(FIELD_CHECKS) as (keyof Settings)[];
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 export function isSettings(value: unknown): value is Settings {
   return isPlainObject(value) && FIELDS.every((field) => FIELD_CHECKS[field](value[field]));
 }
 
 /**
+ * Reads the `plugins` list from parsed file contents. A missing or non-list
+ * value loads as `[]`. An entry with a missing or relative path, an unknown
+ * kind or a non-boolean `enabled` is dropped, as is a second entry for the
+ * same path, and the other entries stay. Malformed `approvedHashes` load as
+ * `null` with `enabled: false`, so the plugin must pass review again before
+ * it runs (ADR-0047 clause 7). Unknown keys are dropped.
+ */
+export function pluginsFromFile(value: unknown): PluginRecord[] {
+  if (!Array.isArray(value)) return [];
+  const plugins: PluginRecord[] = [];
+  const paths = new Set<string>();
+  for (const entry of value) {
+    if (!isPlainObject(entry)) continue;
+    const { path, kind, enabled, approvedHashes } = entry;
+    if (!isPluginPath(path) || !isPluginKind(kind) || typeof enabled !== 'boolean' || paths.has(path)) continue;
+    paths.add(path);
+    if (approvedHashes === null) {
+      plugins.push({ path, kind, enabled, approvedHashes: null });
+    } else if (isApprovedHashes(approvedHashes)) {
+      const { command, manifest } = approvedHashes;
+      const hashes = manifest === undefined ? { command } : { command, manifest };
+      plugins.push({ path, kind, enabled, approvedHashes: hashes });
+    } else {
+      plugins.push({ path, kind, enabled: false, approvedHashes: null });
+    }
+  }
+  return plugins;
+}
+
+/**
  * Reads settings from parsed file contents. A missing field takes its default,
  * so a file from an older version still loads. A bad `theme` or
- * `showHostCounts` also takes its default. A bad value in any other field makes the whole file unusable and
- * returns `null`. Unknown fields are dropped.
+ * `showHostCounts` also takes its default. `pluginsFromFile` reads `plugins`
+ * and drops only its bad entries. A bad value in any other field makes the
+ * whole file unusable and returns `null`. Unknown fields are dropped.
  */
 export function settingsFromFile(value: unknown, defaults: Settings): Settings | null {
   if (!isPlainObject(value)) return null;
   const merged: Record<string, unknown> = {};
   for (const field of FIELDS) {
-    if (!(field in value)) merged[field] = defaults[field];
+    if (field === 'plugins') merged[field] = pluginsFromFile(value[field]);
+    else if (!(field in value)) merged[field] = defaults[field];
     else if (FIELD_CHECKS[field](value[field])) merged[field] = value[field];
     else if (LENIENT_FIELDS.has(field)) merged[field] = defaults[field];
     else return null;
@@ -181,6 +241,18 @@ const withItem = (list: readonly string[], item: string): string[] => {
 };
 const withoutItem = (list: readonly string[], item: string): string[] => list.filter((entry) => entry !== item);
 
+/** What `addPlugin` reads from its argument. Any other field is ignored. */
+export interface NewPlugin {
+  path: string;
+  kind: PluginKind;
+}
+
+/** The fields `updatePlugin` may change. */
+export type PluginPatch = Partial<Pick<PluginRecord, 'enabled' | 'approvedHashes'>>;
+
+const PLUGIN_OK: PluginResult = { ok: true };
+const UNKNOWN_PLUGIN: PluginResult = { ok: false, error: 'unknown-plugin' };
+
 export interface SettingsStore {
   readonly file: string;
   /** Reads the file. Call once before `get()`. */
@@ -212,6 +284,23 @@ export interface SettingsStore {
   setFetchOnRefresh(on: boolean): Promise<Settings>;
   setAllowFastForward(on: boolean): Promise<Settings>;
   setShowHostCounts(on: boolean): Promise<Settings>;
+  /**
+   * Stores a plugin with `enabled: false` and `approvedHashes: null`, whatever
+   * else `plugin` holds (ADR-0047 clause 1). Returns an error, and writes
+   * nothing, for a path that is not absolute or is already stored, or for an
+   * unknown kind. Rejects with `SettingsListCapError` when `SETTINGS_LIST_CAP`
+   * plugins are already stored.
+   */
+  addPlugin(plugin: NewPlugin): Promise<PluginResult>;
+  /**
+   * Changes `enabled` or `approvedHashes` of the plugin stored at `path`.
+   * Returns `unknown-plugin`, and writes nothing, when no plugin has that path.
+   * Rejects with `Invalid settings`, and writes nothing, when the patch holds a
+   * bad value.
+   */
+  updatePlugin(path: string, patch: PluginPatch): Promise<PluginResult>;
+  /** Removes the plugin stored at `path`, or returns `unknown-plugin`. */
+  removePlugin(path: string): Promise<PluginResult>;
   /**
    * Every group, and the members whose group exists. A member that names a
    * missing group is left out, so its repo shows as Ungrouped (ADR-0040
@@ -309,6 +398,20 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
       return copy(loaded());
     });
 
+  // Runs `change` through `update`, so each check sees the plugins as the
+  // queued write will, and a rejected change writes nothing.
+  const editPlugins = async (
+    change: (plugins: PluginRecord[]) => { result: PluginResult; next?: PluginRecord[] },
+  ): Promise<PluginResult> => {
+    let result = PLUGIN_OK;
+    await update((s) => {
+      const outcome = change(s.plugins);
+      result = outcome.result;
+      return outcome.next === undefined ? s : { ...s, plugins: outcome.next };
+    });
+    return result;
+  };
+
   return {
     file: settingsFile,
 
@@ -365,6 +468,31 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
     setFetchOnRefresh: (on) => update((s) => ({ ...s, fetchOnRefresh: on })),
     setAllowFastForward: (on) => update((s) => ({ ...s, allowFastForward: on })),
     setShowHostCounts: (on) => update((s) => ({ ...s, showHostCounts: on })),
+
+    addPlugin: ({ path, kind }) =>
+      editPlugins((plugins) => {
+        if (!isPluginPath(path)) return { result: { ok: false, error: 'invalid-path' } };
+        if (!isPluginKind(kind)) return { result: { ok: false, error: 'invalid-kind' } };
+        if (plugins.some((plugin) => plugin.path === path)) return { result: { ok: false, error: 'duplicate-path' } };
+        if (plugins.length >= SETTINGS_LIST_CAP) throw new SettingsListCapError();
+        return { result: PLUGIN_OK, next: [...plugins, { path, kind, enabled: false, approvedHashes: null }] };
+      }),
+
+    updatePlugin: (path, patch) =>
+      editPlugins((plugins) => {
+        const index = plugins.findIndex((plugin) => plugin.path === path);
+        if (index === -1) return { result: UNKNOWN_PLUGIN };
+        const next = { ...plugins[index]! };
+        if (patch.enabled !== undefined) next.enabled = patch.enabled;
+        if (patch.approvedHashes !== undefined) next.approvedHashes = patch.approvedHashes;
+        return { result: PLUGIN_OK, next: plugins.map((plugin, i) => (i === index ? next : plugin)) };
+      }),
+
+    removePlugin: (path) =>
+      editPlugins((plugins) => {
+        if (!plugins.some((plugin) => plugin.path === path)) return { result: UNKNOWN_PLUGIN };
+        return { result: PLUGIN_OK, next: plugins.filter((plugin) => plugin.path !== path) };
+      }),
 
     listGroups() {
       loaded();
