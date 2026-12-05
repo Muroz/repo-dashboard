@@ -34,6 +34,8 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'src/main/plugins/runner.ts',
   // Spies on child_process to check how runner.ts starts stub plugins.
   'test/unit/pluginRunner.test.ts',
+  // Spies on child_process to count the plugin spawns that registry.ts and a scan start.
+  'test/unit/pluginRegistry.test.ts',
   // Builds a fixture repo with real git, which needs commands runGit refuses.
   'test/run-git.test.ts',
   'src/main/git/getStatus.integration.test.ts',

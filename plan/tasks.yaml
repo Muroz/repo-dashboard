@@ -4633,7 +4633,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-089
-    status: todo
+    status: done
     title: "Plugin registry: inspect a picked path, add it disabled, run describe
       after the warning, approve against hashes"
     description: Adds `src/main/plugins/registry.ts`, which turns a path the user

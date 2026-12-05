@@ -1,0 +1,603 @@
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createSettingsStore, type SettingsStore } from '../../src/main/persistence/settingsStore';
+import { MANIFEST_FILE } from '../../src/main/plugins/pluginHash';
+import {
+  contributionApplies,
+  createPluginRegistry,
+  MANIFEST_MAX_BYTES,
+  type PluginRegistryDeps,
+  type PluginReview,
+} from '../../src/main/plugins/registry';
+import { ensureShellEnv } from '../../src/main/plugins/shellEnv';
+import { runScan } from '../../src/main/scan/orchestrator';
+import type { PluginRecord, ScanEvent } from '../../src/shared/types';
+import { createFixture } from '../main/scan/fixtures';
+import { SCRIPT_TEST_TIMEOUT_MS } from '../scriptTimeout';
+
+vi.setConfig({ testTimeout: SCRIPT_TEST_TIMEOUT_MS });
+
+// The spy calls the real spawn, so `describe` runs the stub plugins, and each
+// row can count the spawns.
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return { ...actual, spawn: vi.fn(actual.spawn) };
+});
+
+vi.mock('../../src/main/plugins/shellEnv', () => ({
+  ensureShellEnv: vi.fn(async () => ({})),
+  getLoadedShellEnv: vi.fn(() => null),
+}));
+
+const spawnSpy = vi.mocked(spawn);
+const ensureShellEnvMock = vi.mocked(ensureShellEnv);
+
+const DESCRIBE = {
+  id: 'stub',
+  name: 'Stub',
+  version: '1.0.0',
+  protocolVersion: 0,
+  contributions: [{ kind: 'repo.card', id: 'card', title: 'Card', view: 'summary' }],
+  settingsFields: [],
+  capabilities: { writesFiles: false, usesNetwork: true, runsCommandsInRepos: false },
+};
+const MANIFEST = { ...DESCRIBE, command: 'bin/plugin' };
+
+const sha = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
+const shaOf = (file: string): string => sha(readFileSync(file));
+
+const dirs: string[] = [];
+
+// Short, so a unix socket path inside it stays under the macOS 104-byte limit.
+function tempDir(): string {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'prr-')));
+  dirs.push(dir);
+  return dir;
+}
+
+/** Writes an executable node script that logs each run next to itself and prints `describe`. */
+function writeStub(file: string, describeOutput: unknown = DESCRIBE): { file: string; runs(): number } {
+  const log = `${file}.log`;
+  const text = typeof describeOutput === 'string' ? describeOutput : JSON.stringify(describeOutput);
+  writeFileSync(
+    file,
+    `#!/usr/bin/env node
+require('fs').appendFileSync(${JSON.stringify(log)}, 'run\\n');
+process.stdout.write(${JSON.stringify(text)});
+`,
+  );
+  chmodSync(file, 0o755);
+  return { file, runs: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').length - 1 : 0) };
+}
+
+/** A plugin folder at `folder` (or a new temp folder) whose manifest names `bin/plugin`. */
+function folderPlugin(folder = tempDir()) {
+  mkdirSync(path.join(folder, 'bin'), { recursive: true });
+  const manifestFile = path.join(folder, MANIFEST_FILE);
+  writeFileSync(manifestFile, JSON.stringify(MANIFEST));
+  const stub = writeStub(path.join(folder, 'bin', 'plugin'));
+  return { folder, manifestFile, stub };
+}
+
+async function newStore(): Promise<SettingsStore> {
+  const dir = tempDir();
+  const store = createSettingsStore({ userDataDir: path.join(dir, 'userData'), homeDir: dir });
+  await store.load();
+  return store;
+}
+
+async function setup(wrap: (store: SettingsStore) => ReturnType<PluginRegistryDeps['getStore']> = (store) => store) {
+  const store = await newStore();
+  const registry = createPluginRegistry({ getStore: () => wrap(store) });
+  return { store, registry };
+}
+
+const recordOf = (store: SettingsStore, pluginPath: string): PluginRecord | undefined =>
+  store.get().plugins.find((plugin) => plugin.path === pluginPath);
+
+/** The hashes a `review` stage carries, or a failure. */
+function hashesOf(review: PluginReview) {
+  if (review.stage !== 'review') throw new Error(`expected a review, got ${review.stage}`);
+  return review.hashes;
+}
+
+beforeEach(() => {
+  spawnSpy.mockClear();
+  ensureShellEnvMock.mockClear();
+});
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe('addPickedPlugin', () => {
+  it('stores a folder holding dashboard-plugin.json as a disabled folder plugin', async () => {
+    const { registry, store } = await setup();
+    const { folder } = folderPlugin();
+    await expect(registry.addPickedPlugin(folder)).resolves.toEqual({ ok: true, kind: 'folder' });
+    expect(store.get().plugins).toEqual([{ path: folder, kind: 'folder', enabled: false, approvedHashes: null }]);
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('stores a regular file with an execute bit as a disabled executable plugin', async () => {
+    const { registry, store } = await setup();
+    const { file } = writeStub(path.join(tempDir(), 'tool'));
+    await expect(registry.addPickedPlugin(file)).resolves.toEqual({ ok: true, kind: 'executable' });
+    expect(store.get().plugins).toEqual([{ path: file, kind: 'executable', enabled: false, approvedHashes: null }]);
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a relative path', () => 'bin/plugin'],
+    ['a missing path', () => path.join(tempDir(), 'gone')],
+    [
+      'a regular file without an execute bit',
+      () => {
+        const file = path.join(tempDir(), 'plain');
+        writeFileSync(file, '#!/bin/sh\n');
+        chmodSync(file, 0o644);
+        return file;
+      },
+    ],
+    ['a folder without dashboard-plugin.json', () => tempDir()],
+  ])('refuses %s with a message and stores nothing', async (_case, pick) => {
+    const { registry, store } = await setup();
+    const result = await registry.addPickedPlugin(pick());
+    expect(result).toEqual({ ok: false, message: expect.any(String) });
+    expect(store.get().plugins).toEqual([]);
+  });
+
+  it('refuses a unix socket even with an execute bit', async () => {
+    const socket = path.join(tempDir(), 's');
+    const server = net.createServer();
+    await new Promise<void>((resolve) => server.listen(socket, resolve));
+    try {
+      chmodSync(socket, 0o755);
+      expect(statSync(socket).mode & 0o111).not.toBe(0);
+      const { registry, store } = await setup();
+      await expect(registry.addPickedPlugin(socket)).resolves.toMatchObject({ ok: false });
+      expect(store.get().plugins).toEqual([]);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('refuses a path that is already stored', async () => {
+    const { registry, store } = await setup();
+    const { file } = writeStub(path.join(tempDir(), 'tool'));
+    await registry.addPickedPlugin(file);
+    await expect(registry.addPickedPlugin(file)).resolves.toEqual({ ok: false, message: 'That plugin is already added.' });
+    expect(store.get().plugins).toHaveLength(1);
+  });
+
+  it('refuses a folder whose manifest command is a symlink to a file outside the folder', async () => {
+    const { registry, store } = await setup();
+    const { folder } = folderPlugin();
+    const outside = writeStub(path.join(tempDir(), 'outside'));
+    symlinkSync(outside.file, path.join(folder, 'bin', 'link'));
+    writeFileSync(path.join(folder, MANIFEST_FILE), JSON.stringify({ ...MANIFEST, command: 'bin/link' }));
+    await expect(registry.addPickedPlugin(folder)).resolves.toEqual({
+      ok: false,
+      message: 'The command dashboard-plugin.json names is outside the plugin folder.',
+    });
+    expect(store.get().plugins).toEqual([]);
+    expect(outside.runs()).toBe(0);
+  });
+
+  it('accepts a path inside a scanned repo the same way as any other path', async () => {
+    const fixture = await createFixture();
+    try {
+      const repo = await fixture.repo('proj');
+      const { folder } = folderPlugin(path.join(repo, 'tools', 'plugin'));
+      const { file } = writeStub(path.join(repo, 'run-me'));
+      const { registry, store } = await setup();
+      await expect(registry.addPickedPlugin(folder)).resolves.toEqual({ ok: true, kind: 'folder' });
+      await expect(registry.addPickedPlugin(file)).resolves.toEqual({ ok: true, kind: 'executable' });
+      expect(store.get().plugins.map((plugin) => [plugin.kind, plugin.enabled])).toEqual([
+        ['folder', false],
+        ['executable', false],
+      ]);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+});
+
+describe('getReview for a folder', () => {
+  it('returns the validated manifest, the command realpath and the hashes of both files, and spawns nothing', async () => {
+    const { registry } = await setup();
+    const { folder, manifestFile, stub } = folderPlugin();
+    await registry.addPickedPlugin(folder);
+    await expect(registry.getReview(folder)).resolves.toEqual({
+      stage: 'review',
+      path: folder,
+      kind: 'folder',
+      commandPath: stub.file,
+      result: { ok: true, value: MANIFEST },
+      hashes: { command: shaOf(stub.file), manifest: shaOf(manifestFile) },
+    });
+    expect(spawnSpy).not.toHaveBeenCalled();
+    expect(stub.runs()).toBe(0);
+  });
+
+  it(`accepts a manifest of exactly ${MANIFEST_MAX_BYTES} bytes`, async () => {
+    const { registry } = await setup();
+    const { folder, manifestFile } = folderPlugin();
+    const text = JSON.stringify(MANIFEST);
+    writeFileSync(manifestFile, text + ' '.repeat(MANIFEST_MAX_BYTES - text.length));
+    expect(statSync(manifestFile).size).toBe(MANIFEST_MAX_BYTES);
+    await registry.addPickedPlugin(folder);
+    await expect(registry.getReview(folder)).resolves.toMatchObject({ stage: 'review' });
+  });
+
+  const refusals: [string, (folder: string) => void, string][] = [
+    [
+      'is larger than the cap',
+      (folder) => {
+        const text = JSON.stringify(MANIFEST);
+        writeFileSync(path.join(folder, MANIFEST_FILE), text + ' '.repeat(MANIFEST_MAX_BYTES + 1 - text.length));
+      },
+      'dashboard-plugin.json is larger than 262144 bytes.',
+    ],
+    ['is missing', (folder) => rmSync(path.join(folder, MANIFEST_FILE)), 'dashboard-plugin.json is missing or is not a regular file.'],
+    [
+      'is a folder',
+      (folder) => {
+        rmSync(path.join(folder, MANIFEST_FILE));
+        mkdirSync(path.join(folder, MANIFEST_FILE));
+      },
+      'dashboard-plugin.json is missing or is not a regular file.',
+    ],
+    ['is not JSON', (folder) => writeFileSync(path.join(folder, MANIFEST_FILE), '{"id":'), 'dashboard-plugin.json is not JSON.'],
+    [
+      'has no command',
+      (folder) => writeFileSync(path.join(folder, MANIFEST_FILE), JSON.stringify(DESCRIBE)),
+      'dashboard-plugin.json breaks the manifest schema: /command is required',
+    ],
+    [
+      'names an absolute command',
+      (folder) => writeFileSync(path.join(folder, MANIFEST_FILE), JSON.stringify({ ...MANIFEST, command: '/bin/sh' })),
+      expect.stringMatching(/^dashboard-plugin\.json breaks the manifest schema: \/command /) as unknown as string,
+    ],
+    [
+      'names a command that climbs out of the folder',
+      (folder) => {
+        writeStub(path.join(path.dirname(folder), `${path.basename(folder)}-sibling`));
+        writeFileSync(
+          path.join(folder, MANIFEST_FILE),
+          JSON.stringify({ ...MANIFEST, command: `../${path.basename(folder)}-sibling` }),
+        );
+      },
+      'The command dashboard-plugin.json names is outside the plugin folder.',
+    ],
+    [
+      'names a missing command',
+      (folder) => rmSync(path.join(folder, 'bin', 'plugin')),
+      'The command dashboard-plugin.json names does not exist.',
+    ],
+    [
+      'names a folder as its command',
+      (folder) => writeFileSync(path.join(folder, MANIFEST_FILE), JSON.stringify({ ...MANIFEST, command: 'bin' })),
+      'The command dashboard-plugin.json names is not a regular file.',
+    ],
+    [
+      'names a command that cannot be read',
+      (folder) => chmodSync(path.join(folder, 'bin', 'plugin'), 0o000),
+      "The command dashboard-plugin.json names can't be read.",
+    ],
+  ];
+
+  it.each(refusals)('refuses the plugin when the manifest %s, and spawns nothing', async (_case, change, message) => {
+    const { registry } = await setup();
+    const { folder } = folderPlugin();
+    await registry.addPickedPlugin(folder);
+    change(folder);
+    await expect(registry.getReview(folder)).resolves.toEqual({ stage: 'refused', path: folder, error: 'REFUSED', message });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('refuses the plugin when the command became a symlink to a file outside the folder', async () => {
+    const { registry } = await setup();
+    const { folder, stub } = folderPlugin();
+    await registry.addPickedPlugin(folder);
+    const outside = writeStub(path.join(tempDir(), 'outside'));
+    rmSync(stub.file);
+    symlinkSync(outside.file, stub.file);
+    await expect(registry.getReview(folder)).resolves.toMatchObject({ stage: 'refused', error: 'REFUSED' });
+    expect(outside.runs()).toBe(0);
+  });
+
+  it('returns STALE for a path that is not stored', async () => {
+    const { registry } = await setup();
+    const { folder } = folderPlugin();
+    await expect(registry.getReview(folder)).resolves.toEqual({
+      stage: 'refused',
+      path: folder,
+      error: 'STALE',
+      message: 'No plugin is stored at that path.',
+    });
+  });
+});
+
+describe('getReview and confirmWarning for an executable', () => {
+  it('returns the warning stage from getReview and spawns nothing until confirmWarning', async () => {
+    const { registry } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'));
+    await registry.addPickedPlugin(stub.file);
+    await expect(registry.getReview(stub.file)).resolves.toEqual({ stage: 'warning', path: stub.file });
+    expect(spawnSpy).not.toHaveBeenCalled();
+    expect(stub.runs()).toBe(0);
+
+    await expect(registry.confirmWarning(stub.file)).resolves.toEqual({
+      stage: 'review',
+      path: stub.file,
+      kind: 'executable',
+      commandPath: stub.file,
+      result: { ok: true, value: DESCRIBE },
+      hashes: { command: shaOf(stub.file) },
+    });
+    expect(spawnSpy).toHaveBeenCalledTimes(1);
+    expect(spawnSpy).toHaveBeenCalledWith(stub.file, ['describe'], expect.objectContaining({ shell: false }));
+    expect(stub.runs()).toBe(1);
+    expect(ensureShellEnvMock).not.toHaveBeenCalled();
+  });
+
+  it("returns the runner's error result, with the command hash, when describe fails", async () => {
+    const { registry } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'), 'not json');
+    await registry.addPickedPlugin(stub.file);
+    await expect(registry.confirmWarning(stub.file)).resolves.toEqual({
+      stage: 'review',
+      path: stub.file,
+      kind: 'executable',
+      commandPath: stub.file,
+      result: { ok: false, kind: 'NOT_JSON', message: 'The plugin printed stdout that is not JSON.', stderr: '' },
+      hashes: { command: shaOf(stub.file) },
+    });
+  });
+
+  it('returns STALE without spawning for a path that is not stored or is a folder plugin', async () => {
+    const { registry } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'));
+    const { folder } = folderPlugin();
+    await registry.addPickedPlugin(folder);
+    await expect(registry.confirmWarning(stub.file)).resolves.toMatchObject({ stage: 'refused', error: 'STALE' });
+    await expect(registry.confirmWarning(folder)).resolves.toMatchObject({ stage: 'refused', error: 'STALE' });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['is missing', (file: string) => rmSync(file)],
+    ['lost its execute bit', (file: string) => chmodSync(file, 0o644)],
+  ])('refuses without spawning when the file %s', async (_case, change) => {
+    const { registry } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'));
+    await registry.addPickedPlugin(stub.file);
+    change(stub.file);
+    await expect(registry.confirmWarning(stub.file)).resolves.toEqual({
+      stage: 'refused',
+      path: stub.file,
+      error: 'REFUSED',
+      message: 'The plugin file is missing or is not an executable file.',
+    });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('review hashes', () => {
+  it('pins the files as they were when the review data was read', async () => {
+    const { registry } = await setup();
+    const { folder, manifestFile, stub } = folderPlugin();
+    await registry.addPickedPlugin(folder);
+    const before = { command: shaOf(stub.file), manifest: shaOf(manifestFile) };
+    const review = await registry.getReview(folder);
+    writeStub(stub.file, { ...DESCRIBE, name: 'Changed' });
+    expect(hashesOf(review)).toEqual(before);
+    expect(shaOf(stub.file)).not.toBe(before.command);
+  });
+});
+
+describe('approve', () => {
+  it('stores enabled: true and the reviewed hashes for a folder, then calls ensureShellEnv', async () => {
+    const { registry, store } = await setup();
+    const { folder } = folderPlugin();
+    await registry.addPickedPlugin(folder);
+    const hashes = hashesOf(await registry.getReview(folder));
+    let storedWhenShellRan: PluginRecord | undefined;
+    ensureShellEnvMock.mockImplementationOnce(async () => {
+      storedWhenShellRan = recordOf(store, folder);
+      return {};
+    });
+    await expect(registry.approve(folder, hashes)).resolves.toEqual({ ok: true });
+    const expected = { path: folder, kind: 'folder', enabled: true, approvedHashes: hashes };
+    expect(recordOf(store, folder)).toEqual(expected);
+    expect(ensureShellEnvMock).toHaveBeenCalledTimes(1);
+    expect(storedWhenShellRan).toEqual(expected);
+  });
+
+  it('stores enabled: true and the reviewed command hash for an executable', async () => {
+    const { registry, store } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'));
+    await registry.addPickedPlugin(stub.file);
+    const hashes = hashesOf(await registry.confirmWarning(stub.file));
+    await expect(registry.approve(stub.file, hashes)).resolves.toEqual({ ok: true });
+    expect(recordOf(store, stub.file)).toEqual({
+      path: stub.file,
+      kind: 'executable',
+      enabled: true,
+      approvedHashes: { command: shaOf(stub.file) },
+    });
+    expect(ensureShellEnvMock).toHaveBeenCalledTimes(1);
+  });
+
+  const folderMismatches: [string, (folder: string, hashes: { command: string; manifest?: string }) => unknown][] = [
+    ['the command changed', (folder, hashes) => (writeStub(path.join(folder, 'bin', 'plugin'), '{}'), hashes)],
+    [
+      'the manifest changed',
+      (folder, hashes) => (writeFileSync(path.join(folder, MANIFEST_FILE), JSON.stringify({ ...MANIFEST, name: 'X' })), hashes),
+    ],
+    ['the command is missing', (folder, hashes) => (rmSync(path.join(folder, 'bin', 'plugin')), hashes)],
+    ['the reviewed hashes leave out the manifest', (_folder, hashes) => ({ command: hashes.command })],
+    ['the reviewed command hash is wrong', (_folder, hashes) => ({ ...hashes, command: sha('other') })],
+    ['the reviewed hashes are not an object', () => 'hashes'],
+    ['the reviewed manifest hash is not a string', (_folder, hashes) => ({ ...hashes, manifest: 1 })],
+    ['the reviewed hashes are null', () => null],
+  ];
+
+  it.each(folderMismatches)('returns NEEDS_REVIEW and changes nothing when %s', async (_case, change) => {
+    const { registry, store } = await setup();
+    const { folder } = folderPlugin();
+    await registry.addPickedPlugin(folder);
+    const reviewed = change(folder, hashesOf(await registry.getReview(folder)));
+    await expect(registry.approve(folder, reviewed)).resolves.toMatchObject({ ok: false, error: 'NEEDS_REVIEW' });
+    expect(recordOf(store, folder)).toEqual({ path: folder, kind: 'folder', enabled: false, approvedHashes: null });
+    expect(ensureShellEnvMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the file changed', (file: string, hashes: { command: string }) => (writeStub(file, '{}'), hashes)],
+    ['the file is missing', (file: string, hashes: { command: string }) => (rmSync(file), hashes)],
+    ['the reviewed hashes add a manifest', (_file: string, hashes: { command: string }) => ({ ...hashes, manifest: hashes.command })],
+  ])('returns NEEDS_REVIEW for an executable when %s', async (_case, change) => {
+    const { registry, store } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'));
+    await registry.addPickedPlugin(stub.file);
+    const reviewed = change(stub.file, hashesOf(await registry.confirmWarning(stub.file)));
+    await expect(registry.approve(stub.file, reviewed)).resolves.toMatchObject({ ok: false, error: 'NEEDS_REVIEW' });
+    expect(recordOf(store, stub.file)?.enabled).toBe(false);
+    expect(ensureShellEnvMock).not.toHaveBeenCalled();
+  });
+
+  it('returns STALE for a path that is not stored', async () => {
+    const { registry, store } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'));
+    await expect(registry.approve(stub.file, { command: shaOf(stub.file) })).resolves.toMatchObject({
+      ok: false,
+      error: 'STALE',
+    });
+    expect(store.get().plugins).toEqual([]);
+    expect(ensureShellEnvMock).not.toHaveBeenCalled();
+  });
+
+  it('returns STALE, and calls no ensureShellEnv, when the plugin is removed before the store writes', async () => {
+    const { registry } = await setup((store) => ({
+      ...store,
+      updatePlugin: async () => ({ ok: false, error: 'unknown-plugin' }) as const,
+    }));
+    const stub = writeStub(path.join(tempDir(), 'tool'));
+    await registry.addPickedPlugin(stub.file);
+    await expect(registry.approve(stub.file, { command: shaOf(stub.file) })).resolves.toMatchObject({
+      ok: false,
+      error: 'STALE',
+    });
+    expect(ensureShellEnvMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('disable and remove', () => {
+  async function approvedExecutable() {
+    const { registry, store } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'));
+    await registry.addPickedPlugin(stub.file);
+    await registry.approve(stub.file, { command: shaOf(stub.file) });
+    return { registry, store, file: stub.file };
+  }
+
+  it('disable stores enabled: false and keeps the approved hashes', async () => {
+    const { registry, store, file } = await approvedExecutable();
+    await expect(registry.disable(file)).resolves.toEqual({ ok: true });
+    expect(recordOf(store, file)).toEqual({
+      path: file,
+      kind: 'executable',
+      enabled: false,
+      approvedHashes: { command: shaOf(file) },
+    });
+  });
+
+  it('remove deletes the stored record', async () => {
+    const { registry, store, file } = await approvedExecutable();
+    await expect(registry.remove(file)).resolves.toEqual({ ok: true });
+    expect(store.get().plugins).toEqual([]);
+  });
+
+  it.each(['disable', 'remove'] as const)('%s returns STALE for a path that is not stored', async (method) => {
+    const { registry, store, file } = await approvedExecutable();
+    await expect(registry[method](`${file}-other`)).resolves.toEqual({
+      ok: false,
+      error: 'STALE',
+      message: 'No plugin is stored at that path.',
+    });
+    expect(recordOf(store, file)?.enabled).toBe(true);
+  });
+});
+
+describe('contributionApplies', () => {
+  it.each([
+    { name: 'true for a contribution with no when', contribution: {}, names: [], expected: true },
+    {
+      name: 'true when a when.files entry equals a top-level name',
+      contribution: { when: { files: ['Cargo.toml', 'package.json'] } },
+      names: ['README.md', 'package.json'],
+      expected: true,
+    },
+    {
+      name: 'false when no when.files entry is a top-level name',
+      contribution: { when: { files: ['Cargo.toml'] } },
+      names: ['package.json'],
+      expected: false,
+    },
+    {
+      name: 'false when an entry differs from a name only by case',
+      contribution: { when: { files: ['Package.json'] } },
+      names: ['package.json'],
+      expected: false,
+    },
+    {
+      name: 'false when an entry is only part of a longer name',
+      contribution: { when: { files: ['package'] } },
+      names: ['package.json'],
+      expected: false,
+    },
+  ])('returns $name', ({ contribution, names, expected }) => {
+    const whole = { kind: 'repo.card', id: 'card', title: 'Card', ...contribution };
+    expect(contributionApplies(whole, names)).toBe(expected);
+  });
+});
+
+describe('scanning a repo that ships a plugin', () => {
+  it('adds no plugin and spawns nothing', async () => {
+    const fixture = await createFixture();
+    try {
+      const repo = await fixture.repo('proj');
+      writeFileSync(path.join(repo, MANIFEST_FILE), JSON.stringify({ ...MANIFEST, command: 'plugin' }));
+      const stub = writeStub(path.join(repo, 'plugin'));
+      const store = await newStore();
+      const events: ScanEvent[] = [];
+      const result = await runScan({ roots: [fixture.base], skipList: [], ignorePatterns: [] }, (event) => events.push(event));
+
+      expect(result.repos.map((found) => found.realpath)).toEqual([repo]);
+      expect(events).toContainEqual(expect.objectContaining({ type: 'repoFound', realpath: repo }));
+      expect(store.get().plugins).toEqual([]);
+      expect(spawnSpy).not.toHaveBeenCalled();
+      expect(stub.runs()).toBe(0);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+});
