@@ -1,0 +1,56 @@
+// The view primitives a plugin may print when the app runs it with the
+// `status` verb, the command that returns one view's data (see "status" in
+// `protocol/SPEC.md` and ADR-0046 clause 2). Typed to match
+// `protocol/schemas/primitives/*.schema.json`. These are compile-time shapes
+// only: nothing here checks a value at runtime, so a renderer that receives
+// plugin output must still treat every field as hostile (ADR-0049 clause 16).
+// Code, diff and document primitives are not typed here yet.
+
+/** The badge schema's `tone` enum. The list schema's item `tone` uses the same five. */
+export type BadgeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'error';
+
+export interface BadgePrimitive {
+  type: 'badge';
+  label: string;
+  tone: BadgeTone;
+}
+
+export interface StatsItem {
+  label: string;
+  value: string | number;
+}
+
+export interface StatsPrimitive {
+  type: 'stats';
+  title?: string;
+  items: StatsItem[];
+}
+
+export interface ListItem {
+  title: string;
+  tone?: BadgeTone;
+  detail?: string;
+  meta?: string;
+}
+
+export interface ListGroup {
+  title?: string;
+  items: ListItem[];
+}
+
+export interface ListPrimitive {
+  type: 'list';
+  title?: string;
+  groups: ListGroup[];
+}
+
+export type TableCell = string | number;
+
+export interface TablePrimitive {
+  type: 'table';
+  title?: string;
+  columns: string[];
+  rows: TableCell[][];
+}
+
+export type PluginPrimitive = BadgePrimitive | StatsPrimitive | ListPrimitive | TablePrimitive;

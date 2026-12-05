@@ -4819,7 +4819,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-093
-    status: todo
+    status: done
     title: Plugin view types, tone tokens, and badge, stats, list and table
       primitives behind one PluginView
     description: This task adds src/shared/pluginViews.ts, with TypeScript types
