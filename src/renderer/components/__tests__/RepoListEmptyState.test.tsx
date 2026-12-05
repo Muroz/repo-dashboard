@@ -66,6 +66,7 @@ function fakeApi() {
       approve: vi.fn(async () => ({ ok: true as const })),
       disable: vi.fn(async () => ({ ok: true as const })),
       remove: vi.fn(async () => ({ ok: true as const })),
+      openLink: vi.fn(async () => ({ ok: true as const })),
     },
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>

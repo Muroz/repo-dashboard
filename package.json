@@ -11,6 +11,7 @@
     "start": "pnpm run build && electron .",
     "package": "pnpm run build && tsx scripts/package.mts",
     "typecheck": "tsc --noEmit",
+    "bench:scan": "tsx scripts/bench-scan.mts",
     "lint:deps": "tsx scripts/check-forbidden-deps.mts",
     "lint:git": "tsx scripts/check-git-boundaries.mts",
     "lint:net": "tsx scripts/check-network-boundaries.mts",

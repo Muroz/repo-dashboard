@@ -147,6 +147,16 @@
   --color-status-accent-fg: var(--palette-indigo-800);
   --color-status-accent-bg: var(--palette-indigo-100);
 
+  /* Plugin diff lines, one token set per line kind. */
+  --color-diff-added-fg: var(--palette-green-800);
+  --color-diff-added-bg: var(--palette-green-100);
+  --color-diff-removed-fg: var(--palette-red-800);
+  --color-diff-removed-bg: var(--palette-red-100);
+  --color-diff-hunk-fg: var(--palette-cyan-800);
+  --color-diff-hunk-bg: var(--palette-cyan-100);
+  --color-diff-context-fg: var(--palette-slate-700);
+  --color-diff-header-fg: var(--palette-slate-900);
+
   --color-badge-node-fg: var(--palette-green-800);
   --color-badge-node-bg: var(--palette-green-100);
   --color-badge-rust-fg: var(--palette-orange-800);
@@ -298,6 +308,15 @@
     --color-status-neutral-bg: var(--palette-slate-800);
     --color-status-accent-fg: var(--palette-indigo-300);
     --color-status-accent-bg: var(--palette-indigo-950);
+
+    --color-diff-added-fg: var(--palette-green-300);
+    --color-diff-added-bg: var(--palette-green-950);
+    --color-diff-removed-fg: var(--palette-red-300);
+    --color-diff-removed-bg: var(--palette-red-950);
+    --color-diff-hunk-fg: var(--palette-cyan-300);
+    --color-diff-hunk-bg: var(--palette-cyan-950);
+    --color-diff-context-fg: var(--palette-slate-300);
+    --color-diff-header-fg: var(--palette-slate-50);
 
     --color-badge-node-fg: var(--palette-green-300);
     --color-badge-node-bg: var(--palette-green-950);

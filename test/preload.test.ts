@@ -344,6 +344,11 @@ describe('preload plugins bridge', () => {
     },
     { method: 'disable', call: () => api.plugins.disable('/p/lint'), args: ['plugins:disable', '/p/lint'] },
     { method: 'remove', call: () => api.plugins.remove('/p/lint'), args: ['plugins:remove', '/p/lint'] },
+    {
+      method: 'openLink',
+      call: () => api.plugins.openLink('https://user:pw@example.com/a?b=1#c'),
+      args: ['plugins:openLink', 'https://user:pw@example.com/a?b=1#c'],
+    },
   ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
     const reply = { ok: false, error: 'STALE', message: 'gone' };
     electron.invoke.mockResolvedValueOnce(reply);
@@ -351,9 +356,9 @@ describe('preload plugins bridge', () => {
     expect(electron.invoke.mock.calls).toEqual([args]);
   });
 
-  it('exposes exactly the seven plugin calls', () => {
+  it('exposes exactly the eight plugin calls', () => {
     expect(Object.keys(api.plugins).sort()).toEqual(
-      ['approve', 'confirmWarning', 'disable', 'list', 'pick', 'remove', 'review'].sort(),
+      ['approve', 'confirmWarning', 'disable', 'list', 'openLink', 'pick', 'remove', 'review'].sort(),
     );
   });
 });
