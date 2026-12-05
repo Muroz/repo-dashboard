@@ -61,6 +61,8 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'test/plugin-boundaries.test.ts',
   // Runs the example plugin under protocol/examples/, never git.
   'test/unit/examplePlugin.test.ts',
+  // Runs protocol/plugin-check, the example plugin and stub plugins, never git.
+  'test/unit/pluginCheck.test.ts',
 ]);
 const CHILD_PROCESS = /['"`](?:node:)?child_process['"`]/;
 

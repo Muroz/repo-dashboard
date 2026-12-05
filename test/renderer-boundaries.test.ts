@@ -859,6 +859,10 @@ describe('package.json wiring', () => {
   });
 
   it('runs lint:renderer from test, after lint:git and lint:net', () => {
-    expect(scripts.test).toContain('pnpm run lint:git && pnpm run lint:net && pnpm run lint:renderer');
+    const steps = (scripts.test ?? '').split(' && ');
+    const at = (step: string): number => steps.indexOf(`pnpm run ${step}`);
+    expect(at('lint:git')).toBeGreaterThanOrEqual(0);
+    expect(at('lint:net')).toBeGreaterThan(at('lint:git'));
+    expect(at('lint:renderer')).toBeGreaterThan(at('lint:net'));
   });
 });

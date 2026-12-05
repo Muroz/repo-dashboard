@@ -13,9 +13,14 @@
 //   load only `.json` data or scripts under `protocol/examples/`. It may not
 //   touch the names in EXAMPLE_BANNED_NAMES, which reach other built-ins or
 //   run strings as code.
+// - `protocol/plugin-check` counts as a script. So does any other file under
+//   `protocol/`, except `.json` data, whose `#!` line names node.
 // - A symlink anywhere under `protocol/` is reported, because the check would
-//   otherwise read one file and Node would load another. So is an extensionless
-//   file under `protocol/examples/` whose `#!` line doesn't name node.
+//   otherwise read one file and Node would load another. So is any file under
+//   `protocol/` with a `#!` line that doesn't name node.
+// - No file under `src/` holds a copy of a schema (ADR-0046 clause 6): no
+//   `.json` file with a top-level `$schema` key, and no object literal with a
+//   `$schema` property in a TypeScript file.
 //
 // Usage: tsx scripts/check-plugin-boundaries.mts [repo root]   (default: the working directory)
 //
@@ -61,7 +66,10 @@ export interface FileProblem {
 
 export const VALIDATOR = 'protocol/validate.mjs';
 export const EXAMPLES_FOLDER = 'protocol/examples';
+export const PLUGIN_CHECK = 'protocol/plugin-check';
+export const SOURCE_FOLDER = 'src';
 const SCRIPT_FILE = /\.(?:[mc]?[jt]s|[jt]sx)$/;
+const SOURCE_SCRIPT = /\.(?:[mc]?ts|tsx)$/;
 const NODE_SHEBANG = /^#!.*\bnode/;
 
 /** The only built-ins, without `node:`, that a file under `protocol/examples/` may import. */
@@ -202,15 +210,17 @@ export function checkFile(absPath: string, sourceText: string, repoRoot: string)
 
 /**
  * The files the check covers under `repoRoot`, as sorted absolute paths: every
- * script under `protocol/`, and each extensionless file under
- * `protocol/examples/` whose `#!` line names node. `problems` lists the
- * symlinks under `protocol/` and the other `#!` files under `protocol/examples/`.
+ * script under `protocol/`, `protocol/plugin-check` even without a `#!` line,
+ * and each other file except `.json` data whose `#!` line names node.
+ * `problems` lists the symlinks under `protocol/` and the files there whose
+ * `#!` line names another program.
  */
 export function listFiles(repoRoot: string): { files: string[]; problems: FileProblem[] } {
   const files: string[] = [];
   const problems: FileProblem[] = [];
   const protocolDir = path.join(repoRoot, 'protocol');
   const examplesDir = path.join(repoRoot, EXAMPLES_FOLDER);
+  const pluginCheck = path.join(repoRoot, PLUGIN_CHECK);
   if (!existsSync(protocolDir)) return { files, problems };
   // readdirSync's own `recursive` option descends into symlinked folders, so walk by hand.
   const entries = readdirSync(protocolDir, { withFileTypes: true });
@@ -222,13 +232,14 @@ export function listFiles(repoRoot: string): { files: string[]; problems: FilePr
       entries.push(...readdirSync(file, { withFileTypes: true }));
     } else if (!entry.isFile()) {
       continue;
-    } else if (SCRIPT_FILE.test(entry.name)) {
+    } else if (SCRIPT_FILE.test(entry.name) || file === pluginCheck) {
       files.push(file);
-    } else if (!path.extname(entry.name) && isInside(examplesDir, file)) {
+    } else if (!entry.name.endsWith('.json')) {
       const firstLine = readFileSync(file, 'utf8').split('\n', 1)[0] ?? '';
       if (NODE_SHEBANG.test(firstLine)) files.push(file);
       else if (firstLine.startsWith('#!')) {
-        problems.push({ file, reason: 'runs a program other than node, which the check can\'t read (ADR-0046 clause 9)' });
+        const clause = isInside(examplesDir, file) ? 'ADR-0046 clause 9' : 'ADR-0046 clause 5';
+        problems.push({ file, reason: `runs a program other than node, which the check can't read (${clause})` });
       }
     }
   }
@@ -236,13 +247,76 @@ export function listFiles(repoRoot: string): { files: string[]; problems: FilePr
   return { files: files.sort(), problems };
 }
 
+/**
+ * The `.json` and TypeScript files under `src/`, as sorted absolute paths.
+ * Skips `node_modules` at any depth and doesn't follow symlinks.
+ */
+export function listSourceFiles(repoRoot: string): string[] {
+  const sourceDir = path.join(repoRoot, SOURCE_FOLDER);
+  if (!existsSync(sourceDir)) return [];
+  const files: string[] = [];
+  const entries = readdirSync(sourceDir, { withFileTypes: true });
+  for (let entry = entries.shift(); entry; entry = entries.shift()) {
+    const file = path.join(entry.parentPath, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== 'node_modules') entries.push(...readdirSync(file, { withFileTypes: true }));
+    } else if (entry.isFile() && (entry.name.endsWith('.json') || SOURCE_SCRIPT.test(entry.name))) {
+      files.push(file);
+    }
+  }
+  return files.sort();
+}
+
+/** The key an object literal member sets, when the code spells it out. Spreads and other computed keys give undefined. */
+function propertyKey(member: ts.ObjectLiteralElementLike): string | undefined {
+  if (ts.isSpreadAssignment(member)) return undefined;
+  const { name } = member;
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
+  if (ts.isComputedPropertyName(name) && ts.isStringLiteralLike(name.expression)) return name.expression.text;
+  return undefined;
+}
+
+/**
+ * Each schema copy in one file under `src/`: a top-level `$schema` key in a
+ * `.json` file, or a `$schema` member in any object literal in a TypeScript
+ * file. A `$schema` in a type or in a nested JSON object doesn't count.
+ */
+export function checkSourceFile(absPath: string, sourceText: string): Violation[] {
+  const violations: Violation[] = [];
+  const reason = 'copies a schema; load it from protocol/schemas/ instead (ADR-0046 clause 6)';
+  const scan = (source: ts.SourceFile, literal: ts.ObjectLiteralExpression): void => {
+    for (const member of literal.properties) {
+      if (propertyKey(member) !== '$schema') continue;
+      const line = source.getLineAndCharacterOfPosition(member.getStart(source)).line + 1;
+      violations.push({ file: absPath, line, specifier: '$schema', reason });
+    }
+  };
+  if (absPath.endsWith('.json')) {
+    const source = ts.parseJsonText(absPath, sourceText);
+    const top = source.statements[0]?.expression;
+    if (top && ts.isObjectLiteralExpression(top)) scan(source, top);
+    return violations;
+  }
+  const source = ts.createSourceFile(absPath, sourceText, ts.ScriptTarget.Latest, true, scriptKind(absPath));
+  const visit = (node: ts.Node): void => {
+    if (ts.isObjectLiteralExpression(node)) scan(source, node);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return violations;
+}
+
 function main(): void {
   const repoRoot = path.resolve(process.argv[2] ?? '.');
   const { files, problems } = listFiles(repoRoot);
-  const violations = files.flatMap((file) => checkFile(file, readFileSync(file, 'utf8'), repoRoot));
+  const sourceFiles = listSourceFiles(repoRoot);
+  const violations = [
+    ...files.flatMap((file) => checkFile(file, readFileSync(file, 'utf8'), repoRoot)),
+    ...sourceFiles.flatMap((file) => checkSourceFile(file, readFileSync(file, 'utf8'))),
+  ];
   const shown = (file: string): string => path.relative(repoRoot, file).split(path.sep).join('/');
   if (violations.length > 0 || problems.length > 0) {
-    console.error('Plugin boundary violations (see ADR-0046 clauses 5 and 9):');
+    console.error('Plugin boundary violations (see ADR-0046 clauses 5, 6 and 9):');
     for (const { file, reason } of problems) console.error(`${shown(file)} ${reason}`);
     for (const { file, line, specifier, reason } of violations) {
       console.error(`${shown(file)}:${line} ${specifier ?? '<non-literal>'} ${reason}`);
@@ -251,7 +325,7 @@ function main(): void {
     return;
   }
   console.log(
-    `lint:plugins: ${files.length} file(s) under protocol/ import only Node built-ins and protocol/ files, and the example plugin only the path, process, url and util built-ins.`,
+    `lint:plugins: ${files.length} file(s) under protocol/ import only Node built-ins and protocol/ files, and the example plugin only the path, process, url and util built-ins. ${sourceFiles.length} file(s) under src/ hold no schema copy.`,
   );
 }
 

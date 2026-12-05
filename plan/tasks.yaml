@@ -5345,7 +5345,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-106
-    status: todo
+    status: done
     title: protocol/plugin-check script, its test, and the plugin import boundary
       check wired into pnpm test
     description: Adds `protocol/plugin-check`, which runs a plugin through

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkFile, collectImports, listFiles } from '../scripts/check-plugin-boundaries.mts';
+import { checkFile, checkSourceFile, collectImports, listFiles, listSourceFiles } from '../scripts/check-plugin-boundaries.mts';
 import { SCRIPT_TEST_TIMEOUT_MS } from './scriptTimeout';
 
 vi.setConfig({ testTimeout: SCRIPT_TEST_TIMEOUT_MS });
@@ -14,6 +14,7 @@ const SCRIPT = path.join(root, 'scripts/check-plugin-boundaries.mts');
 // A fake repo root. checkFile only does path arithmetic, so nothing needs to exist.
 const REPO = path.join(os.tmpdir(), 'repo-dashboard-plugin-boundaries');
 const VALIDATOR = path.join(REPO, 'protocol/validate.mjs');
+const PLUGIN_CHECK = path.join(REPO, 'protocol/plugin-check');
 const SAMPLE = path.join(REPO, 'protocol/examples/sample.mjs');
 
 const specifiers = (file: string, text: string): (string | null)[] =>
@@ -156,8 +157,9 @@ describe('checkFile under protocol/examples/', () => {
     }
   });
 
-  // Every built-in outside the allowlist can reach files, processes or native
-  // code, directly or through createRequire, workers or vm.
+  // The allowlist holds only what the example needs. Some built-ins outside it,
+  // such as module, worker_threads and vm, can reach files, processes or native
+  // code; others, such as path/posix, are refused only because they aren't listed.
   it.each([
     ['module'],
     ['node:module'],
@@ -248,6 +250,63 @@ describe('checkFile under protocol/examples/', () => {
   });
 });
 
+describe('checkFile on protocol/plugin-check', () => {
+  it.each([
+    ['a require() call', "const Ajv = require('ajv');\n", 'ajv'],
+    ['an import() call', "const Ajv = await import('ajv');\n", 'ajv'],
+    ['a require() of a file outside protocol/', "require('../src/shared/types.js');\n", '../src/shared/types.js'],
+  ])('reports %s', (_form, text, specifier) => {
+    expect(checkFile(PLUGIN_CHECK, text, REPO)).toEqual([
+      expect.objectContaining({ specifier, reason: expect.stringContaining('ADR-0046 clause 5') }),
+    ]);
+  });
+
+  it('allows built-ins and the validator next to it', () => {
+    const text = "const cp = require('node:child_process');\nconst fs = require('fs');\nimport('./validate.mjs');\n";
+    expect(checkFile(PLUGIN_CHECK, text, REPO)).toEqual([]);
+  });
+});
+
+describe('checkSourceFile', () => {
+  const TS = path.join(REPO, 'src/x.ts');
+
+  it.each([
+    ['a plain key', "const s = { $schema: 'https://json-schema.org/draft/2020-12/schema' };\n"],
+    ['a quoted key', "export default { '$schema': 'x' };\n"],
+    ['a shorthand key', 'const $schema = 1;\nconst s = { a: 1, $schema };\n'],
+    ['a computed string key', "const s = { ['$schema']: 'x' };\n"],
+    ['a nested literal', "const s = { a: { b: [{ $schema: 'x' }] } };\n"],
+  ])('reports %s', (_form, text) => {
+    expect(checkSourceFile(TS, text)).toEqual([
+      expect.objectContaining({ file: TS, specifier: '$schema', reason: expect.stringContaining('ADR-0046 clause 6') }),
+    ]);
+  });
+
+  it('reports the line of each $schema key in a .tsx file', () => {
+    const file = path.join(REPO, 'src/renderer/View.tsx');
+    const text = "const a = <div />;\nconst s = {\n  $schema: 'x',\n};\n";
+    expect(checkSourceFile(file, text).map((violation) => violation.line)).toEqual([3]);
+  });
+
+  it.each([
+    ['a type member', 'interface S { $schema: string }\ntype T = { $schema?: string };\n'],
+    ['a property read', 'const v = schema.$schema;\n'],
+    ['a string', "const s = '$schema';\n"],
+    ['a comment', '// { $schema: 1 }\n'],
+  ])('allows $schema in %s', (_form, text) => {
+    expect(checkSourceFile(TS, text)).toEqual([]);
+  });
+
+  it('reports a top-level $schema key in a .json file, but not a nested one', () => {
+    const file = path.join(REPO, 'src/data.json');
+    expect(checkSourceFile(file, '{\n  "title": "T",\n  "$schema": "x"\n}\n')).toEqual([
+      expect.objectContaining({ file, line: 3, specifier: '$schema' }),
+    ]);
+    expect(checkSourceFile(file, '{ "a": { "$schema": "x" } }\n')).toEqual([]);
+    expect(checkSourceFile(file, '[{ "$schema": "x" }]\n')).toEqual([]);
+  });
+});
+
 describe('collectImports', () => {
   it('records the line of each import form', () => {
     const text = [
@@ -333,10 +392,32 @@ describe('listFiles', () => {
       'protocol/examples/g.jsx',
       'protocol/examples/h.tsx',
       'protocol/lib/helper.mjs',
+      'protocol/plugin-check',
       'protocol/validate.d.mts',
       'protocol/validate.mjs',
     ]);
     expect(problems).toEqual([]);
+  });
+
+  it('lists protocol/plugin-check without a #! line, and node #! files anywhere under protocol/', () => {
+    const dir = fixture({
+      'protocol/plugin-check': "require('ajv');\n",
+      'protocol/bin/tool': '#!/usr/bin/env node\n',
+      'protocol/tool.sh': '#!/usr/bin/env node\n',
+      'protocol/notes': 'no shebang\n',
+      'protocol/data.json': '#!/usr/bin/env node\n',
+    });
+    const { files, problems } = listFiles(dir);
+    expect(files.map((file) => relative(dir, file))).toEqual(['protocol/bin/tool', 'protocol/plugin-check', 'protocol/tool.sh']);
+    expect(problems).toEqual([]);
+  });
+
+  it('reports a #! file outside protocol/examples/ that is not node, under clause 5', () => {
+    const dir = fixture({ 'protocol/bin/tool': '#!/bin/sh\n', 'protocol/run.sh': '#!/bin/bash\n' });
+    expect(listFiles(dir).problems.map(({ file, reason }) => [relative(dir, file), reason])).toEqual([
+      ['protocol/bin/tool', "runs a program other than node, which the check can't read (ADR-0046 clause 5)"],
+      ['protocol/run.sh', "runs a program other than node, which the check can't read (ADR-0046 clause 5)"],
+    ]);
   });
 
   it('reports each symlink under protocol/ and each #! file under protocol/examples/ that is not node', () => {
@@ -364,6 +445,36 @@ describe('listFiles', () => {
   });
 });
 
+describe('listSourceFiles', () => {
+  it('lists .json and TypeScript files under src/, skipping node_modules and symlinks', () => {
+    const dir = fixture({
+      'src/a.ts': '',
+      'src/b/c.tsx': '',
+      'src/b/d.mts': '',
+      'src/b/e.cts': '',
+      'src/f.json': '',
+      'src/g.js': '',
+      'src/h.css': '',
+      'src/node_modules/x/i.ts': '',
+      'src/b/node_modules/j.json': '',
+      'outside/k.ts': '',
+    });
+    symlinkSync(path.join(dir, 'outside'), path.join(dir, 'src/linked'));
+    symlinkSync(path.join(dir, 'outside/k.ts'), path.join(dir, 'src/k.ts'));
+    expect(listSourceFiles(dir).map((file) => relative(dir, file))).toEqual([
+      'src/a.ts',
+      'src/b/c.tsx',
+      'src/b/d.mts',
+      'src/b/e.cts',
+      'src/f.json',
+    ]);
+  });
+
+  it('returns nothing when src/ does not exist', () => {
+    expect(listSourceFiles(fixture({ 'README.md': '' }))).toEqual([]);
+  });
+});
+
 describe('check-plugin-boundaries script', () => {
   it('passes on this repo', () => {
     const { status, output } = run();
@@ -379,6 +490,48 @@ describe('check-plugin-boundaries script', () => {
     expect(problems).toEqual([]);
     expect(files).toContain(path.join(root, 'protocol/validate.mjs'));
     expect(files).toContain(path.join(root, 'protocol/examples/example-plugin/plugin.mjs'));
+    expect(files).toContain(path.join(root, 'protocol/plugin-check'));
+  });
+
+  it('runs as lint:plugins from the test script, right after lint:net', () => {
+    const { scripts } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    expect(scripts['lint:plugins']).toBe('tsx scripts/check-plugin-boundaries.mts');
+    expect(scripts.test).toContain('pnpm run lint:net && pnpm run lint:plugins &&');
+  });
+
+  it('finds no schema copy in the real src/', () => {
+    const files = listSourceFiles(root);
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) expect(checkSourceFile(file, readFileSync(file, 'utf8'))).toEqual([]);
+  });
+
+  it.each([
+    ['a require() of ajv', "#!/usr/bin/env node\n'use strict';\nconst Ajv = require('ajv');\n"],
+    ['an import() of ajv', "#!/usr/bin/env node\n'use strict';\nconst Ajv = import('ajv');\n"],
+  ])('fails on %s in protocol/plugin-check, naming file, line and module', (_form, text) => {
+    const { status, output } = run(fixture({ 'protocol/plugin-check': text }));
+    expect(status).toBe(1);
+    expect(output).toContain('protocol/plugin-check:3 ajv not a Node built-in or a file under protocol/ (ADR-0046 clause 5)');
+  });
+
+  it('fails on a src/ object literal or .json file with $schema, naming file and line', () => {
+    const dir = fixture({
+      'src/main/schema.ts': "export const s = {\n  type: 'object',\n  $schema: 'https://json-schema.org/draft/2020-12/schema',\n};\n",
+      'src/data/status.json': '{ "$schema": "x", "type": "object" }\n',
+    });
+    const { status, output } = run(dir);
+    expect(status).toBe(1);
+    expect(output).toContain('src/main/schema.ts:3 $schema copies a schema; load it from protocol/schemas/ instead (ADR-0046 clause 6)');
+    expect(output).toContain('src/data/status.json:1 $schema copies a schema');
+  });
+
+  it('passes a src/ that only reads $schema or names it in a type', () => {
+    const dir = fixture({ 'src/x.ts': 'type S = { $schema?: string };\nexport const v = (s: S) => s.$schema;\n' });
+    const { status, output } = run(dir);
+    expect(output).toContain('1 file(s) under src/ hold no schema copy');
+    expect(status).toBe(0);
   });
 
   it('fails on a symlink or a non-node #! file, naming the file', () => {
