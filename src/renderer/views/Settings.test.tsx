@@ -85,6 +85,7 @@ function fakePlugins(initial: PluginRecord[] = []) {
       return { ok: true };
     }),
     remove: vi.fn(async (): Promise<PluginChangeResult> => ({ ok: true })),
+    openLink: vi.fn(async () => ({ ok: true as const })),
   };
   return plugins satisfies PluginsApi;
 }
