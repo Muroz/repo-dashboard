@@ -4824,7 +4824,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-093
-    status: todo
+    status: done
     title: Plugin view types, tone tokens, and badge, stats, list and table
       primitives behind one PluginView
     description: This task adds src/shared/pluginViews.ts, with TypeScript types
@@ -4902,7 +4902,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-095
-    status: todo
+    status: done
     title: Feed the scanner's top-folder names to contributionApplies for `when` rules
     description: "T-089 defines `contributionApplies(contribution, topLevelNames)`
       in src/main/plugins/registry.ts, which reads the contribution's `when.files`
