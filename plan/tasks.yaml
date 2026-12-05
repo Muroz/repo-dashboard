@@ -4334,7 +4334,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-084
-    status: todo
+    status: done
     title: Protocol version file and a dependency-free JSON Schema validator in
       protocol/validate.mjs
     description: 'Creates `protocol/version.json` holding `{"protocolVersion": 0}`,

@@ -1,0 +1,349 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createValidator, loadSchemas, type Schemas } from '../../protocol/validate.mjs';
+
+const root = new URL('../../', import.meta.url);
+
+function errorsFor(schema: unknown, value: unknown, extra: Schemas = {}) {
+  const validate = createValidator({ 'test.schema.json': schema, ...extra });
+  return validate('test.schema.json', value);
+}
+
+const badge = {
+  type: 'object',
+  properties: { tone: { enum: ['success', 'warning'] } },
+  required: ['tone'],
+};
+
+// One passing and one failing value per supported keyword.
+const keywordRows: { keyword: string; schema: unknown; valid: unknown; invalid: unknown }[] = [
+  { keyword: 'type', schema: { type: 'string' }, valid: 'a', invalid: 1 },
+  {
+    keyword: 'properties',
+    schema: { properties: { a: { type: 'string' } } },
+    valid: { a: 'x' },
+    invalid: { a: 1 },
+  },
+  { keyword: 'required', schema: { required: ['a'] }, valid: { a: 1 }, invalid: { b: 1 } },
+  {
+    keyword: 'additionalProperties',
+    schema: { properties: { a: {} }, additionalProperties: false },
+    valid: { a: 1 },
+    invalid: { a: 1, b: 2 },
+  },
+  { keyword: 'items', schema: { items: { type: 'number' } }, valid: [1, 2], invalid: [1, 'x'] },
+  { keyword: 'enum', schema: { enum: ['a', 'b'] }, valid: 'b', invalid: 'c' },
+  { keyword: 'const', schema: { const: 0 }, valid: 0, invalid: 1 },
+  { keyword: 'pattern', schema: { pattern: '^[a-z]+$' }, valid: 'abc', invalid: 'aBc' },
+  { keyword: 'minItems', schema: { minItems: 2 }, valid: [1, 2], invalid: [1] },
+  { keyword: 'maxItems', schema: { maxItems: 2 }, valid: [1, 2], invalid: [1, 2, 3] },
+  { keyword: 'minLength', schema: { minLength: 2 }, valid: 'ab', invalid: 'a' },
+  { keyword: 'maxLength', schema: { maxLength: 2 }, valid: 'ab', invalid: 'abc' },
+  {
+    keyword: 'oneOf',
+    schema: { oneOf: [{ type: 'string' }, { type: 'number' }] },
+    valid: 1,
+    invalid: true,
+  },
+  { keyword: '$ref', schema: { $ref: 'badge.schema.json' }, valid: { tone: 'success' }, invalid: { tone: 'pink' } },
+];
+
+describe('createValidator keywords', () => {
+  for (const row of keywordRows) {
+    it(`${row.keyword} accepts a matching value`, () => {
+      expect(errorsFor(row.schema, row.valid, { 'badge.schema.json': badge })).toEqual([]);
+    });
+
+    it(`${row.keyword} rejects a mismatched value`, () => {
+      expect(errorsFor(row.schema, row.invalid, { 'badge.schema.json': badge })).not.toEqual([]);
+    });
+  }
+
+  it('throws on a keyword outside the supported set, naming it', () => {
+    expect(() => createValidator({ 'n.schema.json': { minimum: 0 } })).toThrow(
+      'n.schema.json#: unsupported keyword "minimum"',
+    );
+  });
+
+  it('throws on an unsupported keyword nested in properties, items and oneOf', () => {
+    const nested = [
+      { properties: { a: { format: 'uri' } } },
+      { items: { format: 'uri' } },
+      { oneOf: [{ format: 'uri' }] },
+    ];
+    for (const schema of nested) {
+      expect(() => createValidator({ 'n.schema.json': schema })).toThrow('"format"');
+    }
+  });
+
+  it('accepts $schema, $id, title and description as metadata', () => {
+    const schema = { $schema: 'x', $id: 'y', title: 'T', description: 'D', type: 'null' };
+    expect(errorsFor(schema, null)).toEqual([]);
+  });
+});
+
+describe('createValidator schema checks', () => {
+  const bad: { name: string; schema: unknown; message: string }[] = [
+    { name: 'a schema that is not an object', schema: [], message: 'must be an object' },
+    { name: 'an unknown type', schema: { type: 'date' }, message: '"type" must be one of' },
+    { name: 'a type list', schema: { type: ['string'] }, message: '"type" must be one of' },
+    { name: 'properties that is not an object', schema: { properties: [] }, message: '"properties"' },
+    { name: 'required with a number', schema: { required: [1] }, message: '"required"' },
+    { name: 'required that is not an array', schema: { required: 'a' }, message: '"required"' },
+    { name: 'additionalProperties: true', schema: { additionalProperties: true }, message: 'may only be false' },
+    { name: 'additionalProperties as a schema', schema: { additionalProperties: {} }, message: 'may only be false' },
+    { name: 'items that is not an object', schema: { items: [{}] }, message: 'must be an object' },
+    { name: 'enum that is not an array', schema: { enum: 'a' }, message: '"enum"' },
+    { name: 'a pattern that is not a string', schema: { pattern: 1 }, message: '"pattern" must be a string' },
+    { name: 'a pattern that does not compile', schema: { pattern: '(' }, message: 'bad "pattern"' },
+    { name: 'a negative minItems', schema: { minItems: -1 }, message: '"minItems"' },
+    { name: 'a fractional maxItems', schema: { maxItems: 1.5 }, message: '"maxItems"' },
+    { name: 'a string minLength', schema: { minLength: '1' }, message: '"minLength"' },
+    { name: 'a negative maxLength', schema: { maxLength: -1 }, message: '"maxLength"' },
+    { name: 'an empty oneOf', schema: { oneOf: [] }, message: '"oneOf"' },
+    { name: 'a oneOf that is not an array', schema: { oneOf: {} }, message: '"oneOf"' },
+    { name: 'a $ref to a missing file', schema: { $ref: 'gone.schema.json' }, message: 'gone.schema.json' },
+    { name: 'a $ref that is not a string', schema: { $ref: 1 }, message: '"$ref"' },
+  ];
+
+  for (const row of bad) {
+    it(`throws on ${row.name}`, () => {
+      expect(() => createValidator({ 'n.schema.json': row.schema })).toThrow(row.message);
+    });
+  }
+
+  it('names the place in the schema where a nested problem is', () => {
+    expect(() =>
+      createValidator({ 'n.schema.json': { properties: { 'a/b': { oneOf: [{ minimum: 1 }] } } } }),
+    ).toThrow('n.schema.json#/properties/a~1b/oneOf/0: unsupported keyword "minimum"');
+  });
+
+  it('throws on a $ref cycle that never reads into the value', () => {
+    expect(() =>
+      createValidator({
+        'a.schema.json': { $ref: 'b.schema.json' },
+        'b.schema.json': { oneOf: [{ $ref: 'a.schema.json' }] },
+      }),
+    ).toThrow('$ref cycle: a.schema.json -> b.schema.json -> a.schema.json');
+  });
+
+  it('throws on a schema that refers to itself directly', () => {
+    expect(() => createValidator({ 'a.schema.json': { $ref: 'a.schema.json' } })).toThrow('$ref cycle');
+  });
+
+  it('allows recursion through properties and items', () => {
+    const tree = {
+      type: 'object',
+      properties: { children: { items: { $ref: 'tree.schema.json' } } },
+      additionalProperties: false,
+    };
+    const validate = createValidator({ 'tree.schema.json': tree });
+    expect(validate('tree.schema.json', { children: [{ children: [] }] })).toEqual([]);
+    expect(validate('tree.schema.json', { children: [{ name: 'x' }] })).toEqual([
+      { path: '/children/0/name', message: 'is not allowed' },
+    ]);
+  });
+
+  it('allows the same schema to be reached twice without a cycle', () => {
+    const validate = createValidator({
+      'a.schema.json': { oneOf: [{ $ref: 'c.schema.json' }, { $ref: 'b.schema.json' }] },
+      'b.schema.json': { $ref: 'c.schema.json', type: 'number' },
+      'c.schema.json': { type: 'string' },
+    });
+    expect(validate('a.schema.json', 'x')).toEqual([]);
+  });
+
+  it('throws when validate names a schema it was not given', () => {
+    const validate = createValidator({});
+    expect(() => validate('missing.schema.json', {})).toThrow('No schema named missing.schema.json');
+  });
+});
+
+describe('validate results', () => {
+  it('points the path at the failing property', () => {
+    const status = {
+      type: 'object',
+      properties: { primitives: { type: 'array', items: { $ref: 'badge.schema.json' } } },
+    };
+    const validate = createValidator({ 'status.schema.json': status, 'badge.schema.json': badge });
+    expect(validate('status.schema.json', { primitives: [{ tone: 'pink' }] })).toEqual([
+      { path: '/primitives/0/tone', message: 'must be one of ["success","warning"]' },
+    ]);
+  });
+
+  it('points a missing required property at its own path', () => {
+    expect(errorsFor(badge, {})).toEqual([{ path: '/tone', message: 'is required' }]);
+  });
+
+  it('reports every mismatch, not only the first', () => {
+    const schema = {
+      type: 'object',
+      properties: { a: { type: 'string' }, b: { type: 'string' } },
+      required: ['c'],
+      additionalProperties: false,
+    };
+    expect(errorsFor(schema, { a: 1, b: 2, d: 3 })).toEqual([
+      { path: '/c', message: 'is required' },
+      { path: '/a', message: 'expected string, got number' },
+      { path: '/b', message: 'expected string, got number' },
+      { path: '/d', message: 'is not allowed' },
+    ]);
+  });
+
+  it('escapes ~ and / in path segments', () => {
+    expect(errorsFor({ additionalProperties: false }, { 'a/b~c': 1 })).toEqual([
+      { path: '/a~1b~0c', message: 'is not allowed' },
+    ]);
+  });
+
+  const typeRows: { type: string; valid: unknown; invalid: unknown[] }[] = [
+    { type: 'null', valid: null, invalid: [{}, 0, ''] },
+    { type: 'boolean', valid: false, invalid: [0, 'true'] },
+    { type: 'object', valid: {}, invalid: [[], null] },
+    { type: 'array', valid: [], invalid: [{}, null] },
+    { type: 'number', valid: 1.5, invalid: ['1', Number.NaN, Infinity] },
+    { type: 'integer', valid: 2, invalid: [1.5, '2'] },
+    { type: 'string', valid: '', invalid: [null, []] },
+  ];
+
+  for (const row of typeRows) {
+    it(`type ${row.type} tells it apart from the other JSON types`, () => {
+      expect(errorsFor({ type: row.type }, row.valid)).toEqual([]);
+      for (const value of row.invalid) {
+        expect(errorsFor({ type: row.type }, value)).toHaveLength(1);
+      }
+    });
+  }
+
+  it('names the expected and actual type', () => {
+    expect(errorsFor({ type: 'object' }, [])).toEqual([{ path: '', message: 'expected object, got array' }]);
+    expect(errorsFor({ type: 'array' }, null)).toEqual([{ path: '', message: 'expected array, got null' }]);
+  });
+
+  it('applies string, array and object keywords only to values of that type', () => {
+    const schema = {
+      minLength: 1,
+      pattern: 'x',
+      minItems: 1,
+      items: { type: 'string' },
+      required: ['a'],
+      additionalProperties: false,
+    };
+    expect(errorsFor(schema, 5)).toEqual([]);
+  });
+
+  it('counts characters, not UTF-16 units, for string length', () => {
+    expect(errorsFor({ maxLength: 1 }, '😀')).toEqual([]);
+    expect(errorsFor({ minLength: 2 }, '😀')).toHaveLength(1);
+  });
+
+  it('reports oneOf once at its own path when more than one schema matches', () => {
+    const schema = { oneOf: [{ type: 'number' }, { type: 'integer' }] };
+    expect(errorsFor(schema, 1)).toEqual([
+      { path: '', message: 'must match exactly one oneOf schema, matched 2' },
+    ]);
+    expect(errorsFor(schema, 1.5)).toEqual([]);
+  });
+
+  it('applies keywords next to $ref as well as the referenced schema', () => {
+    const errors = errorsFor({ $ref: 'badge.schema.json', required: ['label'] }, { tone: 'pink' }, {
+      'badge.schema.json': badge,
+    });
+    expect(errors).toEqual([
+      { path: '/label', message: 'is required' },
+      { path: '/tone', message: 'must be one of ["success","warning"]' },
+    ]);
+  });
+
+  const equalityRows: { name: string; expected: unknown; value: unknown; equal: boolean }[] = [
+    { name: 'objects in another key order', expected: { a: 1, b: [2] }, value: { b: [2], a: 1 }, equal: true },
+    { name: 'nested arrays', expected: [[1], { a: null }], value: [[1], { a: null }], equal: true },
+    { name: 'arrays of other lengths', expected: [1, 2], value: [1], equal: false },
+    { name: 'arrays with another item', expected: [1, 2], value: [1, 3], equal: false },
+    { name: 'an array and an object', expected: [], value: {}, equal: false },
+    { name: 'an object and an array', expected: {}, value: [], equal: false },
+    { name: 'objects with more keys', expected: { a: 1 }, value: { a: 1, b: 2 }, equal: false },
+    { name: 'objects with other keys', expected: { a: 1 }, value: { b: 1 }, equal: false },
+    { name: 'objects with another value', expected: { a: 1 }, value: { a: 2 }, equal: false },
+    { name: 'an object and null', expected: { a: 1 }, value: null, equal: false },
+    { name: 'a number and a string', expected: 0, value: '0', equal: false },
+  ];
+
+  for (const row of equalityRows) {
+    it(`const and enum compare ${row.name} by value`, () => {
+      expect(errorsFor({ const: row.expected }, row.value)).toHaveLength(row.equal ? 0 : 1);
+      expect(errorsFor({ enum: ['other', row.expected] }, row.value)).toHaveLength(row.equal ? 0 : 1);
+    });
+  }
+});
+
+describe('loadSchemas', () => {
+  let dir = '';
+
+  afterEach(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+    dir = '';
+  });
+
+  function makeDir() {
+    dir = mkdtempSync(join(tmpdir(), 'protocol-validate-'));
+    return dir;
+  }
+
+  it('reads *.schema.json files in the folder and its primitives/ subfolder', () => {
+    const schemas = makeDir();
+    mkdirSync(join(schemas, 'primitives'));
+    writeFileSync(join(schemas, 'status.schema.json'), JSON.stringify({ $ref: 'badge.schema.json' }));
+    writeFileSync(join(schemas, 'primitives', 'badge.schema.json'), JSON.stringify(badge));
+    writeFileSync(join(schemas, 'notes.json'), '{}');
+    mkdirSync(join(schemas, 'folder.schema.json'));
+    mkdirSync(join(schemas, 'other'));
+    writeFileSync(join(schemas, 'other', 'deep.schema.json'), '{}');
+
+    const loaded = loadSchemas(schemas);
+    expect(loaded).toEqual({ 'status.schema.json': { $ref: 'badge.schema.json' }, 'badge.schema.json': badge });
+    expect(createValidator(loaded)('status.schema.json', { tone: 'pink' })).toEqual([
+      { path: '/tone', message: 'must be one of ["success","warning"]' },
+    ]);
+  });
+
+  it('treats a missing primitives/ folder as empty', () => {
+    const schemas = makeDir();
+    writeFileSync(join(schemas, 'a.schema.json'), '{"type":"string"}');
+    expect(loadSchemas(schemas)).toEqual({ 'a.schema.json': { type: 'string' } });
+  });
+
+  it('throws when primitives/ is a file, not a folder', () => {
+    const schemas = makeDir();
+    writeFileSync(join(schemas, 'primitives'), '');
+    expect(() => loadSchemas(schemas)).toThrow(/ENOTDIR/);
+  });
+
+  it('throws when both folders hold a file of the same name', () => {
+    const schemas = makeDir();
+    mkdirSync(join(schemas, 'primitives'));
+    writeFileSync(join(schemas, 'badge.schema.json'), '{}');
+    writeFileSync(join(schemas, 'primitives', 'badge.schema.json'), '{}');
+    expect(() => loadSchemas(schemas)).toThrow('Two schema files are named badge.schema.json');
+  });
+
+  it('throws naming a file that is not valid JSON', () => {
+    const schemas = makeDir();
+    writeFileSync(join(schemas, 'broken.schema.json'), '{');
+    expect(() => loadSchemas(schemas)).toThrow(/broken\.schema\.json/);
+  });
+});
+
+describe('protocol version', () => {
+  it('protocol/version.json holds exactly protocol version 0', () => {
+    const text = readFileSync(new URL('protocol/version.json', root), 'utf8');
+    expect(text.trim()).toBe('{"protocolVersion": 0}');
+  });
+
+  it('leaves the app version in package.json apart from the protocol version', () => {
+    const pkg = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')) as { version: string };
+    expect(pkg.version).toBe('0.1.0');
+  });
+});
