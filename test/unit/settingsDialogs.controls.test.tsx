@@ -85,6 +85,26 @@ function settingsApi(): SettingsApi {
     addSkipEntry: vi.fn(async () => ({ ok: true as const, list: [] })),
     removeSkipEntry: vi.fn(async () => []),
     resetSkipList: vi.fn(async () => []),
+    plugins: {
+      list: vi.fn(async () => [
+        { path: '/p/on', kind: 'executable' as const, enabled: true, approvedHashes: { command: 'a' } },
+        { path: '/p/off', kind: 'folder' as const, enabled: false, approvedHashes: null },
+      ]),
+      pick: vi.fn(async () => ({ canceled: true as const })),
+      review: vi.fn(async (path: string) => ({
+        stage: 'review' as const,
+        path,
+        kind: 'folder' as const,
+        commandPath: `${path}/run`,
+        result: { ok: true as const, value: { contributions: [] } },
+        hashes: { command: 'a', manifest: 'b' },
+      })),
+      confirmWarning: vi.fn(async (path: string) => ({ stage: 'warning' as const, path })),
+      approve: vi.fn(async () => ({ ok: true as const })),
+      disable: vi.fn(async () => ({ ok: true as const })),
+      remove: vi.fn(async () => ({ ok: true as const })),
+      openLink: vi.fn(async () => ({ ok: true as const })),
+    },
   };
 }
 
@@ -170,12 +190,20 @@ describe('hover and focus ring on every control in Settings, Orphaned notes, the
       'Remove node_modules',
       'New skip list entry',
       'Reset to defaults',
+      'Disable',
+      'Review',
+      'Add plugin…',
     ]);
     // `expectStyled` checks every control, these unnamed ones included: the
     // three switches and the three theme radios, named by their labels.
     expect(controls().filter((control) => control.name === '')).toHaveLength(6);
     expect(screen.getAllByRole('switch')).toHaveLength(3);
     expect(screen.getAllByRole('radio')).toHaveLength(3);
+
+    // The plugin review screen and its Enable button, filled with the accent.
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    await settle();
+    expectStyled(['Enable', 'Cancel']);
   });
 
   it('Orphaned notes and its Reattach dialog', async () => {

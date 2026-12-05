@@ -18,6 +18,7 @@ export const PLUGIN_ERROR_TITLES: Record<PluginRunErrorKind, string> = {
   SPAWN: 'Plugin could not start',
   STALE: 'Plugin view is out of date',
   NEEDS_REVIEW: 'Plugin changed — review it in Settings',
+  REFUSED: 'Plugin could not be reviewed',
 };
 
 const styles = stylex.create({

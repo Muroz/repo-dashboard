@@ -138,7 +138,7 @@ describe('the settings update channel and the theme', () => {
 });
 
 describe('the plugin channels', () => {
-  it('registers all seven channels', async () => {
+  it('registers all eight channels', async () => {
     const app = await launch();
     const channels = [...app.handlers.keys()].filter((channel) => channel.startsWith('plugins:')).sort();
     expect(channels).toEqual(
@@ -147,11 +147,22 @@ describe('the plugin channels', () => {
         'plugins:confirmWarning',
         'plugins:disable',
         'plugins:list',
+        'plugins:openLink',
         'plugins:pick',
         'plugins:remove',
         'plugins:review',
       ].sort(),
     );
+  });
+
+  it('refuses a non-https plugin link without opening it', async () => {
+    const app = await launch();
+    shell.openExternal.mockClear();
+    await expect(app.handlers.get(IPC_CHANNELS.pluginsOpenLink)!({}, 'http://example.com/')).resolves.toEqual({
+      ok: false,
+      reason: 'REFUSED',
+    });
+    expect(shell.openExternal).not.toHaveBeenCalled();
   });
 
   it('stores a picked executable as a disabled plugin in settings.json, then removes it', async () => {

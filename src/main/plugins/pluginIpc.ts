@@ -1,13 +1,16 @@
 // Wires the `plugins:*` channels to the plugin registry. A new path enters the
 // registry only from main's own picker, never from the renderer (ADR-0047
-// clause 1). Every other channel takes a path from the renderer, which is
-// untrusted, and acts only when that path is a stored plugin (ADR-0047
-// clause 8). It takes its Electron objects as arguments so a test can drive it
-// without Electron.
+// clause 1). The channels that take a path from the renderer, which is
+// untrusted, act only when that path is a stored plugin (ADR-0047 clause 8).
+// `plugins:openLink` takes a URL instead, and `openPluginLink.ts` checks it
+// (ADR-0049 clause 6). This file takes its Electron objects as arguments so a
+// test can drive it without Electron, except that `openPluginLink.ts` imports
+// Electron itself.
 
 import {
   IPC_CHANNELS,
   type PluginChangeResult,
+  type PluginOpenLinkResult,
   type PluginPickResult,
   type PluginRecord,
   type PluginReview,
@@ -15,6 +18,7 @@ import {
 import type { OpenDialogOptions, SettingsHandlersDeps, SettingsHandlersIpcMain } from '../ipc/settingsHandlers';
 import { SETTINGS_LIST_CAP, SettingsListCapError } from '../persistence/settingsStore';
 import type { ScanPlugins } from '../scan/orchestrator';
+import { openPluginLink } from './openPluginLink';
 import type { PluginRegistry } from './registry';
 import { createPluginRunner, type PluginRunnerDeps } from './runner';
 import { ensureShellEnv } from './shellEnv';
@@ -107,4 +111,6 @@ export function registerPluginIpc(deps: PluginIpcDeps): void {
     const pluginPath = storedPath(value);
     return pluginPath === null ? staleChange : registry.remove(pluginPath);
   });
+
+  ipcMain.handle(IPC_CHANNELS.pluginsOpenLink, (_event, url): Promise<PluginOpenLinkResult> => openPluginLink(url));
 }

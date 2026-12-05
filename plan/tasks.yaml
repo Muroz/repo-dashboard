@@ -4767,7 +4767,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-092
-    status: todo
+    status: done
     title: "Settings Plugins section: add by hand, warning, review screen, enable
       and disable"
     description: Adds a Plugins section to `src/renderer/views/Settings.tsx`, where
@@ -4867,7 +4867,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-094
-    status: todo
+    status: done
     title: Code and diff primitives
     description: This task adds src/renderer/plugins/CodeBlock.tsx, which shows
       monospace text with a copy button, and src/renderer/plugins/DiffView.tsx,
@@ -5466,7 +5466,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-108
-    status: todo
+    status: done
     title: "openPluginLink: open an https plugin link only after a main-process
       confirmation"
     description: Adds src/main/plugins/openPluginLink.ts, an IPC channel for it in
@@ -5709,7 +5709,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-114
-    status: todo
+    status: done
     title: Committed scan benchmark `bench:scan` with a walk vs git-details
       breakdown, and a lint rule banning worker_threads in src/main/scan
     description: "This is the first step of the scanner upgrade: measure before

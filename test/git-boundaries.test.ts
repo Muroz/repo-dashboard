@@ -8,6 +8,7 @@ import {
   findCredentialFillImportViolations,
   findGitBoundaryViolations,
   findRemoteUrlViolations,
+  findWorkerThreadsImportViolations,
   parseAllowlist,
   readSources,
   URL_PARSE_ALLOWLIST,
@@ -256,6 +257,61 @@ describe('findCredentialFillImportViolations (ADR-0044 clause 1)', () => {
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain('src/main/scan/orchestrator.ts:1: imports src/main/git/credentialFill.ts');
       expect(result.stderr).not.toContain('src/main/hosts/hostCounts.ts:');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('findWorkerThreadsImportViolations (ADR-0051 clause 6)', () => {
+  const check = (file: string, text: string) => findWorkerThreadsImportViolations([{ file, text }]);
+  const SCAN_FILE = 'src/main/scan/sample.ts';
+
+  it.each([
+    ['a static import', "import { Worker } from 'node:worker_threads';"],
+    ['an export from', "export { Worker } from 'worker_threads';"],
+    ['a dynamic import', "const m = await import('node:worker_threads');"],
+    ['a require', "const m = require('worker_threads');"],
+  ])('reports %s in a file under src/main/scan/', (_, text) => {
+    const problems = check(SCAN_FILE, `// first\n${text}\n`);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/^src\/main\/scan\/sample\.ts:2: imports (node:)?worker_threads;/);
+  });
+
+  it('reports a file deeper under src/main/scan/, tests included', () => {
+    expect(check('src/main/scan/__tests__/x.test.ts', "import 'node:worker_threads';")).toHaveLength(1);
+  });
+
+  it('does not report the same import in src/main/git/sample.ts', () => {
+    expect(check('src/main/git/sample.ts', "import { Worker } from 'node:worker_threads';")).toEqual([]);
+  });
+
+  it.each([
+    ['a line comment', "// import { Worker } from 'node:worker_threads';"],
+    ['a block comment', "/* require('worker_threads') */"],
+    ['a string literal', "const s = 'worker_threads';"],
+    ['a string naming the node: form', "const s = 'node:worker_threads';"],
+    ['a similar module', "import x from 'worker_threads_polyfill';"],
+  ])('does not report %s under src/main/scan/', (_, text) => {
+    expect(check(SCAN_FILE, text)).toEqual([]);
+  });
+
+  it('fails the script on a temporary tree with the import under src/main/scan/', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-worker-boundary-'));
+    try {
+      const files = {
+        'package.json': '{}',
+        'src/main/scan/walker.ts': "import { Worker } from 'node:worker_threads';\n",
+        'src/main/git/pool.ts': "import { Worker } from 'node:worker_threads';\n",
+      };
+      for (const [file, text] of Object.entries(files)) {
+        mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+        writeFileSync(path.join(dir, file), text);
+      }
+      const result = spawnSync(process.execPath, ['--import', 'tsx', SCRIPT, '--root', dir], { cwd: root, encoding: 'utf8' });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('src/main/scan/walker.ts:1: imports node:worker_threads');
+      expect(result.stderr).not.toContain('src/main/git/pool.ts');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
