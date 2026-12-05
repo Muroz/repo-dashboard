@@ -9,6 +9,7 @@ Accepted
 - Related to [ADR-0002](0002-the-app-makes-no-network-requests-any-future-fetch.md)
 - Related to [ADR-0018](0018-inter-ships-as-local-font-files-inside-the-app-bun.md)
 - Related to [ADR-0039](0039-every-fetch-error-on-a-card-carries-the-fetch-on-r.md)
+- Related to [ADR-0049](0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)
 
 ## Context
 R-73 asks for a hint under the Fetch on refresh setting. The hint links to the README's "Set up git access before Fetch on refresh" section. R-74 asks every card fetch error to link to the same help. R-30 and ADR-0002 forbid network requests unless the user opts in, so the link cannot load the README from a remote host. The owner chose an in-app dialog that renders the bundled copy (Q1 option A) over handing README.md to another app with shell.openPath. Without a decision, three things can go wrong. A contributor could point the link at the online README. A second copy of the help text could drift from the README. The Settings hint and the card link could open different help. A README edit that renames the heading would also leave the dialog empty without anyone noticing.

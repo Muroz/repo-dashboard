@@ -3,7 +3,7 @@
 Date: 2026-12-03
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Related to [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md) clauses 5, 6

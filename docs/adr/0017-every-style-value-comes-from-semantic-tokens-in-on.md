@@ -15,6 +15,7 @@ Accepted
 - Related to [ADR-0034](0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md)
 - Amended by [ADR-0035](0035-theme-preview-swatches-read-fixed-theme-preview-to.md) clause 4
 - Related to [ADR-0041](0041-project-types-are-detected-from-a-fixed-marker-fil.md)
+- Related to [ADR-0049](0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)
 
 ## Context
 R-49 requires all colours, type sizes, radii, shadows, motion durations and spacing to come from named semantic tokens on an indigo, cyan and slate palette, in every view. R-50 requires light and dark themes that follow macOS appearance live, with a Light, Dark or System override kept across relaunch (R-11). R-52 requires a dedicated token per project type badge (R-40) and per upstream state (R-42), meeting WCAG AA 4.5:1 in both themes. R-53 requires consistent hover and keyboard-focus states. Feedback items 1, 3, 4 and 5 call the styling outdated and inconsistent and point to the owner's portfolio theming. Owner answers Q2 A and Q4 A chose system-following with a toggle and dedicated per-type and per-state tokens. Without one rule, components keep hard-coding hex values and pixel sizes, a theme fixes one view but not the next, and a new badge colour can fail contrast in one theme without anyone noticing.

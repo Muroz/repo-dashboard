@@ -16,6 +16,7 @@ Accepted
 - Related to [ADR-0020](0020-worktree-rows-reuse-the-repo-card-s-detail-pipelin.md) clauses 1, 3
 - Related to [ADR-0031](0031-an-unaccepted-xcode-licence-on-the-git-shim-is-rep.md) clause 1
 - Amended by [ADR-0044](0044-counts-requests-get-credentials-from-git-credentia.md) clause 3
+- Amended by [ADR-0048](0048-the-network-and-read-only-lockdowns-bind-the-app-s.md) clause 4
 
 ## Context
 Branch, dirty counts, ahead/behind, last commit, remotes and worktrees must match what `git status` and `git worktree list` report (R-13 to R-18). Scanning must never change repo state or file modification times (R-19). Parsing git's own porcelain output gives exact parity with no native modules. Git's index refresh during status would otherwise write to .git and change mtimes.

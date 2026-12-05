@@ -14,6 +14,7 @@ Accepted
 - Related to [ADR-0038](0038-fetch-on-refresh-help-opens-the-bundled-readme-sec.md)
 - Related to [ADR-0042](0042-a-card-s-web-page-link-is-built-only-by-remoteurl-.md)
 - Amended by [ADR-0043](0043-issue-and-pull-request-counts-contact-only-github-.md) clauses 1, 2
+- Amended by [ADR-0048](0048-the-network-and-read-only-lockdowns-bind-the-app-s.md) clauses 1, 2
 
 ## Context
 Every MVP feature must work with networking disabled, and the app must make no requests at all, including analytics, crash reporting and update checks (R-30). Electron and common libraries enable some of these by default. A future GitSource could add git fetch, which is both a network call and a state change (R-19).

@@ -14,6 +14,7 @@ Accepted
 - Related to [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md) clauses 5, 6
 - Related to [ADR-0020](0020-worktree-rows-reuse-the-repo-card-s-detail-pipelin.md) clause 6
 - Related to [ADR-0043](0043-issue-and-pull-request-counts-contact-only-github-.md)
+- Related to [ADR-0047](0047-plugins-are-added-only-by-hand-start-disabled-run-.md)
 
 ## Context
 Repos must be found recursively, including nested repos and .git files (R-1, R-4). The scan must skip .git, node_modules, build output and user ignore globs (R-3, R-10), must not follow symlinks, and must list each repo once (R-5, R-9). Names must appear within 3 seconds for about 100 repos, with details filling in per entry (R-6). Errors must stay local to the affected entry (R-7), and only one scan may run at a time (R-2).

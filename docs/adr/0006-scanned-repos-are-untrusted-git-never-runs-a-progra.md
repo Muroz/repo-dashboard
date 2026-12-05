@@ -24,6 +24,7 @@ Accepted
 - Related to [ADR-0041](0041-project-types-are-detected-from-a-fixed-marker-fil.md)
 - Related to [ADR-0042](0042-a-card-s-web-page-link-is-built-only-by-remoteurl-.md)
 - Related to [ADR-0044](0044-counts-requests-get-credentials-from-git-credentia.md)
+- Related to [ADR-0047](0047-plugins-are-added-only-by-hand-start-disabled-run-.md)
 
 ## Context
 The scanner runs git in every repo under the user's roots (ADR-0003), including repos cloned from strangers or unpacked from an archive. Git reads each repo's own config, attributes and submodules, and some settings there name a program that even a read-only command such as `git status` or `git log` then runs. A planted repo could use that to run code as the user the moment the dashboard scans it.

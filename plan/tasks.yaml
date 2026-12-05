@@ -4333,3 +4333,1310 @@ tasks:
       - Replacing toggles, checkboxes or radio controls with Select
     risk: low
     estimate: S
+  - id: T-084
+    status: todo
+    title: Protocol version file and a dependency-free JSON Schema validator in
+      protocol/validate.mjs
+    description: 'Creates `protocol/version.json` holding `{"protocolVersion": 0}`,
+      and `protocol/validate.mjs`, the only validator that the app and
+      plugin-check share. The validator supports a fixed subset of JSON Schema and
+      uses only Node built-ins. Later tasks add the schemas and rely on this
+      validator to report every mismatch.'
+    requirementIds:
+      - R-87
+      - R-90
+      - R-96
+    adrRefs:
+      - ADR-0046
+    dependsOn: []
+    acceptanceCriteria:
+      - '`protocol/version.json` contains exactly `{"protocolVersion": 0}`, and
+        the `version` field in `package.json` is unchanged.'
+      - "`protocol/validate.mjs` exports `createValidator(schemas)`, which takes
+        an object mapping schema file names to parsed schemas and returns
+        `validate(schemaName, value)`, which returns an array of `{path, message}`
+        errors that is empty when the value is valid."
+      - "`protocol/validate.mjs` also exports `loadSchemas(dir)`, which uses
+        `node:fs` to read every `*.schema.json` file in `dir` and in its
+        `primitives/` subfolder and returns the map that `createValidator` takes."
+      - "The validator supports exactly the keywords `type`, `properties`,
+        `required`, `additionalProperties: false`, `items`, `enum`, `const`,
+        `pattern`, `minItems`, `maxItems`, `minLength`, `maxLength`, `oneOf` and a
+        `$ref` naming a sibling schema file such as `badge.schema.json`, and
+        `createValidator` throws an error naming any other keyword."
+      - "`protocol/validate.d.mts` declares the types of both exports, so `pnpm
+        run typecheck` passes when TypeScript files import
+        `protocol/validate.mjs`."
+      - "`test/unit/protocolValidate.test.ts` has one passing and one failing row
+        per supported keyword, a row where an unknown keyword throws, and a row
+        asserting that an error's `path` names the failing property, such as
+        `/primitives/0/tone`."
+    outOfScope:
+      - "The schemas, fixtures and SPEC.md: T-085."
+      - "The plugin-check script, `scripts/check-plugin-boundaries.mts`,
+        `test/plugin-boundaries.test.ts` and the import rule that covers
+        validate.mjs: T-106."
+      - "Loading the schemas into the app's main bundle: T-088."
+    risk: low
+    estimate: S
+  - id: T-085
+    status: todo
+    title: Protocol v0 schemas, valid and invalid fixtures, SPEC.md and the schema
+      fixture test
+    description: Writes the prose spec, one JSON Schema each for `describe`,
+      `status`, the folder manifest and every view primitive, and valid and
+      invalid fixtures for each. These schemas define what a plugin may return and
+      what the app accepts. The task relies on `protocol/validate.mjs` from T-084.
+    requirementIds:
+      - R-87
+      - R-88
+      - R-89
+      - R-103
+      - R-105
+      - R-106
+      - R-107
+    adrRefs:
+      - ADR-0046
+      - ADR-0049
+    dependsOn:
+      - T-084
+    acceptanceCriteria:
+      - "`protocol/schemas/` holds `describe.schema.json`, `status.schema.json`
+        and `manifest.schema.json`, and `protocol/schemas/primitives/` holds
+        `badge`, `stats`, `list`, `table`, `code`, `diff` and `document`
+        `.schema.json` files."
+      - "`describe.schema.json` requires `id` (pattern `^[a-z0-9][a-z0-9-]*$`),
+        `name`, `version`, `protocolVersion` (const 0), `contributions`,
+        `settingsFields` and `capabilities`, and `capabilities` requires the
+        booleans `writesFiles`, `usesNetwork` and `runsCommandsInRepos`."
+      - "A contribution requires `kind` (one of `repo.card`, `repo.page`,
+        `nav.page`, `settings.section`), `id` and `title`, and may have `view`, a
+        boolean `statusOnRefresh`, and `when: {files: [...]}`, whose entries must
+        match `^[^/]+$`."
+      - 'The `type` enum of a settings field is exactly `text`, `boolean`,
+        `number` and `select`, and `protocol/fixtures/invalid/` holds a describe
+        fixture with a field of `type: "secret"`.'
+      - "`manifest.schema.json` accepts the describe fields plus a required
+        `command` string that must not start with `/`."
+      - "`status.schema.json` requires `protocolVersion` (const 0) and
+        `primitives` (an array of the seven primitive schemas, by `$ref`), and
+        allows `actions` with at most 2 items, each shaped `{label, target: {page:
+        <string>}}`."
+      - '`protocol/fixtures/invalid/` holds three status fixtures, one with the
+        action target `{url: "https://example.com"}`, one with the action target
+        `{command: "ls"}` and one with a third action, and all three fail
+        `status.schema.json`.'
+      - Fixture files are named `<schema>.<case>.json`, such as `badge.tone.json`,
+        and every schema has at least one file under `protocol/fixtures/valid/`
+        and one under `protocol/fixtures/invalid/`.
+      - "`test/unit/protocolSchemas.test.ts` loads `protocol/schemas/` with
+        `loadSchemas`, asserts that every valid fixture passes its schema and
+        every invalid fixture fails it, and fails when a schema lacks a valid or
+        an invalid fixture."
+      - "`protocol/SPEC.md` describes both verbs and their argv, the exit-code and
+        stdout-JSON contract, each primitive, each contribution kind, `when`,
+        `statusOnRefresh`, the manifest, and the ADR-0046 clause 8 rule for
+        bumping the version."
+    outOfScope:
+      - "The example plugin: T-105."
+      - "plugin-check: T-106."
+      - "Checking that an action's page id exists in the same plugin's describe,
+        which the runner does: T-088."
+      - "Rendering the primitives in the app: a task drafted for the later
+        feedback items."
+    risk: low
+    estimate: M
+  - id: T-086
+    status: todo
+    title: "Plugin records in the settings file: absolute path, kind, enabled and
+      approved hashes"
+    description: Adds a `plugins` list to the settings type, the default settings
+      and the settings store, written inside the existing write queue. Later tasks
+      store hand-added plugins here, and every plugin starts disabled. The task
+      relies on `settingsStore.ts` and `writeQueue.ts` from T-003 and T-047.
+    requirementIds:
+      - R-91
+      - R-94
+      - R-101
+    adrRefs:
+      - ADR-0047
+      - ADR-0004
+      - ADR-0030
+    dependsOn: []
+    acceptanceCriteria:
+      - "`src/shared/types.ts` defines `PluginRecord` as `{path: string; kind:
+        'executable' | 'folder'; enabled: boolean; approvedHashes: {command:
+        string; manifest?: string} | null}`, and `Settings` gains `plugins:
+        PluginRecord[]`."
+      - "`src/main/persistence/defaultSettings.ts` sets `plugins: []`, and a
+        settings file with no `plugins` key loads as `plugins: []`."
+      - "`settingsStore.ts` exposes `addPlugin`, `updatePlugin` and
+        `removePlugin`, each run inside the `writeQueue.ts` queue, and `addPlugin`
+        always stores `enabled: false` and `approvedHashes: null`, whatever its
+        caller passes."
+      - "`addPlugin` rejects a path that is not absolute or is already stored, and
+        leaves the file unchanged."
+      - "`addPlugin` checks inside the queue the cap that the store applies to its
+        other lists (ADR-0030), and rejects an add that goes past it."
+      - On load, a `plugins` entry with a relative path, an unknown `kind` or a
+        non-boolean `enabled` is dropped, and the other entries stay.
+      - "`src/main/persistence/settingsStore.test.ts` has a row for each criterion
+        above."
+    outOfScope:
+      - "Picking, validating, reviewing or hashing a plugin: T-089."
+      - "Values for a plugin's settings fields: a task drafted for the later
+        feedback items."
+      - "Settings UI: T-092."
+    risk: medium
+    estimate: S
+  - id: T-087
+    status: todo
+    title: Read the login shell environment once, and only when a plugin is enabled
+    description: Adds `src/main/plugins/shellEnv.ts`, which runs the user's login
+      shell once per session to capture its environment for plugin processes, so
+      tools such as node are found when the app opens from Finder. With no plugin
+      enabled, it never starts the shell. It trusts the user's login shell, as
+      ADR-0047 clause 18 does.
+    requirementIds:
+      - R-97
+      - R-101
+    adrRefs:
+      - ADR-0047
+      - ADR-0048
+    dependsOn:
+      - T-086
+    acceptanceCriteria:
+      - "`shellEnv.ts` exports `ensureShellEnv()`, which spawns the shell from
+        `os.userInfo().shell` (or `/bin/zsh` when that path is not absolute) with
+        argv `['-l', '-c', '/usr/bin/env -0']`, `shell: false` and the home folder
+        as `cwd`, and parses the NUL-separated output into an object."
+      - Calls to `ensureShellEnv()` share one promise, so the shell is spawned at
+        most once per session.
+      - "`shellEnv.ts` exports `SHELL_ENV_TIMEOUT_MS = 5000` and
+        `SHELL_ENV_OUTPUT_CAP_BYTES = 1048576`, and on a timeout, cap overrun,
+        non-zero exit or spawn error it kills the shell and resolves to a copy of
+        `process.env`."
+      - "`shellEnv.ts` exports `getLoadedShellEnv()`, which returns the captured
+        environment or `null` and never spawns."
+      - "`src/main/startup.ts` calls `ensureShellEnv()` at launch only when the
+        stored settings have at least one plugin with `enabled: true`."
+      - "`test/unit/pluginShellEnv.test.ts` mocks `node:child_process` and asserts
+        the argv, a single spawn across three calls, the fallback on a timeout and
+        on a non-zero exit, and that launch spawns nothing when only disabled
+        plugins are stored."
+      - "`scripts/check-git-boundaries.mts` adds `src/main/plugins/shellEnv.ts`
+        and `test/unit/pluginShellEnv.test.ts` to `CHILD_PROCESS_ALLOWED`, and
+        `test/git-boundaries.test.ts` still fails on `child_process` in an
+        unlisted `src/main/plugins/` file."
+    outOfScope:
+      - "Passing the environment to plugin processes: T-088."
+      - "The call at first enable: T-089."
+    risk: high
+    estimate: S
+  - id: T-088
+    status: todo
+    title: "Main-process plugin runner: hash check, argv spawn, timeout, output cap
+      and schema validation"
+    description: Adds `src/main/plugins/runner.ts`, the only code that spawns a
+      plugin, which re-checks the stored record and hashes before each spawn.
+      After each run it validates stdout with `protocol/validate.mjs` and turns
+      every failure into a typed error result. It relies on the records from
+      T-086, the environment from T-087, and the boundary script and its test file
+      that T-106 creates.
+    requirementIds:
+      - R-96
+      - R-98
+      - R-94
+      - R-103
+    adrRefs:
+      - ADR-0047
+      - ADR-0046
+      - ADR-0049
+    dependsOn:
+      - T-106
+      - T-086
+      - T-087
+    acceptanceCriteria:
+      - "`src/shared/types.ts` defines `PluginRunResult` as `{ok: true, value}` or
+        `{ok: false, kind: 'TIMEOUT' | 'EXIT' | 'OUTPUT_CAP' | 'NOT_JSON' |
+        'SCHEMA' | 'SPAWN' | 'STALE' | 'NEEDS_REVIEW', message: string, stderr:
+        string}`, with `stderr` capped at 4096 characters."
+      - "`src/main/plugins/protocolSchemas.ts` imports every file in
+        `protocol/schemas/` and `protocol/schemas/primitives/` as a JSON module
+        that `scripts/build.mts` bundles (with `resolveJsonModule` set in
+        `tsconfig.json` if `pnpm run typecheck` needs it), and a row in
+        `test/unit/pluginRunner.test.ts` asserts that its keys equal the folder
+        listing."
+      - "`runner.ts` exports `PLUGIN_TIMEOUT_MS = 10000` and
+        `PLUGIN_OUTPUT_CAP_BYTES = 1048576`, kills the process with SIGKILL when a
+        run passes the timeout or stdout plus stderr passes the cap, and returns
+        `TIMEOUT` or `OUTPUT_CAP`."
+      - "`runPlugin({pluginPath, verb: 'describe'})` and `runPlugin({pluginPath,
+        verb: 'status', viewId, repoRealpath?})` spawn with an argv array, `shell:
+        false` and the environment from `getLoadedShellEnv()` (else a copy of
+        `process.env`), passing `--repo` and the realpath as two separate argv
+        elements."
+      - "`runPlugin` returns `STALE` without spawning when the path is not stored
+        or its record has `enabled: false`."
+      - "`runPlugin` stores `enabled: false` and returns `NEEDS_REVIEW` without
+        spawning when the command file or the manifest is missing or its SHA-256
+        differs from `approvedHashes`."
+      - "`src/main/plugins/pluginHash.ts` exports `hashPluginFiles(record)`, which
+        returns the SHA-256 of the command file and of the manifest when there is
+        one; runner.ts computes every hash through it. pluginHash.ts spawns
+        nothing, so the `lint:plugins` import rule on runner.ts doesn't cover it,
+        and e2e fixtures may import it."
+      - A status call returns `STALE` without spawning when the plugin's latest
+        validated describe doesn't declare `viewId` or `src/main/scannedRepos.ts`
+        doesn't hold `repoRealpath`, and the runner runs `describe` first when
+        this session has no cached describe.
+      - Stdout that is not JSON returns `NOT_JSON`, a non-zero exit returns
+        `EXIT`, and output that fails `describe.schema.json` or
+        `status.schema.json` returns `SCHEMA` with the first error path in
+        `message`, with no partial value returned.
+      - A status result with an action target naming a page id that the latest
+        describe doesn't declare returns `SCHEMA`.
+      - "`runner.ts` exports `describeForReview(absPath)`, which spawns `describe`
+        under the same limits and validation without the enabled and hash checks,
+        using a copy of `process.env` unless the shell environment is already
+        loaded."
+      - "`test/unit/pluginRunner.test.ts` runs small stub plugins written to a
+        temp folder and has one row per criterion above, including a stub that
+        changes after approval and a repo realpath that is missing from the latest
+        scan."
+      - This task adds a rule to `scripts/check-plugin-boundaries.mts` (which
+        T-106 creates) that fails when any file other than
+        `src/main/scan/orchestrator.ts`, `src/main/plugins/registry.ts`,
+        `src/main/plugins/pluginIpc.ts` or `test/unit/pluginRunner.test.ts`
+        imports `src/main/plugins/runner.ts`, or a file under `src/renderer/` or
+        `src/preload/` imports anything under `src/main/plugins/`.
+      - This task adds rows to `test/plugin-boundaries.test.ts` (which T-106
+        creates), one failing sample for each case of the new rule, and the
+        existing rows still pass.
+      - "`scripts/check-git-boundaries.mts` adds `src/main/plugins/runner.ts` and
+        `test/unit/pluginRunner.test.ts` to `CHILD_PROCESS_ALLOWED`."
+    outOfScope:
+      - "Creating `scripts/check-plugin-boundaries.mts`,
+        `test/plugin-boundaries.test.ts` and the `lint:plugins` script: T-106."
+      - "Calling plugins at launch and on Refresh, and the git pool limit: a task
+        drafted for the later feedback items."
+      - "Caching `statusOnRefresh: false` results: a task drafted for the later
+        feedback items."
+      - "Adding and approving plugins: T-089."
+      - "Drawing the error card: T-091."
+    risk: high
+    estimate: M
+  - id: T-089
+    status: todo
+    title: "Plugin registry: inspect a picked path, add it disabled, run describe
+      after the warning, approve against hashes"
+    description: Adds `src/main/plugins/registry.ts`, which turns a path the user
+      picked into a stored, disabled plugin plus the data for its review screen.
+      It approves a plugin only at the hashes the user reviewed, and never
+      discovers a plugin by itself. It relies on the runner from T-088 and the
+      settings store from T-086.
+    requirementIds:
+      - R-91
+      - R-92
+      - R-93
+      - R-94
+      - R-95
+      - R-106
+    adrRefs:
+      - ADR-0047
+      - ADR-0049
+    dependsOn:
+      - T-088
+    acceptanceCriteria:
+      - "`addPickedPlugin(absPath)` stores a folder that holds
+        `dashboard-plugin.json` as `kind: 'folder'` and a regular file with an
+        execute bit as `kind: 'executable'`, both with `enabled: false`, and
+        refuses any other path with a message, storing nothing."
+      - For a folder, `getReview(path)` reads `dashboard-plugin.json` as JSON
+        (refusing a file above 262144 bytes) and validates it against
+        `manifest.schema.json`, and it refuses the plugin when the `fs.realpath`
+        of `command` is not inside the realpath of the folder.
+      - "For an executable, `getReview(path)` returns `{stage: 'warning', path}`
+        and spawns nothing, and only `confirmWarning(path)` calls
+        `describeForReview` and returns the describe or its error result."
+      - Each review result carries the SHA-256 of the command file and, for a
+        folder, of `dashboard-plugin.json`, taken when the reviewed data was read.
+      - "`approve(path, reviewedHashes)` stores `enabled: true` and the hashes
+        only when both files still hash to `reviewedHashes`, otherwise returns
+        `NEEDS_REVIEW`, and calls `ensureShellEnv()` after a successful approval."
+      - "`disable(path)` and `remove(path)` update the stored record, and return
+        `STALE` for a path that is not stored."
+      - "`addPickedPlugin` accepts a path inside a scanned repo the same way as
+        any other path."
+      - "`contributionApplies(contribution, topLevelNames)` takes the whole
+        contribution and returns true when it has no `when`, or when one of its
+        `when.files` entries equals one of the names."
+      - "`test/unit/pluginRegistry.test.ts` has one row per criterion above, plus
+        a row that runs the scan orchestrator over a fixture root whose repo ships
+        `dashboard-plugin.json` and an executable, asserting that `plugins` stays
+        `[]` and nothing is spawned."
+      - "`test/unit/pluginRegistry.test.ts` has a row where the manifest's
+        `command` is a symlink to a file outside the folder and the add is
+        refused."
+    outOfScope:
+      - "IPC and preload: T-090."
+      - "The review screen UI: T-092."
+      - "Reading top-level names during a scan to apply `when`: a task drafted for
+        the later feedback items."
+    risk: high
+    estimate: M
+  - id: T-090
+    status: todo
+    title: Plugin IPC handlers, file-or-folder picker and preload API
+    description: Adds `src/main/plugins/pluginIpc.ts`, which exposes list, pick,
+      review, confirm-warning, approve, disable and remove to the renderer, and
+      registers the handlers in main. A path reaches the registry only from main's
+      own picker or from a stored record. The task relies on the registry from
+      T-089.
+    requirementIds:
+      - R-91
+      - R-92
+      - R-93
+      - R-95
+    adrRefs:
+      - ADR-0047
+    dependsOn:
+      - T-089
+    acceptanceCriteria:
+      - "`plugins:pick` opens `dialog.showOpenDialog` with `openFile` and
+        `openDirectory`, passes the chosen path to `addPickedPlugin` and returns
+        the stored record or the refusal message, and a cancelled dialog stores
+        nothing."
+      - "`plugins:review`, `plugins:confirmWarning`, `plugins:approve`,
+        `plugins:disable` and `plugins:remove` each take a path and return `STALE`
+        without calling the registry when the path is not a string or is not a
+        stored plugin."
+      - "`plugins:list` returns the stored `PluginRecord` list."
+      - "`src/preload/preload.ts` exposes these seven calls under a `plugins`
+        object, and nothing else from `src/main/plugins/`."
+      - "`src/main/main.ts` registers the handlers once at startup."
+      - "`test/unit/pluginIpc.test.ts` uses a mocked registry to cover a cancelled
+        pick, a non-string path, a path that is not stored, and a pick, review and
+        approve sequence that succeeds."
+    outOfScope:
+      - "Opening plugin pages and status calls over IPC: a task drafted for the
+        later feedback items."
+      - "Settings UI: T-092."
+    risk: medium
+    estimate: S
+  - id: T-091
+    status: todo
+    title: "PluginErrorCard: one plain-text error card for every failed plugin result"
+    description: Adds `src/renderer/plugins/PluginErrorCard.tsx`, which shows a
+      failed `PluginRunResult` in place of the plugin's content, so a failing
+      plugin never breaks the page. It shows a title for the error kind, the
+      message and the capped stderr, all as text. The task relies on
+      `PluginRunResult` from T-088.
+    requirementIds:
+      - R-98
+      - R-108
+    adrRefs:
+      - ADR-0047
+      - ADR-0049
+    dependsOn:
+      - T-088
+    acceptanceCriteria:
+      - '`PluginErrorCard` takes a failed `PluginRunResult` and shows a fixed
+        title per `kind`, such as "Plugin timed out" for `TIMEOUT` and "Plugin
+        changed — review it in Settings" for `NEEDS_REVIEW`.'
+      - "`message` renders as a React text child, and a non-empty `stderr` renders
+        inside a `<pre>` under the `Disclosure` component from T-034."
+      - Every colour and spacing value comes from a `var(--…)` token declared in
+        `src/renderer/styles/tokens.css`, and `pnpm run lint:vars` passes.
+      - "`test/unit/pluginErrorCard.test.tsx` renders the stderr `<img src=x
+        onerror=alert(1)>` and asserts that the DOM holds no `img` element and
+        shows the text verbatim."
+      - "`test/unit/pluginErrorCard.test.tsx` asserts a title for each of the
+        eight `kind` values."
+    outOfScope:
+      - "Placing the card in the repo card slot or on plugin pages: a task drafted
+        for the later feedback items."
+      - "The innerHTML ban for `src/renderer/plugins/`: a task drafted for the
+        later feedback items."
+    risk: low
+    estimate: S
+  - id: T-092
+    status: todo
+    title: "Settings Plugins section: add by hand, warning, review screen, enable
+      and disable"
+    description: Adds a Plugins section to `src/renderer/views/Settings.tsx`, where
+      the user adds a plugin, sees the full-rights warning, reviews what the
+      plugin declares, and enables or disables it. A plugin can be enabled only
+      from the review screen. It trusts the preload API from T-090 and the error
+      card from T-091.
+    requirementIds:
+      - R-91
+      - R-92
+      - R-93
+      - R-94
+      - R-101
+    adrRefs:
+      - ADR-0047
+      - ADR-0048
+      - ADR-0017
+    dependsOn:
+      - T-090
+      - T-091
+    acceptanceCriteria:
+      - The Plugins section lists each stored plugin's absolute path with
+        "Enabled", "Disabled" or "Needs review", and has an "Add plugin…" button
+        that calls `plugins.pick`.
+      - For an executable, the first screen shows only the absolute path and the
+        text "This plugin runs with your full user rights. Repo Dashboard can't
+        enforce anything it claims.", and `plugins.confirmWarning` is not called
+        until the user clicks Continue.
+      - The review screen shows the name, the version, each contribution's kind
+        and title, the full-rights warning text, and "Writes files", "Uses the
+        network" and "Runs commands in your repos", each with Yes or No.
+      - The only control that enables a plugin is the review screen's "Enable"
+        button, which calls `plugins.approve` with the reviewed hashes, and a list
+        row has a Disable button for an enabled plugin, a Review button for a
+        disabled one, and no enable toggle.
+      - When approve returns `NEEDS_REVIEW` or confirmWarning returns an error,
+        the screen shows `PluginErrorCard` and the plugin stays disabled.
+      - All plugin text in the section renders as React text children.
+      - "`src/renderer/views/Settings.test.tsx` covers the executable path from
+        warning to review, the folder path, approve returning `NEEDS_REVIEW`, a
+        describe error, and the absence of any enable control outside the review
+        screen."
+      - No UI text in the section says that the app limits, sandboxes or checks a
+        plugin's network or file access.
+    outOfScope:
+      - "Drawing `settings.section` fields: T-102."
+      - "Card slots, pages and nav entries: T-099, T-100 and T-101."
+      - "e2e with the example plugin: T-111, T-099 and T-112."
+    risk: high
+    estimate: M
+  - id: T-093
+    status: todo
+    title: Plugin view types, tone tokens, and badge, stats, list and table
+      primitives behind one PluginView
+    description: This task adds src/shared/pluginViews.ts, with TypeScript types
+      that match the primitive shapes in protocol/schemas/, and
+      src/renderer/plugins/ with Badge, Stats, List and Table components. It also
+      adds a PluginView component that picks the component for each primitive and
+      renders a list of primitives. Every plugin string is drawn as a React text
+      child, styled with semantic tokens.
+    requirementIds:
+      - R-107
+      - R-108
+    adrRefs:
+      - ADR-0049
+      - ADR-0017
+    dependsOn:
+      - T-085
+      - T-091
+      - T-107
+    acceptanceCriteria:
+      - src/renderer/plugins/Badge.tsx, Stats.tsx, List.tsx and Table.tsx each
+        render the fields named in R-107, as tests in
+        test/unit/pluginPrimitives.test.tsx show.
+      - Each tone in the badge schema maps to a semantic token in
+        src/renderer/plugins/tones.ts, every token it names is declared in
+        src/renderer/styles/tokens.css, and `pnpm run lint:vars` passes.
+      - test/unit/pluginPrimitives.test.tsx sets a badge label, a stats value, a
+        list title and a table cell each to `<img src=x onerror=alert(1)>` and
+        asserts that the DOM contains that literal text and no `img` element.
+      - src/renderer/plugins/PluginView.tsx renders a primitive whose `type` it
+        doesn't know as a PluginErrorCard from T-091 and still renders the other
+        primitives in the list, as a test in test/unit/pluginPrimitives.test.tsx
+        shows.
+      - "`pnpm run lint:styles`, `pnpm run lint:vars` and `pnpm run lint:renderer`
+        pass with the new files."
+    outOfScope:
+      - "Code and diff primitives: T-094."
+      - "Document and Mermaid: T-109 and T-110."
+      - "Where views appear (card slot or pages): T-099, T-100 and T-101."
+      - "Schema validation of plugin output: T-088."
+    risk: high
+    estimate: M
+  - id: T-094
+    status: todo
+    title: Code and diff primitives
+    description: This task adds src/renderer/plugins/CodeBlock.tsx, which shows
+      monospace text with a copy button, and src/renderer/plugins/DiffView.tsx,
+      which shows a unified diff with added, removed, context and hunk lines
+      styled from tokens. It registers both in PluginView and draws all their text
+      as plain text.
+    requirementIds:
+      - R-107
+      - R-108
+    adrRefs:
+      - ADR-0049
+    dependsOn:
+      - T-093
+    acceptanceCriteria:
+      - Clicking the CodeBlock copy button calls `navigator.clipboard.writeText`
+        with the exact code text, as a test in test/unit/pluginPrimitives.test.tsx
+        shows.
+      - The copy button is an IconButton with an accessible label, and a test in
+        test/unit/pluginPrimitives.test.tsx shows that its size doesn't change
+        after a click.
+      - DiffView gives lines starting with `+`, `-`, `@@` and a space four
+        distinct token-based styles and draws `+++` and `---` lines as headers, as
+        a test in test/unit/pluginPrimitives.test.tsx shows.
+      - In test/unit/pluginPrimitives.test.tsx, a code or diff line holding
+        `<script>x</script>` renders as that literal text with no script element.
+      - "`pnpm run lint:styles`, `pnpm run lint:vars` and `pnpm run lint:renderer`
+        pass."
+    outOfScope:
+      - Syntax highlighting.
+      - Side-by-side diffs.
+      - "Mermaid code blocks: T-110."
+    risk: high
+    estimate: S
+  - id: T-095
+    status: todo
+    title: Feed the scanner's top-folder names to contributionApplies for `when` rules
+    description: "T-089 defines `contributionApplies(contribution, topLevelNames)`
+      in src/main/plugins/registry.ts, which reads the contribution's `when.files`
+      list in the `{files: [...]}` shape from T-085. This task makes
+      src/main/project/detectProjectTypes.ts return the top-folder `fs.readdir`
+      names it already reads, so main can pass them to that function without a
+      second read or any file-content read. It adds the matching tests that T-089
+      doesn't already have."
+    requirementIds:
+      - R-106
+      - R-95
+    adrRefs:
+      - ADR-0049
+      - ADR-0041
+      - ADR-0047
+    dependsOn:
+      - T-089
+    acceptanceCriteria:
+      - "test/unit/pluginRegistry.test.ts asserts that `contributionApplies` with
+        a contribution whose `when` is `{files: ['.flows.yaml']}` returns true for
+        names that include `.flows.yaml` and false for names without it."
+      - test/unit/pluginRegistry.test.ts asserts that a contribution with no
+        `when` applies to every repo.
+      - test/unit/pluginRegistry.test.ts asserts that matching is exact and
+        case-sensitive, so `.Flows.yaml` doesn't match `.flows.yaml`.
+      - test/unit/pluginRegistry.test.ts uses a spied `fs` to assert that matching
+        reads no file and makes no `readdir` call beyond the scanner's.
+      - src/main/project/detectProjectTypes.ts returns the top-folder names it
+        read, and src/main/project/__tests__/detectProjectTypes.test.ts asserts
+        this for a fixture folder.
+    outOfScope:
+      - "Defining `contributionApplies` and the `when` schema: T-089 and T-085."
+      - "Using the match during scans: T-096."
+      - Globs and paths containing `/` in `when` rules, which the schema from
+        T-085 refuses.
+    risk: medium
+    estimate: S
+  - id: T-096
+    status: todo
+    title: Call plugin card views at launch and on Refresh through the git pool,
+      with an in-memory last-result cache
+    description: "This task makes src/main/scan/orchestrator.ts call the runner, at
+      launch and on Refresh, for each enabled plugin's applicable `repo.card`
+      views on each repo, inside the src/main/scan/pool.ts pool, and stream each
+      result to the renderer tagged with the scan id. It skips views marked
+      `statusOnRefresh: false` and keeps their last results in
+      src/main/plugins/statusCache.ts, in memory only. With no plugin enabled, it
+      never calls the runner."
+    requirementIds:
+      - R-99
+      - R-100
+      - R-101
+      - R-89
+    adrRefs:
+      - ADR-0047
+      - ADR-0003
+    dependsOn:
+      - T-088
+      - T-095
+    acceptanceCriteria:
+      - src/main/scan/__tests__/orchestrator.test.ts asserts that a scan with one
+        enabled plugin calls the runner once for each applicable repo and
+        `repo.card` view, with `--repo` set to the repo's realpath.
+      - src/main/scan/__tests__/orchestrator.test.ts asserts that git and plugin
+        jobs running at the same time never exceed the pool limit.
+      - "src/main/scan/__tests__/orchestrator.test.ts asserts that a view with
+        `statusOnRefresh: false` gets no runner call at launch or on Refresh."
+      - src/main/scan/__tests__/orchestrator.test.ts advances fake timers by one
+        hour with no Refresh and asserts zero runner calls.
+      - src/main/scan/__tests__/orchestrator.test.ts asserts that, with no enabled
+        plugin, the runner and shellEnv are never called and no plugin event is
+        sent.
+      - Each streamed plugin result carries the scan id, plugin path, view id and
+        repo realpath, and a test covers the src/shared/types.ts change.
+      - A test asserts that src/main/plugins/statusCache.ts stores a result with
+        its time, keyed by plugin path, view id and repo realpath, and drops the
+        entries of a removed plugin or one the user disabled.
+      - A test asserts that statusCache writes nothing through any persistence
+        module.
+    outOfScope:
+      - "Page-open calls and filling the cache from them: T-097."
+      - "Drawing results: T-098 and T-099."
+      - "Runner internals, such as hashes and timeouts: T-088."
+    risk: high
+    estimate: M
+  - id: T-097
+    status: todo
+    title: "Page-open IPC: run a plugin page's view after re-checking path, page id
+      and repo"
+    description: "This task adds an `openPage(pluginPath, pageId, repoRealpath?)`
+      handler to src/main/plugins/pluginIpc.ts and the preload API. The handler
+      re-checks all three values against the stored plugins, the latest `describe`
+      and the latest scan, then runs the page's view outside the pool. Opening a
+      `repo.page` also runs that plugin's `statusOnRefresh: false` card views for
+      the repo and stores the results in statusCache."
+    requirementIds:
+      - R-99
+      - R-100
+      - R-104
+    adrRefs:
+      - ADR-0049
+      - ADR-0047
+    dependsOn:
+      - T-090
+      - T-096
+    acceptanceCriteria:
+      - test/unit/pluginRunner.test.ts asserts that `openPage` returns `STALE`
+        without spawning for a plugin path that is no longer stored or no longer
+        enabled.
+      - test/unit/pluginRunner.test.ts asserts that `openPage` returns `STALE`
+        without spawning for a page id that the latest `describe` doesn't declare.
+      - test/unit/pluginRunner.test.ts asserts that `openPage` returns `STALE`
+        without spawning for a repo realpath that the latest scan doesn't contain.
+      - "test/unit/pluginRunner.test.ts asserts that opening a `repo.page` stores
+        a timestamped statusCache entry for each `statusOnRefresh: false` card
+        view of that plugin."
+      - test/unit/pluginRunner.test.ts asserts that opening a `nav.page` passes no
+        `--repo` argument.
+      - test/preload.test.ts covers the new preload method.
+    outOfScope:
+      - "The page UI: T-100 and T-101."
+      - "Opening links: T-108."
+    risk: high
+    estimate: M
+  - id: T-098
+    status: todo
+    title: "Renderer plugin store: enabled contributions, streamed card results and
+      cached results with their age"
+    description: This task adds src/renderer/store/pluginStore.ts, which holds the
+      enabled plugins' contributions from the T-090 API and the card results that
+      T-096 streams, keyed by plugin path, view id and repo realpath. It ignores
+      results from older scan ids and drops the entries of repos or plugins that
+      are gone. A plugin that a `NEEDS_REVIEW` result disables keeps its card
+      contribution, marked needs-review, until the next launch, as ADR-0049 clause
+      10 requires.
+    requirementIds:
+      - R-100
+      - R-101
+      - R-102
+    adrRefs:
+      - ADR-0047
+      - ADR-0049
+    dependsOn:
+      - T-096
+    acceptanceCriteria:
+      - src/renderer/store/pluginStore.test.ts asserts that a result tagged with a
+        scan id older than the latest is ignored.
+      - src/renderer/store/pluginStore.test.ts asserts that results for a repo
+        realpath missing from the finished scan are removed.
+      - src/renderer/store/pluginStore.test.ts asserts that disabling a plugin
+        from Settings removes its results and contributions.
+      - src/renderer/store/pluginStore.test.ts asserts that after a `NEEDS_REVIEW`
+        result for a plugin, the store keeps its `repo.card` contribution marked
+        needs-review and still reports a card slot.
+      - src/renderer/store/pluginStore.test.ts asserts that a cached result
+        exposes its timestamp for an age label.
+      - src/renderer/store/pluginStore.test.ts asserts that, with no enabled
+        plugin and none disabled by a hash change this session, the store reports
+        no card slot, no nav pages and no settings sections.
+    outOfScope:
+      - "Drawing anything: T-099 to T-102."
+    risk: medium
+    estimate: S
+  - id: T-099
+    status: todo
+    title: Fixed-height repo.card slot with a badge, up to two page actions and a +N
+      control
+    description: This task adds src/renderer/plugins/PluginCardSlot.tsx to RepoCard
+      and a slot height token to src/renderer/styles/tokens.css. The slot shows
+      the first applicable plugin in settings order, with its badge, up to two
+      actions that open that plugin's pages, and a +N button that opens a dialog
+      with the others. The slot shows while an enabled plugin declares `repo.card`
+      or a plugin with `repo.card` was disabled by a hash change this session, in
+      which case it keeps its space and shows the `NEEDS_REVIEW` error card until
+      the next launch, and no state changes its height.
+    requirementIds:
+      - R-102
+      - R-103
+      - R-100
+      - R-98
+      - R-101
+    adrRefs:
+      - ADR-0049
+      - ADR-0019
+    dependsOn:
+      - T-091
+      - T-093
+      - T-097
+      - T-098
+      - T-111
+    acceptanceCriteria:
+      - src/renderer/components/repoCard/RepoCard.test.tsx asserts that no slot
+        element renders when no enabled plugin declares `repo.card` and the store
+        marks no plugin as needs-review.
+      - src/renderer/components/repoCard/RepoCard.test.tsx asserts that when the
+        only `repo.card` plugin is marked needs-review after a hash change, the
+        slot still renders and shows a PluginErrorCard with `NEEDS_REVIEW`.
+      - src/renderer/components/repoCard/pluginSlot.layout.test.tsx asserts that
+        the slot has the same height in the empty, loading, data, error,
+        `NEEDS_REVIEW` and cached states.
+      - src/renderer/components/repoCard/RepoCard.test.tsx asserts that only the
+        first two actions render and that clicking one calls `openPage` with that
+        plugin's path, the page id and the repo realpath.
+      - src/renderer/components/repoCard/RepoCard.test.tsx asserts that, with
+        three applicable plugins, a `+2` button renders and opens a dialog listing
+        the other two plugins' badges.
+      - "src/renderer/components/repoCard/RepoCard.test.tsx asserts that a cached
+        result from a `statusOnRefresh: false` view shows its age next to the
+        badge."
+      - src/renderer/components/repoCard/RepoCard.test.tsx asserts that an
+        `openPage` result of `STALE` shows a PluginErrorCard in the slot.
+      - e2e/layoutShift.spec.ts gains a case that seeds the example plugin through
+        T-111 and asserts that no card's height changes during a scan, and its
+        existing default-settings cases stay unchanged.
+    outOfScope:
+      - "The repo page that actions open: T-100."
+      - Action targets other than plugin pages, which the schema refuses (T-085).
+      - "Marking a plugin needs-review in the store: T-098."
+    risk: high
+    estimate: M
+  - id: T-100
+    status: todo
+    title: repo.page view opened from a card
+    description: This task adds src/renderer/plugins/PluginRepoPage.tsx, which
+      App.tsx shows in place of the repo list, with a Back control. When it opens,
+      it calls `openPage` and renders the result through PluginView, or a
+      PluginErrorCard on an error or `STALE`. The user reaches it from a card
+      action or from a card entry that lists each applicable `repo.page`.
+    requirementIds:
+      - R-104
+      - R-98
+      - R-99
+    adrRefs:
+      - ADR-0049
+      - ADR-0047
+    dependsOn:
+      - T-099
+    acceptanceCriteria:
+      - src/renderer/App.test.tsx asserts that opening a repo page calls
+        `openPage` once and renders its primitives.
+      - src/renderer/App.test.tsx asserts that Back returns to the list with
+        search and filters unchanged.
+      - src/renderer/App.test.tsx asserts that a `STALE` or error result renders a
+        PluginErrorCard and no primitives.
+      - src/renderer/App.test.tsx asserts that re-rendering the page without
+        reopening it makes no further `openPage` call.
+    outOfScope:
+      - "nav.page: T-101."
+      - "The card slot: T-099."
+    risk: high
+    estimate: S
+  - id: T-101
+    status: todo
+    title: nav.page entries in the header and a page with a toolbar
+    description: This task adds a nav row to the header that lists each enabled
+      plugin's `nav.page` titles. It also adds
+      src/renderer/plugins/PluginNavPage.tsx with a toolbar that shows the page
+      title and a Refresh control. Opening the page or pressing its Refresh calls
+      `openPage` with no repo.
+    requirementIds:
+      - R-104
+      - R-99
+      - R-101
+    adrRefs:
+      - ADR-0049
+      - ADR-0047
+    dependsOn:
+      - T-098
+      - T-097
+      - T-091
+    acceptanceCriteria:
+      - src/renderer/App.test.tsx asserts that no nav row renders when no enabled
+        plugin declares `nav.page`.
+      - src/renderer/App.test.tsx asserts that clicking a nav entry calls
+        `openPage` once with no repo and renders the result.
+      - src/renderer/App.test.tsx asserts that each click on the toolbar Refresh
+        calls `openPage` once more.
+      - src/renderer/App.test.tsx asserts that a `STALE` or error result renders a
+        PluginErrorCard.
+      - "`pnpm run lint:styles` and `pnpm run lint:vars` pass."
+    outOfScope:
+      - "repo.page: T-100."
+      - Timers and automatic refresh, which no task adds.
+    risk: high
+    estimate: S
+  - id: T-102
+    status: todo
+    title: settings.section fields drawn in Settings and stored in the settings file
+    description: This task makes Settings.tsx draw each enabled plugin's
+      `settings.section` fields with the app's controls and stores the values
+      under that plugin's record through settingsStore, inside the write queue.
+      The runner passes the values whose field ids the latest `describe` declares
+      as JSON in the `DASHBOARD_PLUGIN_SETTINGS` environment variable, which this
+      task documents in protocol/SPEC.md. Phase 1 has no secret field type.
+    requirementIds:
+      - R-105
+    adrRefs:
+      - ADR-0049
+      - ADR-0004
+      - ADR-0030
+    dependsOn:
+      - T-092
+      - T-098
+    acceptanceCriteria:
+      - src/renderer/views/Settings.test.tsx asserts that each field type in the
+        protocol schema renders its control and that no plugin section renders
+        when no plugin is enabled.
+      - src/main/persistence/settingsStore.test.ts asserts that a saved value is
+        written under the plugin's record through the write queue.
+      - test/unit/pluginRunner.test.ts asserts that `DASHBOARD_PLUGIN_SETTINGS`
+        holds only the values of field ids that the latest `describe` declares.
+      - src/main/persistence/settingsStore.test.ts asserts that a stored value for
+        an undeclared field stays in the file and isn't shown.
+      - protocol/SPEC.md documents `DASHBOARD_PLUGIN_SETTINGS`, and
+        protocol/plugin-check still passes on the example plugin.
+    outOfScope:
+      - Secret or Keychain fields, which phase 1 doesn't have.
+      - "The add, review and enable flow: T-092."
+    risk: medium
+    estimate: M
+  - id: T-103
+    status: todo
+    title: Mark ADR-0001 and ADR-0002 as amended and describe plugins in the README
+    description: This task adds an `Amended by ADR-0048` line to the Relations
+      sections of the ADR-0001 and ADR-0002 files in docs/adr/ and changes nothing
+      else in them. It adds a Plugins section to README.md saying that an enabled
+      plugin is a separate program that may use the network and run commands, as
+      its review screen shows.
+    requirementIds:
+      - R-113
+      - R-30
+      - R-19
+    adrRefs:
+      - ADR-0048
+    dependsOn: []
+    acceptanceCriteria:
+      - The diff of the ADR-0001 and ADR-0002 files adds exactly one Relations
+        line to each and changes no Context, Decision or Consequences text.
+      - README.md has a Plugins section that doesn't claim the app sandboxes,
+        proxies or limits a plugin.
+      - test/unit/fetchHelpSection.test.ts still passes, which shows the bundled
+        Fetch on refresh section is unchanged.
+    outOfScope:
+      - "Review screen wording: T-092."
+      - Requirement text in docs/prd.md, which the flow updates.
+    risk: low
+    estimate: S
+  - id: T-104
+    status: todo
+    title: Create the plugin boundary check script and its test, with a rule that
+      the example plugin imports no file-system or process module
+    description: Creates scripts/check-plugin-boundaries.mts and
+      test/plugin-boundaries.test.ts. The script reads parsed imports and enforces
+      ADR-0046 clause 5 for protocol/validate.mjs. It also enforces ADR-0046
+      clause 9 for protocol/examples/, and bans file-system and process modules
+      there, so the example plugin can echo the last segment of a `--repo` path
+      but can't read anything in that folder. It assumes protocol/validate.mjs
+      from T-084 and the example plugin from T-105, and it adds a `lint:plugins`
+      command that T-106 wires into the `test` script.
+    requirementIds:
+      - R-112
+      - R-90
+      - R-108
+    adrRefs:
+      - ADR-0046
+    dependsOn:
+      - T-084
+      - T-105
+    acceptanceCriteria:
+      - This task creates scripts/check-plugin-boundaries.mts, which reads each
+        file's imports with the TypeScript compiler API and does not scan raw
+        source text, and test/plugin-boundaries.test.ts, which runs in `pnpm
+        test`.
+      - '`package.json` gains `"lint:plugins": "tsx
+        scripts/check-plugin-boundaries.mts"`, and `pnpm run lint:plugins` exits 0
+        on the current repo.'
+      - "`pnpm run lint:plugins` fails when protocol/validate.mjs or a file under
+        protocol/examples/ names, in a static `import`, an `import()` or a
+        `require()`, anything other than a `node:` built-in, a bare Node built-in
+        name, or a relative path that resolves under protocol/, and
+        test/plugin-boundaries.test.ts has one row for each of the three import
+        forms using `ajv`."
+      - "`pnpm run lint:plugins` fails on a sample file under protocol/examples/
+        that imports any of `fs`, `node:fs`, `fs/promises`, `node:fs/promises`,
+        `child_process` or `node:child_process`, and
+        test/plugin-boundaries.test.ts has one row for each name."
+      - test/plugin-boundaries.test.ts has rows showing that a banned module
+        loaded through `require('fs')` and through `import('node:fs')` in a file
+        under protocol/examples/ is reported.
+      - test/plugin-boundaries.test.ts has a row showing that a banned module name
+        in a comment, or in a string literal that is not an import, is not
+        reported.
+      - test/plugin-boundaries.test.ts has a row showing that a relative import in
+        protocol/validate.mjs that resolves outside protocol/, such as
+        `../src/shared/types.ts`, is reported.
+    outOfScope:
+      - "The example plugin itself: T-105."
+      - "Adding `lint:plugins` to the `test` script, the rules for
+        protocol/plugin-check and the schema-copy rule for src/: T-106."
+      - "The rule that only orchestrator, registry and pluginIpc import the
+        runner: T-088."
+      - "The test that the example's `status` handles a `--repo` path that does
+        not exist: T-106."
+    risk: low
+    estimate: S
+  - id: T-105
+    status: todo
+    title: Example plugin under protocol/examples/ that uses every primitive and
+      contribution point
+    description: Adds a small Node plugin with a `dashboard-plugin.json`. It answers
+      `describe` and `status` with fixed data, so plugin-check and the app's tests
+      have a real plugin that doesn't depend on flow-engine or dev-env. It assumes
+      the schemas from T-085.
+    requirementIds:
+      - R-112
+    adrRefs:
+      - ADR-0046
+    dependsOn:
+      - T-085
+    acceptanceCriteria:
+      - '`protocol/examples/example-plugin/dashboard-plugin.json` declares one
+        contribution of each kind (`repo.card`, `repo.page`, `nav.page`,
+        `settings.section`), one view with `statusOnRefresh: false`, and one
+        contribution with `when: {files: [".flows.yaml"]}`.'
+      - "`protocol/examples/example-plugin/plugin.mjs` is committed with the
+        executable bit set and a `#!/usr/bin/env node` first line."
+      - "`plugin.mjs describe` prints JSON that passes `describe.schema.json` and
+        exits 0."
+      - For each declared view, `plugin.mjs status --view <id>` prints JSON that
+        passes `status.schema.json` and exits 0, and the views' outputs together
+        use all seven primitive types.
+      - The output of the `repo.card` view has an action whose target is the
+        plugin's `repo.page` id.
+      - "`plugin.mjs status --view <unknown>` exits 2 and writes a one-line
+        message to stderr."
+      - "`plugin.mjs status --view <repo.page view id> --repo /tmp/example-name`
+        prints a list item titled `example-name`, even when `/tmp/example-name`
+        does not exist."
+    outOfScope:
+      - "The check that the example imports no file-system or process module:
+        T-104."
+      - "Running plugin-check against the example and asserting its coverage:
+        T-106."
+      - "The e2e tests that enable the example: T-111, T-099 and T-112."
+    risk: low
+    estimate: S
+  - id: T-106
+    status: todo
+    title: protocol/plugin-check script, its test, and the plugin import boundary
+      check wired into pnpm test
+    description: Adds `protocol/plugin-check`, which runs a plugin through
+      `describe` and then `status` for every declared view, validating each output
+      with `protocol/validate.mjs`. It extends
+      `scripts/check-plugin-boundaries.mts` and `test/plugin-boundaries.test.ts`,
+      which T-104 created, so they cover plugin-check and keep schema copies out
+      of `src/`. It also adds `pnpm run lint:plugins` to the `test` script, and it
+      assumes the example plugin from T-105.
+    requirementIds:
+      - R-90
+      - R-87
+      - R-112
+    adrRefs:
+      - ADR-0046
+    dependsOn:
+      - T-084
+      - T-105
+      - T-104
+    acceptanceCriteria:
+      - "`protocol/plugin-check` is an executable CommonJS file with a
+        `#!/usr/bin/env node` first line that loads `./validate.mjs` through a
+        dynamic `import()` and loads the schemas from its own folder."
+      - "`protocol/plugin-check <command> [--repo <dir>]` spawns `<command>
+        describe` with an argv array and `shell: false`, then `<command> status
+        --view <id>` for every contribution with a `view`, and adds `--repo <dir>`
+        for `repo.card` and `repo.page` views, where `<dir>` defaults to the
+        realpath of the working directory."
+      - plugin-check prints one line per schema error giving the verb, view id and
+        error path, and exits 1 on any schema error, non-JSON stdout, non-zero
+        exit, or a run longer than its 10-second timeout constant.
+      - "`test/unit/pluginCheck.test.ts` asserts that plugin-check exits 0 against
+        `protocol/examples/example-plugin/plugin.mjs`."
+      - "`test/unit/pluginCheck.test.ts` runs plugin-check against the example
+        plugin with `--repo` set to a path that does not exist on disk, and
+        asserts exit code 0."
+      - For every describe and status fixture under `protocol/fixtures/invalid/`,
+        `test/unit/pluginCheck.test.ts` writes a temporary stub plugin that prints
+        the fixture and asserts that plugin-check exits non-zero.
+      - "`test/unit/pluginCheck.test.ts` asserts that the example's outputs
+        together use every schema in `protocol/schemas/primitives/` and every
+        contribution `kind` in the `describe.schema.json` enum."
+      - The import rule that T-104 added to `scripts/check-plugin-boundaries.mts`
+        also covers `protocol/plugin-check`, and fails when an `import`,
+        `import()` or `require` in it names anything other than a Node built-in or
+        a relative path that resolves under `protocol/`.
+      - "`scripts/check-plugin-boundaries.mts` fails on any `.json` file under
+        `src/` with a top-level `$schema` key, and on any object literal with a
+        `$schema` property in a `src/**/*.ts` or `src/**/*.tsx` file."
+      - This task adds rows to `test/plugin-boundaries.test.ts` asserting that the
+        check fails on `require('ajv')` in a sample `protocol/plugin-check`, on a
+        dynamic `import('ajv')` in it, and on a `src/` object literal with
+        `$schema`, and that it passes on the real repo.
+      - The `test` script in `package.json` runs `pnpm run lint:plugins` right
+        after `lint:net`.
+    outOfScope:
+      - "Creating scripts/check-plugin-boundaries.mts,
+        test/plugin-boundaries.test.ts, the `lint:plugins` command and the rules
+        for validate.mjs and protocol/examples/: T-104."
+      - "The rule that only orchestrator, registry and pluginIpc import the
+        runner: T-088."
+      - Publishing plugin-check as a package.
+      - "The e2e runs against the example plugin: T-111, T-099 and T-112."
+    risk: high
+    estimate: M
+  - id: T-107
+    status: todo
+    title: "Lint rules for plugin views: no HTML sinks, Mermaid only in
+      MermaidBlock, no Markdown packages"
+    description: Adds the parsed-code checks that the plugin view tasks rely on,
+      before any plugin view code exists. It extends
+      scripts/check-renderer-boundaries.mts, which already reads TSX with the
+      TypeScript compiler API, and scripts/check-forbidden-deps.mts.
+    requirementIds:
+      - R-107
+      - R-108
+      - R-111
+    adrRefs:
+      - ADR-0049
+    dependsOn: []
+    acceptanceCriteria:
+      - "`pnpm run lint:renderer` fails on a sample file under
+        src/renderer/plugins/ that uses the `dangerouslySetInnerHTML` JSX
+        attribute, and test/renderer-boundaries.test.ts has a row for this case."
+      - "`pnpm run lint:renderer` fails on a sample file under
+        src/renderer/plugins/ that assigns `innerHTML` or `outerHTML` or calls
+        `insertAdjacentHTML`, including through element access such as
+        `el['innerHTML']`, and test/renderer-boundaries.test.ts has one row for
+        each."
+      - "`pnpm run lint:renderer` accepts `dangerouslySetInnerHTML` in
+        src/renderer/plugins/MermaidBlock.tsx and nowhere else under
+        src/renderer/plugins/, shown by a row in
+        test/renderer-boundaries.test.ts."
+      - "`pnpm run lint:renderer` fails when any renderer file other than
+        src/renderer/plugins/MermaidBlock.tsx imports `mermaid`, statically or
+        through `import()`, shown by a row in test/renderer-boundaries.test.ts."
+      - "`pnpm run lint:renderer` fails on an `import()` of a URL string such as
+        `https://cdn.example/mermaid.js` in any renderer file, shown by a row in
+        test/renderer-boundaries.test.ts."
+      - test/renderer-boundaries.test.ts has a row showing that the existing
+        `window.open` and `shell` rule reports a sample file under
+        src/renderer/plugins/.
+      - "`pnpm run lint:deps` fails when package.json lists `marked`,
+        `markdown-it`, `react-markdown`, `showdown`, `commonmark`, or any
+        `remark`, `remark-*`, `micromark` or `micromark-*` package, and
+        test/forbidden-deps.test.ts has a row for each."
+      - "`pnpm run lint:deps` still passes on the current package.json, which
+        includes `tiptap-markdown`."
+    outOfScope:
+      - "The plugin view components: T-093, T-094, T-109 and T-110."
+      - "The plugin import boundaries in scripts/check-plugin-boundaries.mts:
+        T-104 and T-106."
+    risk: low
+    estimate: S
+  - id: T-108
+    status: todo
+    title: "openPluginLink: open an https plugin link only after a main-process
+      confirmation"
+    description: Adds src/main/plugins/openPluginLink.ts, an IPC channel for it in
+      src/main/plugins/pluginIpc.ts, and a preload method, so a link in a plugin
+      document opens only when it is https and the user has confirmed it. The
+      confirmation is an Electron `dialog.showMessageBox` that shows the full URL.
+    requirementIds:
+      - R-110
+    adrRefs:
+      - ADR-0049
+      - ADR-0042
+    dependsOn:
+      - T-090
+    acceptanceCriteria:
+      - test/unit/openPluginLink.test.ts asserts that `http:`, `javascript:`,
+        `file:`, `data:` and `mailto:` URLs, and unparsable URLs, return a refused
+        result without showing a dialog or calling `shell.openExternal`.
+      - test/unit/openPluginLink.test.ts asserts that for an `https:` URL the
+        dialog message contains the full URL exactly as given, and that
+        `shell.openExternal` is called with that URL only when the user picks the
+        Open button.
+      - test/unit/openPluginLink.test.ts asserts that `shell.openExternal` is not
+        called when the user cancels the dialog.
+      - test/unit/openPluginLink.test.ts asserts that an `https:` URL with
+        userinfo, such as `https://user:pw@host/`, appears in full in the dialog
+        message.
+      - src/preload/preload.ts exposes the link call, and test/preload.test.ts has
+        a case for it.
+      - test/unit/openPluginLink.test.ts runs in `pnpm test`.
+    outOfScope:
+      - "The document view's link click handler: T-109."
+      - Any scheme other than https.
+      - Changes to src/main/ipc/openExternal.ts.
+    risk: high
+    estimate: S
+  - id: T-109
+    status: todo
+    title: Restricted Markdown parser for documents, and the DocumentView primitive
+    description: Adds src/renderer/plugins/documentBlocks.ts, built on
+      src/renderer/components/fetchHelpBlocks.ts, which supports headings,
+      paragraphs, lists, code blocks, tables, bold, italics, block quotes, links
+      and mermaid code blocks. It also adds src/renderer/plugins/DocumentView.tsx,
+      which renders those blocks as React elements and opens links through T-108.
+      Until T-110 lands, mermaid blocks render as a CodeBlock.
+    requirementIds:
+      - R-107
+      - R-108
+      - R-109
+      - R-110
+    adrRefs:
+      - ADR-0049
+    dependsOn:
+      - T-094
+      - T-108
+    acceptanceCriteria:
+      - test/unit/pluginDocumentBlocks.test.ts has one row per supported construct
+        with its expected block output.
+      - test/unit/pluginDocumentBlocks.test.ts has rows for raw `<script>`, `<img
+        onerror>`, `<a href>` and `<iframe>` HTML, and each one produces text
+        blocks that hold the literal source.
+      - test/unit/pluginDocumentBlocks.test.ts asserts that
+        `![alt](https://x/y.png)` produces no block and no link.
+      - test/unit/pluginDocumentBlocks.test.ts asserts that a ```mermaid fence
+        produces a mermaid block holding its source.
+      - test/unit/documentView.test.tsx, created by this task, asserts that
+        clicking a DocumentView link calls the preload link method from T-108 with
+        the raw href and prevents the default navigation.
+      - src/renderer/components/fetchHelpBlocks.test.ts passes unchanged.
+      - test/unit/pluginDocumentBlocks.test.ts and test/unit/documentView.test.tsx
+        run in `pnpm test`.
+    outOfScope:
+      - "Mermaid rendering: T-110."
+      - Opening or validating URLs, which main does in T-108.
+      - Footnotes, task lists, and HTML entities beyond what the existing parser
+        handles.
+    risk: high
+    estimate: M
+  - id: T-110
+    status: todo
+    title: "MermaidBlock: bundled Mermaid, strict, no HTML labels, token colours"
+    description: "Adds `mermaid` as a dependency and
+      src/renderer/plugins/MermaidBlock.tsx, which renders a document's mermaid
+      block to SVG. Mermaid is initialised with `securityLevel: 'strict'`,
+      `htmlLabels: false`, and theme variables read from the design tokens at
+      render time. When parsing fails, the block falls back to a CodeBlock of the
+      source."
+    requirementIds:
+      - R-111
+    adrRefs:
+      - ADR-0049
+      - ADR-0025
+    dependsOn:
+      - T-109
+    acceptanceCriteria:
+      - "test/unit/mermaidBlock.test.tsx asserts that `mermaid.initialize`
+        receives `securityLevel: 'strict'` and `htmlLabels: false`."
+      - test/unit/mermaidBlock.test.tsx asserts that the theme variables passed to
+        Mermaid equal the computed values, on the document root, of the named
+        tokens from src/renderer/styles/tokens.css.
+      - test/unit/mermaidBlock.test.tsx asserts that invalid Mermaid source
+        renders a CodeBlock holding that source and no SVG.
+      - test/unit/mermaidBlock.test.tsx asserts that DocumentView renders a
+        mermaid block through MermaidBlock.
+      - "`pnpm run build` bundles Mermaid into the renderer output, and `pnpm run
+        lint:renderer` and `pnpm run lint:deps` pass."
+      - test/unit/mermaidBlock.test.tsx runs in `pnpm test`.
+    outOfScope:
+      - Re-colouring a diagram already on screen when the theme changes; it picks
+        up the new colours the next time it renders.
+      - Mermaid in notes or help.
+    risk: high
+    estimate: M
+  - id: T-111
+    status: todo
+    title: "E2E harness: seed the example plugin as an approved, enabled plugin"
+    description: Adds a helper to e2e/fixtures/buildFixtures.ts that writes a
+      settings file recording the example plugin from protocol/examples/ as
+      enabled, with hashes from `hashPluginFiles` in src/main/plugins/pluginHash.ts (T-088). The
+      e2e specs in T-099 and T-112 use it to launch the app with a plugin already
+      on, and default fixtures stay plugin-free.
+    requirementIds:
+      - R-112
+    adrRefs:
+      - ADR-0046
+      - ADR-0047
+    dependsOn:
+      - T-105
+      - T-088
+    acceptanceCriteria:
+      - "test/e2e-fixtures.test.ts asserts that the helper writes the example
+        plugin's absolute path, `enabled: true`, and the SHA-256 hashes that
+        `hashPluginFiles` from src/main/plugins/pluginHash.ts returns for the same
+        files, without importing src/main/plugins/runner.ts."
+      - test/e2e-fixtures.test.ts asserts that the default fixture settings
+        contain no plugin record.
+      - test/e2e-fixtures.test.ts asserts that every plugin path the helper writes
+        starts with the absolute path of protocol/examples/.
+    outOfScope:
+      - "The spec cases that use the helper: T-099 and T-112."
+    risk: medium
+    estimate: S
+  - id: T-112
+    status: todo
+    title: Offline e2e case with the example plugin, and a default-settings case
+      with no plugin spawns
+    description: Makes the runner and shellEnv write an entry to src/main/e2eLog.ts
+      on each spawn. Adds two new cases to e2e/readonly-offline.spec.ts and leaves
+      the existing cases as they are, as ADR-0048 clause 4 requires. One case
+      enables the example plugin through T-111 with networking blocked, and the
+      other uses default settings and asserts that no plugin or shell-environment
+      process spawned.
+    requirementIds:
+      - R-113
+      - R-30
+      - R-101
+      - R-112
+    adrRefs:
+      - ADR-0048
+      - ADR-0047
+      - ADR-0046
+    dependsOn:
+      - T-111
+      - T-099
+    acceptanceCriteria:
+      - test/e2eLog.test.ts asserts that a runner spawn and a shellEnv read each
+        add one log entry.
+      - A new case in e2e/readonly-offline.spec.ts blocks networking with
+        e2e/blockNetwork.ts, enables the example plugin through the T-111 helper,
+        shows the example plugin's card slot, and asserts zero requests from the
+        app's main and renderer processes.
+      - A second new case in e2e/readonly-offline.spec.ts launches with default
+        settings and asserts zero plugin spawn entries, zero shell-environment
+        spawn entries, and no element of the plugin card slot or plugin nav entry.
+      - The diff leaves every case that already exists in
+        e2e/readonly-offline.spec.ts unchanged.
+      - "`pnpm run lint:net` passes without any newly allowed network file."
+    outOfScope:
+      - Limiting the plugin's own network use, which ADR-0048 clause 5 rules out.
+      - "Layout-shift cases with the example plugin: T-099."
+      - "The default-settings layout-shift run named in ADR-0047 clause 16:
+        e2e/layoutShift.spec.ts already runs with default settings, and T-099 owns
+        its plugin cases."
+    risk: medium
+    estimate: S

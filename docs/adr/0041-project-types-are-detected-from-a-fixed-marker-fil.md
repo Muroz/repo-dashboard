@@ -9,6 +9,7 @@ Accepted
 - Related to [ADR-0017](0017-every-style-value-comes-from-semantic-tokens-in-on.md)
 - Related to [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md)
 - Related to [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md)
+- Related to [ADR-0049](0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)
 
 ## Context
 Reworded R-12 adds Swift, Java, Kotlin (its own badge), Ruby, PHP, .NET and Elixir, each detected from fixed marker files (Q5 option A). Reworded R-40 makes the filter list only the types found in scanned repos. That list updates only when a scan ends, because R-54 forbids controls moving while repos stream in (Q6 option A). A saved type that no scanned repo has stays shown as a selected toggle until the user clears it. Each type needs its own badge token (ADR-0017 clause 5, R-52). Without a decision, a contributor could add types to the filter live during a scan. They could silently drop a saved selection, keep a second hard-coded type list that drifts from detection, or read the contents of marker files from a hostile repo.
