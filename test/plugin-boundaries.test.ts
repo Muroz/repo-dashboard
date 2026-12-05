@@ -3,7 +3,15 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkFile, checkSourceFile, collectImports, listFiles, listSourceFiles } from '../scripts/check-plugin-boundaries.mts';
+import {
+  checkFile,
+  checkRunnerImports,
+  checkSourceFile,
+  collectImports,
+  listCodeFiles,
+  listFiles,
+  listSourceFiles,
+} from '../scripts/check-plugin-boundaries.mts';
 import { SCRIPT_TEST_TIMEOUT_MS } from './scriptTimeout';
 
 vi.setConfig({ testTimeout: SCRIPT_TEST_TIMEOUT_MS });
@@ -307,6 +315,63 @@ describe('checkSourceFile', () => {
   });
 });
 
+describe('checkRunnerImports', () => {
+  const ROOT = '/repo';
+  const reasons = (file: string, text: string): string[] =>
+    checkRunnerImports(file, text, ROOT).map((violation) => `${violation.line} ${violation.specifier} ${violation.reason}`);
+
+  it.each([
+    ['src/main/other.ts', "import { createPluginRunner } from './plugins/runner';\n"],
+    ['src/main/other.ts', "import { createPluginRunner } from './plugins/runner.ts';\n"],
+    ['src/main/other.ts', "export * from './plugins/runner.js';\n"],
+    ['src/main/other.ts', "import type { PluginRunner } from './plugins/Runner';\n"],
+    ['src/main/other.ts', "const m = await import('./plugins/runner');\n"],
+    ['src/main/other.ts', "import x from '/repo/src/main/plugins/runner.ts';\n"],
+    ['src/main/scan/pool.ts', "import { createPluginRunner } from '../plugins/runner';\n"],
+    ['test/unit/other.test.ts', "import { describeForReview } from '../../src/main/plugins/runner';\n"],
+    ['e2e/fixtures/plugin.ts', "import { describeForReview } from '../../src/main/plugins/runner';\n"],
+  ])('reports %s importing the runner with %j', (file, text) => {
+    expect(reasons(file, text)).toEqual([
+      expect.stringMatching(/^1 .* imports src\/main\/plugins\/runner\.ts, which only .* may import \(ADR-0047 clause 9\)$/),
+    ]);
+  });
+
+  it.each([
+    'src/main/scan/orchestrator.ts',
+    'src/main/plugins/registry.ts',
+    'src/main/plugins/pluginIpc.ts',
+    'test/unit/pluginRunner.test.ts',
+  ])('allows %s to import the runner', (file) => {
+    const specifier = path.posix.relative(path.posix.dirname(file), 'src/main/plugins/runner');
+    const text = `import { createPluginRunner } from '${specifier.startsWith('.') ? specifier : `./${specifier}`}';\n`;
+    expect(checkRunnerImports(file, text, ROOT)).toEqual([]);
+  });
+
+  it.each([
+    ['src/renderer/views/Plugins.tsx', "import { runPlugin } from '../../main/plugins/runner';\n"],
+    ['src/renderer/views/Plugins.tsx', "import { hashPluginFiles } from '../../main/plugins/pluginHash';\n"],
+    ['src/renderer/views/Plugins.tsx', "import type { ShellEnv } from '../../main/plugins/shellEnv';\n"],
+    ['src/renderer/x.ts', "import * as plugins from '../main/plugins';\n"],
+    ['src/preload/preload.ts', "import { PROTOCOL_SCHEMAS } from '../main/plugins/protocolSchemas';\n"],
+    ['src/preload/preload.ts', "const r = require('../main/plugins/runner');\n"],
+  ])('reports %s importing from src/main/plugins/ with %j', (file, text) => {
+    expect(reasons(file, text)).toEqual([
+      expect.stringMatching(/^1 .* a renderer or preload file imports from src\/main\/plugins\/ \(ADR-0047 clause 9\)$/),
+    ]);
+  });
+
+  it.each([
+    ['src/renderer/x.ts', "import type { PluginRunResult } from '../shared/types';\n"],
+    ['src/renderer/x.ts', "import { x } from '../main/pluginsList';\n"],
+    ['src/main/plugins/registry.ts', "import { hashPluginFiles } from './pluginHash';\n"],
+    ['e2e/fixtures/plugin.ts', "import { hashPluginFiles } from '../../src/main/plugins/pluginHash';\n"],
+    ['src/main/other.ts', "import runner from 'runner';\n"],
+    ['src/main/other.ts', "import x from '/elsewhere/src/main/plugins/runner.ts';\n"],
+  ])('allows %s with %j', (file, text) => {
+    expect(checkRunnerImports(file, text, ROOT)).toEqual([]);
+  });
+});
+
 describe('collectImports', () => {
   it('records the line of each import form', () => {
     const text = [
@@ -475,7 +540,51 @@ describe('listSourceFiles', () => {
   });
 });
 
+describe('listCodeFiles', () => {
+  it('lists every script, skipping node_modules and .git at any depth, dist, out and coverage at the root, and symlinks', () => {
+    const dir = fixture({
+      'src/main/a.ts': '',
+      'src/renderer/b.tsx': '',
+      'src/main/out/c.ts': '',
+      'test/d.test.ts': '',
+      'e2e/e.mjs': '',
+      'README.md': '',
+      'node_modules/x/f.js': '',
+      'src/node_modules/g.ts': '',
+      'sub/.git/h.js': '',
+      'dist/i.js': '',
+      'out/j.js': '',
+      'coverage/k.js': '',
+    });
+    symlinkSync(path.join(dir, 'src/main/a.ts'), path.join(dir, 'src/linked.ts'));
+    expect(listCodeFiles(dir).map((file) => relative(dir, file))).toEqual([
+      'e2e/e.mjs',
+      'src/main/a.ts',
+      'src/main/out/c.ts',
+      'src/renderer/b.tsx',
+      'test/d.test.ts',
+    ]);
+  });
+});
+
 describe('check-plugin-boundaries script', () => {
+  it('fails on each case of the runner import rule, naming file, line and module', () => {
+    const dir = fixture({
+      'src/main/plugins/runner.ts': 'export const x = 1;\n',
+      'src/main/scan/orchestrator.ts': "import { x } from '../plugins/runner';\n",
+      'src/main/scan/pool.ts': "\nimport { x } from '../plugins/runner';\n",
+      'src/renderer/App.tsx': "import { hashPluginFiles } from '../main/plugins/pluginHash';\n",
+      'src/preload/preload.ts': "\n\nimport type { ShellEnv } from '../main/plugins/shellEnv';\n",
+    });
+    const { status, output } = run(dir);
+    expect(status).toBe(1);
+    expect(output).toContain('src/main/scan/pool.ts:2 ../plugins/runner imports src/main/plugins/runner.ts');
+    expect(output).toContain('src/renderer/App.tsx:1 ../main/plugins/pluginHash a renderer or preload file imports from src/main/plugins/');
+    expect(output).toContain('src/preload/preload.ts:3 ../main/plugins/shellEnv a renderer or preload file imports from src/main/plugins/');
+    expect(output).not.toContain('src/main/scan/orchestrator.ts:');
+  });
+
+
   it('passes on this repo', () => {
     const { status, output } = run();
     expect(output).toContain('lint:plugins:');

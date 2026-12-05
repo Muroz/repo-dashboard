@@ -398,6 +398,44 @@ export interface PluginRecord {
   approvedHashes: PluginApprovedHashes | null;
 }
 
+/** The most characters of a plugin's stderr that a `PluginRunResult` holds. */
+export const PLUGIN_STDERR_CAP_CHARS = 4096;
+
+/**
+ * Why a plugin run gave no value:
+ * - `TIMEOUT`: the run passed the time limit, so main killed it.
+ * - `EXIT`: the plugin exited with a non-zero code or was killed by a signal.
+ * - `OUTPUT_CAP`: stdout and stderr together passed the size limit, so main
+ *   killed it.
+ * - `NOT_JSON`: stdout is not JSON.
+ * - `SCHEMA`: stdout breaks the protocol schema, or an action names a page the
+ *   plugin's latest `describe` doesn't declare.
+ * - `SPAWN`: the process could not start.
+ * - `STALE`: the plugin is not stored or not enabled, or the view or repo is
+ *   not in the latest `describe` or scan. Main started nothing.
+ * - `NEEDS_REVIEW`: a plugin file is missing or changed since approval. Main
+ *   disabled the plugin and started nothing (ADR-0047 clause 7).
+ */
+export type PluginRunErrorKind =
+  | 'TIMEOUT'
+  | 'EXIT'
+  | 'OUTPUT_CAP'
+  | 'NOT_JSON'
+  | 'SCHEMA'
+  | 'SPAWN'
+  | 'STALE'
+  | 'NEEDS_REVIEW';
+
+/**
+ * The outcome of one plugin call. `value` has passed schema validation. On an
+ * error, `stderr` holds at most `PLUGIN_STDERR_CAP_CHARS` characters of the
+ * plugin's stderr. It is `''` when no process ran. Treat `message` and `stderr` as
+ * hostile plain text (ADR-0047 clause 18).
+ */
+export type PluginRunResult<T = unknown> =
+  | { ok: true; value: T }
+  | { ok: false; kind: PluginRunErrorKind; message: string; stderr: string };
+
 /**
  * The result of a plugin change. Main saves nothing when `ok` is `false`:
  * - `invalid-path`: the path is not an absolute path string.

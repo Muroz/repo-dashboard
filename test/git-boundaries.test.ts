@@ -58,10 +58,13 @@ describe('findGitBoundaryViolations', () => {
     expect(findGitBoundaryViolations({}, [{ file: 'src/main/git/runGit.ts', text }])).toEqual([]);
   });
 
-  it('allows child_process in src/main/plugins/shellEnv.ts', () => {
-    const text = "import { spawn } from 'node:child_process';";
-    expect(findGitBoundaryViolations({}, [{ file: 'src/main/plugins/shellEnv.ts', text }])).toEqual([]);
-  });
+  it.each(['src/main/plugins/shellEnv.ts', 'src/main/plugins/runner.ts', 'test/unit/pluginRunner.test.ts'])(
+    'allows child_process in %s',
+    (file) => {
+      const text = "import { spawn } from 'node:child_process';";
+      expect(findGitBoundaryViolations({}, [{ file, text }])).toEqual([]);
+    },
+  );
 
   it('flags child_process in another file under src/main/plugins/', () => {
     const text = "import { spawn } from 'node:child_process';";

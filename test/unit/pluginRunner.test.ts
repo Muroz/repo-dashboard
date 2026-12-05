@@ -1,0 +1,646 @@
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadSchemas } from '../../protocol/validate.mjs';
+import { hashPluginFiles, MANIFEST_FILE } from '../../src/main/plugins/pluginHash';
+import { PROTOCOL_SCHEMAS } from '../../src/main/plugins/protocolSchemas';
+import {
+  createPluginRunner,
+  describeForReview,
+  PLUGIN_OUTPUT_CAP_BYTES,
+  PLUGIN_TIMEOUT_MS,
+  type PluginRunnerDeps,
+  type RunPluginRequest,
+} from '../../src/main/plugins/runner';
+import { getLoadedShellEnv } from '../../src/main/plugins/shellEnv';
+import { createScannedRepos } from '../../src/main/scannedRepos';
+import { PLUGIN_STDERR_CAP_CHARS, type PluginRecord, type PluginResult, type Settings } from '../../src/shared/types';
+import { SCRIPT_TEST_TIMEOUT_MS } from '../scriptTimeout';
+
+vi.setConfig({ testTimeout: SCRIPT_TEST_TIMEOUT_MS });
+
+// The spy calls the real spawn, so the stubs run, and the rows can still read
+// the arguments the runner passed.
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return { ...actual, spawn: vi.fn(actual.spawn) };
+});
+
+vi.mock('../../src/main/plugins/shellEnv', () => ({ getLoadedShellEnv: vi.fn(() => null) }));
+
+const spawnSpy = vi.mocked(spawn);
+const schemasDir = fileURLToPath(new URL('../../protocol/schemas/', import.meta.url));
+
+const DESCRIBE = {
+  id: 'stub',
+  name: 'Stub',
+  version: '1.0.0',
+  protocolVersion: 0,
+  contributions: [
+    { kind: 'repo.card', id: 'card', title: 'Card', view: 'summary' },
+    { kind: 'repo.page', id: 'detail', title: 'Detail', view: 'detail-view' },
+  ],
+  settingsFields: [],
+  capabilities: { writesFiles: false, usesNetwork: false, runsCommandsInRepos: false },
+};
+const STATUS = { protocolVersion: 0, primitives: [{ type: 'badge', label: 'ok', tone: 'success' }] };
+
+const dirs: string[] = [];
+
+function tempDir(name = 'repo-dashboard-plugin-runner-'): string {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), name)));
+  dirs.push(dir);
+  return dir;
+}
+
+interface StubOptions {
+  /** What `describe` prints: an object as JSON, or a string as it is. */
+  describe?: unknown;
+  status?: unknown;
+  /** Code that runs after the stub logs its call and before it prints. */
+  before?: string;
+}
+
+interface Stub {
+  file: string;
+  /** Each call's argv after the script path and its PLUGIN_TEST_MARK variable. */
+  calls(): { args: string[]; mark: string | null; pid: number }[];
+}
+
+/** Writes an executable CommonJS node script at `file` that logs each call to a file next to it. */
+function writeStub(file: string, options: StubOptions = {}): Stub {
+  const log = `${file}.log`;
+  const text = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
+  writeFileSync(
+    file,
+    `#!/usr/bin/env node
+const fs = require('fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, mark: process.env.PLUGIN_TEST_MARK ?? null, pid: process.pid }) + '\\n');
+${options.before ?? ''}
+process.stdout.write(args[0] === 'describe' ? ${JSON.stringify(text(options.describe ?? DESCRIBE))} : ${JSON.stringify(text(options.status ?? STATUS))});
+`,
+  );
+  chmodSync(file, 0o755);
+  return {
+    file,
+    calls: () =>
+      existsSync(log)
+        ? readFileSync(log, 'utf8')
+            .split('\n')
+            // The last piece is '' or a line the stub is still writing.
+            .slice(0, -1)
+            .map((line) => JSON.parse(line) as { args: string[]; mark: string | null; pid: number })
+        : [],
+  };
+}
+
+const stubIn = (options: StubOptions = {}): Stub => writeStub(path.join(tempDir(), 'plugin'), options);
+
+/** A folder plugin whose manifest names `bin/plugin`. */
+function folderStub(options: StubOptions = {}): { folder: string; stub: Stub } {
+  const folder = tempDir();
+  mkdirSync(path.join(folder, 'bin'));
+  writeFileSync(path.join(folder, MANIFEST_FILE), JSON.stringify({ ...DESCRIBE, command: 'bin/plugin' }));
+  return { folder, stub: writeStub(path.join(folder, 'bin', 'plugin'), options) };
+}
+
+/** A stored, enabled record approved at the files' current hashes. */
+async function approved(pluginPath: string, kind: PluginRecord['kind'] = 'executable'): Promise<PluginRecord> {
+  const { command, manifest } = await hashPluginFiles({ path: pluginPath, kind });
+  if (command === null) throw new Error('stub missing');
+  const approvedHashes = typeof manifest === 'string' ? { command, manifest } : { command };
+  return { path: pluginPath, kind, enabled: true, approvedHashes };
+}
+
+function fakeStore(plugins: PluginRecord[]) {
+  const state = { plugins };
+  return {
+    state,
+    get: () => state as unknown as Settings,
+    updatePlugin: vi.fn(async (pluginPath: string, patch: Partial<PluginRecord>): Promise<PluginResult> => {
+      state.plugins = state.plugins.map((plugin) => (plugin.path === pluginPath ? { ...plugin, ...patch } : plugin));
+      return { ok: true };
+    }),
+  };
+}
+
+const repoEvent = (realpath: string) =>
+  ({ type: 'repoFound', id: realpath, name: 'r', path: realpath, realpath, displayPath: realpath, maybeWorktree: false }) as const;
+
+/** A scan state whose latest finished scan found exactly `realpaths`. */
+function scanOf(...realpaths: string[]) {
+  const scanned = createScannedRepos();
+  scanned.observe({ type: 'scanStarted', roots: [] });
+  for (const realpath of realpaths) scanned.observe(repoEvent(realpath));
+  scanned.observe({ type: 'scanFinished' });
+  return scanned;
+}
+
+function runnerFor(records: PluginRecord[], scanned = scanOf()) {
+  const store = fakeStore(records);
+  const deps: PluginRunnerDeps = { getStore: () => store, scannedRepos: scanned };
+  return { store, runner: createPluginRunner(deps) };
+}
+
+/** Resolves once `check` returns true, polling between I/O turns so fake timers can't stall it. */
+async function until(check: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('timed out waiting');
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const hangForever = 'setInterval(() => {}, 1000);';
+
+beforeEach(() => {
+  spawnSpy.mockClear();
+  vi.mocked(getLoadedShellEnv).mockReturnValue(null);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe('protocolSchemas', () => {
+  it('holds one entry per file in protocol/schemas/ and protocol/schemas/primitives/, equal to what loadSchemas reads', () => {
+    const listing = [
+      ...readdirSync(schemasDir).filter((name) => name.endsWith('.json')),
+      ...readdirSync(path.join(schemasDir, 'primitives')).filter((name) => name.endsWith('.json')),
+    ];
+    expect(Object.keys(PROTOCOL_SCHEMAS).sort()).toEqual(listing.sort());
+    expect(PROTOCOL_SCHEMAS).toEqual(loadSchemas(schemasDir));
+  });
+});
+
+describe('pluginHash', () => {
+  const sha = (file: string): string => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+  it('hashes an executable and, for a folder plugin, its command and manifest', async () => {
+    const stub = stubIn();
+    await expect(hashPluginFiles({ path: stub.file, kind: 'executable' })).resolves.toEqual({
+      commandPath: stub.file,
+      command: sha(stub.file),
+    });
+    const { folder, stub: command } = folderStub();
+    await expect(hashPluginFiles({ path: folder, kind: 'folder' })).resolves.toEqual({
+      commandPath: command.file,
+      command: sha(command.file),
+      manifest: sha(path.join(folder, MANIFEST_FILE)),
+    });
+  });
+
+  it('accepts a command inside the folder whose name starts with two dots', async () => {
+    const { folder } = folderStub();
+    const command = writeStub(path.join(folder, '..plugin'));
+    writeFileSync(path.join(folder, MANIFEST_FILE), JSON.stringify({ ...DESCRIBE, command: '..plugin' }));
+    await expect(hashPluginFiles({ path: folder, kind: 'folder' })).resolves.toMatchObject({
+      commandPath: command.file,
+      command: sha(command.file),
+    });
+  });
+
+  it('marks missing files as null', async () => {
+    const dir = tempDir();
+    await expect(hashPluginFiles({ path: path.join(dir, 'gone'), kind: 'executable' })).resolves.toEqual({
+      commandPath: path.join(dir, 'gone'),
+      command: null,
+    });
+    await expect(hashPluginFiles({ path: dir, kind: 'folder' })).resolves.toEqual({
+      commandPath: null,
+      command: null,
+      manifest: null,
+    });
+  });
+});
+
+describe('runner constants', () => {
+  it('sets a 10-second timeout and a 1 MiB output cap', () => {
+    expect(PLUGIN_TIMEOUT_MS).toBe(10000);
+    expect(PLUGIN_OUTPUT_CAP_BYTES).toBe(1048576);
+  });
+});
+
+describe('runPlugin limits', () => {
+  it('kills a run with SIGKILL at PLUGIN_TIMEOUT_MS and returns TIMEOUT', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const kill = vi.spyOn(process, 'kill');
+    const stub = stubIn({ before: `process.stderr.write('slow'); ${hangForever}` });
+    const { runner } = runnerFor([await approved(stub.file)]);
+    let done = false;
+    const result = runner.runPlugin({ pluginPath: stub.file, verb: 'describe' }).finally(() => {
+      done = true;
+    });
+    await until(() => stub.calls().length === 1);
+    const { pid } = stub.calls()[0]!;
+    await vi.advanceTimersByTimeAsync(PLUGIN_TIMEOUT_MS - 1);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toMatchObject({ ok: false, kind: 'TIMEOUT' });
+    expect(kill).toHaveBeenCalledWith(-pid, 'SIGKILL');
+    await until(() => !isAlive(pid));
+  });
+
+  it.each([
+    ['stdout alone', `process.stdout.write('x'.repeat(${PLUGIN_OUTPUT_CAP_BYTES + 1}));`],
+    [
+      'stdout and stderr together',
+      `process.stdout.write('x'.repeat(${PLUGIN_OUTPUT_CAP_BYTES / 2})); process.stderr.write('y'.repeat(${PLUGIN_OUTPUT_CAP_BYTES / 2 + 1}));`,
+    ],
+  ])('kills a run with SIGKILL when %s pass the cap and returns OUTPUT_CAP', async (_case, body) => {
+    const kill = vi.spyOn(process, 'kill');
+    const stub = stubIn({ before: `${body} ${hangForever}` });
+    const { runner } = runnerFor([await approved(stub.file)]);
+    const result = await runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
+    expect(result).toMatchObject({ ok: false, kind: 'OUTPUT_CAP' });
+    const { pid } = stub.calls()[0]!;
+    expect(kill).toHaveBeenCalledWith(-pid, 'SIGKILL');
+    await until(() => !isAlive(pid));
+  });
+
+  it('keeps only the first PLUGIN_STDERR_CAP_CHARS characters of stderr', async () => {
+    // Two writes, each longer than the bytes the runner keeps.
+    const stub = stubIn({
+      before: "process.stderr.write('é'.repeat(9000)); process.stderr.write('ü'.repeat(9000), () => process.exit(1));",
+    });
+    const { runner } = runnerFor([await approved(stub.file)]);
+    const result = await runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
+    expect(PLUGIN_STDERR_CAP_CHARS).toBe(4096);
+    expect(result).toEqual({ ok: false, kind: 'EXIT', message: 'The plugin exited with code 1.', stderr: 'é'.repeat(4096) });
+  });
+});
+
+describe('runPlugin spawn', () => {
+  it('passes --repo and the realpath as two argv elements, with shell: false', async () => {
+    const stub = stubIn();
+    const repo = path.join(tempDir(), 'my repo --view x');
+    mkdirSync(repo);
+    const { runner } = runnerFor([await approved(stub.file)], scanOf(repo));
+    const result = await runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary', repoRealpath: repo });
+    expect(result).toEqual({ ok: true, value: STATUS });
+    expect(stub.calls().map((call) => call.args)).toEqual([['describe'], ['status', '--view', 'summary', '--repo', repo]]);
+    expect(spawnSpy).toHaveBeenLastCalledWith(
+      stub.file,
+      ['status', '--view', 'summary', '--repo', repo],
+      expect.objectContaining({ shell: false }),
+    );
+  });
+
+  it('leaves out --repo when the call names no repo', async () => {
+    const stub = stubIn();
+    const { runner } = runnerFor([await approved(stub.file)]);
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' });
+    expect(stub.calls().map((call) => call.args)).toEqual([['describe'], ['status', '--view', 'summary']]);
+  });
+
+  it('uses the loaded shell environment when there is one, else a copy of process.env', async () => {
+    vi.stubEnv('PLUGIN_TEST_MARK', 'process');
+    const stub = stubIn();
+    const { runner } = runnerFor([await approved(stub.file)]);
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
+    const env = spawnSpy.mock.lastCall?.[2]?.env;
+    expect(env).not.toBe(process.env);
+    expect(env).toEqual({ ...process.env });
+
+    vi.mocked(getLoadedShellEnv).mockReturnValue({ ...process.env, PLUGIN_TEST_MARK: 'shell' });
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
+    expect(stub.calls().map((call) => call.mark)).toEqual(['process', 'shell']);
+  });
+
+  it('runs the command a folder plugin names, and returns the validated describe', async () => {
+    const { folder, stub } = folderStub();
+    const { runner } = runnerFor([await approved(folder, 'folder')]);
+    await expect(runner.runPlugin({ pluginPath: folder, verb: 'describe' })).resolves.toEqual({ ok: true, value: DESCRIBE });
+    expect(spawnSpy).toHaveBeenCalledWith(stub.file, ['describe'], expect.objectContaining({ shell: false }));
+  });
+
+  it('returns SPAWN when the command file is not executable', async () => {
+    const stub = stubIn();
+    chmodSync(stub.file, 0o644);
+    const { runner } = runnerFor([await approved(stub.file)]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toMatchObject({
+      ok: false,
+      kind: 'SPAWN',
+      stderr: '',
+    });
+  });
+});
+
+describe('runPlugin STALE before any spawn', () => {
+  it('returns STALE for a path that is not stored', async () => {
+    const stub = stubIn();
+    const { runner } = runnerFor([]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['enabled: false', (record: PluginRecord): PluginRecord => ({ ...record, enabled: false })],
+    ['no approved hashes', (record: PluginRecord): PluginRecord => ({ ...record, enabled: false, approvedHashes: null })],
+  ])('returns STALE for a record with %s', async (_case, change) => {
+    const stub = stubIn();
+    const { runner } = runnerFor([change(await approved(stub.file))]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns STALE for an unknown verb', async () => {
+    const stub = stubIn();
+    const { runner } = runnerFor([await approved(stub.file)]);
+    const request = { pluginPath: stub.file, verb: 'install' } as unknown as RunPluginRequest;
+    await expect(runner.runPlugin(request)).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('runPlugin NEEDS_REVIEW', () => {
+  const expectDisabled = (store: ReturnType<typeof fakeStore>, pluginPath: string): void => {
+    expect(store.updatePlugin).toHaveBeenCalledWith(pluginPath, { enabled: false });
+    expect(store.state.plugins.find((plugin) => plugin.path === pluginPath)?.enabled).toBe(false);
+    expect(spawnSpy).not.toHaveBeenCalled();
+  };
+
+  it('stores enabled: false and spawns nothing when the executable changed after approval', async () => {
+    const stub = stubIn();
+    const record = await approved(stub.file);
+    writeStub(stub.file, { describe: { ...DESCRIBE, name: 'Changed' } });
+    const { runner, store } = runnerFor([record]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toEqual({
+      ok: false,
+      kind: 'NEEDS_REVIEW',
+      message: 'A plugin file is missing or changed since approval, so the app disabled the plugin.',
+      stderr: '',
+    });
+    expectDisabled(store, stub.file);
+    // The next call finds the plugin disabled.
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toMatchObject({ kind: 'STALE' });
+  });
+
+  it('returns NEEDS_REVIEW when the executable is missing', async () => {
+    const stub = stubIn();
+    const record = await approved(stub.file);
+    rmSync(stub.file);
+    const { runner, store } = runnerFor([record]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' })).resolves.toMatchObject({
+      kind: 'NEEDS_REVIEW',
+    });
+    expectDisabled(store, stub.file);
+  });
+
+  it.each([
+    ['the manifest changed', (folder: string) => writeFileSync(path.join(folder, MANIFEST_FILE), JSON.stringify({ ...DESCRIBE, command: 'bin/plugin', name: 'X' }))],
+    ['the manifest is missing', (folder: string) => rmSync(path.join(folder, MANIFEST_FILE))],
+    ['the command changed', (folder: string) => writeStub(path.join(folder, 'bin', 'plugin'), { describe: '{}' })],
+    ['the command is missing', (folder: string) => rmSync(path.join(folder, 'bin', 'plugin'))],
+  ])('returns NEEDS_REVIEW for a folder plugin when %s', async (_case, change) => {
+    const { folder } = folderStub();
+    const record = await approved(folder, 'folder');
+    change(folder);
+    const { runner, store } = runnerFor([record]);
+    await expect(runner.runPlugin({ pluginPath: folder, verb: 'describe' })).resolves.toMatchObject({ kind: 'NEEDS_REVIEW' });
+    expectDisabled(store, folder);
+  });
+
+  it.each([
+    ['is not JSON', 'not json'],
+    ['names an absolute command', JSON.stringify({ ...DESCRIBE, command: '/bin/sh' })],
+    ['names a command outside the folder through a symlink', JSON.stringify({ ...DESCRIBE, command: 'bin/link' })],
+  ])('returns NEEDS_REVIEW when the approved manifest %s', async (_case, manifestText) => {
+    const { folder } = folderStub();
+    const outside = stubIn();
+    symlinkSync(outside.file, path.join(folder, 'bin', 'link'));
+    writeFileSync(path.join(folder, MANIFEST_FILE), manifestText);
+    const sha = (text: string | Buffer): string => createHash('sha256').update(text).digest('hex');
+    const record: PluginRecord = {
+      path: folder,
+      kind: 'folder',
+      enabled: true,
+      approvedHashes: { command: sha(readFileSync(outside.file)), manifest: sha(manifestText) },
+    };
+    const { runner, store } = runnerFor([record]);
+    await expect(runner.runPlugin({ pluginPath: folder, verb: 'describe' })).resolves.toMatchObject({ kind: 'NEEDS_REVIEW' });
+    expectDisabled(store, folder);
+  });
+
+  it('still spawns nothing and says so when saving the disabled plugin fails', async () => {
+    const stub = stubIn();
+    const record = await approved(stub.file);
+    writeStub(stub.file, { describe: '{}' });
+    const { runner, store } = runnerFor([record]);
+    store.updatePlugin.mockRejectedValueOnce(new Error('disk full'));
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toEqual({
+      ok: false,
+      kind: 'NEEDS_REVIEW',
+      message: 'A plugin file is missing or changed since approval, and the app could not save the plugin as disabled.',
+      stderr: '',
+    });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('runPlugin status checks', () => {
+  it('returns STALE without running status when the latest describe declares no such view', async () => {
+    const stub = stubIn();
+    const { runner } = runnerFor([await approved(stub.file)]);
+    // `card` is a contribution id, not a view id.
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'card' })).resolves.toMatchObject({
+      ok: false,
+      kind: 'STALE',
+    });
+    expect(stub.calls().map((call) => call.args)).toEqual([['describe']]);
+  });
+
+  it('returns STALE without spawning when the repo is missing from the latest scan', async () => {
+    const stub = stubIn();
+    const repo = tempDir();
+    // The repo was in an earlier scan, but the latest finished scan no longer lists it.
+    const scanned = scanOf(repo);
+    scanned.observe({ type: 'scanStarted', roots: [] });
+    scanned.observe({ type: 'scanFinished' });
+    const { runner } = runnerFor([await approved(stub.file)], scanned);
+    await expect(
+      runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary', repoRealpath: repo }),
+    ).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('runs describe first only when this session has no describe at the approved hashes', async () => {
+    const stub = stubIn();
+    const { runner, store } = runnerFor([await approved(stub.file)]);
+    const status = (): Promise<unknown> => runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' });
+    await status();
+    await status();
+    expect(stub.calls().map((call) => call.args[0])).toEqual(['describe', 'status', 'status']);
+
+    // A re-approval at new hashes needs a new describe.
+    writeStub(stub.file, { describe: { ...DESCRIBE, name: 'New' } });
+    store.state.plugins = [await approved(stub.file)];
+    await status();
+    expect(stub.calls().map((call) => call.args[0])).toEqual(['describe', 'status', 'status', 'describe', 'status']);
+  });
+
+  it('uses the describe that runPlugin ran directly', async () => {
+    const stub = stubIn();
+    const { runner } = runnerFor([await approved(stub.file)]);
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' });
+    expect(stub.calls().map((call) => call.args[0])).toEqual(['describe', 'status']);
+  });
+
+  it('returns the describe error and runs no status when the first describe fails', async () => {
+    const stub = stubIn({ describe: 'nope' });
+    const { runner } = runnerFor([await approved(stub.file)]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' })).resolves.toMatchObject({
+      kind: 'NOT_JSON',
+    });
+    expect(stub.calls().map((call) => call.args[0])).toEqual(['describe']);
+  });
+
+  it.each([
+    ['a page no contribution declares', 'nowhere'],
+    ['a repo.card id, which is not a page', 'card'],
+  ])('returns SCHEMA for an action that targets %s', async (_case, page) => {
+    const stub = stubIn({ status: { ...STATUS, actions: [{ label: 'Open', target: { page: 'detail' } }, { label: 'Bad', target: { page } }] } });
+    const { runner } = runnerFor([await approved(stub.file)]);
+    const result = await runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' });
+    expect(result).toEqual({
+      ok: false,
+      kind: 'SCHEMA',
+      message: '/actions/1/target/page names no repo.page or nav.page in the latest describe',
+      stderr: '',
+    });
+  });
+
+  it('returns an action that targets a declared page', async () => {
+    const value = { ...STATUS, actions: [{ label: 'Open', target: { page: 'detail' } }] };
+    const stub = stubIn({ status: value });
+    const { runner } = runnerFor([await approved(stub.file)]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'detail-view' })).resolves.toEqual({
+      ok: true,
+      value,
+    });
+  });
+});
+
+describe('runPlugin output errors', () => {
+  it('returns NOT_JSON for stdout that is not JSON, with stderr', async () => {
+    const stub = stubIn({ describe: '{"id":', before: "process.stderr.write('oops');" });
+    const { runner } = runnerFor([await approved(stub.file)]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toEqual({
+      ok: false,
+      kind: 'NOT_JSON',
+      message: 'The plugin printed stdout that is not JSON.',
+      stderr: 'oops',
+    });
+  });
+
+  it.each([
+    // The stub still prints a valid describe after setting the exit code.
+    ['a non-zero exit', "process.stderr.write('bad'); process.exitCode = 3;", 'The plugin exited with code 3.', 'bad'],
+    ['a signal', "process.kill(process.pid, 'SIGTERM');", 'The plugin was killed by SIGTERM.', ''],
+  ])('returns EXIT for %s', async (_case, before, message, stderr) => {
+    const stub = stubIn({ before });
+    const { runner } = runnerFor([await approved(stub.file)]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toEqual({
+      ok: false,
+      kind: 'EXIT',
+      message,
+      stderr,
+    });
+  });
+
+  it.each([
+    ['describe', { describe: { ...DESCRIBE, capabilities: undefined } }, '/capabilities is required'],
+    ['describe', { describe: [] }, '(root) expected object, got array'],
+    ['status', { status: { ...STATUS, primitives: [{ type: 'badge', label: 'x', tone: 'loud' }] } }, '/primitives/0 must match exactly one oneOf schema, matched 0'],
+  ] as const)('returns SCHEMA with the first error path for invalid %s output, and no value', async (verb, options, message) => {
+    const stub = stubIn(options);
+    const { runner } = runnerFor([await approved(stub.file)]);
+    const request: RunPluginRequest =
+      verb === 'describe' ? { pluginPath: stub.file, verb } : { pluginPath: stub.file, verb, viewId: 'summary' };
+    const result = await runner.runPlugin(request);
+    expect(result).toEqual({ ok: false, kind: 'SCHEMA', message, stderr: '' });
+    expect(result).not.toHaveProperty('value');
+  });
+});
+
+describe('describeForReview', () => {
+  it('runs describe for a plugin that is not stored, with a copy of process.env', async () => {
+    vi.stubEnv('PLUGIN_TEST_MARK', 'process');
+    const stub = stubIn();
+    await expect(describeForReview(stub.file)).resolves.toEqual({ ok: true, value: DESCRIBE });
+    expect(spawnSpy).toHaveBeenCalledWith(stub.file, ['describe'], expect.objectContaining({ shell: false }));
+    expect(spawnSpy.mock.lastCall?.[2]?.env).not.toBe(process.env);
+    expect(stub.calls()).toEqual([expect.objectContaining({ args: ['describe'], mark: 'process' })]);
+  });
+
+  it('uses the shell environment once it is loaded', async () => {
+    vi.mocked(getLoadedShellEnv).mockReturnValue({ ...process.env, PLUGIN_TEST_MARK: 'shell' });
+    const stub = stubIn();
+    await describeForReview(stub.file);
+    expect(stub.calls()[0]?.mark).toBe('shell');
+  });
+
+  it('validates the output like runPlugin', async () => {
+    const stub = stubIn({ describe: { ...DESCRIBE, protocolVersion: 1 } });
+    await expect(describeForReview(stub.file)).resolves.toEqual({
+      ok: false,
+      kind: 'SCHEMA',
+      message: '/protocolVersion must equal 0',
+      stderr: '',
+    });
+  });
+
+  it('applies the output cap like runPlugin', async () => {
+    const stub = stubIn({ before: `process.stdout.write('x'.repeat(${PLUGIN_OUTPUT_CAP_BYTES + 1})); ${hangForever}` });
+    await expect(describeForReview(stub.file)).resolves.toMatchObject({ ok: false, kind: 'OUTPUT_CAP' });
+  });
+
+  it('applies the timeout like runPlugin', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const stub = stubIn({ before: hangForever });
+    const result = describeForReview(stub.file);
+    await until(() => stub.calls().length === 1);
+    await vi.advanceTimersByTimeAsync(PLUGIN_TIMEOUT_MS);
+    await expect(result).resolves.toMatchObject({ ok: false, kind: 'TIMEOUT' });
+    await until(() => !isAlive(stub.calls()[0]!.pid));
+  });
+
+  it('refuses a relative path without spawning', async () => {
+    await expect(describeForReview('plugin')).resolves.toMatchObject({ ok: false, kind: 'SPAWN' });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns SPAWN when spawn throws, as it does for a path holding a NUL byte', async () => {
+    await expect(describeForReview('/tmp/plug\0in')).resolves.toMatchObject({ ok: false, kind: 'SPAWN', stderr: '' });
+    expect(spawnSpy).toHaveBeenCalledTimes(1);
+  });
+});

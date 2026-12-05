@@ -4540,7 +4540,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-088
-    status: todo
+    status: done
     title: "Main-process plugin runner: hash check, argv spawn, timeout, output cap
       and schema validation"
     description: Adds `src/main/plugins/runner.ts`, the only code that spawns a

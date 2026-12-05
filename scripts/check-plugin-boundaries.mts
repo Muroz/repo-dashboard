@@ -21,6 +21,13 @@
 // - No file under `src/` holds a copy of a schema (ADR-0046 clause 6): no
 //   `.json` file with a top-level `$schema` key, and no object literal with a
 //   `$schema` property in a TypeScript file.
+// - Only the files in RUNNER_IMPORTERS import `src/main/plugins/runner.ts`, the
+//   one module that spawns a plugin, and no file under `src/renderer/` or
+//   `src/preload/` imports anything under `src/main/plugins/` (ADR-0047
+//   clause 9). This rule reads every script in the repo except under
+//   `node_modules` and `.git` at any depth and `dist`, `out` and `coverage` at
+//   the root. It follows relative and absolute module paths only, since the
+//   project has no path aliases.
 //
 // Usage: tsx scripts/check-plugin-boundaries.mts [repo root]   (default: the working directory)
 //
@@ -306,17 +313,110 @@ export function checkSourceFile(absPath: string, sourceText: string): Violation[
   return violations;
 }
 
+/** The module that spawns plugins (ADR-0047 clause 9). */
+export const RUNNER = 'src/main/plugins/runner.ts';
+const PLUGINS_FOLDER = 'src/main/plugins';
+
+/** The only files that may import RUNNER. */
+export const RUNNER_IMPORTERS = new Set([
+  'src/main/scan/orchestrator.ts',
+  'src/main/plugins/registry.ts',
+  'src/main/plugins/pluginIpc.ts',
+  'test/unit/pluginRunner.test.ts',
+]);
+
+const SKIPPED_DIRS = new Set(['node_modules', '.git']);
+const SKIPPED_ROOT_DIRS = new Set(['dist', 'out', 'coverage']);
+
+/**
+ * Every script under `repoRoot`, as sorted absolute paths. Skips
+ * `node_modules` and `.git` at any depth, `dist`, `out` and `coverage` at the
+ * root, and doesn't follow symlinks.
+ */
+export function listCodeFiles(repoRoot: string): string[] {
+  const files: string[] = [];
+  const entries = readdirSync(repoRoot, { withFileTypes: true });
+  for (let entry = entries.shift(); entry; entry = entries.shift()) {
+    const file = path.join(entry.parentPath, entry.name);
+    if (entry.isDirectory()) {
+      const atRoot = entry.parentPath === repoRoot;
+      if (!SKIPPED_DIRS.has(entry.name) && !(atRoot && SKIPPED_ROOT_DIRS.has(entry.name))) {
+        entries.push(...readdirSync(file, { withFileTypes: true }));
+      }
+    } else if (entry.isFile() && SCRIPT_FILE.test(entry.name)) {
+      files.push(file);
+    }
+  }
+  return files.sort();
+}
+
+/**
+ * The repo-relative path, without a script extension and in lower case, that
+ * `specifier` names from `importer`, or null for a bare package name. Lower
+ * case because the macOS file system ignores case.
+ */
+function importTarget(importer: string, specifier: string): string | null {
+  let target: string;
+  if (isRelative(specifier)) target = path.posix.join(path.posix.dirname(importer), specifier);
+  else if (specifier.startsWith('/')) target = specifier;
+  else return null;
+  return path.posix.normalize(target).replace(SCRIPT_FILE, '').replace(/\/$/, '').toLowerCase();
+}
+
+/**
+ * The runner import violations in one file. `file` is the importer's path
+ * relative to the repo root, with `/` separators. An absolute module path is
+ * read as relative to `repoRoot`, which the caller passes as a `/`-separated
+ * absolute path.
+ */
+export function checkRunnerImports(file: string, sourceText: string, repoRoot: string): Violation[] {
+  const runner = RUNNER.replace(SCRIPT_FILE, '').toLowerCase();
+  const importers = [...RUNNER_IMPORTERS];
+  const allowed = `${importers.slice(0, -1).join(', ')} or ${importers.at(-1)}`;
+  const pluginsFolder = PLUGINS_FOLDER.toLowerCase();
+  const root = repoRoot.toLowerCase();
+  const inUi = file.startsWith('src/renderer/') || file.startsWith('src/preload/');
+  const violations: Violation[] = [];
+  for (const { line, specifier } of collectImports(file, sourceText)) {
+    if (specifier === null) continue;
+    let target = importTarget(file, specifier);
+    if (target === null) continue;
+    if (target.startsWith('/')) {
+      const relative = path.posix.relative(root, target);
+      if (relative.startsWith('..')) continue;
+      target = relative;
+    }
+    const report = (reason: string): void => {
+      violations.push({ file, line, specifier, reason });
+    };
+    if (inUi && (target === pluginsFolder || target.startsWith(`${pluginsFolder}/`))) {
+      report('a renderer or preload file imports from src/main/plugins/ (ADR-0047 clause 9)');
+    } else if ((target === runner || target === `${runner}/index`) && !RUNNER_IMPORTERS.has(file)) {
+      report(`imports ${RUNNER}, which only ${allowed} may import (ADR-0047 clause 9)`);
+    }
+  }
+  return violations;
+}
+
 function main(): void {
   const repoRoot = path.resolve(process.argv[2] ?? '.');
   const { files, problems } = listFiles(repoRoot);
   const sourceFiles = listSourceFiles(repoRoot);
+  const shown = (file: string): string => path.relative(repoRoot, file).split(path.sep).join('/');
+  const codeFiles = listCodeFiles(repoRoot);
+  const posixRoot = repoRoot.split(path.sep).join('/');
   const violations = [
     ...files.flatMap((file) => checkFile(file, readFileSync(file, 'utf8'), repoRoot)),
     ...sourceFiles.flatMap((file) => checkSourceFile(file, readFileSync(file, 'utf8'))),
+    ...codeFiles.flatMap((file) =>
+      checkRunnerImports(shown(file), readFileSync(file, 'utf8'), posixRoot).map((violation) => ({
+        ...violation,
+        file,
+      })),
+    ),
   ];
-  const shown = (file: string): string => path.relative(repoRoot, file).split(path.sep).join('/');
   if (violations.length > 0 || problems.length > 0) {
-    console.error('Plugin boundary violations (see ADR-0046 clauses 5, 6 and 9):');
+    console.error('Plugin boundary violations (see ADR-0046 clauses 5, 6 and 9, and ADR-0047 clause 9):');
     for (const { file, reason } of problems) console.error(`${shown(file)} ${reason}`);
     for (const { file, line, specifier, reason } of violations) {
       console.error(`${shown(file)}:${line} ${specifier ?? '<non-literal>'} ${reason}`);
@@ -325,7 +425,7 @@ function main(): void {
     return;
   }
   console.log(
-    `lint:plugins: ${files.length} file(s) under protocol/ import only Node built-ins and protocol/ files, and the example plugin only the path, process, url and util built-ins. ${sourceFiles.length} file(s) under src/ hold no schema copy.`,
+    `lint:plugins: ${files.length} file(s) under protocol/ import only Node built-ins and protocol/ files, and the example plugin only the path, process, url and util built-ins. ${sourceFiles.length} file(s) under src/ hold no schema copy. ${codeFiles.length} script(s) respect the plugin runner import rule.`,
   );
 }
 

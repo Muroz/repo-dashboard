@@ -30,6 +30,10 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'src/main/plugins/shellEnv.ts',
   // Mocks child_process to check how shellEnv.ts starts the shell.
   'test/unit/pluginShellEnv.test.ts',
+  // Starts plugin processes, never git (ADR-0047 clause 9).
+  'src/main/plugins/runner.ts',
+  // Spies on child_process to check how runner.ts starts stub plugins.
+  'test/unit/pluginRunner.test.ts',
   // Builds a fixture repo with real git, which needs commands runGit refuses.
   'test/run-git.test.ts',
   'src/main/git/getStatus.integration.test.ts',
