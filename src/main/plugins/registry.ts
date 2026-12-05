@@ -30,8 +30,10 @@ import { MANIFEST_FILE, MANIFEST_MAX_BYTES } from './pluginHash';
 import { PROTOCOL_SCHEMAS } from './protocolSchemas';
 import { describeForReview } from './runner';
 import { ensureShellEnv } from './shellEnv';
+import { dropPlugin } from './statusCache';
 
 export { MANIFEST_MAX_BYTES };
+export { contributionApplies, type ContributionWhen } from './contributionApplies';
 
 const validate = createValidator(PROTOCOL_SCHEMAS);
 
@@ -70,9 +72,9 @@ export interface PluginRegistry {
    * stored, and changes nothing.
    */
   approve(pluginPath: string, reviewedHashes: unknown): Promise<PluginChangeResult>;
-  /** Stores `enabled: false`, keeping the approved hashes. */
+  /** Stores `enabled: false`, keeping the approved hashes, and drops the plugin's cached status results. */
   disable(pluginPath: string): Promise<PluginChangeResult>;
-  /** Deletes the stored record. */
+  /** Deletes the stored record and drops the plugin's cached status results. */
   remove(pluginPath: string): Promise<PluginChangeResult>;
 }
 
@@ -232,27 +234,16 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
     },
 
     async disable(pluginPath) {
-      return changed(await deps.getStore().updatePlugin(pluginPath, { enabled: false }));
+      const result = await deps.getStore().updatePlugin(pluginPath, { enabled: false });
+      // Also when the path is no longer stored: its results are of no use then.
+      dropPlugin(pluginPath);
+      return changed(result);
     },
 
     async remove(pluginPath) {
-      return changed(await deps.getStore().removePlugin(pluginPath));
+      const result = await deps.getStore().removePlugin(pluginPath);
+      dropPlugin(pluginPath);
+      return changed(result);
     },
   };
-}
-
-/** The parts of a `describe` contribution that `contributionApplies` reads. */
-export interface ContributionWhen {
-  when?: { files: readonly string[] };
-}
-
-/**
- * True when `contribution` has no `when`, or when one of its `when.files`
- * equals one of `topLevelNames`. Pass the names `fs.readdir` lists in the
- * repo's top folder. It compares names only and reads no file (ADR-0049
- * clause 13).
- */
-export function contributionApplies(contribution: ContributionWhen, topLevelNames: readonly string[]): boolean {
-  if (contribution.when === undefined) return true;
-  return contribution.when.files.some((file) => topLevelNames.includes(file));
 }

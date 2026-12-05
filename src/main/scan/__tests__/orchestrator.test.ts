@@ -1,12 +1,28 @@
 import { rm, writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixture, type Fixture } from '../../../../test/main/scan/fixtures';
-import type { HostCountsMessage, HostCountsResult, ScanEvent } from '../../../shared/types';
+import type {
+  HostCountsMessage,
+  HostCountsResult,
+  PluginCardResult,
+  PluginDescribe,
+  PluginRecord,
+  PluginRunResult,
+  PluginStatus,
+  ScanEvent,
+} from '../../../shared/types';
 import { FETCH_TIMEOUT_MESSAGE, GIT_NOT_FOUND_MESSAGE, runGit, type GitResult } from '../../git/runGit';
 import { getNotesStore } from '../../persistence/stores';
 import { createNotesStore } from '../../persistence/notesStore';
 import { registerScanIpc, type ScanEventTarget } from '../ipc';
-import { runScan, toDisplayPath, type GetHostCounts, type ScanRequest } from '../orchestrator';
+import {
+  refreshCardViews,
+  runScan,
+  toDisplayPath,
+  type GetHostCounts,
+  type ScanPlugins,
+  type ScanRequest,
+} from '../orchestrator';
 import { createPool } from '../pool';
 import { eventsOfType, fakeGit, poolProbe } from './fakeGit';
 
@@ -1022,5 +1038,443 @@ describe('createPool', () => {
     });
     await expect(failing).rejects.toThrow('sync');
     await expect(pool.run(async () => 'next')).resolves.toBe('next');
+  });
+});
+
+describe('plugin card views at launch and on Refresh (ADR-0047 clauses 13 and 14)', () => {
+  const PLUGIN = '/plugins/one';
+  const OTHER = '/plugins/two';
+  const DESCRIBE: PluginDescribe = {
+    contributions: [
+      { kind: 'repo.card', id: 'card-a', view: 'summary' },
+      // A second card on the same view still gives one call per repo.
+      { kind: 'repo.card', id: 'card-b', view: 'summary' },
+      { kind: 'repo.card', id: 'card-c', view: 'health' },
+      // Neither a card with no view nor a page view is called during a scan.
+      { kind: 'repo.card', id: 'card-d' },
+      { kind: 'repo.page', id: 'page', view: 'detail' },
+    ],
+  };
+  const STATUS: PluginRunResult<PluginStatus> = { ok: true, value: { protocolVersion: 0, primitives: [] } };
+
+  const record = (pluginPath: string, enabled = true): PluginRecord => ({
+    path: pluginPath,
+    kind: 'executable',
+    enabled,
+    approvedHashes: { command: 'abc' },
+  });
+
+  type RunPlugin = ScanPlugins['runner']['runPlugin'];
+
+  interface AppOptions {
+    plugins?: PluginRecord[];
+    /** What `latestDescribe` returns for each plugin path. Every path gets DESCRIBE when left out. */
+    describes?: Record<string, PluginDescribe | null>;
+    runPlugin?: RunPlugin;
+    ensureShellEnv?: () => Promise<unknown>;
+    concurrency?: number;
+    roots?: string[];
+    isDestroyed?: () => boolean;
+  }
+
+  /** Starts scans through the real scan IPC, so each test sees what the renderer is sent, and on which channel. */
+  function app(options: AppOptions = {}) {
+    const { concurrency, isDestroyed = () => false } = options;
+    const runPlugin = vi.fn<RunPlugin>(
+      options.runPlugin ?? (async (req) => (req.verb === 'describe' ? { ok: true, value: DESCRIBE } : STATUS)),
+    );
+    const latestDescribe = vi.fn((pluginPath: string) =>
+      options.describes === undefined ? DESCRIBE : (options.describes[pluginPath] ?? null),
+    );
+    const ensureShellEnv = vi.fn(options.ensureShellEnv ?? (async () => ({})));
+    let start!: (event: { sender: ScanEventTarget }) => void;
+    const ipc = registerScanIpc({
+      ipcMain: { on: (_channel, listener) => (start = listener) },
+      getSettings: () => ({ roots: options.roots ?? [fx.base], skipList: [], ignorePatterns: [] }),
+      runScan: (req, emit, deps) => runScan(req, emit, { ...deps, ...(concurrency === undefined ? {} : { concurrency }) }),
+      onScanResult: async () => undefined,
+      plugins: { listPlugins: () => options.plugins ?? [record(PLUGIN)], runner: { runPlugin, latestDescribe }, ensureShellEnv },
+    });
+    const events: ScanEvent[] = [];
+    const cards: PluginCardResult[] = [];
+    // Every message in the order sent, to check where card results fall.
+    const log: string[] = [];
+    const sender: ScanEventTarget = {
+      send: (channel, message) => {
+        // Spelled out, so a renamed channel fails here.
+        if (channel === 'plugins:cardResult') {
+          cards.push(message as PluginCardResult);
+          log.push('card');
+        } else {
+          events.push(message as ScanEvent);
+          log.push((message as ScanEvent).type);
+        }
+      },
+      isDestroyed,
+    };
+    const scanOnce = async () => {
+      start({ sender });
+      await ipc.idle();
+    };
+    const statusCalls = () =>
+      runPlugin.mock.calls.map(([req]) => req).filter((req) => req.verb === 'status');
+    return { events, cards, log, scan: scanOnce, runPlugin, latestDescribe, ensureShellEnv, statusCalls };
+  }
+
+  const callKeys = (calls: { pluginPath: string; viewId?: string; repoRealpath?: string }[]) =>
+    calls.map(({ pluginPath, viewId, repoRealpath }) => `${pluginPath} ${viewId} ${repoRealpath}`).sort();
+
+  it('calls each repo.card view once per repo with the realpath as the repo, under a symlinked root too', async () => {
+    const a = await fx.repo('real/a');
+    const b = await fx.repo('real/b');
+    const link = await fx.link('link', fx.abs('real'));
+    const t = app({ roots: [link] });
+
+    await t.scan();
+
+    expect(callKeys(t.statusCalls())).toEqual(
+      callKeys([
+        { pluginPath: PLUGIN, viewId: 'summary', repoRealpath: a },
+        { pluginPath: PLUGIN, viewId: 'health', repoRealpath: a },
+        { pluginPath: PLUGIN, viewId: 'summary', repoRealpath: b },
+        { pluginPath: PLUGIN, viewId: 'health', repoRealpath: b },
+      ]),
+    );
+    // The card shows the path through the link, but the runner gets the realpath.
+    expect(eventsOfType(t.events, 'repoFound').map((event) => event.path).sort()).toEqual([
+      `${link}/a`,
+      `${link}/b`,
+    ]);
+  });
+
+  it('sends each result tagged with the scan id, plugin path, view id and repo realpath', async () => {
+    const a = await fx.repo('a');
+    const failed: PluginRunResult<PluginStatus> = { ok: false, kind: 'EXIT', message: 'The plugin exited with code 1.', stderr: 'x' };
+    const t = app({
+      runPlugin: async (req) => (req.verb === 'status' && req.viewId === 'health' ? failed : STATUS),
+    });
+
+    await t.scan();
+
+    const { scanId } = eventsOfType(t.events, 'scanStarted')[0]!;
+    expect(scanId).toEqual(expect.any(Number));
+    expect(t.cards).toHaveLength(2);
+    expect(t.cards).toContainEqual({ scanId, pluginPath: PLUGIN, viewId: 'summary', repoRealpath: a, result: STATUS });
+    expect(t.cards).toContainEqual({ scanId, pluginPath: PLUGIN, viewId: 'health', repoRealpath: a, result: failed });
+    // Every result goes out before the scan ends.
+    expect(t.log.at(-1)).toBe('scanFinished');
+  });
+
+  it('calls a view only for repos its when rule matches', async () => {
+    const flows = await fx.repo('flows');
+    await writeFile(`${flows}/.flows.yaml`, '');
+    await fx.repo('plain');
+    const t = app({
+      describes: {
+        [PLUGIN]: {
+          contributions: [
+            { kind: 'repo.card', id: 'card', view: 'flows', when: { files: ['.flows.yaml'] } },
+            // Another card on the same view, with a rule no repo matches.
+            { kind: 'repo.card', id: 'card-2', view: 'flows', when: { files: ['nothing.here'] } },
+          ],
+        },
+      },
+    });
+
+    await t.scan();
+
+    expect(callKeys(t.statusCalls())).toEqual([`${PLUGIN} flows ${flows}`]);
+  });
+
+  it('calls a submodule but not a linked worktree grouped under its main repo', async () => {
+    const main = await fx.repo('main');
+    const worktree = await fx.repo('a-worktree', 'file');
+    const submodule = await fx.repo('main/sub', 'file');
+    runGitMock.mockImplementation(fakeGit({ linked: new Map([[worktree, main]]) }));
+    const t = app({
+      describes: { [PLUGIN]: { contributions: [{ kind: 'repo.card', id: 'card', view: 'summary' }] } },
+    });
+
+    await t.scan();
+
+    expect(eventsOfType(t.events, 'repoGrouped')).toHaveLength(1);
+    expect(t.statusCalls().map((req) => (req as { repoRealpath: string }).repoRealpath).sort()).toEqual([main, submodule]);
+  });
+
+  it('never has more git and plugin jobs in flight together than the pool limit', async () => {
+    for (const name of ['a', 'b', 'c', 'd']) await fx.repo(name);
+    const limit = 3;
+    let inFlight = 0;
+    let peak = 0;
+    let gitInFlight = 0;
+    let pluginInFlight = 0;
+    let overlapped = false;
+    const track = async <T>(kind: 'git' | 'plugin', work: () => Promise<T>): Promise<T> => {
+      inFlight++;
+      if (kind === 'git') gitInFlight++;
+      else pluginInFlight++;
+      peak = Math.max(peak, inFlight);
+      overlapped ||= gitInFlight > 0 && pluginInFlight > 0;
+      try {
+        return await work();
+      } finally {
+        inFlight--;
+        if (kind === 'git') gitInFlight--;
+        else pluginInFlight--;
+      }
+    };
+    const git = fakeGit({ delayMs: 2 });
+    runGitMock.mockImplementation((repoPath, args) => track('git', () => git(repoPath, args)));
+    const t = app({
+      concurrency: limit,
+      runPlugin: (req) =>
+        track('plugin', async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return req.verb === 'describe' ? { ok: true, value: DESCRIBE } : STATUS;
+        }),
+    });
+
+    await t.scan();
+
+    expect(t.statusCalls()).toHaveLength(8);
+    // Both kinds ran at once, so the limit held across them, not per kind.
+    expect(overlapped).toBe(true);
+    expect(peak).toBeLessThanOrEqual(limit);
+  });
+
+  it('never calls a statusOnRefresh: false view, at launch or on Refresh', async () => {
+    const a = await fx.repo('a');
+    const t = app({
+      describes: {
+        [PLUGIN]: {
+          contributions: [
+            { kind: 'repo.card', id: 'slow', view: 'slow', statusOnRefresh: false },
+            { kind: 'repo.card', id: 'fast', view: 'fast', statusOnRefresh: true },
+          ],
+        },
+      },
+    });
+
+    await t.scan();
+    await t.scan();
+
+    expect(callKeys(t.statusCalls())).toEqual([`${PLUGIN} fast ${a}`, `${PLUGIN} fast ${a}`]);
+    expect(t.cards.map((card) => card.viewId)).toEqual(['fast', 'fast']);
+  });
+
+  it.each([
+    { name: 'makes no plugin call', poll: false, laterCalls: 0 },
+    // A stand-in for a timer started during the scan, to show the fake clock reaches one.
+    { name: 'catches a timer-based poll', poll: true, laterCalls: 60 },
+  ])('$name in the hour after launch without a Refresh', async ({ poll, laterCalls }) => {
+    const a = await fx.repo('a');
+    // Installed before the scan, so any timer the scan starts runs on the fake clock.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'Date'] });
+    try {
+      let runPlugin!: RunPlugin;
+      const t = app({
+        ensureShellEnv: async () => {
+          if (poll) setInterval(() => void runPlugin({ pluginPath: PLUGIN, verb: 'status', viewId: 'summary', repoRealpath: a }), 60_000);
+          return {};
+        },
+      });
+      runPlugin = t.runPlugin;
+      await t.scan();
+      expect(t.statusCalls()).toHaveLength(2);
+      t.runPlugin.mockClear();
+      t.ensureShellEnv.mockClear();
+
+      await vi.advanceTimersByTimeAsync(3_600_000);
+
+      expect(t.runPlugin).toHaveBeenCalledTimes(laterCalls);
+      expect(t.ensureShellEnv).not.toHaveBeenCalled();
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { name: 'a .git-file repo fails the worktree check at rev-parse', kind: 'file', fail: 'failRevParse' },
+    { name: 'a .git-file repo fails the worktree check at worktree list', kind: 'file', fail: 'failWorktree' },
+    { name: 'a repo fails git status', kind: 'dir', fail: 'failStatus' },
+    { name: 'a .git-file repo is not a linked worktree', kind: 'file', fail: null },
+  ] as const)('still calls the card views of a repo that keeps its card when $name', async ({ kind, fail }) => {
+    const repo = await fx.repo('repo', kind);
+    const other = await fx.repo('other');
+    runGitMock.mockImplementation(
+      fakeGit(fail === null ? {} : { linked: new Map([[repo, other]]), [fail]: new Set([repo]) }),
+    );
+    const t = app({
+      describes: { [PLUGIN]: { contributions: [{ kind: 'repo.card', id: 'card', view: 'summary' }] } },
+    });
+
+    await t.scan();
+
+    expect(eventsOfType(t.events, 'repoError').map((event) => event.id)).toEqual(fail === null ? [] : [repo]);
+    expect(callKeys(t.statusCalls())).toEqual(callKeys([repo, other].map((r) => ({ pluginPath: PLUGIN, viewId: 'summary', repoRealpath: r }))));
+    expect(t.log.at(-1)).toBe('scanFinished');
+  });
+
+  it.each([
+    ['no plugin is stored', []],
+    ['the only stored plugin is disabled', [record(PLUGIN, false)]],
+  ])('touches neither the runner nor the shell environment and sends no plugin event when %s', async (_case, plugins) => {
+    await fx.repo('a');
+    const t = app({ plugins });
+
+    await t.scan();
+    await t.scan();
+
+    expect(t.runPlugin).not.toHaveBeenCalled();
+    expect(t.latestDescribe).not.toHaveBeenCalled();
+    expect(t.ensureShellEnv).not.toHaveBeenCalled();
+    expect(t.cards).toEqual([]);
+    expect(eventsOfType(t.events, 'repoDetails')).toHaveLength(2);
+  });
+
+  it('calls only the enabled plugin when another is disabled', async () => {
+    const a = await fx.repo('a');
+    const t = app({
+      plugins: [record(PLUGIN), record(OTHER, false)],
+      describes: {
+        [PLUGIN]: { contributions: [{ kind: 'repo.card', id: 'card', view: 'summary' }] },
+        [OTHER]: { contributions: [{ kind: 'repo.card', id: 'card', view: 'summary' }] },
+      },
+    });
+
+    await t.scan();
+
+    expect(callKeys(t.statusCalls())).toEqual([`${PLUGIN} summary ${a}`]);
+  });
+
+  it('starts neither the shell nor the runner when the scan finds no repo', async () => {
+    const t = app();
+
+    await t.scan();
+
+    expect(t.ensureShellEnv).not.toHaveBeenCalled();
+    expect(t.runPlugin).not.toHaveBeenCalled();
+  });
+
+  it('waits for the login shell environment before the first plugin call', async () => {
+    await fx.repo('a');
+    let shellReady!: () => void;
+    const ready = new Promise<void>((resolve) => (shellReady = resolve));
+    const t = app({ ensureShellEnv: () => ready });
+
+    const scanned = t.scan();
+    await vi.waitFor(() => expect(t.ensureShellEnv).toHaveBeenCalled());
+    await vi.waitFor(() => expect(eventsOfType(t.events, 'repoDetails')).toHaveLength(1));
+    expect(t.runPlugin).not.toHaveBeenCalled();
+
+    shellReady();
+    await scanned;
+    expect(t.statusCalls()).toHaveLength(2);
+  });
+
+  it('still calls the plugins when reading the shell environment fails', async () => {
+    await fx.repo('a');
+    const t = app({ ensureShellEnv: async () => Promise.reject(new Error('no shell')) });
+
+    await t.scan();
+
+    expect(t.statusCalls()).toHaveLength(2);
+  });
+
+  it('runs describe once per scan in the pool when this session has none, then uses it', async () => {
+    const a = await fx.repo('a');
+    const b = await fx.repo('b');
+    const t = app({ describes: {}, concurrency: 1 });
+
+    await t.scan();
+
+    const verbs = t.runPlugin.mock.calls.map(([req]) => req.verb);
+    expect(verbs[0]).toBe('describe');
+    expect(verbs.filter((verb) => verb === 'describe')).toHaveLength(1);
+    expect(callKeys(t.statusCalls())).toEqual(
+      callKeys(['summary', 'health'].flatMap((viewId) => [a, b].map((repoRealpath) => ({ pluginPath: PLUGIN, viewId, repoRealpath })))),
+    );
+  });
+
+  it('calls no view of a plugin whose describe fails, and still calls the others', async () => {
+    const a = await fx.repo('a');
+    const t = app({
+      plugins: [record(PLUGIN), record(OTHER)],
+      describes: { [OTHER]: { contributions: [{ kind: 'repo.card', id: 'card', view: 'summary' }] } },
+      runPlugin: async (req) =>
+        req.verb === 'describe' ? { ok: false, kind: 'NEEDS_REVIEW', message: 'changed', stderr: '' } : STATUS,
+    });
+
+    await t.scan();
+
+    expect(callKeys(t.statusCalls())).toEqual([`${OTHER} summary ${a}`]);
+    expect(t.cards.map((card) => card.pluginPath)).toEqual([OTHER]);
+    expect(t.log.at(-1)).toBe('scanFinished');
+  });
+
+  it('treats a describe call that rejects as a failed describe', async () => {
+    await fx.repo('a');
+    const t = app({
+      describes: {},
+      runPlugin: async (req) => {
+        if (req.verb === 'describe') throw new Error('boom');
+        return STATUS;
+      },
+    });
+
+    await t.scan();
+
+    expect(t.statusCalls()).toEqual([]);
+    expect(t.log.at(-1)).toBe('scanFinished');
+  });
+
+  it('sends an error result when a status call rejects, and still ends the scan', async () => {
+    const a = await fx.repo('a');
+    const t = app({
+      describes: { [PLUGIN]: { contributions: [{ kind: 'repo.card', id: 'card', view: 'summary' }] } },
+      runPlugin: async () => {
+        throw new Error('boom');
+      },
+    });
+
+    await t.scan();
+
+    expect(t.cards).toEqual([
+      {
+        scanId: expect.any(Number),
+        pluginPath: PLUGIN,
+        viewId: 'summary',
+        repoRealpath: a,
+        result: { ok: false, kind: 'SPAWN', message: 'The plugin call failed: boom', stderr: '' },
+      },
+    ]);
+    expect(t.log.at(-1)).toBe('scanFinished');
+  });
+
+  it('sends no result once the window is gone', async () => {
+    await fx.repo('a');
+    const t = app({ isDestroyed: () => true });
+
+    await t.scan();
+
+    expect(t.statusCalls()).toHaveLength(2);
+    expect(t.cards).toEqual([]);
+  });
+});
+
+describe('refreshCardViews', () => {
+  it('groups the repo.card views a scan calls, leaving out statusOnRefresh: false and cards with no view', () => {
+    const views = refreshCardViews({
+      contributions: [
+        { kind: 'repo.card', id: 'a', view: 'one' },
+        { kind: 'repo.card', id: 'b', view: 'one', when: { files: ['x'] } },
+        { kind: 'repo.card', id: 'c', view: 'two', statusOnRefresh: false },
+        { kind: 'repo.card', id: 'd' },
+        { kind: 'nav.page', id: 'e', view: 'three' },
+      ],
+    });
+    expect([...views.keys()]).toEqual(['one']);
+    expect(views.get('one')!.map((contribution) => contribution.id)).toEqual(['a', 'b']);
   });
 });

@@ -583,6 +583,25 @@ describe('runPlugin status checks', () => {
     expect(stub.calls().map((call) => call.args[0])).toEqual(['describe', 'status', 'status', 'describe', 'status']);
   });
 
+  it('latestDescribe gives the describe from this session at the stored approved hashes, without spawning', async () => {
+    const stub = stubIn();
+    const { runner, store } = runnerFor([await approved(stub.file)]);
+    expect(runner.latestDescribe(stub.file)).toBeNull();
+    expect(runner.latestDescribe('/not/stored')).toBeNull();
+
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
+    spawnSpy.mockClear();
+    expect(runner.latestDescribe(stub.file)).toEqual(DESCRIBE);
+
+    // A re-approval at new hashes makes the cached describe out of date.
+    store.state.plugins = [{ ...store.state.plugins[0]!, approvedHashes: { command: 'other' } }];
+    expect(runner.latestDescribe(stub.file)).toBeNull();
+    // A removed plugin has none.
+    store.state.plugins = [];
+    expect(runner.latestDescribe(stub.file)).toBeNull();
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
   it('uses the describe that runPlugin ran directly', async () => {
     const stub = stubIn();
     const { runner } = runnerFor([await approved(stub.file)]);

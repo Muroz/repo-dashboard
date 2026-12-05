@@ -1,13 +1,14 @@
 // Drives the real IPC wiring from `appIpc.ts` against stores in a fresh temp
 // userData folder and a temp HOME, as on a first launch.
 
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   IPC_CHANNELS,
   type HostCountsMessage,
+  type PluginCardResult,
   type ScanEvent,
   type Settings,
   type WorktreeInfo,
@@ -18,6 +19,8 @@ import { getHostCounts } from '../hosts/hostCounts';
 import type { FolderPickResult } from '../ipc/settingsHandlers';
 import { createNotesStore } from '../persistence/notesStore';
 import { createSettingsStore } from '../persistence/settingsStore';
+import { hashPluginFiles } from '../plugins/pluginHash';
+import { ensureShellEnv } from '../plugins/shellEnv';
 import type { ScanEventTarget } from '../scan/ipc';
 import { runScan as realRunScan, type ScanRequest, type ScanResult } from '../scan/orchestrator';
 import { fakeGit } from '../scan/__tests__/fakeGit';
@@ -39,6 +42,9 @@ vi.mock('../git/runGit', async (importOriginal) => ({
   runGit: vi.fn(async () => ({ ok: true, stdout: '' })),
 }));
 const runGitMock = vi.mocked(runGit);
+// The real shell read would start the user's login shell. The runner then
+// falls back to `process.env`.
+vi.mock('../plugins/shellEnv', () => ({ ensureShellEnv: vi.fn(async () => ({})), getLoadedShellEnv: () => null }));
 
 let base: string;
 let userDataDir: string;
@@ -86,9 +92,11 @@ async function launch(runScan?: typeof realRunScan) {
   });
   const sent: ScanEvent[] = [];
   const sentCounts: HostCountsMessage[] = [];
+  const sentCards: PluginCardResult[] = [];
   const sender: ScanEventTarget = {
     send: (channel, message) => {
       if (channel === 'scan:hostCounts') sentCounts.push(message as HostCountsMessage);
+      else if (channel === 'plugins:cardResult') sentCards.push(message as PluginCardResult);
       else sent.push(message as ScanEvent);
     },
     isDestroyed: () => false,
@@ -97,6 +105,7 @@ async function launch(runScan?: typeof realRunScan) {
     scan,
     sent,
     sentCounts,
+    sentCards,
     handlers,
     showOpenDialog,
     settings,
@@ -165,6 +174,85 @@ describe('the plugin channels', () => {
 
     await expect(app.handlers.get(IPC_CHANNELS.pluginsRemove)!({ sender }, plugin)).resolves.toEqual({ ok: true });
     expect(app.settings.get().plugins).toEqual([]);
+  });
+});
+
+describe('plugin card views during a scan', () => {
+  const DESCRIBE = {
+    id: 'stub',
+    name: 'Stub',
+    version: '1.0.0',
+    protocolVersion: 0,
+    contributions: [{ kind: 'repo.card', id: 'card', title: 'Card', view: 'summary' }],
+    settingsFields: [],
+    capabilities: { writesFiles: false, usesNetwork: false, runsCommandsInRepos: false },
+  };
+  const STATUS = { protocolVersion: 0, primitives: [{ type: 'badge', label: 'ok', tone: 'success' }] };
+
+  /** An executable plugin that logs each argv to a file next to it. */
+  function writePlugin(): { file: string; calls(): string[][] } {
+    const file = path.join(base, 'plugin');
+    const log = `${file}.log`;
+    writeFileSync(
+      file,
+      `#!/usr/bin/env node
+const args = process.argv.slice(2);
+require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+process.stdout.write(args[0] === 'describe' ? ${JSON.stringify(JSON.stringify(DESCRIBE))} : ${JSON.stringify(JSON.stringify(STATUS))});
+`,
+      { mode: 0o755 },
+    );
+    const calls = () =>
+      existsSync(log)
+        ? readFileSync(log, 'utf8')
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as string[])
+        : [];
+    return { file, calls };
+  }
+
+  async function launchWithPlugin(enabled: boolean) {
+    const repo = path.join(homeDir, 'Coding', 'app');
+    mkdirSync(path.join(repo, '.git'), { recursive: true });
+    const plugin = writePlugin();
+    vi.mocked(getHostCounts).mockResolvedValue({ kind: 'OFF' });
+    const app = await launch((request, emit, deps) => {
+      runGitMock.mockImplementation(fakeGit());
+      return realRunScan(request, emit, { ...deps, locateGit: () => '/usr/bin/git' });
+    });
+    await app.settings.addPlugin({ path: plugin.file, kind: 'executable' });
+    const { command } = await hashPluginFiles({ path: plugin.file, kind: 'executable' });
+    await app.settings.updatePlugin(plugin.file, { enabled, approvedHashes: { command: command! } });
+    return { app, repo, plugin };
+  }
+
+  it('runs an enabled plugin through the real runner and sends its result to the window that asked', async () => {
+    vi.mocked(ensureShellEnv).mockClear();
+    const { app, repo, plugin } = await launchWithPlugin(true);
+
+    app.startScan();
+    await app.scan.idle();
+
+    const { scanId } = app.sent.find((event) => event.type === 'scanStarted') as { scanId: number };
+    expect(app.sentCards).toEqual([
+      { scanId, pluginPath: plugin.file, viewId: 'summary', repoRealpath: repo, result: { ok: true, value: STATUS } },
+    ]);
+    expect(plugin.calls()).toEqual([['describe'], ['status', '--view', 'summary', '--repo', repo]]);
+    expect(ensureShellEnv).toHaveBeenCalled();
+  });
+
+  it('spawns nothing and sends no card result when the stored plugin is disabled', async () => {
+    vi.mocked(ensureShellEnv).mockClear();
+    const { app, plugin } = await launchWithPlugin(false);
+
+    app.startScan();
+    await app.scan.idle();
+
+    expect(app.sent.some((event) => event.type === 'repoDetails')).toBe(true);
+    expect(app.sentCards).toEqual([]);
+    expect(plugin.calls()).toEqual([]);
+    expect(ensureShellEnv).not.toHaveBeenCalled();
   });
 });
 

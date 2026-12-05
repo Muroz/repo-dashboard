@@ -14,7 +14,7 @@ import { registerOpenIpc, type OpenIpcDeps } from './openIpc';
 import type { NotesStore } from './persistence/notesStore';
 import { registerSettingsIpc } from './persistence/settingsIpc';
 import type { SettingsStore } from './persistence/settingsStore';
-import { registerPluginIpc } from './plugins/pluginIpc';
+import { createScanPlugins, registerPluginIpc } from './plugins/pluginIpc';
 import { createPluginRegistry } from './plugins/registry';
 import { registerSettingsHandlers, type SettingsHandlersDeps } from './ipc/settingsHandlers';
 import { registerScanAndNotesIpc, type ScanAndNotesIpcDeps } from './scanAndNotesIpc';
@@ -42,6 +42,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     getSettingsStore: deps.getSettingsStore,
     getNotesStore: deps.getNotesStore,
     getHostCounts: (remote) => getHostCounts(remote),
+    createPlugins: (scannedRepos) => createScanPlugins({ getStore: deps.getSettingsStore, scannedRepos }),
     ...(deps.runScan === undefined ? {} : { runScan: deps.runScan }),
   });
   registerSettingsIpc({ ipcMain, getStore: deps.getSettingsStore, applyTheme });

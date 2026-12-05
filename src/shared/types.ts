@@ -447,10 +447,39 @@ export type PluginResult =
   | { ok: true }
   | { ok: false; error: 'invalid-path' | 'invalid-kind' | 'duplicate-path' | 'unknown-plugin' };
 
-/** The parts of a valid `describe` output the runner reads. */
+/** The parts of a valid `describe` output that main reads. */
 export interface PluginDescribe {
-  contributions: { kind: string; id: string; view?: string }[];
+  contributions: {
+    kind: string;
+    id: string;
+    view?: string;
+    /** `false` keeps the view out of launch and Refresh calls (ADR-0047 clause 14). */
+    statusOnRefresh?: boolean;
+    when?: { files: string[] };
+  }[];
   [key: string]: unknown;
+}
+
+/** A valid `status` output. */
+export interface PluginStatus {
+  protocolVersion: 0;
+  primitives: unknown[];
+  actions?: { label: string; target: { page: string } }[];
+}
+
+/**
+ * The result of one `repo.card` view call that a launch or Refresh scan made
+ * for one repo. Main sends it on `plugins:cardResult` as soon as the call ends,
+ * before that scan's `scanFinished`.
+ */
+export interface PluginCardResult {
+  /** The scan that made the call, as in its `scanStarted`. */
+  scanId: number;
+  pluginPath: string;
+  viewId: string;
+  repoRealpath: string;
+  /** Treat an error's `message` and `stderr` as hostile plain text (ADR-0047 clause 18). */
+  result: PluginRunResult<PluginStatus>;
 }
 
 /**
@@ -788,6 +817,8 @@ export const IPC_CHANNELS = {
   pluginsDisable: 'plugins:disable',
   /** Renderer to main, invoke. Takes a plugin path; resolves to a `PluginChangeResult`. */
   pluginsRemove: 'plugins:remove',
+  /** Main to renderer. Carries one `PluginCardResult`. */
+  pluginCardResult: 'plugins:cardResult',
 } as const;
 
 /**

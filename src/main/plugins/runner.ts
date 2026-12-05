@@ -18,6 +18,7 @@ import {
   type PluginRecord,
   type PluginRunErrorKind,
   type PluginRunResult,
+  type PluginStatus,
 } from '../../shared/types';
 import type { SettingsStore } from '../persistence/settingsStore';
 import type { ScannedRepos } from '../scannedRepos';
@@ -37,14 +38,7 @@ const PAGE_KINDS = new Set(['repo.page', 'nav.page']);
 
 const validate = createValidator(PROTOCOL_SCHEMAS);
 
-export type { PluginDescribe };
-
-/** A valid `status` output. */
-export interface PluginStatus {
-  protocolVersion: 0;
-  primitives: unknown[];
-  actions?: { label: string; target: { page: string } }[];
-}
+export type { PluginDescribe, PluginStatus };
 
 export type RunPluginRequest =
   | { pluginPath: string; verb: 'describe' }
@@ -65,6 +59,12 @@ export interface PluginRunner {
    * `describe` first.
    */
   runPlugin(request: RunPluginRequest): Promise<PluginRunResult<PluginDescribe | PluginStatus>>;
+  /**
+   * The valid `describe` this session last got from the plugin at its stored
+   * approved hashes, or `null` when there is none. Never spawns and never
+   * hashes the files; `runPlugin` still checks them before each run.
+   */
+  latestDescribe(pluginPath: string): PluginDescribe | null;
 }
 
 type Failure = Extract<PluginRunResult, { ok: false }>;
@@ -87,6 +87,12 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
   };
 
   return {
+    latestDescribe(pluginPath) {
+      const record = deps.getStore().get().plugins.find((plugin) => plugin.path === pluginPath);
+      const cached = describes.get(pluginPath);
+      return record !== undefined && cached !== undefined && cached.key === hashKey(record) ? cached.value : null;
+    },
+
     async runPlugin(request) {
       const record = deps.getStore().get().plugins.find((plugin) => plugin.path === request.pluginPath);
       if (record === undefined || !record.enabled || record.approvedHashes === null) {

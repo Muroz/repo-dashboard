@@ -4941,7 +4941,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-096
-    status: todo
+    status: done
     title: Call plugin card views at launch and on Refresh through the git pool,
       with an in-memory last-result cache
     description: "This task makes src/main/scan/orchestrator.ts call the runner, at

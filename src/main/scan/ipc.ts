@@ -1,12 +1,18 @@
 // Wires `scan:start` to `runScan`. It takes its Electron objects as arguments
 // so a test can drive it without Electron.
 
-import { IPC_CHANNELS, type HostCountsMessage, type ScanEvent, type Settings } from '../../shared/types';
-import { runScan as defaultRunScan, type GetHostCounts, type ScanDeps, type ScanResult } from './orchestrator';
+import { IPC_CHANNELS, type HostCountsMessage, type PluginCardResult, type ScanEvent, type Settings } from '../../shared/types';
+import {
+  runScan as defaultRunScan,
+  type GetHostCounts,
+  type ScanDeps,
+  type ScanPlugins,
+  type ScanResult,
+} from './orchestrator';
 
 /** The part of a `WebContents` this module uses. */
 export interface ScanEventTarget {
-  send(channel: string, message: ScanEvent | HostCountsMessage): void;
+  send(channel: string, message: ScanEvent | HostCountsMessage | PluginCardResult): void;
   isDestroyed(): boolean;
 }
 
@@ -21,6 +27,8 @@ export interface ScanIpcDeps {
   runScan?: typeof defaultRunScan;
   /** Leave out for no issue and pull request counts. */
   getHostCounts?: GetHostCounts;
+  /** Leave out for no plugin calls. */
+  plugins?: ScanPlugins;
   /** Sees every event the scan emits, even after the window closes. */
   onScanEvent?(event: ScanEvent): void;
   /**
@@ -60,9 +68,14 @@ export function registerScanIpc(deps: ScanIpcDeps): ScanIpc {
     const sendHostCounts = (message: HostCountsMessage): void => {
       if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.scanHostCounts, message);
     };
-    const { getHostCounts } = deps;
-    const scanDeps: ScanDeps =
-      getHostCounts === undefined ? {} : { hostCounts: { getHostCounts, send: sendHostCounts } };
+    const sendCardResult = (message: PluginCardResult): void => {
+      if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.pluginCardResult, message);
+    };
+    const { getHostCounts, plugins } = deps;
+    const scanDeps: ScanDeps = {
+      ...(getHostCounts === undefined ? {} : { hostCounts: { getHostCounts, send: sendHostCounts } }),
+      ...(plugins === undefined ? {} : { plugins: { ...plugins, send: sendCardResult } }),
+    };
     const run = (async () => {
       let settings: ReturnType<ScanIpcDeps['getSettings']>;
       // Read per scan, never cached, so a Settings edit applies from the next

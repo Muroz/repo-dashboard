@@ -14,7 +14,24 @@ import {
 } from '../../shared/types';
 import type { OpenDialogOptions, SettingsHandlersDeps, SettingsHandlersIpcMain } from '../ipc/settingsHandlers';
 import { SETTINGS_LIST_CAP, SettingsListCapError } from '../persistence/settingsStore';
+import type { ScanPlugins } from '../scan/orchestrator';
 import type { PluginRegistry } from './registry';
+import { createPluginRunner, type PluginRunnerDeps } from './runner';
+import { ensureShellEnv } from './shellEnv';
+
+/**
+ * What scans need to call plugins: the stored plugin list, one runner and the
+ * shared login shell environment. Only this file, the orchestrator and the
+ * registry may import the runner (ADR-0047 clause 9), so the scan wiring gets
+ * it from here.
+ */
+export function createScanPlugins(deps: PluginRunnerDeps): ScanPlugins {
+  return {
+    listPlugins: () => deps.getStore().get().plugins,
+    runner: createPluginRunner(deps),
+    ensureShellEnv,
+  };
+}
 
 export const PLUGIN_PICKER_OPTIONS: OpenDialogOptions = { properties: ['openFile', 'openDirectory'] };
 

@@ -3,7 +3,9 @@
 // readers in `src/main/git`, which run git through `runGit` (ADR-0001,
 // ADR-0006). It caches nothing across scans, so each scan re-runs every reader
 // (ADR-0005 clauses 1 and 7), and its result holds only the repos this scan
-// found. With Fetch on refresh on, it fetches each repo first (ADR-0008).
+// found. With Fetch on refresh on, it fetches each repo first (ADR-0008). With
+// a plugin enabled, it also calls that plugin's `repo.card` views for each repo
+// through the runner (ADR-0047 clause 14).
 
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +14,11 @@ import {
   worktreeState,
   type HostCountsMessage,
   type HostCountsResult,
+  type PluginCardResult,
+  type PluginDescribe,
+  type PluginRecord,
+  type PluginRunResult,
+  type PluginStatus,
   type ProjectType,
   type RepoDetails,
   type ScanEvent,
@@ -23,6 +30,7 @@ import { normalizeRemoteUrl, toWebPageUrl } from '../git/remoteUrl';
 import { getRepoDetails, getStatusFacts, unwrapGit as unwrap } from '../git/repoDetails';
 import { GitNotFoundError, findFilterNames, locateGit, runGit } from '../git/runGit';
 import { checkWorktreePath, getWorktrees, isLinkedWorktree } from '../git/worktrees';
+import { contributionApplies } from '../plugins/contributionApplies';
 import { detectProjectTypes } from '../project/detectProjectTypes';
 import { createPool, DEFAULT_CONCURRENCY } from './pool';
 import { walkRoots, type FoundRepo, type WalkOptions } from './walker';
@@ -48,6 +56,32 @@ export interface ScanDeps {
     getHostCounts: GetHostCounts;
     send(message: HostCountsMessage): void;
   };
+  /**
+   * Calls each enabled plugin's `repo.card` views that apply to each repo,
+   * except `statusOnRefresh: false` ones, and sends each result as it ends
+   * (ADR-0047 clauses 13 and 14). Leave out for no plugin calls.
+   */
+  plugins?: ScanPlugins & { send(message: PluginCardResult): void };
+}
+
+/** What a scan needs to call plugins. `pluginIpc.ts` builds the real one. */
+export interface ScanPlugins {
+  /** The stored plugins. A scan reads them once, when it starts. */
+  listPlugins(): readonly PluginRecord[];
+  /**
+   * The parts of the runner in `src/main/plugins/runner.ts` that a scan uses,
+   * spelled out so this module's imports never reach the runner's.
+   */
+  runner: {
+    runPlugin(
+      request:
+        | { pluginPath: string; verb: 'describe' }
+        | { pluginPath: string; verb: 'status'; viewId: string; repoRealpath: string },
+    ): Promise<PluginRunResult<PluginDescribe | PluginStatus>>;
+    latestDescribe(pluginPath: string): PluginDescribe | null;
+  };
+  /** `ensureShellEnv` in `src/main/plugins/shellEnv.ts`. */
+  ensureShellEnv(): Promise<unknown>;
 }
 
 /** `getHostCounts` in `src/main/hosts/hostCounts.ts`. */
@@ -163,14 +197,40 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+type CardContribution = PluginDescribe['contributions'][number];
+
+/**
+ * The `repo.card` views that launch and Refresh call, each with the
+ * contributions that show it. A view marked `statusOnRefresh: false` is left
+ * out (ADR-0047 clause 14).
+ */
+export function refreshCardViews(describe: PluginDescribe): Map<string, CardContribution[]> {
+  const views = new Map<string, CardContribution[]>();
+  for (const contribution of describe.contributions) {
+    const { kind, view, statusOnRefresh } = contribution;
+    if (kind !== 'repo.card' || view === undefined || statusOnRefresh === false) continue;
+    views.set(view, [...(views.get(view) ?? []), contribution]);
+  }
+  return views;
+}
+
+// The runner returns its failures as results. This covers a bug that makes it
+// reject, so the card still gets an error and the scan still ends.
+const callFailed = (error: unknown): PluginRunResult<never> => ({
+  ok: false,
+  kind: 'SPAWN',
+  message: `The plugin call failed: ${errorMessage(error)}`,
+  stderr: '',
+});
+
 // Counts can arrive after their scan ends, so each scan needs an id that
 // outlives it to tell whether a newer scan has started.
 let latestScanId = 0;
 
 /**
  * Runs one scan and streams its events through `emit`. Resolves after
- * `scanFinished`, without waiting for host counts; it never rejects for a
- * filesystem or git failure.
+ * `scanFinished`, which waits for plugin card calls but not for host counts.
+ * It never rejects for a filesystem, git or plugin failure.
  */
 export async function runScan(
   request: ScanRequest,
@@ -253,6 +313,59 @@ export async function runScan(
     send({ scanId, realpath, remoteUrl: details.normalizedRemoteUrl, result });
   };
 
+  // Plugin calls share the git pool, so git and plugin processes together stay
+  // under its limit (ADR-0003 clause 6, ADR-0047 clause 14). With no enabled
+  // plugin, nothing below touches the runner or the shell environment
+  // (ADR-0047 clauses 12 and 16).
+  const { plugins } = deps;
+  const enabledPlugins = plugins?.listPlugins().filter((plugin) => plugin.enabled) ?? [];
+  const cardJobs: Promise<void>[] = [];
+  let pluginViews: Promise<{ pluginPath: string; views: Map<string, CardContribution[]> }[]> | undefined;
+
+  const loadPluginViews = async (scanPlugins: ScanPlugins) => {
+    // Plugins need the login shell's PATH. Every call shares one shell run. If
+    // it fails, the runner falls back to `process.env`.
+    await scanPlugins.ensureShellEnv().catch(() => undefined);
+    return Promise.all(
+      enabledPlugins.map(async ({ path: pluginPath }) => {
+        let describe = scanPlugins.runner.latestDescribe(pluginPath);
+        if (describe === null) {
+          const result = await pool
+            .run(() => scanPlugins.runner.runPlugin({ pluginPath, verb: 'describe' }))
+            .catch(callFailed);
+          // A failed describe leaves the plugin with no views for this scan.
+          describe = result.ok ? (result.value as PluginDescribe) : null;
+        }
+        return { pluginPath, views: describe === null ? new Map<string, CardContribution[]>() : refreshCardViews(describe) };
+      }),
+    );
+  };
+
+  const queueCardViews = (repoRealpath: string, topLevelNames: readonly string[]): void => {
+    if (plugins === undefined || enabledPlugins.length === 0) return;
+    // Loaded by the first repo, so a scan that finds none spawns nothing.
+    pluginViews ??= loadPluginViews(plugins);
+    const calls = pluginViews.then((list) =>
+      list.flatMap(({ pluginPath, views }) =>
+        [...views]
+          .filter(([, contributions]) => contributions.some((c) => contributionApplies(c, topLevelNames)))
+          .map(([viewId]) => ({ pluginPath, viewId })),
+      ),
+    );
+    cardJobs.push(
+      calls.then(async (list) => {
+        await Promise.all(
+          list.map(async ({ pluginPath, viewId }) => {
+            const result = await pool
+              .run(() => plugins.runner.runPlugin({ pluginPath, verb: 'status', viewId, repoRealpath }))
+              .catch(callFailed);
+            plugins.send({ scanId, pluginPath, viewId, repoRealpath, result: result as PluginRunResult<PluginStatus> });
+          }),
+        );
+      }),
+    );
+  };
+
   // A linked worktree shares its main repo's remote-tracking refs, so it is
   // never fetched on its own.
   const fillDetails = async (
@@ -283,14 +396,24 @@ export async function runScan(
   // `discoveryFinished` waits on them.
   const groupings: Promise<unknown>[] = [];
 
-  const groupOrFill = (id: string, repoPath: string, projectTypes: readonly ProjectType[]): Promise<boolean> => {
+  const groupOrFill = (
+    id: string,
+    repoPath: string,
+    projectTypes: readonly ProjectType[],
+    topLevelNames: readonly string[],
+  ): Promise<boolean> => {
     const grouping = decideGrouping(id, repoPath);
     groupings.push(grouping);
-    return grouping.then((outcome) =>
-      outcome === 'grouped' || outcome === 'failed'
-        ? false
-        : fillDetails(id, repoPath, projectTypes, outcome === 'repo'),
-    );
+    return grouping.then((outcome) => {
+      const job =
+        outcome === 'grouped' || outcome === 'failed'
+          ? Promise.resolve(false)
+          : fillDetails(id, repoPath, projectTypes, outcome === 'repo');
+      // A grouped worktree has no card of its own, so no card view either. A
+      // repo whose git failed keeps its card, so its views are still called.
+      if (outcome !== 'grouped') queueCardViews(id, topLevelNames);
+      return job;
+    });
   };
 
   // A `.git` file marks a submodule or a linked worktree. Only git can tell
@@ -347,11 +470,13 @@ export async function runScan(
     });
     // Queue only after `repoFound`, so no git command runs before the UI
     // knows the repo (ADR-0003 clause 5).
-    const projectTypes = detectProjectTypes(repo.entryNames).types;
-    jobs.set(
-      id,
-      repo.gitKind === 'file' ? groupOrFill(id, repo.path, projectTypes) : fillDetails(id, repo.path, projectTypes),
-    );
+    const { types: projectTypes, topLevelNames } = detectProjectTypes(repo.entryNames);
+    if (repo.gitKind === 'file') {
+      jobs.set(id, groupOrFill(id, repo.path, projectTypes, topLevelNames));
+    } else {
+      jobs.set(id, fillDetails(id, repo.path, projectTypes));
+      queueCardViews(id, topLevelNames);
+    }
   };
 
   try {
@@ -369,8 +494,12 @@ export async function runScan(
     await Promise.all(groupings);
     emit({ type: 'discoveryFinished' });
     await Promise.all(jobs.values());
-    // Every repo job has ended, so every summary job is in this list.
+    // Every repo job has ended, so every summary job and card view job is in
+    // these lists.
     await Promise.all(summaries);
+    // Waited for, so the next scan, and with it a second pool, can't start
+    // while this scan's plugin processes still run (ADR-0003 clause 7).
+    await Promise.all(cardJobs);
     // Even if the walk throws, so the renderer never waits on a scan forever.
     emit({ type: 'scanFinished' });
   }

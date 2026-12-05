@@ -9,7 +9,7 @@ import { registerNotesHandlers, type NotesHandlersDeps, type NotesHandlersIpcMai
 import type { KnownPaths } from './knownPaths';
 import type { SettingsStore } from './persistence/settingsStore';
 import { registerScanIpc, type ScanEventTarget, type ScanIpcDeps, type ScanIpcMain } from './scan/ipc';
-import type { ScanResult } from './scan/orchestrator';
+import type { ScanPlugins, ScanResult } from './scan/orchestrator';
 import { createScanIndexes } from './scanIndexes';
 import type { ScannedRepos } from './scannedRepos';
 
@@ -20,6 +20,11 @@ export interface ScanAndNotesIpcDeps {
   getNotesStore: NotesHandlersDeps['getStore'];
   runScan?: ScanIpcDeps['runScan'];
   getHostCounts?: ScanIpcDeps['getHostCounts'];
+  /**
+   * Builds what scans need to call plugins, given the scan state the runner
+   * checks each repo against. Leave out for no plugin calls.
+   */
+  createPlugins?(scannedRepos: ScannedRepos): ScanPlugins;
 }
 
 export function registerScanAndNotesIpc(deps: ScanAndNotesIpcDeps): {
@@ -49,6 +54,7 @@ export function registerScanAndNotesIpc(deps: ScanAndNotesIpcDeps): {
     onScanResult: reconcileAfterScan,
     ...(deps.runScan === undefined ? {} : { runScan: deps.runScan }),
     ...(deps.getHostCounts === undefined ? {} : { getHostCounts: deps.getHostCounts }),
+    ...(deps.createPlugins === undefined ? {} : { plugins: deps.createPlugins(scannedRepos) }),
   });
   return { knownPaths, scannedRepos, startScan: scan.start, idle: scan.idle };
 }
