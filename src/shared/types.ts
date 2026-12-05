@@ -490,6 +490,13 @@ export type PluginChangeResult = { ok: true } | { ok: false; error: 'STALE' | 'N
 export type PluginPickResult = { canceled: true } | { ok: true; plugin: PluginRecord } | { ok: false; message: string };
 
 /**
+ * The result of `plugins:openLink`. `REFUSED`: the value was not an `https:`
+ * URL main accepts, and main showed nothing. `CANCELLED`: the user did not
+ * pick Open. `FAILED`: the user picked Open and `shell.openExternal` threw.
+ */
+export type PluginOpenLinkResult = { ok: true } | { ok: false; reason: 'REFUSED' | 'CANCELLED' | 'FAILED' };
+
+/**
  * The plugin calls the preload exposes as `window.repoDashboard.plugins`. Each
  * call that takes a path returns `STALE` and does nothing when the path is not
  * a stored plugin (ADR-0047 clause 8).
@@ -507,6 +514,12 @@ export interface PluginsApi {
   approve(path: string, hashes: PluginApprovedHashes): Promise<PluginChangeResult>;
   disable(path: string): Promise<PluginChangeResult>;
   remove(path: string): Promise<PluginChangeResult>;
+  /**
+   * Asks main to open a link from a plugin document. Main opens only an
+   * `https:` URL, and only after the user confirms it in a main-process dialog
+   * (ADR-0049 clause 6).
+   */
+  openLink(url: string): Promise<PluginOpenLinkResult>;
 }
 
 /** The settings the repo list toolbar reads and changes over IPC. */
@@ -788,6 +801,8 @@ export const IPC_CHANNELS = {
   pluginsDisable: 'plugins:disable',
   /** Renderer to main, invoke. Takes a plugin path; resolves to a `PluginChangeResult`. */
   pluginsRemove: 'plugins:remove',
+  /** Renderer to main, invoke. Takes a URL from a plugin document; resolves to a `PluginOpenLinkResult`. */
+  pluginsOpenLink: 'plugins:openLink',
 } as const;
 
 /**

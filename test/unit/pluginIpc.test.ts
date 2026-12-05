@@ -1,8 +1,24 @@
 // Drives the `plugins:*` handlers with a fake `ipcMain`, a fake picker and a
 // mocked registry, so each test sees exactly which registry calls a request
-// reaches.
+// reaches. `plugins:openLink` runs the real openPluginLink on a mocked Electron.
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const electron = vi.hoisted(() => ({
+  getFocusedWindow: vi.fn(),
+  showMessageBox: vi.fn(),
+  openExternal: vi.fn(),
+}));
+
+vi.mock('electron', () => ({
+  BrowserWindow: { getFocusedWindow: electron.getFocusedWindow },
+  dialog: { showMessageBox: electron.showMessageBox },
+  shell: { openExternal: electron.openExternal },
+}));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 import type { FolderPickResult } from '../../src/main/ipc/settingsHandlers';
 import { SETTINGS_LIST_CAP, SettingsListCapError } from '../../src/main/persistence/settingsStore';
 import { registerPluginIpc } from '../../src/main/plugins/pluginIpc';
@@ -126,6 +142,28 @@ describe('the channels that take a plugin path (ADR-0047 clause 8)', () => {
     await expect(invoke(IPC_CHANNELS.pluginsRemove, '/p/lint')).resolves.toEqual({ ok: true });
     expect(registry.disable.mock.calls).toEqual([['/p/lint']]);
     expect(registry.remove.mock.calls).toEqual([['/p/lint']]);
+  });
+});
+
+describe('plugins:openLink', () => {
+  it('opens a confirmed https link through the real openPluginLink, with no registry call', async () => {
+    const { invoke, registryCalls } = setup();
+    electron.getFocusedWindow.mockReturnValueOnce(null);
+    electron.showMessageBox.mockResolvedValueOnce({ response: 1 });
+    await expect(invoke(IPC_CHANNELS.pluginsOpenLink, 'https://user:pw@host/')).resolves.toEqual({ ok: true });
+    expect(electron.showMessageBox.mock.calls[0]![0].message).toContain('https://user:pw@host/');
+    expect(electron.openExternal.mock.calls).toEqual([['https://user:pw@host/']]);
+    expect(registryCalls()).toBe(0);
+  });
+
+  it('refuses a non-https link without a dialog', async () => {
+    const { invoke } = setup();
+    await expect(invoke(IPC_CHANNELS.pluginsOpenLink, 'file:///etc/passwd')).resolves.toEqual({
+      ok: false,
+      reason: 'REFUSED',
+    });
+    expect(electron.showMessageBox).not.toHaveBeenCalled();
+    expect(electron.openExternal).not.toHaveBeenCalled();
   });
 });
 
