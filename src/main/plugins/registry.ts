@@ -12,8 +12,8 @@
 // clause 5).
 
 import { createHash } from 'node:crypto';
-import { constants, type Stats } from 'node:fs';
-import { open, readFile, realpath, stat, type FileHandle } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
+import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createValidator } from '../../../protocol/validate.mjs';
 import type {
@@ -25,13 +25,13 @@ import type {
   PluginReview,
 } from '../../shared/types';
 import type { SettingsStore } from '../persistence/settingsStore';
-import { MANIFEST_FILE } from './pluginHash';
+import { hashPluginFile, readPluginFileCapped } from './pluginFiles';
+import { MANIFEST_FILE, MANIFEST_MAX_BYTES } from './pluginHash';
 import { PROTOCOL_SCHEMAS } from './protocolSchemas';
 import { describeForReview } from './runner';
 import { ensureShellEnv } from './shellEnv';
 
-/** The largest `dashboard-plugin.json` the registry reads, in bytes. */
-export const MANIFEST_MAX_BYTES = 262144;
+export { MANIFEST_MAX_BYTES };
 
 const validate = createValidator(PROTOCOL_SCHEMAS);
 
@@ -83,42 +83,13 @@ type FolderCheck =
 const refuse = (message: string): { ok: false; message: string } => ({ ok: false, message });
 
 /**
- * Reads at most `MANIFEST_MAX_BYTES + 1` bytes of a regular file. Returns
- * `'too-large'` past the cap, and `null` when the file can't be opened or read
- * or is not a regular file, so a FIFO or a device can't block or flood the
- * read. `O_NONBLOCK` keeps `open` from waiting on a FIFO writer.
- */
-async function readManifest(file: string): Promise<Buffer | 'too-large' | null> {
-  let handle: FileHandle | undefined;
-  try {
-    handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK);
-    const info = await handle.stat();
-    if (!info.isFile()) return null;
-    if (info.size > MANIFEST_MAX_BYTES) return 'too-large';
-    // The file may grow after the stat, so the read stops one byte past the cap.
-    const buffer = Buffer.alloc(MANIFEST_MAX_BYTES + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
-      if (bytesRead === 0) break;
-      length += bytesRead;
-    }
-    return length > MANIFEST_MAX_BYTES ? 'too-large' : buffer.subarray(0, length);
-  } catch {
-    return null;
-  } finally {
-    await handle?.close();
-  }
-}
-
-/**
  * Runs the folder checks of ADR-0047 clause 4: the manifest is JSON that
  * passes `manifest.schema.json`, and the realpath of its `command` is a file
  * inside the folder's realpath. The manifest hash comes from the same bytes
  * that were parsed.
  */
 async function checkFolder(folder: string): Promise<FolderCheck> {
-  const bytes = await readManifest(path.join(folder, MANIFEST_FILE));
+  const bytes = await readPluginFileCapped(path.join(folder, MANIFEST_FILE), MANIFEST_MAX_BYTES);
   if (bytes === null) return refuse(`${MANIFEST_FILE} is missing or is not a regular file.`);
   if (bytes === 'too-large') return refuse(`${MANIFEST_FILE} is larger than ${MANIFEST_MAX_BYTES} bytes.`);
   let manifest: unknown;
@@ -141,18 +112,16 @@ async function checkFolder(folder: string): Promise<FolderCheck> {
   const inside = realFolder.endsWith(path.sep) ? realFolder : realFolder + path.sep;
   if (!realCommand.startsWith(inside)) return refuse(`The command ${MANIFEST_FILE} names is outside the plugin folder.`);
 
-  let commandBytes: Buffer;
-  try {
-    if (!(await stat(realCommand)).isFile()) return refuse(`The command ${MANIFEST_FILE} names is not a regular file.`);
-    commandBytes = await readFile(realCommand);
-  } catch {
-    return refuse(`The command ${MANIFEST_FILE} names can't be read.`);
-  }
+  // The stat only picks the message. The hasher checks the file type again on
+  // the handle it reads, so a swap after the stat still gives null.
+  if (!(await statOrNull(realCommand))?.isFile()) return refuse(`The command ${MANIFEST_FILE} names is not a regular file.`);
+  const commandHash = await hashPluginFile(realCommand);
+  if (commandHash === null) return refuse(`The command ${MANIFEST_FILE} names can't be read.`);
   return {
     ok: true,
     describe: manifest as PluginDescribe,
     commandPath: realCommand,
-    hashes: { command: sha256(commandBytes), manifest: sha256(bytes) },
+    hashes: { command: commandHash, manifest: sha256(bytes) },
   };
 }
 
@@ -165,14 +134,6 @@ async function statOrNull(file: string): Promise<Stats | null> {
 }
 
 const isExecutableFile = (info: Stats | null): boolean => info !== null && info.isFile() && (info.mode & 0o111) !== 0;
-
-async function hashOrNull(file: string): Promise<string | null> {
-  try {
-    return sha256(await readFile(file));
-  } catch {
-    return null;
-  }
-}
 
 const isReviewedHashes = (value: unknown): value is PluginApprovedHashes =>
   typeof value === 'object' &&
@@ -234,7 +195,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
       if (record === undefined || record.kind !== 'executable') return stale(pluginPath);
       // Hashed before the run, so approval pins the file as it was when the
       // shown describe started, not as it is later.
-      const command = isExecutableFile(await statOrNull(pluginPath)) ? await hashOrNull(pluginPath) : null;
+      const command = isExecutableFile(await statOrNull(pluginPath)) ? await hashPluginFile(pluginPath) : null;
       if (command === null) return refused(pluginPath, 'The plugin file is missing or is not an executable file.');
       const result = await describeForReview(pluginPath);
       return { stage: 'review', path: pluginPath, kind: 'executable', commandPath: pluginPath, result, hashes: { command } };
@@ -256,7 +217,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
         if (!check.ok) return needsReview;
         current = check.hashes;
       } else {
-        const command = await hashOrNull(pluginPath);
+        const command = await hashPluginFile(pluginPath);
         if (command === null) return needsReview;
         current = { command };
       }

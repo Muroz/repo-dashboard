@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -17,7 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSchemas } from '../../protocol/validate.mjs';
-import { hashPluginFiles, MANIFEST_FILE } from '../../src/main/plugins/pluginHash';
+import { hashPluginFiles, MANIFEST_FILE, MANIFEST_MAX_BYTES } from '../../src/main/plugins/pluginHash';
 import { PROTOCOL_SCHEMAS } from '../../src/main/plugins/protocolSchemas';
 import {
   createPluginRunner,
@@ -178,6 +178,16 @@ const isAlive = (pid: number): boolean => {
 
 const hangForever = 'setInterval(() => {}, 1000);';
 
+/** Replaces `file` with a FIFO that no process writes to. */
+function replaceWithFifo(file: string): void {
+  rmSync(file);
+  execFileSync('mkfifo', [file]);
+}
+
+// A blocking read of a FIFO never settles, so rows that read one fail on
+// this timeout instead of hanging the suite.
+const NO_HANG_MS = 5000;
+
 beforeEach(() => {
   spawnSpy.mockClear();
   vi.mocked(getLoadedShellEnv).mockReturnValue(null);
@@ -238,6 +248,33 @@ describe('pluginHash', () => {
       commandPath: null,
       command: null,
       manifest: null,
+    });
+  });
+
+  it.each([
+    ['the manifest', (folder: string) => replaceWithFifo(path.join(folder, MANIFEST_FILE)), { commandPath: null, command: null, manifest: null }],
+    [
+      'the command',
+      (folder: string) => replaceWithFifo(path.join(folder, 'bin', 'plugin')),
+      { commandPath: expect.stringMatching(/bin\/plugin$/), command: null, manifest: expect.any(String) },
+    ],
+  ])('gives a null hash, without hanging, when %s of a folder plugin is a FIFO', { timeout: NO_HANG_MS }, async (_case, change, expected) => {
+    const { folder } = folderStub();
+    change(folder);
+    await expect(hashPluginFiles({ path: folder, kind: 'folder' })).resolves.toEqual(expected);
+  });
+
+  it(`gives a null manifest hash for a manifest one byte over MANIFEST_MAX_BYTES`, async () => {
+    const { folder } = folderStub();
+    const text = JSON.stringify({ ...DESCRIBE, command: 'bin/plugin' });
+    writeFileSync(path.join(folder, MANIFEST_FILE), text + ' '.repeat(MANIFEST_MAX_BYTES + 1 - text.length));
+    await expect(hashPluginFiles({ path: folder, kind: 'folder' })).resolves.toEqual({ commandPath: null, command: null, manifest: null });
+  });
+
+  it('gives a null hash for an executable at /dev/zero', { timeout: NO_HANG_MS }, async () => {
+    await expect(hashPluginFiles({ path: '/dev/zero', kind: 'executable' })).resolves.toEqual({
+      commandPath: '/dev/zero',
+      command: null,
     });
   });
 });
@@ -415,6 +452,18 @@ describe('runPlugin NEEDS_REVIEW', () => {
     expectDisabled(store, stub.file);
   });
 
+  it('returns NEEDS_REVIEW, without hanging, when the executable is now a FIFO', { timeout: NO_HANG_MS }, async () => {
+    const stub = stubIn();
+    const record = await approved(stub.file);
+    replaceWithFifo(stub.file);
+    const { runner, store } = runnerFor([record]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toMatchObject({
+      ok: false,
+      kind: 'NEEDS_REVIEW',
+    });
+    expectDisabled(store, stub.file);
+  });
+
   it.each([
     ['the manifest changed', (folder: string) => writeFileSync(path.join(folder, MANIFEST_FILE), JSON.stringify({ ...DESCRIBE, command: 'bin/plugin', name: 'X' }))],
     ['the manifest is missing', (folder: string) => rmSync(path.join(folder, MANIFEST_FILE))],
@@ -476,6 +525,33 @@ describe('runPlugin status checks', () => {
       kind: 'STALE',
     });
     expect(stub.calls().map((call) => call.args)).toEqual([['describe']]);
+  });
+
+  it.each([
+    ['undefined', undefined],
+    ['a number', 1],
+    ['an object', { id: 'summary' }],
+  ])('returns STALE without spawning for a viewId that is %s', async (_case, viewId) => {
+    // The page declares no view, so an undefined viewId would match it if the
+    // runner compared before checking the type.
+    const stub = stubIn({
+      describe: { ...DESCRIBE, contributions: [...DESCRIBE.contributions, { kind: 'nav.page', id: 'home', title: 'Home' }] },
+    });
+    const { runner } = runnerFor([await approved(stub.file)]);
+    // Run describe first, so a cached describe holds the page with no view.
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toMatchObject({ ok: true });
+    spawnSpy.mockClear();
+    const request = { pluginPath: stub.file, verb: 'status', viewId } as unknown as RunPluginRequest;
+    await expect(runner.runPlugin(request)).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns STALE without running describe for a viewId that is not a string', async () => {
+    const stub = stubIn();
+    const { runner } = runnerFor([await approved(stub.file)]);
+    const request = { pluginPath: stub.file, verb: 'status' } as unknown as RunPluginRequest;
+    await expect(runner.runPlugin(request)).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(spawnSpy).not.toHaveBeenCalled();
   });
 
   it('returns STALE without spawning when the repo is missing from the latest scan', async () => {

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs, {
   chmodSync,
@@ -115,6 +115,16 @@ async function setup(wrap: (store: SettingsStore) => ReturnType<PluginRegistryDe
 
 const recordOf = (store: SettingsStore, pluginPath: string): PluginRecord | undefined =>
   store.get().plugins.find((plugin) => plugin.path === pluginPath);
+
+/** Replaces `file` with a FIFO that no process writes to. */
+function replaceWithFifo(file: string): void {
+  rmSync(file);
+  execFileSync('mkfifo', [file]);
+}
+
+// A blocking read of a FIFO never settles, so rows that read one fail on
+// this timeout instead of hanging the suite.
+const NO_HANG_MS = 5000;
 
 /** The hashes a `review` stage carries, or a failure. */
 function hashesOf(review: PluginReview) {
@@ -317,6 +327,31 @@ describe('getReview for a folder', () => {
     expect(spawnSpy).not.toHaveBeenCalled();
   });
 
+  it('refuses the plugin, without hanging, when dashboard-plugin.json is a FIFO', { timeout: NO_HANG_MS }, async () => {
+    const { registry } = await setup();
+    const { folder, manifestFile } = folderPlugin();
+    await registry.addPickedPlugin(folder);
+    replaceWithFifo(manifestFile);
+    await expect(registry.getReview(folder)).resolves.toEqual({
+      stage: 'refused',
+      path: folder,
+      error: 'REFUSED',
+      message: 'dashboard-plugin.json is missing or is not a regular file.',
+    });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('refuses the plugin, without hanging, when the command is a FIFO', { timeout: NO_HANG_MS }, async () => {
+    const { registry } = await setup();
+    const { folder, stub } = folderPlugin();
+    await registry.addPickedPlugin(folder);
+    replaceWithFifo(stub.file);
+    await expect(registry.getReview(folder)).resolves.toMatchObject({
+      stage: 'refused',
+      message: 'The command dashboard-plugin.json names is not a regular file.',
+    });
+  });
+
   it('refuses the plugin when the command became a symlink to a file outside the folder', async () => {
     const { registry } = await setup();
     const { folder, stub } = folderPlugin();
@@ -485,6 +520,17 @@ describe('approve', () => {
     await registry.addPickedPlugin(stub.file);
     const reviewed = change(stub.file, hashesOf(await registry.confirmWarning(stub.file)));
     await expect(registry.approve(stub.file, reviewed)).resolves.toMatchObject({ ok: false, error: 'NEEDS_REVIEW' });
+    expect(recordOf(store, stub.file)?.enabled).toBe(false);
+    expect(ensureShellEnvMock).not.toHaveBeenCalled();
+  });
+
+  it('returns NEEDS_REVIEW, without hanging, when a stored executable is now a FIFO', { timeout: NO_HANG_MS }, async () => {
+    const { registry, store } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'));
+    await registry.addPickedPlugin(stub.file);
+    const hashes = hashesOf(await registry.confirmWarning(stub.file));
+    replaceWithFifo(stub.file);
+    await expect(registry.approve(stub.file, hashes)).resolves.toMatchObject({ ok: false, error: 'NEEDS_REVIEW' });
     expect(recordOf(store, stub.file)?.enabled).toBe(false);
     expect(ensureShellEnvMock).not.toHaveBeenCalled();
   });

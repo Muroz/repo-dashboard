@@ -4812,6 +4812,11 @@ tasks:
         screen."
       - No UI text in the section says that the app limits, sandboxes or checks a
         plugin's network or file access.
+      - The review screen shows a sentence with the same meaning as the "What
+        the approval hashes cover" text in `protocol/SPEC.md`, that the approval
+        hashes cover only the command file and, for a folder plugin,
+        `dashboard-plugin.json`, and catch changes between reviews, not a file
+        swapped just before a run.
     outOfScope:
       - "Drawing `settings.section` fields: T-102."
       - "Card slots, pages and nav entries: T-099, T-100 and T-101."
@@ -5864,3 +5869,93 @@ tasks:
       - "Plugin jobs in the pool: T-096."
     risk: high
     estimate: M
+  - id: A-384
+    status: done
+    title: Safe plugin file reads, viewId check, transitive plugin import rule
+    description: Every plugin-file read in src/main/plugins/ moves to one new safe
+      reader in src/main/plugins/pluginFiles.ts. The reader opens with O_NONBLOCK
+      and refuses anything that isn't a regular file, so a FIFO or device can't
+      hang the registry or runner. runPlugin refuses a status request whose viewId
+      isn't a string. scripts/check-plugin-boundaries.mts gains a rule that
+      reports any src/renderer/ or src/preload/ file that reaches
+      src/main/plugins/ through a chain of imports. Plugins are still spawned by
+      their stored path, and protocol/SPEC.md plus T-092's planned review screen
+      text now say that the approval hashes cover only the command file and the
+      manifest, between reviews, not a swap made just before a spawn.
+    requirementIds: []
+    adrRefs: []
+    dependsOn: []
+    acceptanceCriteria:
+      - New file src/main/plugins/pluginFiles.ts exports a capped reader and a
+        streaming hasher. Both open the file with O_RDONLY|O_NONBLOCK and check
+        the opened handle with handle.stat(). For anything other than a regular
+        file, or when open or read fails, they return null without blocking. The
+        capped reader returns 'too-large' past its byte cap. pluginFiles.ts
+        imports nothing from src/main/plugins/runner.ts or registry.ts.
+      - src/main/plugins/registry.ts reads the manifest through the capped reader
+        from pluginFiles.ts, with readManifest removed and MANIFEST_MAX_BYTES
+        still exported from registry.ts. checkFolder's command hash and hashOrNull
+        (used by confirmWarning and approve) go through the hasher in
+        pluginFiles.ts. No plugin file in registry.ts or pluginHash.ts is read
+        with fs readFile.
+      - src/main/plugins/pluginHash.ts hashPluginFiles reads the manifest through
+        the capped reader with the MANIFEST_MAX_BYTES cap and hashes the command
+        through the hasher. A manifest or command that is a FIFO, a device,
+        missing or (for the manifest) over the cap yields a null hash.
+      - New test file test/unit/pluginFiles.test.ts creates a FIFO (via mkfifo)
+        and checks that both functions return null for it, and for /dev/zero, and
+        resolve within the test's timeout. It also checks that a regular file
+        returns its bytes and its SHA-256, and that a file one byte over the cap
+        returns 'too-large'.
+      - "test/unit/pluginRunner.test.ts adds two rows. In one, hashPluginFiles on
+        a folder plugin whose manifest is a FIFO, and on one whose command (inside
+        the folder) is a FIFO, resolves with a null hash. In the other, runPlugin
+        for a stored, enabled executable record whose path is now a FIFO returns
+        NEEDS_REVIEW, stores enabled: false and spawns nothing."
+      - test/unit/pluginRegistry.test.ts adds rows where approve on a stored
+        executable whose path is now a FIFO returns NEEDS_REVIEW, and getReview on
+        a folder whose dashboard-plugin.json is a FIFO returns stage 'refused'.
+        Neither call hangs.
+      - src/main/plugins/runner.ts runPlugin returns STALE for a status request
+        whose viewId is not a string (undefined, a number, an object), before it
+        runs describe or spawns anything. test/unit/pluginRunner.test.ts has one
+        row per type, including undefined against a describe that declares a page
+        contribution with no view, and asserts no spawn.
+      - runPlugin and describeForReview still spawn the stored path (record.path,
+        or the manifest's command joined to the folder). No temp copy or temp
+        folder is added.
+      - scripts/check-plugin-boundaries.mts follows relative and repo-absolute
+        imports from every file under src/renderer/ and src/preload/ through the
+        repo's code files, and reports the starting file and line when any file
+        the chain reaches is under src/main/plugins/. The followed imports include
+        type imports, export-from, require and import(). The walk resolves
+        extensionless specifiers and index files, and stops on cycles. The report
+        names the chain of files. The existing direct-import report and the
+        RUNNER_IMPORTERS rule are unchanged.
+      - "test/plugin-boundaries.test.ts adds cases for the transitive rule. These
+        are reported: src/renderer/a.ts → src/shared/b.ts →
+        src/main/plugins/runner.ts; a two-hop chain from src/preload/preload.ts;
+        and a chain made only of `import type`. These pass: a chain from
+        src/renderer that ends at src/main/other.ts; an import cycle with no
+        src/main/plugins/ file, which terminates; and the real repo (the existing
+        'passes on this repo' case)."
+      - protocol/SPEC.md's 'Folder plugins and the manifest' section states three
+        things. The approval hashes cover only the command file and, for a folder
+        plugin, dashboard-plugin.json. The app spawns the plugin by its path, and
+        the plugin loads other files beside it by its own path. The hashes catch
+        changes between reviews, but not a local program swapping a file between
+        the check and the spawn. The text claims no sandboxing (ADR-0048 clause
+        5).
+      - "plan/tasks.yaml T-092 gains an acceptance criterion requiring the review
+        screen to show a sentence with the same meaning as the SPEC.md text: the
+        hashes cover only the command file and manifest, between reviews."
+      - pnpm run typecheck, pnpm test and pnpm run build pass.
+    risk: medium
+    outOfScope:
+      - Spawning a copy of the hashed bytes, a temp folder or swap-race test rows
+        (dropped by the owner).
+      - Hashing files other than the command file and the manifest.
+      - Building the Settings review screen UI (T-092).
+      - Creating src/main/plugins/pluginIpc.ts or changing RUNNER_IMPORTERS.
+      - Making the transitive walk cover anything beyond renderer and preload
+        starting files, or package imports.

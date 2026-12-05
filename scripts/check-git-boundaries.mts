@@ -32,10 +32,14 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'test/unit/pluginShellEnv.test.ts',
   // Starts plugin processes, never git (ADR-0047 clause 9).
   'src/main/plugins/runner.ts',
-  // Spies on child_process to check how runner.ts starts stub plugins.
+  // Spies on child_process to check how runner.ts starts stub plugins, and runs
+  // mkfifo to make FIFO plugin files.
   'test/unit/pluginRunner.test.ts',
-  // Spies on child_process to count the plugin spawns that registry.ts and a scan start.
+  // Spies on child_process to count the plugin spawns that registry.ts and a
+  // scan start, and runs mkfifo to make FIFO plugin files.
   'test/unit/pluginRegistry.test.ts',
+  // Runs mkfifo to make a FIFO for pluginFiles.ts to refuse, never git.
+  'test/unit/pluginFiles.test.ts',
   // Builds a fixture repo with real git, which needs commands runGit refuses.
   'test/run-git.test.ts',
   'src/main/git/getStatus.integration.test.ts',

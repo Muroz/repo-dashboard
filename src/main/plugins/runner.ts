@@ -108,6 +108,9 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
       if (request.verb !== 'status') return fail('STALE', 'Unknown verb.');
 
       const { viewId, repoRealpath } = request;
+      // A request that arrives over IPC may break its type. A missing viewId
+      // would otherwise match a contribution that declares no view.
+      if (typeof viewId !== 'string') return fail('STALE', 'The request names no view.');
       if (repoRealpath !== undefined && deps.scannedRepos.get(repoRealpath) === undefined) {
         return fail('STALE', 'The repo is not in the latest scan.');
       }

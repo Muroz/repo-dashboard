@@ -7,6 +7,7 @@ import {
   checkFile,
   checkRunnerImports,
   checkSourceFile,
+  checkTransitivePluginImports,
   collectImports,
   listCodeFiles,
   listFiles,
@@ -372,6 +373,124 @@ describe('checkRunnerImports', () => {
   });
 });
 
+describe('checkTransitivePluginImports', () => {
+  const ROOT = '/repo';
+  const RUNNER_FILE = 'src/main/plugins/runner.ts';
+  const check = (files: Record<string, string>) => checkTransitivePluginImports(new Map(Object.entries(files)), ROOT);
+  const lines = (files: Record<string, string>): string[] =>
+    check(files).map((violation) => `${violation.file}:${violation.line} ${violation.specifier} ${violation.reason}`);
+
+  it('reports a renderer file that reaches the runner through a shared file', () => {
+    expect(
+      lines({
+        'src/renderer/a.ts': "import { x } from '../shared/b';\n",
+        'src/shared/b.ts': "export { x } from '../main/plugins/runner';\n",
+        [RUNNER_FILE]: 'export const x = 1;\n',
+      }),
+    ).toEqual([
+      'src/renderer/a.ts:1 ../shared/b reaches src/main/plugins/ through src/renderer/a.ts -> src/shared/b.ts -> src/main/plugins/runner.ts (ADR-0047 clause 9)',
+    ]);
+  });
+
+  it('reports a two-hop chain from src/preload/preload.ts, naming every file', () => {
+    expect(
+      lines({
+        'src/preload/preload.ts': "\nconst m = require('../shared/bridge.js');\n",
+        'src/shared/bridge.ts': "import('./ipc/index');\n",
+        'src/shared/ipc/index.ts': "import { hashPluginFiles } from '/repo/src/main/plugins/pluginHash';\n",
+        'src/main/plugins/pluginHash.ts': '',
+      }),
+    ).toEqual([
+      'src/preload/preload.ts:2 ../shared/bridge.js reaches src/main/plugins/ through src/preload/preload.ts -> src/shared/bridge.ts -> src/shared/ipc/index.ts -> src/main/plugins/pluginHash.ts (ADR-0047 clause 9)',
+    ]);
+  });
+
+  it('reports a chain made only of type imports', () => {
+    expect(
+      check({
+        'src/renderer/View.tsx': "import type { T } from '../shared/types';\n",
+        'src/shared/types.ts': "export type T = import('../main/plugins/runner').PluginRunner;\n",
+        [RUNNER_FILE]: '',
+      }),
+    ).toEqual([expect.objectContaining({ file: 'src/renderer/View.tsx', line: 1, specifier: '../shared/types' })]);
+  });
+
+  it('resolves a folder import to its index file', () => {
+    expect(
+      check({
+        'src/renderer/a.ts': "import '../shared';\n",
+        'src/shared/index.ts': "import '../main/plugins/registry';\n",
+        'src/main/plugins/registry.ts': '',
+      }),
+    ).toHaveLength(1);
+  });
+
+  it('reports a chain to a src/main/plugins/ path with no file behind it', () => {
+    expect(
+      check({
+        'src/renderer/a.ts': "import '../shared/b';\n",
+        'src/shared/b.ts': "import '../main/plugins/gone';\n",
+      }),
+    ).toEqual([expect.objectContaining({ reason: expect.stringContaining('src/shared/b.ts -> src/main/plugins/gone') })]);
+  });
+
+  it('leaves a direct import of src/main/plugins/ to the direct rule', () => {
+    expect(check({ 'src/renderer/a.ts': "import '../main/plugins/runner';\n", [RUNNER_FILE]: '' })).toEqual([]);
+  });
+
+  it('passes a chain from src/renderer/ that ends at src/main/other.ts', () => {
+    expect(
+      check({
+        'src/renderer/a.ts': "import { x } from '../shared/b';\n",
+        'src/shared/b.ts': "export { x } from '../main/other';\n",
+        'src/main/other.ts': "export const x = 1;\nimport 'electron';\n",
+        [RUNNER_FILE]: '',
+      }),
+    ).toEqual([]);
+  });
+
+  it('passes, and ends, on an import cycle with no src/main/plugins/ file', () => {
+    expect(
+      check({
+        'src/renderer/a.ts': "import './b';\n",
+        'src/renderer/b.ts': "import '../shared/c';\n",
+        'src/shared/c.ts': "import '../renderer/a';\nimport './c';\n",
+      }),
+    ).toEqual([]);
+  });
+
+  it('reports a chain that passes through a cycle', () => {
+    expect(
+      lines({
+        'src/renderer/a.ts': "import '../shared/b';\n",
+        'src/shared/b.ts': "import './c';\n",
+        'src/shared/c.ts': "import './b';\nimport '../main/plugins/runner';\n",
+        [RUNNER_FILE]: '',
+      }),
+    ).toEqual([expect.stringContaining('through src/renderer/a.ts -> src/shared/b.ts -> src/shared/c.ts -> src/main/plugins/runner.ts')]);
+  });
+
+  it('does not start a chain from a file outside src/renderer/ and src/preload/', () => {
+    expect(
+      check({
+        'src/main/a.ts': "import '../shared/b';\n",
+        'src/shared/b.ts': "import '../main/plugins/runner';\n",
+        [RUNNER_FILE]: '',
+      }),
+    ).toEqual([]);
+  });
+
+  it('skips package imports and absolute paths outside the repo', () => {
+    expect(
+      check({
+        'src/renderer/a.ts': "import 'src/shared/b';\nimport '/elsewhere/src/shared/b';\n",
+        'src/shared/b.ts': "import '../main/plugins/runner';\n",
+        [RUNNER_FILE]: '',
+      }),
+    ).toEqual([]);
+  });
+});
+
 describe('collectImports', () => {
   it('records the line of each import form', () => {
     const text = [
@@ -582,6 +701,22 @@ describe('check-plugin-boundaries script', () => {
     expect(output).toContain('src/renderer/App.tsx:1 ../main/plugins/pluginHash a renderer or preload file imports from src/main/plugins/');
     expect(output).toContain('src/preload/preload.ts:3 ../main/plugins/shellEnv a renderer or preload file imports from src/main/plugins/');
     expect(output).not.toContain('src/main/scan/orchestrator.ts:');
+  });
+
+  it('fails on a renderer file that reaches src/main/plugins/ through other files, naming the chain', () => {
+    const dir = fixture({
+      'src/main/plugins/runner.ts': 'export const x = 1;\n',
+      'src/main/other.ts': 'export const y = 1;\n',
+      'src/shared/b.ts': "export { x } from '../main/plugins/runner';\n",
+      'src/renderer/a.ts': "\nimport { x } from '../shared/b';\n",
+      'src/renderer/ok.ts': "import { y } from '../main/other';\n",
+    });
+    const { status, output } = run(dir);
+    expect(status).toBe(1);
+    expect(output).toContain(
+      'src/renderer/a.ts:2 ../shared/b reaches src/main/plugins/ through src/renderer/a.ts -> src/shared/b.ts -> src/main/plugins/runner.ts (ADR-0047 clause 9)',
+    );
+    expect(output).not.toContain('src/renderer/ok.ts');
   });
 
 

@@ -28,6 +28,11 @@
 //   `node_modules` and `.git` at any depth and `dist`, `out` and `coverage` at
 //   the root. It follows relative and absolute module paths only, since the
 //   project has no path aliases.
+// - No file under `src/renderer/` or `src/preload/` reaches `src/main/plugins/`
+//   through a chain of imports between the repo's scripts, such as
+//   `src/renderer/a.ts` importing `src/shared/b.ts`, which imports the runner
+//   (ADR-0047 clause 9). The report names the import line in the starting file
+//   and the chain of files. The walk skips package imports.
 //
 // Usage: tsx scripts/check-plugin-boundaries.mts [repo root]   (default: the working directory)
 //
@@ -398,6 +403,119 @@ export function checkRunnerImports(file: string, sourceText: string, repoRoot: s
   return violations;
 }
 
+/** The extensions the transitive rule tries, in order, on a module path that names no existing file. */
+const RESOLVE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
+
+const isUiFile = (file: string): boolean => file.startsWith('src/renderer/') || file.startsWith('src/preload/');
+
+/**
+ * The renderer and preload files that reach `src/main/plugins/` through at
+ * least one other file. `files` maps each script's repo-relative,
+ * `/`-separated path to its text. `repoRoot` is the `/`-separated absolute
+ * path that an absolute module path is read against.
+ *
+ * The walk follows every import form `parseFile` reads, type-only ones too,
+ * and only relative and absolute module paths. A path that names no file in
+ * `files` is tried with each of RESOLVE_EXTENSIONS, then as a folder's
+ * `index` file, and for a `.js`-style path, with its extension swapped. A path
+ * under `src/main/plugins/` counts as reached even when no such file exists.
+ * Each violation names the import line in the starting file and the shortest
+ * chain of files from there. A direct import of `src/main/plugins/` is left to
+ * `checkRunnerImports`.
+ */
+export function checkTransitivePluginImports(files: ReadonlyMap<string, string>, repoRoot: string): Violation[] {
+  const pluginsFolder = PLUGINS_FOLDER.toLowerCase();
+  const root = repoRoot.toLowerCase();
+  // The macOS file system ignores case, so lookups do too.
+  const byLowerCase = new Map([...files.keys()].map((file) => [file.toLowerCase(), file]));
+  const isPluginPath = (lower: string): boolean => lower === pluginsFolder || lower.startsWith(`${pluginsFolder}/`);
+
+  /** The node an import reaches: a file in `files`, a missing path under src/main/plugins/, or null. */
+  const resolve = (importer: string, specifier: string): string | null => {
+    let target: string;
+    if (isRelative(specifier)) target = path.posix.join(path.posix.dirname(importer), specifier);
+    else if (specifier.startsWith('/')) {
+      target = path.posix.relative(root, path.posix.normalize(specifier).toLowerCase());
+      if (target.startsWith('..')) return null;
+    } else return null;
+    const base = path.posix.normalize(target).replace(/\/$/, '').toLowerCase();
+    const stripped = base.replace(SCRIPT_FILE, '');
+    const candidates = [
+      base,
+      ...RESOLVE_EXTENSIONS.map((extension) => base + extension),
+      ...RESOLVE_EXTENSIONS.map((extension) => `${base}/index${extension}`),
+      ...RESOLVE_EXTENSIONS.map((extension) => stripped + extension),
+    ];
+    for (const candidate of candidates) {
+      const found = byLowerCase.get(candidate);
+      if (found !== undefined) return found;
+    }
+    return isPluginPath(base) ? base : null;
+  };
+
+  // Each file's imports, resolved once.
+  const edges = new Map<string, { line: number; specifier: string; target: string }[]>();
+  for (const [file, text] of files) {
+    const list: { line: number; specifier: string; target: string }[] = [];
+    for (const { line, specifier } of collectImports(file, text)) {
+      if (specifier === null) continue;
+      const target = resolve(file, specifier);
+      if (target !== null) list.push({ line, specifier, target });
+    }
+    edges.set(file, list);
+  }
+
+  // Breadth-first from every plugin path, backwards along the imports, gives
+  // each file its import distance to src/main/plugins/. Cycles end because
+  // each file gets a distance once.
+  const importers = new Map<string, string[]>();
+  for (const [file, list] of edges) {
+    for (const { target } of list) {
+      const known = importers.get(target);
+      if (known === undefined) importers.set(target, [file]);
+      else known.push(file);
+    }
+  }
+  const distance = new Map<string, number>();
+  const queue: string[] = [];
+  for (const node of new Set([...files.keys(), ...importers.keys()])) {
+    if (isPluginPath(node.toLowerCase())) {
+      distance.set(node, 0);
+      queue.push(node);
+    }
+  }
+  for (let index = 0; index < queue.length; index += 1) {
+    const node = queue[index]!;
+    for (const importer of importers.get(node) ?? []) {
+      if (distance.has(importer)) continue;
+      distance.set(importer, distance.get(node)! + 1);
+      queue.push(importer);
+    }
+  }
+
+  const violations: Violation[] = [];
+  for (const [file, list] of edges) {
+    if (!isUiFile(file)) continue;
+    for (const { line, specifier, target } of list) {
+      const steps = distance.get(target);
+      if (steps === undefined || steps === 0) continue;
+      const chain = [file, target];
+      for (let node = target; distance.get(node)! > 0; ) {
+        const next = edges.get(node)!.find((edge) => distance.get(edge.target) === distance.get(node)! - 1)!.target;
+        chain.push(next);
+        node = next;
+      }
+      violations.push({
+        file,
+        line,
+        specifier,
+        reason: `reaches src/main/plugins/ through ${chain.join(' -> ')} (ADR-0047 clause 9)`,
+      });
+    }
+  }
+  return violations;
+}
+
 function main(): void {
   const repoRoot = path.resolve(process.argv[2] ?? '.');
   const { files, problems } = listFiles(repoRoot);
@@ -405,15 +523,17 @@ function main(): void {
   const shown = (file: string): string => path.relative(repoRoot, file).split(path.sep).join('/');
   const codeFiles = listCodeFiles(repoRoot);
   const posixRoot = repoRoot.split(path.sep).join('/');
+  const codeTexts = new Map(codeFiles.map((file) => [shown(file), readFileSync(file, 'utf8')]));
   const violations = [
     ...files.flatMap((file) => checkFile(file, readFileSync(file, 'utf8'), repoRoot)),
     ...sourceFiles.flatMap((file) => checkSourceFile(file, readFileSync(file, 'utf8'))),
-    ...codeFiles.flatMap((file) =>
-      checkRunnerImports(shown(file), readFileSync(file, 'utf8'), posixRoot).map((violation) => ({
-        ...violation,
-        file,
-      })),
+    ...[...codeTexts].flatMap(([file, text]) =>
+      checkRunnerImports(file, text, posixRoot).map((violation) => ({ ...violation, file: path.join(repoRoot, file) })),
     ),
+    ...checkTransitivePluginImports(codeTexts, posixRoot).map((violation) => ({
+      ...violation,
+      file: path.join(repoRoot, violation.file),
+    })),
   ];
   if (violations.length > 0 || problems.length > 0) {
     console.error('Plugin boundary violations (see ADR-0046 clauses 5, 6 and 9, and ADR-0047 clause 9):');
@@ -425,7 +545,7 @@ function main(): void {
     return;
   }
   console.log(
-    `lint:plugins: ${files.length} file(s) under protocol/ import only Node built-ins and protocol/ files, and the example plugin only the path, process, url and util built-ins. ${sourceFiles.length} file(s) under src/ hold no schema copy. ${codeFiles.length} script(s) respect the plugin runner import rule.`,
+    `lint:plugins: ${files.length} file(s) under protocol/ import only Node built-ins and protocol/ files, and the example plugin only the path, process, url and util built-ins. ${sourceFiles.length} file(s) under src/ hold no schema copy. ${codeFiles.length} script(s) respect the plugin runner import rule, and no renderer or preload file reaches src/main/plugins/ through other files.`,
   );
 }
 

@@ -171,6 +171,14 @@ A plugin is either a single executable or a folder that holds a `dashboard-plugi
 
 The app reads the manifest as data and validates it against `manifest.schema.json` before it shows the review screen. It never acts on a `dashboard-plugin.json` that a scanned repo happens to contain.
 
+### What the approval hashes cover
+
+When you approve a plugin, the app stores a SHA-256 hash of two files only: the command file and, for a folder plugin, `dashboard-plugin.json`. Before each run the app hashes both again. On a mismatch it disables the plugin and runs nothing until you review it again ([ADR-0047](../docs/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 7).
+
+The app starts the plugin by its path. The plugin loads any other file it needs, such as a script or library beside the command, by its own path. The hashes don't cover those files.
+
+The hashes catch a file that changed between one review and the next. They don't catch a program on your machine that swaps a file between the app's check and the spawn. The app doesn't sandbox a plugin: the plugin runs with your full rights ([ADR-0048](../docs/adr/0048-the-network-and-read-only-lockdowns-bind-the-app-s.md) clause 5).
+
 ## Changing the protocol
 
 When a change makes a fixture that used to pass now fail, or removes a field, it is a breaking change. It must do both of these ([ADR-0046](../docs/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md) clause 8):

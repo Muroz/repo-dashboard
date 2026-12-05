@@ -4,40 +4,34 @@
 // still use it.
 
 import { createHash } from 'node:crypto';
-import { readFile, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { PluginApprovedHashes, PluginRecord } from '../../shared/types';
+import { hashPluginFile, readPluginFileCapped } from './pluginFiles';
 
 /** The file name of a folder plugin's manifest. */
 export const MANIFEST_FILE = 'dashboard-plugin.json';
 
+/** The largest `dashboard-plugin.json` the app reads, in bytes. */
+export const MANIFEST_MAX_BYTES = 262144;
+
 export interface PluginFileHashes {
   /**
    * The file to spawn: `record.path` for an executable, or the manifest's
-   * `command` joined to the folder. `null` when a folder plugin's manifest is
-   * missing or names no command inside the folder.
+   * `command` joined to the folder. `null` when a folder plugin's manifest
+   * can't be read or names no command inside the folder.
    */
   commandPath: string | null;
-  /** SHA-256 of the command file in hex, or `null` when it can't be read. */
+  /** SHA-256 of the command file in hex, or `null` when it can't be read or is not a regular file. */
   command: string | null;
-  /** Folder plugins only: SHA-256 of the manifest in hex, or `null` when it can't be read. */
+  /**
+   * Folder plugins only: SHA-256 of the manifest in hex, or `null` when it
+   * can't be read, is not a regular file or is larger than MANIFEST_MAX_BYTES.
+   */
   manifest?: string | null;
 }
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
-
-async function readOrNull(file: string): Promise<Buffer | null> {
-  try {
-    return await readFile(file);
-  } catch {
-    return null;
-  }
-}
-
-async function hashOrNull(file: string): Promise<string | null> {
-  const bytes = await readOrNull(file);
-  return bytes === null ? null : sha256(bytes);
-}
 
 /**
  * The command path a manifest names, or `null` when the manifest isn't JSON,
@@ -67,18 +61,19 @@ async function commandInFolder(folder: string, manifest: Buffer): Promise<string
 /**
  * Hashes the command file and, for a folder plugin, `dashboard-plugin.json`.
  * The manifest's bytes are read once, so the hash and the command it names
- * come from the same read.
+ * come from the same read. A file that is missing, is not a regular file or,
+ * for the manifest, is larger than MANIFEST_MAX_BYTES gets a `null` hash.
  */
 export async function hashPluginFiles(record: Pick<PluginRecord, 'path' | 'kind'>): Promise<PluginFileHashes> {
   if (record.kind === 'executable') {
-    return { commandPath: record.path, command: await hashOrNull(record.path) };
+    return { commandPath: record.path, command: await hashPluginFile(record.path) };
   }
-  const manifestBytes = await readOrNull(path.join(record.path, MANIFEST_FILE));
-  if (manifestBytes === null) return { commandPath: null, command: null, manifest: null };
+  const manifestBytes = await readPluginFileCapped(path.join(record.path, MANIFEST_FILE), MANIFEST_MAX_BYTES);
+  if (manifestBytes === null || manifestBytes === 'too-large') return { commandPath: null, command: null, manifest: null };
   const commandPath = await commandInFolder(record.path, manifestBytes);
   return {
     commandPath,
-    command: commandPath === null ? null : await hashOrNull(commandPath),
+    command: commandPath === null ? null : await hashPluginFile(commandPath),
     manifest: sha256(manifestBytes),
   };
 }
