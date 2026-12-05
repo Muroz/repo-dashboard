@@ -99,6 +99,10 @@ export const URL_PARSE_ALLOWLIST: AllowlistEntry[] = [
     file: 'shared/externalUrl.ts',
     reason: 'Checks links the user writes in a note before the browser opens them, never a git remote.',
   },
+  {
+    file: 'main/plugins/openPluginLink.ts',
+    reason: 'Checks that a link from a plugin document is https before the user confirms it, never a git remote.',
+  },
 ];
 
 const REMOTE_URL_MODULE = 'main/git/remoteUrl.ts';

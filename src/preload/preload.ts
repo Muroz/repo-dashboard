@@ -185,6 +185,9 @@ const api: RepoDashboardApi = {
     remove(path) {
       return ipcRenderer.invoke(IPC_CHANNELS.pluginsRemove, path);
     },
+    openLink(url) {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginsOpenLink, url);
+    },
   },
 };
 

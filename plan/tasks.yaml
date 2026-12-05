@@ -5466,7 +5466,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-108
-    status: todo
+    status: done
     title: "openPluginLink: open an https plugin link only after a main-process
       confirmation"
     description: Adds src/main/plugins/openPluginLink.ts, an IPC channel for it in
