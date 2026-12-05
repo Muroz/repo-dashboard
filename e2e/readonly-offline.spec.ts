@@ -5,7 +5,7 @@
 // two spy logs for this test, named by `E2E_GIT_LOG` and `E2E_NET_LOG` (see
 // `src/main/e2eLog.ts`).
 
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -18,6 +18,7 @@ import {
   buildFixtureTree,
   buildManyRepos,
   porcelainStatus,
+  writeFixtureSettings,
 } from './fixtures/buildFixtures';
 
 const APP_DIR = path.resolve(__dirname, '..');
@@ -44,7 +45,7 @@ function makeWorkspace(): Workspace {
 /** Launches with default settings but for the root, or with the counts setting on and the network blocked. */
 async function launch(ws: Workspace, root: string, showHostCounts = false): Promise<ElectronApplication> {
   const settings = { roots: [root], ...(showHostCounts ? { showHostCounts } : {}) };
-  writeFileSync(path.join(ws.userDataDir, 'settings.json'), JSON.stringify(settings));
+  writeFixtureSettings(ws.userDataDir, settings);
   const blocked = showHostCounts ? blockNetwork(path.join(ws.base, 'home')) : { args: [], env: {} };
   return _electron.launch({
     args: [APP_DIR, `--user-data-dir=${ws.userDataDir}`, ...blocked.args],

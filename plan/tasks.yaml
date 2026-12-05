@@ -4731,7 +4731,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-091
-    status: todo
+    status: done
     title: "PluginErrorCard: one plain-text error card for every failed plugin result"
     description: Adds `src/renderer/plugins/PluginErrorCard.tsx`, which shows a
       failed `PluginRunResult` in place of the plugin's content, so a failing
@@ -5575,7 +5575,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-111
-    status: todo
+    status: done
     title: "E2E harness: seed the example plugin as an approved, enabled plugin"
     description: Adds a helper to e2e/fixtures/buildFixtures.ts that writes a
       settings file recording the example plugin from protocol/examples/ as

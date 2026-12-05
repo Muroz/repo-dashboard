@@ -6,6 +6,10 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+// Only the hashing module: fixtures must never import the plugin runner
+// (ADR-0047 clause 9).
+import { hashPluginFiles, type PluginFileHashes } from '../../src/main/plugins/pluginHash';
+import type { PluginApprovedHashes, PluginRecord, Settings } from '../../src/shared/types';
 
 /** The repos `buildFixtureTree` makes, by folder name under the root. */
 export const FIXTURE_REPOS = {
@@ -246,6 +250,57 @@ export function buildManyRepos(root: string, configDir: string, count: number): 
  */
 export function fixtureGit(dir: string, configDir: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd: dir, env: fixtureGitEnv(path.join(configDir, 'gitconfig')), encoding: 'utf8' });
+}
+
+/**
+ * The folder that holds the protocol's example plugin. End-to-end tests run
+ * against this plugin only (ADR-0046 clauses 9 and 10).
+ */
+export const PROTOCOL_EXAMPLES_DIR = path.resolve(__dirname, '../../protocol/examples');
+
+/** The example folder plugin, stored by absolute path as the app stores plugins. */
+export const EXAMPLE_PLUGIN_DIR = path.join(PROTOCOL_EXAMPLES_DIR, 'example-plugin');
+
+/** The `settings.json` fields a fixture writes. Any field left out takes the app's default. */
+export type FixtureSettings = Partial<Settings>;
+
+/**
+ * Writes `settings.json` in `userDataDir` with exactly `settings`. It adds no
+ * `plugins` field, so the app launches with no plugin, as ADR-0047 clause 16
+ * expects of the default-settings specs.
+ */
+export function writeFixtureSettings(userDataDir: string, settings: FixtureSettings): void {
+  writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify(settings));
+}
+
+/**
+ * Turns `hashPluginFiles` output into the hashes a settings record stores.
+ * Throws when the command or manifest could not be hashed, so a broken
+ * example fails the fixture instead of loading as a disabled plugin.
+ */
+export function approvedHashesFrom(hashes: PluginFileHashes): PluginApprovedHashes {
+  if (hashes.command === null || hashes.manifest === null || hashes.manifest === undefined) {
+    throw new Error(`Could not hash the example plugin in ${EXAMPLE_PLUGIN_DIR}`);
+  }
+  return { command: hashes.command, manifest: hashes.manifest };
+}
+
+/**
+ * The record of the example plugin as if the user had approved and enabled
+ * it: its hashes are those of the files on disk now (ADR-0047 clause 7).
+ */
+export async function examplePluginRecord(): Promise<PluginRecord> {
+  const record = { path: EXAMPLE_PLUGIN_DIR, kind: 'folder' } as const;
+  return { ...record, enabled: true, approvedHashes: approvedHashesFrom(await hashPluginFiles(record)) };
+}
+
+/**
+ * Writes `settings.json` in `userDataDir` with `settings` and the example
+ * plugin enabled, so the app launches with a plugin already on. It replaces
+ * any `plugins` field in `settings`.
+ */
+export async function writeExamplePluginSettings(userDataDir: string, settings: FixtureSettings): Promise<void> {
+  writeFixtureSettings(userDataDir, { ...settings, plugins: [await examplePluginRecord()] });
 }
 
 /**
