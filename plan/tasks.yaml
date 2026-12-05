@@ -5709,7 +5709,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-114
-    status: todo
+    status: done
     title: Committed scan benchmark `bench:scan` with a walk vs git-details
       breakdown, and a lint rule banning worker_threads in src/main/scan
     description: "This is the first step of the scanner upgrade: measure before

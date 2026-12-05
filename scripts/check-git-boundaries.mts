@@ -9,6 +9,9 @@
 //
 // Also enforces ADR-0044 clause 1: only src/main/hosts/hostCounts.ts, and
 // tests, may import src/main/git/credentialFill.ts.
+//
+// Also enforces ADR-0051 clause 6: no file under src/main/scan/ imports
+// worker_threads.
 
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -320,6 +323,32 @@ export function findCredentialFillImportViolations(sources: Source[]): string[] 
   return problems;
 }
 
+/** The folder whose files may not import `worker_threads` (ADR-0051 clause 6). */
+export const SCAN_DIR = 'src/main/scan/';
+const WORKER_THREADS = new Set(['worker_threads', 'node:worker_threads']);
+
+/**
+ * Returns one message per import of `worker_threads` or `node:worker_threads`
+ * from a file under `src/main/scan/`, tests included, because the walk stays on
+ * the main thread until an ADR amends ADR-0003 (ADR-0051 clauses 6 and 7).
+ * Static, dynamic, `require` and type imports and re-exports all count; a
+ * comment or a plain string never does.
+ */
+export function findWorkerThreadsImportViolations(sources: Source[]): string[] {
+  const problems: string[] = [];
+  for (const { file, text } of sources) {
+    if (!file.startsWith(SCAN_DIR)) continue;
+    for (const { line, specifier } of moduleSpecifiers(file, text)) {
+      if (WORKER_THREADS.has(specifier)) {
+        problems.push(
+          `${file}:${line}: imports ${specifier}; the scanner stays on the main thread until an ADR amends ADR-0003 (ADR-0051 clause 6)`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
 /** Reads an allowlist from JSON, for tests that need entries other than the real ones. */
 export function parseAllowlist(json: string): AllowlistEntry[] {
   const value: unknown = JSON.parse(json);
@@ -376,15 +405,17 @@ async function main(): Promise<void> {
     ...findGitBoundaryViolations(packageJson, sources),
     ...findRemoteUrlViolations(sources, allowlist),
     ...findCredentialFillImportViolations(sources),
+    ...findWorkerThreadsImportViolations(sources),
   ];
   if (problems.length > 0) {
-    console.error('Git boundary violations found (see ADR-0001, ADR-0026 and ADR-0044):');
+    console.error('Git boundary violations found (see ADR-0001, ADR-0026, ADR-0044 and ADR-0051):');
     for (const problem of problems) console.error(`  ${problem}`);
     process.exit(1);
   }
   console.log(
     'lint:git: git runs only through src/main/git/runGit.ts, only src/main/git/remoteUrl.ts parses remote URLs, ' +
-      `and only ${CREDENTIAL_FILL_IMPORTER} imports ${CREDENTIAL_FILL_MODULE}.`,
+      `only ${CREDENTIAL_FILL_IMPORTER} imports ${CREDENTIAL_FILL_MODULE}, ` +
+      `and no file under ${SCAN_DIR} imports worker_threads.`,
   );
 }
 
