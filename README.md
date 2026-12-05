@@ -163,6 +163,12 @@ The main process also turns down every browser permission, such as camera, micro
 
 Apart from the opt-in fetch and counts, a scan never touches the network. See [ADR-0003](docs/adr/0003-main-process-fs-readdir-scanner-streams-repo-names.md) for how the scanner works and [ADR-0001](docs/adr/0001-read-git-state-only-through-allowlisted-read-only-.md) for the git commands the app may run.
 
+## Plugins
+
+A plugin is a separate program that adds its own views to the app. You add each plugin by hand, and it stays off until you enable it from its review screen ([ADR-0047](docs/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md)).
+
+An enabled plugin runs outside the rules in [Read-only git](#read-only-git) and [Network access](#network-access). Those rules cover the app's own processes: the main process, the window and every git and shell process the app starts. A plugin's own process, and any program it starts, can use the network and run commands in your repos with your full user rights. The review screen tells you this before you enable the plugin. [ADR-0048](docs/adr/0048-the-network-and-read-only-lockdowns-bind-the-app-s.md) records this decision.
+
 ## Fetch troubleshooting
 
 With Fetch on refresh on, a card shows an error when its repo's fetch fails. The card still shows the repo's details from your local copy.

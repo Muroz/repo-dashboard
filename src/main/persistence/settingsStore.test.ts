@@ -12,6 +12,7 @@ import {
   SettingsListCapError,
   createSettingsStore,
   type NewPlugin,
+  type PluginPatch,
   type SettingsStore,
 } from './settingsStore';
 import { createWriteQueue } from './writeQueue';
@@ -518,10 +519,10 @@ describe('plugin records (ADR-0047 clause 1)', () => {
     });
 
     it('never changes the path or kind, even when the patch holds them', async () => {
-      const store = await storeWith([size]);
-      const patch = { path: '/elsewhere', kind: 'folder', enabled: true } as unknown as { enabled: boolean };
-      await expect(store.updatePlugin(size.path, patch)).resolves.toEqual({ ok: true });
-      expect(onDisk().plugins).toEqual([{ ...size, enabled: true }]);
+      const store = await storeWith([lint]);
+      const patch = { path: '/elsewhere', kind: 'executable', enabled: false } as unknown as { enabled: boolean };
+      await expect(store.updatePlugin(lint.path, patch)).resolves.toEqual({ ok: true });
+      expect(onDisk().plugins).toEqual([{ ...lint, enabled: false }]);
     });
 
     it('returns unknown-plugin for a path not stored and leaves the file unchanged', async () => {
@@ -548,10 +549,80 @@ describe('plugin records (ADR-0047 clause 1)', () => {
       const queue = queueOf();
       queue.mockClear();
       const add = store.addPlugin({ path: size.path, kind: 'executable' });
-      const enable = store.updatePlugin(size.path, { enabled: true });
+      const hashes = { command: 'c9' };
+      const enable = store.updatePlugin(size.path, { enabled: true, approvedHashes: hashes });
       await expect(Promise.all([add, enable])).resolves.toEqual([{ ok: true }, { ok: true }]);
       expect(queue).toHaveBeenCalledTimes(2);
-      expect(onDisk().plugins).toEqual([{ ...size, enabled: true }]);
+      expect(onDisk().plugins).toEqual([{ ...size, enabled: true, approvedHashes: hashes }]);
+    });
+  });
+
+  // ADR-0047 clause 7: a plugin with no approved hashes never stays enabled.
+  describe('enabled with no approved hashes', () => {
+    const hashes = { command: 'c9' };
+
+    it.each([
+      { name: 'enabled true and null hashes', entry: { ...size, enabled: true }, loads: size },
+      { name: 'enabled false and null hashes', entry: size, loads: size },
+      { name: 'enabled true and hashes', entry: lint, loads: lint },
+      { name: 'enabled false and hashes', entry: { ...lint, enabled: false }, loads: { ...lint, enabled: false } },
+    ])('loads an entry with $name', async ({ entry, loads }) => {
+      const result = await loadFile({ plugins: [entry] });
+      expect(result.settings.plugins).toEqual([loads]);
+    });
+
+    it.each([
+      { name: 'enables a plugin with null hashes', from: size, patch: { enabled: true }, stores: size },
+      {
+        name: 'clears the hashes of an enabled plugin',
+        from: lint,
+        patch: { approvedHashes: null },
+        stores: { ...lint, enabled: false, approvedHashes: null },
+      },
+      {
+        name: 'enables and clears the hashes together',
+        from: lint,
+        patch: { enabled: true, approvedHashes: null },
+        stores: { ...lint, enabled: false, approvedHashes: null },
+      },
+      {
+        name: 'enables a plugin with hashes',
+        from: { ...lint, enabled: false },
+        patch: { enabled: true },
+        stores: lint,
+      },
+      {
+        name: 'enables and approves together',
+        from: size,
+        patch: { enabled: true, approvedHashes: hashes },
+        stores: { ...size, enabled: true, approvedHashes: hashes },
+      },
+    ])('updatePlugin $name', async ({ from, patch, stores }) => {
+      const store = await storeWith([from as PluginRecord]);
+      await expect(store.updatePlugin(from.path, patch as PluginPatch)).resolves.toEqual({ ok: true });
+      expect(onDisk().plugins).toEqual([stores]);
+      expect(store.get().plugins).toEqual([stores]);
+    });
+
+    it.each([
+      { name: 'enabled true and null hashes', plugin: { ...size, enabled: true }, accepted: false },
+      { name: 'enabled false and null hashes', plugin: size, accepted: true },
+      { name: 'enabled true and hashes', plugin: lint, accepted: true },
+    ])('save and update with $name', async ({ plugin, accepted }) => {
+      const store = await loadedStore();
+      const before = readFileSync(settingsFile(), 'utf8');
+      const settings = { ...store.get(), plugins: [plugin] };
+      const viaSave = store.save(settings);
+      const viaUpdate = store.update(() => settings);
+      if (accepted) {
+        await expect(viaSave).resolves.toBeUndefined();
+        await expect(viaUpdate).resolves.toEqual(settings);
+        expect(onDisk().plugins).toEqual([plugin]);
+      } else {
+        await expect(viaSave).rejects.toThrow('Invalid settings');
+        await expect(viaUpdate).rejects.toThrow('Invalid settings');
+        expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+      }
     });
   });
 

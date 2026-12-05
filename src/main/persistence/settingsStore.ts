@@ -69,7 +69,7 @@ const isPluginRecord = (value: unknown): value is PluginRecord =>
   isPluginPath(value.path) &&
   isPluginKind(value.kind) &&
   typeof value.enabled === 'boolean' &&
-  (value.approvedHashes === null || isApprovedHashes(value.approvedHashes));
+  (value.approvedHashes === null ? value.enabled === false : isApprovedHashes(value.approvedHashes));
 
 const isPluginList = (value: unknown): value is PluginRecord[] =>
   Array.isArray(value) &&
@@ -106,9 +106,10 @@ export function isSettings(value: unknown): value is Settings {
  * Reads the `plugins` list from parsed file contents. A missing or non-list
  * value loads as `[]`. An entry with a missing or relative path, an unknown
  * kind or a non-boolean `enabled` is dropped, as is a second entry for the
- * same path, and the other entries stay. Malformed `approvedHashes` load as
- * `null` with `enabled: false`, so the plugin must pass review again before
- * it runs (ADR-0047 clause 7). Unknown keys are dropped.
+ * same path, and the other entries stay. An entry whose `approvedHashes` is
+ * `null` or malformed loads as `null` with `enabled: false`, so the plugin
+ * must pass review again before it runs (ADR-0047 clause 7). Unknown keys are
+ * dropped.
  */
 export function pluginsFromFile(value: unknown): PluginRecord[] {
   if (!Array.isArray(value)) return [];
@@ -119,9 +120,7 @@ export function pluginsFromFile(value: unknown): PluginRecord[] {
     const { path, kind, enabled, approvedHashes } = entry;
     if (!isPluginPath(path) || !isPluginKind(kind) || typeof enabled !== 'boolean' || paths.has(path)) continue;
     paths.add(path);
-    if (approvedHashes === null) {
-      plugins.push({ path, kind, enabled, approvedHashes: null });
-    } else if (isApprovedHashes(approvedHashes)) {
+    if (isApprovedHashes(approvedHashes)) {
       const { command, manifest } = approvedHashes;
       const hashes = manifest === undefined ? { command } : { command, manifest };
       plugins.push({ path, kind, enabled, approvedHashes: hashes });
@@ -293,8 +292,9 @@ export interface SettingsStore {
    */
   addPlugin(plugin: NewPlugin): Promise<PluginResult>;
   /**
-   * Changes `enabled` or `approvedHashes` of the plugin stored at `path`.
-   * Returns `unknown-plugin`, and writes nothing, when no plugin has that path.
+   * Changes `enabled` or `approvedHashes` of the plugin stored at `path`. A
+   * plugin left with `approvedHashes: null` is stored with `enabled: false`,
+   * whatever the patch says (ADR-0047 clause 7). Returns `unknown-plugin`, and writes nothing, when no plugin has that path.
    * Rejects with `Invalid settings`, and writes nothing, when the patch holds a
    * bad value.
    */
@@ -485,6 +485,7 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
         const next = { ...plugins[index]! };
         if (patch.enabled !== undefined) next.enabled = patch.enabled;
         if (patch.approvedHashes !== undefined) next.approvedHashes = patch.approvedHashes;
+        if (next.approvedHashes === null) next.enabled = false;
         return { result: PLUGIN_OK, next: plugins.map((plugin, i) => (i === index ? next : plugin)) };
       }),
 
