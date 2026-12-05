@@ -55,6 +55,10 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'test/renderer-boundaries.test.ts',
   // Runs scripts/check-network-boundaries.mts with node, never git.
   'test/network-boundaries.test.ts',
+  // Names child_process only as a module the example plugin may not import.
+  'scripts/check-plugin-boundaries.mts',
+  // Runs scripts/check-plugin-boundaries.mts with node, never git.
+  'test/plugin-boundaries.test.ts',
   // Runs the example plugin under protocol/examples/, never git.
   'test/unit/examplePlugin.test.ts',
 ]);

@@ -5246,7 +5246,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-104
-    status: todo
+    status: done
     title: Create the plugin boundary check script and its test, with a rule that
       the example plugin imports no file-system or process module
     description: Creates scripts/check-plugin-boundaries.mts and
