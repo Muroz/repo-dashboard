@@ -1,5 +1,5 @@
 // The one map from an upstream state to the status tone that colours it
-// (ADR-0017 clause 5). R-42 in docs/prd.md requires each card to show its
+// (ADR-0017 clause 5). R-42 in docs/flow/prd.md requires each card to show its
 // branch's upstream state in colour, next to the counts and a text label.
 // Each tone has `--color-status-<tone>-fg` and `--color-status-<tone>-bg`
 // tokens in both themes of tokens.css.

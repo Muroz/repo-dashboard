@@ -474,7 +474,7 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
       groupState = emptyGroupState();
       if (result.kind === 'missing') {
         // First launch: save the defaults, so the default root stays put even
-        // if the home folder changes later (requirement R-8 in `docs/prd.md`).
+        // if the home folder changes later (requirement R-8 in `docs/flow/prd.md`).
         // The app never creates the root folder itself. A failed save still
         // lets the app run on the defaults; the next edit tries again.
         try {

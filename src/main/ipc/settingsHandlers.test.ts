@@ -165,7 +165,7 @@ describe('settings handlers', () => {
 
     it('adds the chosen folder exactly as picked, saves it, starts a scan for the asking window and returns the roots', async () => {
       const { invoke, showOpenDialog, event, startScan, scansStarted } = await setup();
-      // This path doesn't exist. The scan reports that, not this handler (requirement R-7 in `docs/prd.md`).
+      // This path doesn't exist. The scan reports that, not this handler (requirement R-7 in `docs/flow/prd.md`).
       showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/Volumes/link/../code'] });
       await expect(invoke(IPC_CHANNELS.settingsAddRootViaPicker)).resolves.toEqual([
         HOME_CODING(),

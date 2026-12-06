@@ -1,5 +1,5 @@
 // Decides whether the repo list shows its entries or one of its two empty
-// states (requirement R-8 in `docs/prd.md`).
+// states (requirement R-8 in `docs/flow/prd.md`).
 
 import type { RepoEntry } from '../../shared/types';
 import type { RootError } from '../store/scanStore';

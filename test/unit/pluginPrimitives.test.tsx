@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The plugin view primitives (R-107 and R-108 in docs/prd.md, ADR-0049):
+// The plugin view primitives (R-107 and R-108 in docs/flow/prd.md, ADR-0049):
 // each component shows every field its schema defines, renders plugin strings
 // only as text, and PluginView keeps drawing the other entries when one is bad.
 

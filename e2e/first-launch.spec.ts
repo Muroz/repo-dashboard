@@ -1,5 +1,5 @@
 // Launches the built app for the first time with a temp HOME that has no
-// `Coding` folder (requirement R-8 in `docs/prd.md`). The app must show the
+// `Coding` folder (requirement R-8 in `docs/flow/prd.md`). The app must show the
 // add-root empty state, and write its settings and notes only inside userData
 // (ADR-0004 clauses 1 and 3).
 

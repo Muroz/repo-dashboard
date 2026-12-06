@@ -1,8 +1,8 @@
 # Repo Dashboard plugin protocol
 
-This is version 0 of the protocol between Repo Dashboard and its plugins. `protocol/version.json` holds the version number, and no other file defines it. The protocol version is separate from the app version in `package.json` ([ADR-0046](../docs/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md)).
+This is version 0 of the protocol between Repo Dashboard and its plugins. `protocol/version.json` holds the version number, and no other file defines it. The protocol version is separate from the app version in `package.json` ([ADR-0046](../docs/flow/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md)).
 
-A plugin is any executable that answers two verbs, `describe` and `status`, as a short-lived process that prints one JSON value. A plugin returns data, never UI. The app draws that data with its own components ([ADR-0049](../docs/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)).
+A plugin is any executable that answers two verbs, `describe` and `status`, as a short-lived process that prints one JSON value. A plugin returns data, never UI. The app draws that data with its own components ([ADR-0049](../docs/flow/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)).
 
 The JSON Schemas in `schemas/` are the contract. Where this prose and a schema disagree, the schema wins. `validate.mjs` checks output against them, and ADR-0046 clause 4 makes it the one validator for both the app and `plugin-check`.
 
@@ -22,7 +22,7 @@ A fixture file is named `<schema>.<case>.json`. For example, `fixtures/invalid/b
 
 ## Verbs
 
-The app starts the plugin with an argv array and no shell, so arguments reach the plugin exactly as listed here ([ADR-0047](../docs/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 10).
+The app starts the plugin with an argv array and no shell, so arguments reach the plugin exactly as listed here ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 10).
 
 ### `describe`
 
@@ -45,10 +45,10 @@ Prints the primitives and actions for one view. `<view-id>` is the `view` of one
 
 - **Success.** The plugin exits with code 0 and prints exactly one JSON value on stdout, which matches the verb's schema.
 - **Failure.** A non-zero exit code is an error, and so is stdout that isn't JSON or JSON that fails the schema. The app then draws an error card in place of the view and draws none of the output.
-- **Limits.** The app kills a run that takes more than 10 seconds, or that prints more than 1,048,576 bytes on stdout and stderr combined, and treats it as an error ([ADR-0047](../docs/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 10).
+- **Limits.** The app kills a run that takes more than 10 seconds, or that prints more than 1,048,576 bytes on stdout and stderr combined, and treats it as an error ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 10).
 - **stderr.** Free text for people. The app shows at most 4096 characters of it, as plain text in the error card.
 
-Treat every run as independent. The app calls a plugin only at launch, on Refresh and when you open one of its pages, never on a timer ([ADR-0047](../docs/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 13).
+Treat every run as independent. The app calls a plugin only at launch, on Refresh and when you open one of its pages, never on a timer ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 13).
 
 ## Describe output
 
@@ -84,19 +84,19 @@ The four kinds:
 | `nav.page` | A top-level page in the app's navigation, with a toolbar. |
 | `settings.section` | A section in Settings that draws the plugin's settings fields. |
 
-The `repo.card` slot keeps the same height whatever the plugin returns, including errors and loading ([ADR-0049](../docs/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clause 9).
+The `repo.card` slot keeps the same height whatever the plugin returns, including errors and loading ([ADR-0049](../docs/flow/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clause 9).
 
 ### when
 
 `when.files` lists file or folder names, such as `.flows.yaml` or `package.json`. The contribution shows only on repos whose top folder holds at least one of them. The list needs at least one entry.
 
-Each entry is a bare name that matches `^[^/]+$`, so it holds no `/`. The app compares the entries only with the names that the scanner's `fs.readdir` returns for the repo's top folder. It never opens or reads a file to apply `when` ([ADR-0049](../docs/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clause 13).
+Each entry is a bare name that matches `^[^/]+$`, so it holds no `/`. The app compares the entries only with the names that the scanner's `fs.readdir` returns for the repo's top folder. It never opens or reads a file to apply `when` ([ADR-0049](../docs/flow/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clause 13).
 
 A contribution with no `when` applies to every repo.
 
 ### statusOnRefresh
 
-By default the app calls `status` for a view at launch and on Refresh. A contribution with `statusOnRefresh: false` is never called then. The app calls it only when you open its page, and keeps the last result in memory for the rest of the session ([ADR-0047](../docs/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clauses 14 and 15). Use it for slow views.
+By default the app calls `status` for a view at launch and on Refresh. A contribution with `statusOnRefresh: false` is never called then. The app calls it only when you open its page, and keeps the last result in memory for the rest of the session ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clauses 14 and 15). Use it for slow views.
 
 ### Settings fields
 
@@ -110,7 +110,7 @@ Each settings field has these fields, and no others:
 
 The app draws the fields only for a plugin whose `contributions` include a `settings.section`. Without one, the plugin declares no settings, whatever `settingsFields` holds.
 
-Version 0 has no secret field type. The app stores field values in its plain settings file, so a plugin that needs a credential must keep it itself ([ADR-0049](../docs/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clause 12).
+Version 0 has no secret field type. The app stores field values in its plain settings file, so a plugin that needs a credential must keep it itself ([ADR-0049](../docs/flow/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clause 12).
 
 ### Reading settings values
 
@@ -149,7 +149,7 @@ Each action has a `label` (a non-empty string) and a `target`. In version 0 the 
 { "label": "Open flow", "target": { "page": "flow-detail" } }
 ```
 
-Any other target fails the schema, such as `{"url": "https://example.com"}` or `{"command": "ls"}`. The schema checks only the shape. The app's plugin runner also checks that the page id exists in the plugin's latest `describe` ([ADR-0049](../docs/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clause 11).
+Any other target fails the schema, such as `{"url": "https://example.com"}` or `{"command": "ls"}`. The schema checks only the shape. The app's plugin runner also checks that the page id exists in the plugin's latest `describe` ([ADR-0049](../docs/flow/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clause 11).
 
 ### Primitives
 
@@ -167,11 +167,11 @@ Every primitive has a `type` that names it. The app draws every string as plain 
 
 A tone is one of `neutral`, `accent`, `success`, `warning` and `error`, the same status tones the app uses for its own badges.
 
-The `document` primitive supports headings, paragraphs, lists, code blocks, tables, bold, italics, block quotes, links and `mermaid` code blocks. The app shows raw HTML as text and drops images. A link opens only if it uses `https:`, and only after you confirm the full URL. Mermaid diagrams render in strict mode, and a diagram that fails to parse shows as its source ([ADR-0049](../docs/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clauses 4 to 8).
+The `document` primitive supports headings, paragraphs, lists, code blocks, tables, bold, italics, block quotes, links and `mermaid` code blocks. The app shows raw HTML as text and drops images. A link opens only if it uses `https:`, and only after you confirm the full URL. Mermaid diagrams render in strict mode, and a diagram that fails to parse shows as its source ([ADR-0049](../docs/flow/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clauses 4 to 8).
 
 ## Folder plugins and the manifest
 
-A plugin is either a single executable or a folder that holds a `dashboard-plugin.json` manifest. The manifest holds every [describe field](#describe-output) plus `command`, the path of the executable to run. `command` is relative to the folder, so it must not start with `/`. It must resolve to a file inside the folder, or the app refuses the plugin ([ADR-0047](../docs/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 4).
+A plugin is either a single executable or a folder that holds a `dashboard-plugin.json` manifest. The manifest holds every [describe field](#describe-output) plus `command`, the path of the executable to run. `command` is relative to the folder, so it must not start with `/`. It must resolve to a file inside the folder, or the app refuses the plugin ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 4).
 
 ```json
 {
@@ -190,15 +190,15 @@ The app reads the manifest as data and validates it against `manifest.schema.jso
 
 ### What the approval hashes cover
 
-When you approve a plugin, the app stores a SHA-256 hash of two files only: the command file and, for a folder plugin, `dashboard-plugin.json`. Before each run the app hashes both again. On a mismatch it disables the plugin and runs nothing until you review it again ([ADR-0047](../docs/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 7).
+When you approve a plugin, the app stores a SHA-256 hash of two files only: the command file and, for a folder plugin, `dashboard-plugin.json`. Before each run the app hashes both again. On a mismatch it disables the plugin and runs nothing until you review it again ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 7).
 
 The app starts the plugin by its path. The plugin loads any other file it needs, such as a script or library beside the command, by its own path. The hashes don't cover those files.
 
-The hashes catch a file that changed between one review and the next. They don't catch a program on your machine that swaps a file between the app's check and the spawn. The app doesn't sandbox a plugin: the plugin runs with your full rights ([ADR-0048](../docs/adr/0048-the-network-and-read-only-lockdowns-bind-the-app-s.md) clause 5).
+The hashes catch a file that changed between one review and the next. They don't catch a program on your machine that swaps a file between the app's check and the spawn. The app doesn't sandbox a plugin: the plugin runs with your full rights ([ADR-0048](../docs/flow/adr/0048-the-network-and-read-only-lockdowns-bind-the-app-s.md) clause 5).
 
 ## Changing the protocol
 
-When a change makes a fixture that used to pass now fail, or removes a field, it is a breaking change. It must do both of these ([ADR-0046](../docs/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md) clause 8):
+When a change makes a fixture that used to pass now fail, or removes a field, it is a breaking change. It must do both of these ([ADR-0046](../docs/flow/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md) clause 8):
 
 1. Raise `protocolVersion` in `version.json`, and the `const` in `describe.schema.json` and `status.schema.json` with it.
 2. Add a note to the changelog below that names the version and says what an existing plugin must change.

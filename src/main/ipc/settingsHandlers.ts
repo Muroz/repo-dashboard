@@ -125,7 +125,7 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
     if (result.canceled || picked === undefined) return null;
     // Saved as picked, symlinks and all: the scanner resolves the root itself
     // (ADR-0007 clause 1) and reports a missing or unreadable one
-    // (requirement R-7 in `docs/prd.md`).
+    // (requirement R-7 in `docs/flow/prd.md`).
     // This channel resolves to the roots, so a full list comes back as a
     // rejection that carries the cap message.
     const added = await addToList(async () => (await store().addRoot(picked)).roots);

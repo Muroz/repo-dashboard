@@ -28,7 +28,7 @@ export const UNMATCHED: unique symbol = Symbol('unmatched');
 /** A configured root path, as in `scanStarted`, or `UNMATCHED`. */
 export type FolderErrorGroup = string | typeof UNMATCHED;
 
-// The app targets macOS only (docs/prd.md), where `\` is a legal file name
+// The app targets macOS only (docs/flow/prd.md), where `\` is a legal file name
 // character, so `/` is the only separator.
 function trimSeparators(path: string): string {
   const trimmed = path.replace(/\/+$/, '');

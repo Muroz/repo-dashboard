@@ -14,10 +14,10 @@
 // except that `plugins/MermaidBlock.tsx` may use `dangerouslySetInnerHTML` for
 // the SVG Mermaid draws. Only that file may import `mermaid`, and no file may
 // import a module from a URL. The rules are in:
-// - ADR-0025, docs/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md
-// - ADR-0024 clause 2, docs/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md
-// - ADR-0034 clauses 1, 2 and 4, docs/adr/0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md
-// - ADR-0035 clause 3, docs/adr/0035-theme-preview-swatches-read-fixed-theme-preview-to.md
+// - ADR-0025, docs/flow/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md
+// - ADR-0024 clause 2, docs/flow/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md
+// - ADR-0034 clauses 1, 2 and 4, docs/flow/adr/0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md
+// - ADR-0035 clause 3, docs/flow/adr/0035-theme-preview-swatches-read-fixed-theme-preview-to.md
 // - ADR-0042 clause 5
 // - ADR-0038 clause 4
 // - ADR-0041 clause 5

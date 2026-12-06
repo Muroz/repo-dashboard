@@ -1,7 +1,7 @@
 // Fails when a `var(--name)` in the renderer names a custom property that no
 // stylesheet under the folder declares. The browser resolves such a reference
 // to nothing, or to its fallback, and no other check notices. The rules are in
-// ADR-0023, docs/adr/0023-every-var-name-in-the-renderer-names-a-custom-prop.md.
+// ADR-0023, docs/flow/adr/0023-every-var-name-in-the-renderer-names-a-custom-prop.md.
 //
 // Usage: tsx scripts/check-css-vars.mts [folder]   (default: src/renderer)
 //

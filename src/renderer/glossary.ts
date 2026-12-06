@@ -4,7 +4,7 @@
 //
 // Keep every entry plain static text, with no URL or link: the app loads no
 // remote content (clause 1 of
-// `docs/adr/0002-the-app-makes-no-network-requests-any-future-fetch.md`).
+// `docs/flow/adr/0002-the-app-makes-no-network-requests-any-future-fetch.md`).
 // `glossary.test.ts` checks this.
 
 /** How a card styles the label, so the Legend can show the same sample. */

@@ -2318,7 +2318,7 @@ tasks:
       - "`src/main/openers.ts` near line 11: the `CODE_FALLBACK_DIRS` comment
         names who acts (the app, when it looks for the VS Code binary)."
       - "`src/main/ipc/settingsHandlers.test.ts` near line 85: the comment says
-        R-7 is in `docs/prd.md`."
+        R-7 is in `docs/flow/prd.md`."
       - '`src/renderer/components/EntryNote.test.tsx` near line 105: the comment
         no longer says "accepts exactly" and states the limit tested.'
       - '`src/main/notes/reconcile.ts` near line 60: the `reconcileNotes` doc
@@ -2333,14 +2333,14 @@ tasks:
         line 34: the doc comment says what a null edge style means."
       - "`src/renderer/components/repoCard/RepoCard.test.tsx` near line 54: the
         `paintedColors` doc comment describes the value it returns."
-      - "`docs/adr/0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md`
+      - "`docs/flow/adr/0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md`
         near line 24 says `rev-parse` still runs before a refused fetch. The
         second-header case near line 25 stays in the refusing-side list."
       - "`test/integration/fetch.integration.test.ts` line 1: the header comment
         covers the ADR-0014 rows."
       - "`src/main/git/repoFilters.ts` near line 43: the `PROGRAM_KEYS` comment
         covers the `lfsurl` entries."
-      - '`docs/adr/0016-the-fast-forward-is-refused-when-the-repo-s-config-could-steer-a-global-filter-or-move-the-work-tree.md`
+      - '`docs/flow/adr/0016-the-fast-forward-is-refused-when-the-repo-s-config-could-steer-a-global-filter-or-move-the-work-tree.md`
         near line 34 lists every kind of key that blocks an update, and near line
         30 names the rows meant by "a row for each".'
       - "`src/renderer/notes/extensions.ts` near line 38: the `LineBreak` doc
@@ -5227,7 +5227,7 @@ tasks:
     status: done
     title: Mark ADR-0001 and ADR-0002 as amended and describe plugins in the README
     description: This task adds an `Amended by ADR-0048` line to the Relations
-      sections of the ADR-0001 and ADR-0002 files in docs/adr/ and changes nothing
+      sections of the ADR-0001 and ADR-0002 files in docs/flow/adr/ and changes nothing
       else in them. It adds a Plugins section to README.md saying that an enabled
       plugin is a separate program that may use the network and run commands, as
       its review screen shows.
@@ -5247,7 +5247,7 @@ tasks:
         Fetch on refresh section is unchanged.
     outOfScope:
       - "Review screen wording: T-092."
-      - Requirement text in docs/prd.md, which the flow updates.
+      - Requirement text in docs/flow/prd.md, which the flow updates.
     risk: low
     estimate: S
   - id: T-104
@@ -5693,7 +5693,7 @@ tasks:
         On `warn` it calls `console.warn` with the returned message, and on `fail`
         the test fails with the returned message. The test body in this diff holds
         no numeric literal 3000 or 4000.
-      - The ADR-0005 file in `docs/adr/` gains exactly one line in its Relations
+      - The ADR-0005 file in `docs/flow/adr/` gains exactly one line in its Relations
         section, `Amended by ADR-0050`, using the id that ADR-0050 is assigned.
         The diff leaves its Context, Decision and Consequences sections unchanged.
       - "`pnpm test` and `pnpm run test:e2e` pass."
@@ -5969,7 +5969,7 @@ tasks:
         changes between reviews, but not a local program swapping a file between
         the check and the spawn. The text claims no sandboxing (ADR-0048 clause
         5).
-      - "plan/tasks.yaml T-092 gains an acceptance criterion requiring the review
+      - "docs/flow/tasks.yaml T-092 gains an acceptance criterion requiring the review
         screen to show a sentence with the same meaning as the SPEC.md text: the
         hashes cover only the command file and manifest, between reviews."
       - pnpm run typecheck, pnpm test and pnpm run build pass.
@@ -6059,7 +6059,7 @@ tasks:
         fixed stand-in for the e2e background load, and (d) it gains a `Before
         (scan end, --load 4)` section with that command's output on the current
         scanner. The existing Baseline section is unchanged."
-      - In `docs/adr/0051-the-scanner-upgrade-is-measured-first-by-a-committ.md`,
+      - In `docs/flow/adr/0051-the-scanner-upgrade-is-measured-first-by-a-committ.md`,
         the diff adds only one `Amended by` line, in the Relations section, naming
         the ADR that records ADR-0052. Its Context, Decision and Consequences are
         unchanged.
@@ -6247,7 +6247,7 @@ tasks:
       - "Cutting git calls per repo: T-115."
       - A size below 4 or above 8, which needs a new ADR that amends ADR-0003
         clause 6 (ADR-0054 clause 5).
-      - Any edit to ADR files under `docs/adr/`. The size stays within ADR-0003's
+      - Any edit to ADR files under `docs/flow/adr/`. The size stays within ADR-0003's
         'about 8', so nothing there is amended.
       - A separate limit or pool for plugins, which ADR-0054 clause 4 forbids.
       - Changing the e2e limits, which stay 3000 ms and 4000 ms (ADR-0052 clause
