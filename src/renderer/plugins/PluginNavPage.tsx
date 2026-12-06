@@ -53,7 +53,7 @@ export interface PluginNavPageProps {
   /** The stored path of the plugin that declares the page. */
   pluginPath: string;
   pageId: string;
-  /** The page title from the plugin's `describe`. */
+  /** The page title from the plugin's `describe`, or the page id when the plugin gives no title. */
   title: string;
 }
 

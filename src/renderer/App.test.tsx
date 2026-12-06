@@ -378,6 +378,8 @@ describe('App plugin nav pages', () => {
   const toolbar = () => within(screen.getByRole('toolbar', { name: 'Plugin page' }));
   const open = (name: string) => act(async () => void fireEvent.click(within(pluginNav()!).getByRole('button', { name })));
   const refresh = () => act(async () => void fireEvent.click(toolbar().getByRole('button', { name: 'Refresh' })));
+  // The repo list's search box, which renders even with no repos.
+  const repoSearch = () => screen.getByLabelText('Search repos');
 
   it('render no nav row with no enabled plugin, or with enabled plugins that declare no nav.page', () => {
     const openPage = vi.fn(async () => page('unused'));
@@ -407,8 +409,9 @@ describe('App plugin nav pages', () => {
     expect(toolbar().getByRole('heading').textContent).toBe('<b>Lint overview</b>');
     expect(screen.getByText('no lint errors')).toBeTruthy();
     expect(screen.getByRole('region', { name: '<b>Lint overview</b>' })).toBeTruthy();
-    // The repo list hides while the page shows.
+    // The page shows and the repo list hides.
     expect(screen.getByText('no lint errors').closest('[hidden]')).toBeNull();
+    expect(repoSearch().closest('[hidden]')).not.toBeNull();
   });
 
   it('call openPage once more, still with no repo, on each toolbar Refresh click', async () => {
@@ -440,6 +443,7 @@ describe('App plugin nav pages', () => {
     expect(screen.queryByText('first')).toBeNull();
     expect(screen.getByRole('status').textContent).toBe('Loading…');
     expect(toolbar().getByRole('button', { name: /Refresh/ }).hasAttribute('disabled')).toBe(true);
+    expect(toolbar().getByRole('progressbar', { name: 'Loading' })).toBeTruthy();
 
     await act(async () => answer(page('second')));
     expect(screen.getByText('second')).toBeTruthy();
@@ -501,6 +505,44 @@ describe('App plugin nav pages', () => {
     expect(pluginNav()).toBeNull();
     expect(pageToolbar()).toBeNull();
     expect(repos.getAttribute('aria-current')).toBe('page');
+    expect(repoSearch().closest('[hidden]')).toBeNull();
+  });
+
+  const lintCard: EnabledPlugin = { path: PLUGIN, contributions: [lint.contributions[0]!] };
+  const lintRenamed: EnabledPlugin = {
+    path: PLUGIN,
+    contributions: [{ kind: 'nav.page', id: 'summary', title: 'Lint summary', view: 'overview' }],
+  };
+  const size: EnabledPlugin = { path: OTHER, contributions: [{ kind: 'nav.page', id: 'sizes', view: 'sizes' }] };
+
+  it.each<[string, readonly EnabledPlugin[], boolean]>([
+    ['its plugin is disabled', [], false],
+    ['its plugin no longer declares a nav.page', [lintCard], false],
+    ['its plugin renames the page id', [lintRenamed], false],
+    ['the page moves to another plugin path', [{ ...lint, path: OTHER }], false],
+    ['another plugin is enabled', [lint, size], true],
+    ['the same contributions arrive again', [lint], true],
+  ])('when %s and the page then lists again, keep it open only if it never left', async (_name, next, stays) => {
+    const openPage = vi.fn(async () => page('ok'));
+    const plugins = renderApp(openPage);
+    await open('<b>Lint overview</b>');
+
+    await act(async () => plugins.setContributions(next));
+    await act(async () => plugins.setContributions([lint]));
+    const entry = within(pluginNav()!).getByRole('button', { name: '<b>Lint overview</b>' });
+    const repos = within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name: 'Repos' });
+    if (stays) {
+      expect(pageToolbar()).not.toBeNull();
+      expect(entry.getAttribute('aria-current')).toBe('page');
+      expect(repos.getAttribute('aria-current')).toBeNull();
+    } else {
+      expect(pageToolbar()).toBeNull();
+      expect(entry.getAttribute('aria-current')).toBeNull();
+      expect(repos.getAttribute('aria-current')).toBe('page');
+      expect(repoSearch().closest('[hidden]')).toBeNull();
+    }
+    // Only the user's click opened the page.
+    expect(openPage).toHaveBeenCalledTimes(1);
   });
 
   it('close the page when the user picks another view', async () => {
@@ -508,6 +550,7 @@ describe('App plugin nav pages', () => {
     await open('<b>Lint overview</b>');
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name: 'Orphaned notes' }));
     expect(pageToolbar()).toBeNull();
+    expect(repoSearch().closest('[hidden]')).not.toBeNull();
     expect(within(pluginNav()!).getByRole('button', { name: '<b>Lint overview</b>' }).getAttribute('aria-current')).toBeNull();
   });
 });

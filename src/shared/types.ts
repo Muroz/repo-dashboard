@@ -524,7 +524,6 @@ export interface PluginDescribe {
     /** `false` keeps the view out of launch and Refresh calls (ADR-0047 clause 14). */
     statusOnRefresh?: boolean;
     when?: { files: string[] };
-    title?: string;
   }[];
   /** The schema requires it; test fixtures that never read it may leave it out. */
   settingsFields?: PluginSettingField[];

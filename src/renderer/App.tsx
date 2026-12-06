@@ -175,8 +175,15 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
   const navPage = chosenView === 'pluginPage' ? pageEntries.find((entry) => isNavPage(entry, openNavPage)) : undefined;
   // A page the plugin store no longer lists, for example because its plugin
   // is no longer enabled, stops rendering (ADR-0047 clause 16). The repo list
-  // shows instead.
-  const view: View = chosenView === 'pluginPage' && navPage === undefined ? 'repos' : chosenView;
+  // shows instead, and the effect below forgets the page, so listing it again
+  // doesn't reopen it.
+  const pageGone = chosenView === 'pluginPage' && navPage === undefined;
+  const view: View = pageGone ? 'repos' : chosenView;
+  useEffect(() => {
+    if (!pageGone) return;
+    setView('repos');
+    setOpenNavPage(null);
+  }, [pageGone]);
   // A `nav.page` takes no repo, so this never passes one (ADR-0049 clause 14).
   const openNavPageView = useCallback(
     (pluginPath: string, pageId: string) => api.plugins.openPage(pluginPath, pageId),
