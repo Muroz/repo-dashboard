@@ -25,9 +25,11 @@ import {
   createPluginRegistry,
   MANIFEST_MAX_BYTES,
   type ContributionWhen,
+  type PluginRegistry,
   type PluginRegistryDeps,
   type PluginReview,
 } from '../../src/main/plugins/registry';
+import { pluginContributions } from '../../src/main/plugins/pluginIpc';
 import { ensureShellEnv } from '../../src/main/plugins/shellEnv';
 import { detectProjectTypes } from '../../src/main/project/detectProjectTypes';
 import { runScan } from '../../src/main/scan/orchestrator';
@@ -595,6 +597,122 @@ describe('disable and remove', () => {
       message: 'No plugin is stored at that path.',
     });
     expect(recordOf(store, file)?.enabled).toBe(true);
+  });
+});
+
+describe('the reviewed describe behind plugins:contributions', () => {
+  // A runner with no describe of its own, so every answer comes from the registry.
+  const contributionsOf = (store: SettingsStore, registry: PluginRegistry) =>
+    pluginContributions({
+      listPlugins: () => store.get().plugins,
+      runner: { latestDescribe: () => null, nextDescribe: () => ({ settled: new Promise(() => {}), cancel: () => {} }) },
+      registry,
+      runningScan: () => null,
+    });
+
+  it('returns the reviewed manifest contributions after a folder approve, and none after disable, spawning nothing', async () => {
+    const { registry, store } = await setup();
+    const { folder } = folderPlugin();
+    await registry.addPickedPlugin(folder);
+    await registry.approve(folder, hashesOf(await registry.getReview(folder)));
+    await expect(contributionsOf(store, registry)).resolves.toEqual([{ path: folder, contributions: MANIFEST.contributions }]);
+
+    await registry.disable(folder);
+    await expect(contributionsOf(store, registry)).resolves.toEqual([]);
+    // Enabled again in the store without a new approve: the reviewed describe is gone.
+    await store.updatePlugin(folder, { enabled: true });
+    await expect(contributionsOf(store, registry)).resolves.toEqual([]);
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it("returns the executable's confirmWarning contributions after approve, with no spawn beyond that describe", async () => {
+    const { registry, store } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'));
+    await registry.addPickedPlugin(stub.file);
+    await registry.approve(stub.file, hashesOf(await registry.confirmWarning(stub.file)));
+    expect(spawnSpy).toHaveBeenCalledTimes(1);
+    await expect(contributionsOf(store, registry)).resolves.toEqual([{ path: stub.file, contributions: DESCRIBE.contributions }]);
+    expect(spawnSpy).toHaveBeenCalledTimes(1);
+    expect(stub.runs()).toBe(1);
+
+    await registry.remove(stub.file);
+    expect(registry.reviewedDescribe(stub.file, { command: shaOf(stub.file) })).toBeNull();
+  });
+
+  it('keeps no describe for an executable approved without a confirmWarning at the same hash', async () => {
+    const { registry, store } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'));
+    await registry.addPickedPlugin(stub.file);
+    const reviewed = hashesOf(await registry.confirmWarning(stub.file));
+    writeStub(stub.file, { ...DESCRIBE, name: 'Changed' });
+    await expect(registry.approve(stub.file, { command: shaOf(stub.file) })).resolves.toEqual({ ok: true });
+    expect(reviewed.command).not.toBe(shaOf(stub.file));
+    await expect(contributionsOf(store, registry)).resolves.toEqual([]);
+  });
+
+  // The stub prints whatever `output` holds, so its hash stays the same while
+  // its describe changes.
+  function switchableStub() {
+    const dir = tempDir();
+    const output = path.join(dir, 'output');
+    const file = path.join(dir, 'tool');
+    writeFileSync(output, JSON.stringify(DESCRIBE));
+    writeFileSync(file, `#!/usr/bin/env node\nprocess.stdout.write(require('fs').readFileSync(${JSON.stringify(output)}, 'utf8'));\n`);
+    chmodSync(file, 0o755);
+    return { file, print: (text: string) => writeFileSync(output, text) };
+  }
+
+  it.each([
+    ['breaks the schema', '{}'],
+    ['is not JSON', 'nope'],
+    ['is empty', ''],
+  ])('keeps no describe when a later confirmWarning at the same hash fails because its output %s', async (_case, text) => {
+    const { registry, store } = await setup();
+    const stub = switchableStub();
+    await registry.addPickedPlugin(stub.file);
+    const first = hashesOf(await registry.confirmWarning(stub.file));
+    stub.print(text);
+    const second = await registry.confirmWarning(stub.file);
+    expect(second).toMatchObject({ stage: 'review', hashes: first, result: { ok: false } });
+    await expect(registry.approve(stub.file, first)).resolves.toEqual({ ok: true });
+    await expect(contributionsOf(store, registry)).resolves.toEqual([]);
+  });
+
+  it('keeps the describe of the latest confirmWarning when it succeeds at the same hash', async () => {
+    const { registry, store } = await setup();
+    const stub = switchableStub();
+    await registry.addPickedPlugin(stub.file);
+    const first = hashesOf(await registry.confirmWarning(stub.file));
+    const renamed = { ...DESCRIBE, contributions: [{ kind: 'repo.card', id: 'other', title: 'Other', view: 'summary' }] };
+    stub.print(JSON.stringify(renamed));
+    await registry.confirmWarning(stub.file);
+    await registry.approve(stub.file, first);
+    await expect(contributionsOf(store, registry)).resolves.toEqual([{ path: stub.file, contributions: renamed.contributions }]);
+  });
+
+  it('drops the earlier reviewed describe when an executable is approved again without a confirmWarning at the new hash', async () => {
+    const { registry, store } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'));
+    await registry.addPickedPlugin(stub.file);
+    const first = hashesOf(await registry.confirmWarning(stub.file));
+    await registry.approve(stub.file, first);
+    await expect(contributionsOf(store, registry)).resolves.toEqual([{ path: stub.file, contributions: DESCRIBE.contributions }]);
+
+    writeStub(stub.file, { ...DESCRIBE, name: 'Changed' });
+    await expect(registry.approve(stub.file, { command: shaOf(stub.file) })).resolves.toEqual({ ok: true });
+    await expect(contributionsOf(store, registry)).resolves.toEqual([]);
+    expect(registry.reviewedDescribe(stub.file, first)).toBeNull();
+  });
+
+  it('returns the reviewed describe only at the hashes approved with it', async () => {
+    const { registry } = await setup();
+    const { folder } = folderPlugin();
+    await registry.addPickedPlugin(folder);
+    const hashes = hashesOf(await registry.getReview(folder));
+    await registry.approve(folder, hashes);
+    expect(registry.reviewedDescribe(folder, hashes)?.contributions).toEqual(MANIFEST.contributions);
+    expect(registry.reviewedDescribe(folder, { ...hashes, command: sha('other') })).toBeNull();
+    expect(registry.reviewedDescribe(folder, { command: hashes.command })).toBeNull();
   });
 });
 

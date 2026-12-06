@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { RepoDashboardApi, RepoDetails } from '../shared/types';
+import type { PluginRunResult, PluginStatus, RepoDashboardApi, RepoDetails } from '../shared/types';
 import { CommitsProvider } from './components/CommitListDisclosure';
 import { controlStyles } from './components/controlStyles';
 import { NotesProvider } from './components/EntryNote';
@@ -21,7 +21,15 @@ import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';
 import { PluginCardProvider } from './plugins/PluginCardSlot';
 import { PluginNavPage } from './plugins/PluginNavPage';
-import { createPluginStore, navPages, type NavPage, type PluginStore } from './store/pluginStore';
+import { PluginRepoPage } from './plugins/PluginRepoPage';
+import {
+  createPluginStore,
+  navPages,
+  type HeldContribution,
+  type NavPage,
+  type PluginState,
+  type PluginStore,
+} from './store/pluginStore';
 import { createScanStore, selectListedEntries, type ScanStore } from './store/scanStore';
 import { createWorktreeRowsStore, worktreeListsFromScan } from './store/worktreeRowsStore';
 import { OrphanedNotesView } from './views/OrphanedNotes';
@@ -97,7 +105,7 @@ const styles = stylex.create({
   },
 });
 
-type View = 'repos' | 'orphans' | 'settings' | 'pluginPage';
+type View = 'repos' | 'orphans' | 'settings' | 'pluginPage' | 'repoPage';
 
 /** Which `nav.page` is open: the plugin's stored path and the page id (ADR-0049 clause 14). */
 interface OpenNavPage {
@@ -105,8 +113,29 @@ interface OpenNavPage {
   pageId: string;
 }
 
+/** Which `repo.page` is open: the plugin's stored path, the page id and the realpath of the repo whose card opened it. */
+interface OpenRepoPage extends OpenNavPage {
+  repoRealpath: string;
+  /** True when the plugin declared no such page at the click. The page then shows a `STALE` card and App never calls main. */
+  missing: boolean;
+}
+
+const MISSING_PAGE: PluginRunResult<PluginStatus> = {
+  ok: false,
+  kind: 'STALE',
+  message: "The plugin's latest describe declares no such page.",
+  stderr: '',
+};
+const answerMissingPage = () => Promise.resolve(MISSING_PAGE);
+
 const isNavPage = (entry: NavPage, page: OpenNavPage | null): boolean =>
   page !== null && entry.pluginPath === page.pluginPath && entry.id === page.pageId;
+
+/** The `repo.page` contribution that `page` names, if its plugin is enabled and still declares it. */
+function findRepoPage(state: PluginState, page: OpenNavPage | null): HeldContribution | undefined {
+  if (page === null) return undefined;
+  return state.contributions.get(page.pluginPath)?.find((c) => c.kind === 'repo.page' && c.id === page.pageId);
+}
 
 /** The views with a text tab. Settings has a gear icon button instead (ADR-0034 clause 8). */
 const TEXT_VIEWS: readonly { id: View; label: string }[] = [
@@ -140,9 +169,43 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
 
   const worktreeRows = useMemo(() => createWorktreeRowsStore(api), [api]);
 
+  // False until the cards may paint: a `contributions()` answer is in the
+  // store, the newest call failed, or main reports no enabled plugin. Every
+  // card then has its plugin slot from first paint (ADR-0049 clause 9).
+  const [pluginsReady, setPluginsReady] = useState(false);
+
+  // Only the newest `contributions()` answer is applied, so an older call
+  // that resolves late can't bring back a plugin the user just disabled.
+  // Because a newer call drops the older answer, a failed newest call asks
+  // once more before it gives up, so the store doesn't keep an answer older
+  // than both.
+  const contributionsCall = useRef(0);
+  const loadContributions = useCallback(async () => {
+    const call = ++contributionsCall.current;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        const enabled = await api.plugins.contributions();
+        if (call !== contributionsCall.current) return;
+        pluginStore.setContributions(enabled);
+        setPluginsReady(true);
+        return;
+      } catch (error) {
+        console.error('Could not read plugin contributions', error);
+        if (call !== contributionsCall.current) return;
+      }
+    }
+    setPluginsReady(true);
+  }, [api, pluginStore]);
+
   useEffect(() => {
+    // The id of the newest `scanStarted`, as `scanFinished` carries none.
+    let scanId: number | null = null;
     const unsubscribe = api.onScanEvent((event) => {
-      if (event.type === 'scanStarted') updatedSinceScanStart.current.clear();
+      if (event.type === 'scanStarted') {
+        updatedSinceScanStart.current.clear();
+        scanId = event.scanId ?? null;
+        if (scanId !== null) pluginStore.scanStarted(scanId);
+      }
       if ((event.type === 'repoDetails' || event.type === 'repoError') && updatedSinceScanStart.current.has(event.id)) {
         return;
       }
@@ -151,17 +214,36 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
         // Only a finished scan's lists are whole; one repo's mid-scan result
         // must not close sections (ADR-0019 clause 5, ADR-0028).
         worktreeRows.reconcile(worktreeListsFromScan(store.getState().entries.values()));
+        // Entries are keyed by realpath.
+        if (scanId !== null) pluginStore.scanFinished(scanId, store.getState().entries.keys());
+        // The scan may have run a plugin's first `describe`, which an earlier
+        // answer had to leave out. Main runs no plugin to answer.
+        void loadContributions();
         setScansFinished((count) => count + 1);
       }
     });
     const unsubscribeCounts = api.onHostCounts((message) => store.addHostCounts(message));
+    const unsubscribeCards = api.plugins.onCardResult((result) => pluginStore.applyResult(result));
     // Subscribe first so no event from the launch scan is missed.
     api.startScan();
+    // Asked after `startScan`, so main already runs the launch scan whose
+    // `describe` calls the answer waits for.
+    void loadContributions();
+    api.plugins.list().then(
+      (records) => {
+        if (!records.some((record) => record.enabled)) setPluginsReady(true);
+      },
+      (error: unknown) => {
+        console.error('Could not list plugins', error);
+        setPluginsReady(true);
+      },
+    );
     return () => {
       unsubscribe();
       unsubscribeCounts();
+      unsubscribeCards();
     };
-  }, [api, store, worktreeRows]);
+  }, [api, store, worktreeRows, pluginStore, loadContributions]);
 
   // A reattach changes which entry a note shows on, so notes reload then too.
   const [notesChanged, setNotesChanged] = useState(0);
@@ -176,31 +258,59 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
 
   const [chosenView, setView] = useState<View>('repos');
   const [openNavPage, setOpenNavPage] = useState<OpenNavPage | null>(null);
+  const [openRepoPage, setOpenRepoPage] = useState<OpenRepoPage | null>(null);
   const navPage = chosenView === 'pluginPage' ? pageEntries.find((entry) => isNavPage(entry, openNavPage)) : undefined;
+  const repoPage = chosenView === 'repoPage' ? findRepoPage(pluginState, openRepoPage) : undefined;
+  // A missing page keeps its `STALE` card until Back, or until its plugin is
+  // no longer enabled.
+  const repoPageShown =
+    chosenView === 'repoPage' &&
+    openRepoPage !== null &&
+    (openRepoPage.missing ? pluginState.contributions.has(openRepoPage.pluginPath) : repoPage !== undefined);
   // A page the plugin store no longer lists, for example because its plugin
   // is no longer enabled, stops rendering (ADR-0047 clause 16). The repo list
   // shows instead, and the effect below forgets the page, so listing it again
   // doesn't reopen it.
-  const pageGone = chosenView === 'pluginPage' && navPage === undefined;
+  const pageGone = (chosenView === 'pluginPage' && navPage === undefined) || (chosenView === 'repoPage' && !repoPageShown);
   const view: View = pageGone ? 'repos' : chosenView;
   useEffect(() => {
     if (!pageGone) return;
     setView('repos');
     setOpenNavPage(null);
+    setOpenRepoPage(null);
   }, [pageGone]);
   // A `nav.page` takes no repo, so this never passes one (ADR-0049 clause 14).
   const openNavPageView = useCallback(
     (pluginPath: string, pageId: string) => api.plugins.openPage(pluginPath, pageId),
     [api],
   );
+  const openRepoPageView = useCallback(
+    (pluginPath: string, pageId: string, repoRealpath: string) => api.plugins.openPage(pluginPath, pageId, repoRealpath),
+    [api],
+  );
+  const backToRepos = useCallback(() => {
+    setView('repos');
+    setOpenRepoPage(null);
+  }, []);
 
+  // A card action may name a `nav.page` of the same plugin (ADR-0049 clause
+  // 11). Main answers `STALE` to a `nav.page` opened with a repo, so that
+  // target opens the plugin's nav page with no repo instead.
   const pluginCards = useMemo(
     () => ({
       state: pluginState,
-      openPage: (pluginPath: string, pageId: string, repoRealpath: string) =>
-        api.plugins.openPage(pluginPath, pageId, repoRealpath),
+      openPage: (pluginPath: string, pageId: string, repoRealpath: string) => {
+        if (pageEntries.some((entry) => isNavPage(entry, { pluginPath, pageId }))) {
+          setOpenNavPage({ pluginPath, pageId });
+          setView('pluginPage');
+          return;
+        }
+        const missing = findRepoPage(pluginState, { pluginPath, pageId }) === undefined;
+        setOpenRepoPage({ pluginPath, pageId, repoRealpath, missing });
+        setView('repoPage');
+      },
     }),
-    [api, pluginState],
+    [pluginState, pageEntries],
   );
 
   // Settings reads the roots only on mount. Bump `rootsAdded` after a picker
@@ -327,7 +437,9 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
                               foundEntries={entries}
                               commitTimes={state.commitTimes}
                               lastFinishedScanRepos={state.lastFinishedScanRepos}
-                              finding={(state.discovering && state.listed.size === 0) || showHostCounts === null}
+                              finding={
+                                (state.discovering && state.listed.size === 0) || showHostCounts === null || !pluginsReady
+                              }
                               groups={groups.groups}
                               members={groups.members}
                               groupsLoaded={groups.loaded}
@@ -371,6 +483,19 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
           title={navPage.title ?? navPage.id}
         />
       )}
+      {repoPageShown && openRepoPage !== null && (
+        <PluginRepoPage
+          // A new key for another page or repo, so its call and result start fresh.
+          key={`${openRepoPage.pluginPath}\0${openRepoPage.pageId}\0${openRepoPage.repoRealpath}`}
+          openPage={openRepoPage.missing ? answerMissingPage : openRepoPageView}
+          pluginPath={openRepoPage.pluginPath}
+          pageId={openRepoPage.pageId}
+          repoRealpath={openRepoPage.repoRealpath}
+          title={repoPage?.title ?? openRepoPage.pageId}
+          repoName={state.entries.get(openRepoPage.repoRealpath)?.name ?? openRepoPage.repoRealpath}
+          onBack={backToRepos}
+        />
+      )}
       <div hidden={view !== 'settings'}>
         <SettingsView
           api={api}
@@ -378,6 +503,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
           reloadKey={rootsAdded}
           onAllowFastForwardChange={setAllowFastForward}
           onShowHostCountsChange={setShowHostCounts}
+          onPluginsChanged={loadContributions}
         />
       </div>
     </main>

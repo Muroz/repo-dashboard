@@ -67,6 +67,19 @@ export interface PluginRunner {
    * hashes the files; `runPlugin` still checks them before each run.
    */
   latestDescribe(pluginPath: string): PluginDescribe | null;
+  /**
+   * Waits for a `describe` of `pluginPath` that a `runPlugin` call runs,
+   * including one already running. `settled` resolves with the first valid
+   * output, or with `null` once every running `describe` of that path has
+   * failed. Never spawns and never starts a `describe`. Call `cancel` once you
+   * stop waiting, so the waiter is dropped.
+   */
+  nextDescribe(pluginPath: string): DescribeWait;
+}
+
+export interface DescribeWait {
+  settled: Promise<PluginDescribe | null>;
+  cancel(): void;
 }
 
 type Failure = Extract<PluginRunResult, { ok: false }>;
@@ -87,10 +100,99 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
     return cached !== undefined && cached.key === hashKey(record) ? cached.value : null;
   };
 
+  // Callers of `nextDescribe` still waiting, per plugin path.
+  const waiters = new Map<string, Set<(describe: PluginDescribe | null) => void>>();
+  const describeSettled = (pluginPath: string, describe: PluginDescribe | null): void => {
+    const waiting = waiters.get(pluginPath);
+    waiters.delete(pluginPath);
+    for (const resolve of waiting ?? []) resolve(describe);
+  };
+
+  // The number of `describe` runs of each path not yet settled. A failed one
+  // tells waiters `null` only when no other run of that path could still
+  // succeed; a valid one tells them its output at once.
+  const describesRunning = new Map<string, number>();
+  const trackDescribe = async (
+    pluginPath: string,
+    start: () => Promise<PluginRunResult<PluginDescribe>>,
+  ): Promise<PluginRunResult<PluginDescribe>> => {
+    describesRunning.set(pluginPath, (describesRunning.get(pluginPath) ?? 0) + 1);
+    let result: PluginRunResult<PluginDescribe> | undefined;
+    try {
+      result = await start();
+      return result;
+    } finally {
+      const left = (describesRunning.get(pluginPath) ?? 1) - 1;
+      if (left === 0) describesRunning.delete(pluginPath);
+      else describesRunning.set(pluginPath, left);
+      // `result` is undefined when `start` threw.
+      if (result?.ok === true) describeSettled(pluginPath, result.value);
+      else if (left === 0) describeSettled(pluginPath, null);
+    }
+  };
+
   const runDescribe = async (record: PluginRecord, commandPath: string): Promise<PluginRunResult<PluginDescribe>> => {
     const env = pluginSettingsEnv(cachedDescribe(record), record);
     const result = await spawnAndValidate<PluginDescribe>(commandPath, ['describe'], 'describe.schema.json', env);
     if (result.ok) describes.set(record.path, { key: hashKey(record), value: result.value });
+    return result;
+  };
+
+  const run = async (request: RunPluginRequest): Promise<PluginRunResult<PluginDescribe | PluginStatus>> => {
+    const record = deps.getStore().get().plugins.find((plugin) => plugin.path === request.pluginPath);
+    if (record === undefined || !record.enabled || record.approvedHashes === null) {
+      return fail('STALE', 'The plugin is not stored or not enabled.');
+    }
+
+    const hashes = await hashPluginFiles(record);
+    if (hashes.commandPath === null || !hashesMatch(record, hashes, record.approvedHashes)) {
+      try {
+        await deps.getStore().updatePlugin(record.path, { enabled: false });
+      } catch {
+        return fail('NEEDS_REVIEW', 'A plugin file is missing or changed since approval, and the app could not save the plugin as disabled.');
+      }
+      return fail('NEEDS_REVIEW', 'A plugin file is missing or changed since approval, so the app disabled the plugin.');
+    }
+    const { commandPath } = hashes;
+
+    if (request.verb === 'describe') return runDescribe(record, commandPath);
+    if (request.verb !== 'status') return fail('STALE', 'Unknown verb.');
+
+    const { viewId, repoRealpath } = request;
+    // A request that arrives over IPC may break its type. A missing viewId
+    // would otherwise match a contribution that declares no view.
+    if (typeof viewId !== 'string') return fail('STALE', 'The request names no view.');
+    if (repoRealpath !== undefined && deps.scannedRepos.get(repoRealpath) === undefined) {
+      return fail('STALE', 'The repo is not in the latest scan.');
+    }
+
+    const cached = cachedDescribe(record);
+    let describe: PluginDescribe;
+    if (cached !== null) {
+      describe = cached;
+    } else {
+      const result = await trackDescribe(record.path, () => runDescribe(record, commandPath));
+      if (!result.ok) return result;
+      describe = result.value;
+    }
+    if (!describe.contributions.some((contribution) => contribution.view === viewId)) {
+      return fail('STALE', "The plugin's latest describe declares no such view.");
+    }
+
+    // `--repo` and the realpath stay two argv elements, so no part of the
+    // path can be read as another option.
+    const args = ['status', '--view', viewId, ...(repoRealpath === undefined ? [] : ['--repo', repoRealpath])];
+    const env = pluginSettingsEnv(describe, record);
+    const result = await spawnAndValidate<PluginStatus>(commandPath, args, 'status.schema.json', env);
+    if (!result.ok) return result;
+
+    const pages = new Set(
+      describe.contributions.filter((contribution) => PAGE_KINDS.has(contribution.kind)).map((contribution) => contribution.id),
+    );
+    const badAction = (result.value.actions ?? []).findIndex((action) => !pages.has(action.target.page));
+    if (badAction !== -1) {
+      return fail('SCHEMA', `/actions/${badAction}/target/page names no repo.page or nav.page in the latest describe`);
+    }
     return result;
   };
 
@@ -100,62 +202,29 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
       return record === undefined ? null : cachedDescribe(record);
     },
 
-    async runPlugin(request) {
-      const record = deps.getStore().get().plugins.find((plugin) => plugin.path === request.pluginPath);
-      if (record === undefined || !record.enabled || record.approvedHashes === null) {
-        return fail('STALE', 'The plugin is not stored or not enabled.');
-      }
+    nextDescribe(pluginPath) {
+      let resolve!: (describe: PluginDescribe | null) => void;
+      const settled = new Promise<PluginDescribe | null>((done) => {
+        resolve = done;
+      });
+      const waiting = waiters.get(pluginPath) ?? new Set();
+      waiting.add(resolve);
+      waiters.set(pluginPath, waiting);
+      return {
+        settled,
+        cancel() {
+          waiting.delete(resolve);
+          if (waiting.size === 0 && waiters.get(pluginPath) === waiting) waiters.delete(pluginPath);
+        },
+      };
+    },
 
-      const hashes = await hashPluginFiles(record);
-      if (hashes.commandPath === null || !hashesMatch(record, hashes, record.approvedHashes)) {
-        try {
-          await deps.getStore().updatePlugin(record.path, { enabled: false });
-        } catch {
-          return fail('NEEDS_REVIEW', 'A plugin file is missing or changed since approval, and the app could not save the plugin as disabled.');
-        }
-        return fail('NEEDS_REVIEW', 'A plugin file is missing or changed since approval, so the app disabled the plugin.');
-      }
-      const { commandPath } = hashes;
-
-      if (request.verb === 'describe') return runDescribe(record, commandPath);
-      if (request.verb !== 'status') return fail('STALE', 'Unknown verb.');
-
-      const { viewId, repoRealpath } = request;
-      // A request that arrives over IPC may break its type. A missing viewId
-      // would otherwise match a contribution that declares no view.
-      if (typeof viewId !== 'string') return fail('STALE', 'The request names no view.');
-      if (repoRealpath !== undefined && deps.scannedRepos.get(repoRealpath) === undefined) {
-        return fail('STALE', 'The repo is not in the latest scan.');
-      }
-
-      const cached = cachedDescribe(record);
-      let describe: PluginDescribe;
-      if (cached !== null) {
-        describe = cached;
-      } else {
-        const result = await runDescribe(record, commandPath);
-        if (!result.ok) return result;
-        describe = result.value;
-      }
-      if (!describe.contributions.some((contribution) => contribution.view === viewId)) {
-        return fail('STALE', "The plugin's latest describe declares no such view.");
-      }
-
-      // `--repo` and the realpath stay two argv elements, so no part of the
-      // path can be read as another option.
-      const args = ['status', '--view', viewId, ...(repoRealpath === undefined ? [] : ['--repo', repoRealpath])];
-      const env = pluginSettingsEnv(describe, record);
-      const result = await spawnAndValidate<PluginStatus>(commandPath, args, 'status.schema.json', env);
-      if (!result.ok) return result;
-
-      const pages = new Set(
-        describe.contributions.filter((contribution) => PAGE_KINDS.has(contribution.kind)).map((contribution) => contribution.id),
-      );
-      const badAction = (result.value.actions ?? []).findIndex((action) => !pages.has(action.target.page));
-      if (badAction !== -1) {
-        return fail('SCHEMA', `/actions/${badAction}/target/page names no repo.page or nav.page in the latest describe`);
-      }
-      return result;
+    runPlugin(request) {
+      // Tracked from the start, so a `describe` that fails before it spawns,
+      // for example on a hash mismatch, also settles its waiters.
+      if (request.verb !== 'describe') return run(request);
+      // With the verb `describe`, `run` returns a failure or a describe.
+      return trackDescribe(request.pluginPath, () => run(request) as Promise<PluginRunResult<PluginDescribe>>);
     },
   };
 }

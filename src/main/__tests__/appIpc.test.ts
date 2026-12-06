@@ -138,13 +138,14 @@ describe('the settings update channel and the theme', () => {
 });
 
 describe('the plugin channels', () => {
-  it('registers all nine channels', async () => {
+  it('registers all ten channels', async () => {
     const app = await launch();
     const channels = [...app.handlers.keys()].filter((channel) => channel.startsWith('plugins:')).sort();
     expect(channels).toEqual(
       [
         'plugins:approve',
         'plugins:confirmWarning',
+        'plugins:contributions',
         'plugins:disable',
         'plugins:list',
         'plugins:openLink',
@@ -273,6 +274,21 @@ process.stdout.write(args[0] === 'describe' ? ${JSON.stringify(JSON.stringify(de
       ['status', '--view', 'summary', '--repo', repo],
       ['status', '--view', 'detail-view', '--repo', repo],
     ]);
+  });
+
+  it('answers plugins:contributions asked right after scan:start from the describe that scan runs, and starts none itself', async () => {
+    const { app, plugin } = await launchWithPlugin(true);
+    const contributions = () => app.handlers.get(IPC_CHANNELS.pluginsContributions)!({});
+
+    // With no scan running and no describe yet, it answers at once with nothing.
+    await expect(contributions()).resolves.toEqual([]);
+    expect(plugin.calls()).toEqual([]);
+
+    app.startScan();
+    const answer = contributions();
+    await expect(answer).resolves.toEqual([{ path: plugin.file, contributions: DESCRIBE.contributions }]);
+    await app.scan.idle();
+    expect(plugin.calls().filter(([verb]) => verb === 'describe')).toEqual([['describe']]);
   });
 
   it("lists the settings section from the describe the scan's runner got, and saves a value against it", async () => {

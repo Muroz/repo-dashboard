@@ -21,13 +21,16 @@ beforeEach(() => {
 });
 import type { FolderPickResult } from '../../src/main/ipc/settingsHandlers';
 import { SETTINGS_LIST_CAP, SettingsListCapError } from '../../src/main/persistence/settingsStore';
-import { registerPluginIpc, type OpenPageDeps } from '../../src/main/plugins/pluginIpc';
+import { registerPluginIpc, type OpenPageDeps, type PluginIpcDeps } from '../../src/main/plugins/pluginIpc';
 import type { PluginRegistry } from '../../src/main/plugins/registry';
 import type { ScannedRepo } from '../../src/main/scannedRepos';
 import * as statusCache from '../../src/main/plugins/statusCache';
-import { IPC_CHANNELS, type PluginRecord, type PluginReview } from '../../src/shared/types';
+import { IPC_CHANNELS, type PluginDescribe, type PluginRecord, type PluginReview } from '../../src/shared/types';
 
-const STALE_CHANGE = { ok: false, error: 'STALE', message: 'No plugin is stored at that path.' };
+// Taken from the IPC deps, because only the runner's own test may import the runner (ADR-0047 clause 9).
+type NextDescribe = PluginIpcDeps['runner']['nextDescribe'];
+
+const STALE_CHANGE ={ ok: false, error: 'STALE', message: 'No plugin is stored at that path.' };
 const staleReview = (path: string) => ({ stage: 'refused', path, error: 'STALE', message: 'No plugin is stored at that path.' });
 
 function setup(initial: PluginRecord[] = []) {
@@ -46,12 +49,15 @@ function setup(initial: PluginRecord[] = []) {
     approve: vi.fn<PluginRegistry['approve']>(),
     disable: vi.fn<PluginRegistry['disable']>(async () => ({ ok: true })),
     remove: vi.fn<PluginRegistry['remove']>(async () => ({ ok: true })),
+    reviewedDescribe: vi.fn<PluginRegistry['reviewedDescribe']>(() => null),
   };
   const runner = {
     runPlugin: vi.fn<OpenPageDeps['runner']['runPlugin']>(async () => PAGE_STATUS),
     latestDescribe: vi.fn<OpenPageDeps['runner']['latestDescribe']>(() => PAGE_DESCRIBE),
+    nextDescribe: vi.fn<NextDescribe>(() => ({ settled: new Promise(() => {}), cancel: () => {} })),
   };
   const scannedRepos = { get: vi.fn((realpath: unknown) => (realpath === '/repos/a' ? ({} as ScannedRepo) : undefined)) };
+  const runningScan = vi.fn<() => Promise<unknown> | null>(() => null);
   registerPluginIpc({
     ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
     showOpenDialog,
@@ -59,11 +65,12 @@ function setup(initial: PluginRecord[] = []) {
     listPlugins: () => plugins,
     runner,
     scannedRepos,
+    runningScan,
   });
   const event = { sender: 'window' };
   const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!(event, ...args);
   const registryCalls = () => Object.values(registry).reduce((sum, fn) => sum + fn.mock.calls.length, 0);
-  return { plugins, handlers, showOpenDialog, registry, runner, event, invoke, registryCalls };
+  return { plugins, handlers, showOpenDialog, registry, runner, runningScan, event, invoke, registryCalls };
 }
 
 const PAGE_DESCRIBE = {
@@ -219,6 +226,132 @@ describe('plugins:openPage', () => {
     await invoke(IPC_CHANNELS.pluginsOpenPage, '/p/lint', 'detail', '/repos/a');
     expect(statusCache.get({ pluginPath: '/p/lint', viewId: 'slow-view', repoRealpath: '/repos/a' })?.result).toEqual(PAGE_STATUS);
     statusCache.clear();
+  });
+});
+
+describe('plugins:contributions', () => {
+  const LINT: PluginRecord = { path: '/p/lint', kind: 'folder', enabled: true, approvedHashes: { command: 'c1', manifest: 'm1' } };
+  const SIZE: PluginRecord = { path: '/p/size', kind: 'executable', enabled: true, approvedHashes: { command: 'c2' } };
+  const lintDescribe: PluginDescribe = { contributions: [{ kind: 'repo.card', id: 'card', title: 'Lint', view: 'summary' }] };
+  const sizeDescribe: PluginDescribe = { contributions: [{ kind: 'nav.page', id: 'sizes', title: 'Sizes', view: 'sizes' }] };
+
+  /** A `nextDescribe` whose waits the test settles by hand. */
+  function manualDescribe() {
+    const settle: ((describe: PluginDescribe | null) => void)[] = [];
+    const cancel = vi.fn();
+    const nextDescribe = vi.fn<NextDescribe>(() => ({
+      settled: new Promise((resolve) => settle.push(resolve)),
+      cancel,
+    }));
+    return { nextDescribe, cancel, settle: (describe: PluginDescribe | null) => settle.shift()!(describe) };
+  }
+
+  it('leaves out a disabled plugin and one never approved, and spawns nothing', async () => {
+    const { invoke, runner } = setup([
+      { ...LINT, enabled: false },
+      { path: '/p/new', kind: 'folder', enabled: true, approvedHashes: null },
+      SIZE,
+    ]);
+    runner.latestDescribe.mockImplementation((path) => (path === SIZE.path ? sizeDescribe : lintDescribe));
+    await expect(invoke(IPC_CHANNELS.pluginsContributions)).resolves.toEqual([
+      { path: SIZE.path, contributions: sizeDescribe.contributions },
+    ]);
+    expect(runner.latestDescribe.mock.calls).toEqual([[SIZE.path]]);
+    expect(runner.runPlugin).not.toHaveBeenCalled();
+  });
+
+  it('uses the latest describe when the runner has one, in stored order, and spawns nothing', async () => {
+    const { invoke, runner, registry } = setup([SIZE, LINT]);
+    runner.latestDescribe.mockImplementation((path) => (path === SIZE.path ? sizeDescribe : lintDescribe));
+    registry.reviewedDescribe.mockReturnValue({ contributions: [] });
+    await expect(invoke(IPC_CHANNELS.pluginsContributions)).resolves.toEqual([
+      { path: SIZE.path, contributions: sizeDescribe.contributions },
+      { path: LINT.path, contributions: lintDescribe.contributions },
+    ]);
+    expect(registry.reviewedDescribe).not.toHaveBeenCalled();
+    expect(runner.runPlugin).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the describe approved at the stored hashes, and spawns nothing', async () => {
+    const { invoke, runner, registry } = setup([LINT]);
+    runner.latestDescribe.mockReturnValue(null);
+    registry.reviewedDescribe.mockImplementation((_path, hashes) =>
+      hashes.command === 'c1' && hashes.manifest === 'm1' ? lintDescribe : null,
+    );
+    await expect(invoke(IPC_CHANNELS.pluginsContributions)).resolves.toEqual([
+      { path: LINT.path, contributions: lintDescribe.contributions },
+    ]);
+    expect(registry.reviewedDescribe.mock.calls).toEqual([[LINT.path, LINT.approvedHashes]]);
+    expect(runner.runPlugin).not.toHaveBeenCalled();
+  });
+
+  it('leaves out a plugin whose stored hashes no longer match its approved describe, and spawns nothing', async () => {
+    const { invoke, runner, registry } = setup([{ ...LINT, approvedHashes: { command: 'c9', manifest: 'm1' } }]);
+    runner.latestDescribe.mockReturnValue(null);
+    registry.reviewedDescribe.mockImplementation((_path, hashes) => (hashes.command === 'c1' ? lintDescribe : null));
+    await expect(invoke(IPC_CHANNELS.pluginsContributions)).resolves.toEqual([]);
+    expect(runner.nextDescribe).not.toHaveBeenCalled();
+    expect(runner.runPlugin).not.toHaveBeenCalled();
+  });
+
+  it('waits for the describe the running scan settles, and never starts one', async () => {
+    const { invoke, runner, runningScan } = setup([LINT, SIZE]);
+    const manual = manualDescribe();
+    runner.nextDescribe.mockImplementation(manual.nextDescribe);
+    runner.latestDescribe.mockImplementation((path) => (path === SIZE.path ? sizeDescribe : null));
+    runningScan.mockReturnValue(new Promise(() => {}));
+
+    let answer: unknown;
+    const reply = Promise.resolve(invoke(IPC_CHANNELS.pluginsContributions)).then((value) => (answer = value));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(answer).toBeUndefined();
+    expect(manual.nextDescribe.mock.calls).toEqual([[LINT.path]]);
+
+    manual.settle(lintDescribe);
+    await reply;
+    expect(answer).toEqual([
+      { path: LINT.path, contributions: lintDescribe.contributions },
+      { path: SIZE.path, contributions: sizeDescribe.contributions },
+    ]);
+    expect(manual.cancel).toHaveBeenCalledTimes(1);
+    expect(runner.runPlugin).not.toHaveBeenCalled();
+  });
+
+  it('leaves out a plugin whose describe fails while the scan runs, and spawns nothing', async () => {
+    const { invoke, runner, runningScan } = setup([LINT]);
+    const manual = manualDescribe();
+    runner.nextDescribe.mockImplementation(manual.nextDescribe);
+    runner.latestDescribe.mockReturnValue(null);
+    runningScan.mockReturnValue(new Promise(() => {}));
+    const reply = invoke(IPC_CHANNELS.pluginsContributions);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    manual.settle(null);
+    await expect(reply).resolves.toEqual([]);
+    expect(manual.cancel).toHaveBeenCalledTimes(1);
+    expect(runner.runPlugin).not.toHaveBeenCalled();
+  });
+
+  it('stops waiting when the scan ends with no describe for the plugin', async () => {
+    const { invoke, runner, runningScan } = setup([LINT]);
+    const manual = manualDescribe();
+    runner.nextDescribe.mockImplementation(manual.nextDescribe);
+    runner.latestDescribe.mockReturnValue(null);
+    let endScan: () => void = () => {};
+    runningScan.mockReturnValue(new Promise<void>((resolve) => (endScan = resolve)));
+    const reply = invoke(IPC_CHANNELS.pluginsContributions);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    endScan();
+    await expect(reply).resolves.toEqual([]);
+    expect(manual.cancel).toHaveBeenCalledTimes(1);
+    expect(runner.runPlugin).not.toHaveBeenCalled();
+  });
+
+  it('answers at once, with no wait, when no scan runs', async () => {
+    const { invoke, runner } = setup([LINT]);
+    runner.latestDescribe.mockReturnValue(null);
+    await expect(invoke(IPC_CHANNELS.pluginsContributions)).resolves.toEqual([]);
+    expect(runner.nextDescribe).not.toHaveBeenCalled();
+    expect(runner.runPlugin).not.toHaveBeenCalled();
   });
 });
 

@@ -340,3 +340,105 @@ run 5
 last name over 5 runs: median 284.6 ms, max 305.7 ms
 scan end over 5 runs: median 1353.1 ms, max 1531.6 ms
 ```
+
+## Pool size
+
+ADR-0054 sets `DEFAULT_CONCURRENCY` in `src/main/scan/pool.ts` to the size from 4 to 8 with the lowest max scan end over loaded runs. Git detail, fetch, worktree status and plugin launch and Refresh jobs all share that one limit. Each row below comes from one `pnpm run bench:scan -- --load 4 --pool <n>` run of 5 scans, measured on 2026-12-06 on an Apple M2 with 8 cores. No run printed an invalid-run reason.
+
+| n | Median scan end | Max scan end | Valid runs |
+| --- | --- | --- | --- |
+| 4 | 2327.9 ms | 2363.2 ms | 5 of 5 |
+| 5 | 1952.6 ms | 2005.4 ms | 5 of 5 |
+| 6 | 1577.7 ms | 1658.1 ms | 5 of 5 |
+| 7 (chosen) | 1387.2 ms | 1430.6 ms | 5 of 5 |
+| 8 | 1395.6 ms | 1448.7 ms | 5 of 5 |
+
+Scan end falls steeply from 4 to 7 and levels off between 7 and 8. Size 7 has the lowest max, but only by 18.1 ms, which is within the spread between runs at one size.
+
+## After
+
+The scanner with `DEFAULT_CONCURRENCY` at 7, measured on 2026-12-06 on an Apple M2 with 8 cores. Its max scan end of 1418.5 ms meets the 2500 ms limit of ADR-0052 clause 1, and no run printed an invalid-run reason.
+
+`pnpm run bench:scan -- --load 4`:
+
+```text
+cpu        Apple M2
+cores      8
+platform   darwin 23.6.0, node v22.23.4
+options    --count 100 --runs 5 --load 4 --pool 7
+fixture    100 repos built in 3911.3 ms
+
+run 1
+  repos found              100
+  first name               3.8 ms
+  last name (walk)         232.3 ms
+  details end (git)        1390.9 ms
+  scan end                 1390.9 ms
+  total                    1390.9 ms
+  name to details p50      652.5 ms
+  name to details p95      1099.4 ms
+  name to details max      1158.6 ms
+  event-loop delay p99     8.1 ms
+  event-loop delay max     10.3 ms
+  git calls per repo       5.00
+  pool size                7
+run 2
+  repos found              100
+  first name               1.1 ms
+  last name (walk)         194.6 ms
+  details end (git)        1418.2 ms
+  scan end                 1418.2 ms
+  total                    1418.3 ms
+  name to details p50      623.3 ms
+  name to details p95      1168.6 ms
+  name to details max      1223.6 ms
+  event-loop delay p99     6.3 ms
+  event-loop delay max     6.7 ms
+  git calls per repo       5.00
+  pool size                7
+run 3
+  repos found              100
+  first name               0.8 ms
+  last name (walk)         179.2 ms
+  details end (git)        1418.5 ms
+  scan end                 1418.5 ms
+  total                    1418.5 ms
+  name to details p50      596.5 ms
+  name to details p95      1161.3 ms
+  name to details max      1239.3 ms
+  event-loop delay p99     6.9 ms
+  event-loop delay max     8.0 ms
+  git calls per repo       5.00
+  pool size                7
+run 4
+  repos found              100
+  first name               0.9 ms
+  last name (walk)         124.7 ms
+  details end (git)        1346.7 ms
+  scan end                 1346.7 ms
+  total                    1346.8 ms
+  name to details p50      612.3 ms
+  name to details p95      1155.9 ms
+  name to details max      1222.0 ms
+  event-loop delay p99     3.6 ms
+  event-loop delay max     4.9 ms
+  git calls per repo       5.00
+  pool size                7
+run 5
+  repos found              100
+  first name               1.1 ms
+  last name (walk)         101.4 ms
+  details end (git)        1287.5 ms
+  scan end                 1287.5 ms
+  total                    1287.5 ms
+  name to details p50      602.5 ms
+  name to details p95      1105.7 ms
+  name to details max      1186.1 ms
+  event-loop delay p99     3.3 ms
+  event-loop delay max     4.5 ms
+  git calls per repo       5.00
+  pool size                7
+
+last name over 5 runs: median 179.2 ms, max 232.3 ms
+scan end over 5 runs: median 1390.9 ms, max 1418.5 ms
+```

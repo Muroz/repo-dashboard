@@ -88,6 +88,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     listPlugins: () => deps.getSettingsStore().get().plugins,
     runner: plugins.runner,
     scannedRepos: scan.scannedRepos,
+    runningScan: scan.running,
   });
   return scan;
 }

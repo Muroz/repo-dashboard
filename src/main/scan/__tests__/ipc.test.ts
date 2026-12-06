@@ -85,6 +85,19 @@ describe('scan:start', () => {
     expect(t.scan.mock.calls[0]![0].fetchOnRefresh).toBe(passed);
   });
 
+  it('reports the running scan through running(), and null before and after it', async () => {
+    const t = setup();
+    expect(t.ipc.running()).toBeNull();
+    t.start();
+    const running = t.ipc.running();
+    expect(running).not.toBeNull();
+    await vi.waitFor(() => expect(t.walkCalls).toHaveLength(1));
+    t.release();
+    await running;
+    await t.ipc.idle();
+    expect(t.ipc.running()).toBeNull();
+  });
+
   it('ignores a request while a scan runs, and brackets each run', async () => {
     const t = setup();
     t.start();

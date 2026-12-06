@@ -63,6 +63,16 @@ function fakeApi() {
       // The list waits for the first group load and the counts setting before it shows entries.
       if (name === 'listGroups') return async () => ({ groups: [], members: [] });
       if (name === 'getShowHostCounts') return async () => false;
+      // No plugin is enabled, so the list never waits for plugin contributions.
+      if (name === 'plugins') {
+        return new Proxy({} as RepoDashboardApi['plugins'], {
+          get: (_plugins, call) => {
+            if (call === 'list') return async () => [];
+            if (call === 'onCardResult') return () => () => {};
+            return () => new Promise(() => {});
+          },
+        });
+      }
       return () => new Promise(() => {});
     },
   });

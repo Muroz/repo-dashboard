@@ -369,6 +369,7 @@ describe('preload plugins bridge', () => {
       call: () => api.plugins.openPage('/p/lint', 'home'),
       args: ['plugins:openPage', '/p/lint', 'home', undefined],
     },
+    { method: 'contributions', call: () => api.plugins.contributions(), args: ['plugins:contributions'] },
   ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
     const reply = { ok: false, error: 'STALE', message: 'gone' };
     electron.invoke.mockResolvedValueOnce(reply);
@@ -376,9 +377,43 @@ describe('preload plugins bridge', () => {
     expect(electron.invoke.mock.calls).toEqual([args]);
   });
 
-  it('exposes exactly the nine plugin calls', () => {
+  it('onCardResult subscribes to plugins:cardResult, passes on only the message, and removes exactly that handler', () => {
+    electron.on.mockClear();
+    electron.removeListener.mockClear();
+    const first = vi.fn();
+    const second = vi.fn();
+    const unsubscribeFirst = api.plugins.onCardResult(first);
+    api.plugins.onCardResult(second);
+    expect(electron.on.mock.calls).toEqual([
+      ['plugins:cardResult', expect.any(Function)],
+      ['plugins:cardResult', expect.any(Function)],
+    ]);
+
+    const handler = electron.on.mock.calls[0]![1] as (event: unknown, message: unknown) => void;
+    const message = { scanId: 1, pluginPath: '/p/lint', viewId: 'v', repoRealpath: '/code/app', result: { ok: true } };
+    handler({ sender: {} }, message);
+    expect(first.mock.calls).toEqual([[message]]);
+
+    unsubscribeFirst();
+    expect(electron.removeListener.mock.calls).toEqual([['plugins:cardResult', handler]]);
+    expect(electron.removeListener.mock.calls[0]![1]).not.toBe(electron.on.mock.calls[1]![1]);
+  });
+
+  it('exposes exactly the eleven plugin calls', () => {
     expect(Object.keys(api.plugins).sort()).toEqual(
-      ['approve', 'confirmWarning', 'disable', 'list', 'openLink', 'openPage', 'pick', 'remove', 'review'].sort(),
+      [
+        'approve',
+        'confirmWarning',
+        'contributions',
+        'disable',
+        'list',
+        'onCardResult',
+        'openLink',
+        'openPage',
+        'pick',
+        'remove',
+        'review',
+      ].sort(),
     );
   });
 });

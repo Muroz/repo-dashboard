@@ -112,6 +112,8 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
       remove: vi.fn(async () => ({ ok: true as const })),
       openLink: vi.fn(async () => ({ ok: true as const })),
       openPage: vi.fn(async () => ({ ok: false as const, kind: 'STALE' as const, message: '', stderr: '' })),
+      contributions: vi.fn(async () => []),
+      onCardResult: vi.fn(() => () => {}),
     },
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>

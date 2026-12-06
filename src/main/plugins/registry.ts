@@ -72,10 +72,17 @@ export interface PluginRegistry {
    * stored, and changes nothing.
    */
   approve(pluginPath: string, reviewedHashes: unknown): Promise<PluginChangeResult>;
-  /** Stores `enabled: false`, keeping the approved hashes, and drops the plugin's cached status results. */
+  /** Stores `enabled: false`, keeping the approved hashes, and drops the plugin's cached status results and reviewed describe. */
   disable(pluginPath: string): Promise<PluginChangeResult>;
-  /** Deletes the stored record and drops the plugin's cached status results. */
+  /** Deletes the stored record and drops the plugin's cached status results and reviewed describe. */
   remove(pluginPath: string): Promise<PluginChangeResult>;
+  /**
+   * The describe the user reviewed before the last successful `approve` of
+   * `pluginPath` this session: the folder's manifest, or the executable's
+   * `confirmWarning` output. Returns it only while `hashes` equal the hashes
+   * approved with it, else `null`. Held in memory only, and never spawns.
+   */
+  reviewedDescribe(pluginPath: string, hashes: PluginApprovedHashes): PluginDescribe | null;
 }
 
 type FolderCheck =
@@ -145,7 +152,21 @@ const isReviewedHashes = (value: unknown): value is PluginApprovedHashes =>
 
 const STALE_MESSAGE = 'No plugin is stored at that path.';
 
+const sameHashes = (a: PluginApprovedHashes, b: PluginApprovedHashes): boolean =>
+  a.command === b.command && a.manifest === b.manifest;
+
+interface PinnedDescribe {
+  hashes: PluginApprovedHashes;
+  describe: PluginDescribe;
+}
+
 export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
+  // An executable's last valid `confirmWarning` output, with the command hash
+  // taken before it ran. `approve` keeps it only at that same hash.
+  const confirmed = new Map<string, PinnedDescribe>();
+  // The describe the user approved, for `plugins:contributions` before any
+  // scan has run `describe` at these hashes.
+  const reviewed = new Map<string, PinnedDescribe>();
   const stored = (pluginPath: string): PluginRecord | undefined =>
     deps.getStore().get().plugins.find((plugin) => plugin.path === pluginPath);
 
@@ -200,6 +221,8 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
       const command = isExecutableFile(await statOrNull(pluginPath)) ? await hashPluginFile(pluginPath) : null;
       if (command === null) return refused(pluginPath, 'The plugin file is missing or is not an executable file.');
       const result = await describeForReview(pluginPath);
+      if (result.ok) confirmed.set(pluginPath, { hashes: { command }, describe: result.value });
+      else confirmed.delete(pluginPath);
       return { stage: 'review', path: pluginPath, kind: 'executable', commandPath: pluginPath, result, hashes: { command } };
     },
 
@@ -214,19 +237,25 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
       if (!isReviewedHashes(reviewedHashes)) return needsReview;
 
       let current: PluginApprovedHashes;
+      let describe: PluginDescribe | null;
       if (record.kind === 'folder') {
         const check = await checkFolder(pluginPath);
         if (!check.ok) return needsReview;
         current = check.hashes;
+        describe = check.describe;
       } else {
         const command = await hashPluginFile(pluginPath);
         if (command === null) return needsReview;
         current = { command };
+        const shown = confirmed.get(pluginPath);
+        describe = shown !== undefined && sameHashes(shown.hashes, current) ? shown.describe : null;
       }
-      if (current.command !== reviewedHashes.command || current.manifest !== reviewedHashes.manifest) return needsReview;
+      if (!sameHashes(current, reviewedHashes)) return needsReview;
 
       const result = await deps.getStore().updatePlugin(pluginPath, { enabled: true, approvedHashes: current });
       if (!result.ok) return { ok: false, error: 'STALE', message: STALE_MESSAGE };
+      if (describe === null) reviewed.delete(pluginPath);
+      else reviewed.set(pluginPath, { hashes: current, describe });
       // Not awaited: the shell may take seconds, and the runner falls back to
       // `process.env` until it settles (ADR-0047 clause 12).
       void ensureShellEnv();
@@ -237,13 +266,21 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
       const result = await deps.getStore().updatePlugin(pluginPath, { enabled: false });
       // Also when the path is no longer stored: its results are of no use then.
       dropPlugin(pluginPath);
+      reviewed.delete(pluginPath);
       return changed(result);
     },
 
     async remove(pluginPath) {
       const result = await deps.getStore().removePlugin(pluginPath);
       dropPlugin(pluginPath);
+      reviewed.delete(pluginPath);
+      confirmed.delete(pluginPath);
       return changed(result);
+    },
+
+    reviewedDescribe(pluginPath, hashes) {
+      const pinned = reviewed.get(pluginPath);
+      return pinned !== undefined && sameHashes(pinned.hashes, hashes) ? pinned.describe : null;
     },
   };
 }

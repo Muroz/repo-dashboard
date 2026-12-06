@@ -8,6 +8,7 @@ import type { ScanEvent } from '../../../shared/types';
 import { validateGitArgs } from '../../git/allowlist';
 import { GIT_NOT_FOUND_MESSAGE, runGit, type GitResult } from '../../git/runGit';
 import { runScan, WORKTREE_GONE_MESSAGE } from '../orchestrator';
+import { DEFAULT_CONCURRENCY } from '../pool';
 import { eventsOfType, fakeGit, poolProbe, type FakeGitOptions } from './fakeGit';
 
 vi.mock('../../git/runGit', async (importOriginal) => ({
@@ -154,7 +155,7 @@ describe('worktree summaries', () => {
     expect(eventsOfType(events, 'worktreeSummary').map(({ index }) => index)).toEqual([3]);
   });
 
-  it('keeps every git process within the pool of 8, with worktree jobs in the same pool', async () => {
+  it(`keeps every git process within the pool of ${DEFAULT_CONCURRENCY}, with worktree jobs in the same pool`, async () => {
     const lists = new Map<string, [string][]>();
     for (const name of ['a', 'b', 'c', 'd']) {
       const main = await fx.repo(`root/${name}`);
@@ -162,8 +163,9 @@ describe('worktree summaries', () => {
       for (let i = 0; i < 6; i++) trees.push([await fx.dir(`trees/${name}-${i}`)]);
       lists.set(main, trees);
     }
-    // Only worktree statuses wait: the four repos alone can never fill 8 slots.
-    const probe = poolProbe(8, gitWithWorktrees(lists), (cwd) => !lists.has(cwd));
+    // Only worktree statuses wait: the four repos alone fill at most four
+    // slots, so they could never open the gate of a larger pool.
+    const probe = poolProbe(DEFAULT_CONCURRENCY, gitWithWorktrees(lists), (cwd) => !lists.has(cwd));
     runGitMock.mockImplementation(probe.run);
 
     const events = await scan([fx.abs('root')]);
@@ -171,7 +173,7 @@ describe('worktree summaries', () => {
     expect(eventsOfType(events, 'worktreeSummary')).toHaveLength(24);
     expect(calls().filter(({ cwd }) => !lists.has(cwd))).toHaveLength(24);
     // The 24 summaries do fill the pool, so the cap is what holds them back.
-    expect(probe.peak()).toBe(8);
+    expect(probe.peak()).toBe(DEFAULT_CONCURRENCY);
   });
 
   it('honours a smaller pool for the worktree jobs too', async () => {

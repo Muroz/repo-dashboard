@@ -694,6 +694,92 @@ describe('runPlugin status checks', () => {
     expect(spawnSpy).not.toHaveBeenCalled();
   });
 
+  it('nextDescribe settles with the next describe a runPlugin call runs, and never spawns by itself', async () => {
+    const stub = stubIn();
+    const { runner } = runnerFor([await approved(stub.file)]);
+    const wait = runner.nextDescribe(stub.file);
+    const other = runner.nextDescribe('/not/stored');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(spawnSpy).not.toHaveBeenCalled();
+
+    // A status call with no cached describe runs one first.
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' });
+    await expect(wait.settled).resolves.toEqual(DESCRIBE);
+    let otherSettled = false;
+    void other.settled.then(() => (otherSettled = true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(otherSettled).toBe(false);
+    other.cancel();
+  });
+
+  it.each([
+    ['its output breaks the schema', async (file: string) => (writeStub(file, { describe: '{}' }), approved(file))],
+    ['its file changed after approval', async (file: string) => {
+      const record = await approved(file);
+      writeStub(file, { describe: { ...DESCRIBE, name: 'Changed' } });
+      return record;
+    }],
+  ])('nextDescribe settles with null when the describe fails because %s', async (_case, prepare) => {
+    const stub = stubIn();
+    const { runner } = runnerFor([await prepare(stub.file)]);
+    const wait = runner.nextDescribe(stub.file);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toMatchObject({ ok: false });
+    await expect(wait.settled).resolves.toBeNull();
+  });
+
+  it('nextDescribe settles with null when the describe run throws', async () => {
+    const stub = stubIn();
+    const { runner, store } = runnerFor([await approved(stub.file)]);
+    const wait = runner.nextDescribe(stub.file);
+    vi.spyOn(store, 'get').mockImplementation(() => {
+      throw new Error('settings unreadable');
+    });
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).rejects.toThrow('settings unreadable');
+    await expect(wait.settled).resolves.toBeNull();
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  // The first describe to start fails at once. The second waits, then prints
+  // `second`. The `mkdir` decides which run is first.
+  it.each([
+    ['a valid describe', DESCRIBE, DESCRIBE],
+    ['output that breaks the schema', '{}', null],
+  ])('nextDescribe waits for every running describe when the first one fails and the other prints %s', async (_case, second, expected) => {
+    const stub = stubIn({ describe: second });
+    const firstMark = `${stub.file}.first`;
+    writeStub(stub.file, {
+      describe: second,
+      before: `try { fs.mkdirSync(${JSON.stringify(firstMark)}); process.stdout.write('nope'); process.exit(0); } catch { const end = Date.now() + 300; while (Date.now() < end) {} }`,
+    });
+    const { runner } = runnerFor([await approved(stub.file)]);
+    const wait = runner.nextDescribe(stub.file);
+    let settled: unknown = 'waiting';
+    void wait.settled.then((value) => (settled = value));
+    const runs = [
+      runner.runPlugin({ pluginPath: stub.file, verb: 'describe' }),
+      runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' }),
+    ];
+    await until(() => existsSync(firstMark) && stub.calls().length === 2);
+    await Promise.race(runs);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).toBe('waiting');
+    await Promise.all(runs);
+    await expect(wait.settled).resolves.toEqual(expected);
+  });
+
+  it('nextDescribe drops a cancelled waiter, and keeps the others', async () => {
+    const stub = stubIn();
+    const { runner } = runnerFor([await approved(stub.file)]);
+    const cancelled = runner.nextDescribe(stub.file);
+    const kept = runner.nextDescribe(stub.file);
+    cancelled.cancel();
+    let cancelledSettled = false;
+    void cancelled.settled.then(() => (cancelledSettled = true));
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
+    await expect(kept.settled).resolves.toEqual(DESCRIBE);
+    expect(cancelledSettled).toBe(false);
+  });
+
   it('uses the describe that runPlugin ran directly', async () => {
     const stub = stubIn();
     const { runner } = runnerFor([await approved(stub.file)]);
