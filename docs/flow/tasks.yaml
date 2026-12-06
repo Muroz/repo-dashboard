@@ -6863,7 +6863,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-129
-    status: todo
+    status: done
     title: Protocol v1 job verb schemas run, events, cancel, answer and message, v0
       rejection fixtures, and the SPEC changelog
     description: Adds the schemas, fixtures and SPEC sections for the five job

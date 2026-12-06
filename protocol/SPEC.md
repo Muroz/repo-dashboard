@@ -1,6 +1,6 @@
 # Repo Dashboard plugin protocol
 
-This is version 0 of the protocol between Repo Dashboard and its plugins. `protocol/version.json` holds the version number, and no other file defines it. The protocol version is separate from the app version in `package.json` ([ADR-0046](../docs/flow/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md)).
+This is the protocol between Repo Dashboard and its plugins, in version 0 and in [version 1](#version-1). `protocol/version.json` holds the version number, and no other file defines it. The protocol version is separate from the app version in `package.json` ([ADR-0046](../docs/flow/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md)).
 
 A plugin is any executable that answers two verbs, `describe` and `status`, as a short-lived process that prints one JSON value. A plugin returns data, never UI. The app draws that data with its own components ([ADR-0049](../docs/flow/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)).
 
@@ -50,7 +50,7 @@ Prints the primitives and actions for one view. `<view-id>` is the `view` of one
 - **Limits.** The app kills a run that takes more than 10 seconds, or that prints more than 1,048,576 bytes on stdout and stderr combined, and treats it as an error ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 10).
 - **stderr.** Free text for people. The app shows at most 4096 characters of it, as plain text in the error card.
 
-Treat every run as independent. The app calls a plugin only at launch, on Refresh and when you open one of its pages, never on a timer ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 13).
+Treat every run as independent. The app calls a plugin only at launch, on Refresh and when you open one of its pages, never on a timer ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 13). Version 1 adds one timer-driven call, [`events`](#events).
 
 ## Describe output
 
@@ -279,6 +279,88 @@ Each message has four required fields, and no others:
 - **`time`**: an ISO 8601 date and time with seconds and a zone, such as `2026-12-06T10:00:00Z` or `2026-12-06T10:00:00.250+01:00`. The schema refuses a month, day, hour, minute, second or zone offset out of range, and a day past the end of its month. It doesn't check leap years, so it accepts 29 February in any year.
 - **`body`**: a list of primitives. Each is one of the seven version 0 primitives, a `decision` or a `progress`. A body never holds another `thread` ([ADR-0058](../docs/flow/adr/0058-decision-progress-and-thread-render-as-fixed-app-c.md) clause 10).
 
+### Job verbs
+
+A version 1 plugin answers five more verbs, which start and follow jobs: `run`, `events`, `cancel`, `answer` and `message`. The app never sends them to a version 0 plugin ([ADR-0055](../docs/flow/adr/0055-protocol-version-1-lives-in-protocol-beside-an-unc.md) clause 7). Each call follows the [exit code and output](#exit-code-and-output) rules of the version 0 verbs, except that `events` prints one JSON object per line.
+
+The job lives with the plugin. The plugin keeps its state, events, log lines, decisions and thread, and the app holds them only in memory for the session ([ADR-0057](../docs/flow/adr/0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clause 5). Every job verb follows these rules:
+
+- **Thread id.** A job's thread id equals its job id. The `id` of the job's `thread` primitive is the job id, and `message --thread <id>` takes the job id.
+- **Detached work.** A `run` or `answer` call must start its long-running work in its own detached process and then return. The call itself still has to finish within the time limit.
+- **Limits.** When a call runs past the time limit or the output cap, the app kills only the call's own child process and never a process group. A detached process that the plugin started keeps running.
+- **No signals.** The app never signals the plugin's detached process, and stores no process id for it ([ADR-0057](../docs/flow/adr/0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clause 4). To stop a job, the app calls `cancel`.
+
+### `run`
+
+```
+<command> run <action> [--repo <realpath>] [--input <json>]
+```
+
+Starts a job for one of the plugin's declared actions. `<action>` is the action's `id`. For an action with `repo` scope, the app adds `--repo` with the repo's real path from the latest scan. For an action with inputs, the app adds `--input` with the user's form values as one JSON object keyed by input id. Each value is one argv element ([ADR-0057](../docs/flow/adr/0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clause 17).
+
+The output matches `run.schema.json`: `protocolVersion` exactly `1` and `jobId`, and no other keys. `jobId` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. `run.schema.json` holds the only copy of this pattern, and every other schema that takes a job id refers to it. The app treats the job id as data and never builds a file path from it ([ADR-0056](../docs/flow/adr/0056-records-of-jobs-the-user-started-live-in-a-third-a.md) clause 9).
+
+### `events`
+
+```
+<command> events --job <id> --after <seq>
+```
+
+Prints the job's events whose `seq` is greater than `<seq>`, oldest first, one JSON object per line. `--after 0` asks for every event. When no event is newer, the plugin prints nothing and exits with code 0.
+
+Each line matches `events.schema.json`. Every event has these fields:
+
+| Field | Rule |
+| --- | --- |
+| `seq` | An integer of 1 or more. Each event of a job has a higher `seq` than the one before. |
+| `time` | An ISO 8601 date and time, with the same rule as a [thread](#thread) message's `time`. |
+| `jobId` | The job's id, in the `run` pattern. |
+| `kind` | Exactly one of the five kinds below. |
+
+Each kind adds its own payload fields, and an event holds no payload fields of another kind:
+
+| `kind` | Payload | Meaning |
+| --- | --- | --- |
+| `progress` | `phase`, and an optional `fraction` from 0 to 1 | How far the job has got. |
+| `log` | `line`, a string with no line break | One log line. |
+| `decision` | `decision`, a [decision](#decision) primitive | The job waits for the user's answer. |
+| `message` | `message`, one thread message with the fields that [thread](#thread) lists | A new message in the job's thread. |
+| `done` | `outcome`, one of `done`, `failed` and `cancelled`, and `summary`, a string | The job has finished. |
+
+The app asks for events after the highest `seq` it has applied. It drops any event whose `seq` is not higher, and any event for another job ([ADR-0057](../docs/flow/adr/0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clause 16).
+
+`events` is the one plugin call that the app makes on a timer, while a job the user started is running or cancelling. It calls once a second while the job's page or card is visible, and every 15 seconds otherwise. It stops at a `decision` event and at a `done` event ([ADR-0057](../docs/flow/adr/0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clauses 7 and 9).
+
+### `cancel`
+
+```
+<command> cancel --job <id>
+```
+
+Asks the plugin to stop a job. The app calls it only for an action declared `cancellable`, after the user confirms ([ADR-0058](../docs/flow/adr/0058-decision-progress-and-thread-render-as-fixed-app-c.md) clause 8). The plugin stops its own detached process.
+
+The output matches `cancel.schema.json`: `protocolVersion` exactly `1` and `state`, and no other keys. `state` is `cancelling` when the job is still stopping, or `cancelled` when it has stopped. A job that is still cancelling ends with a `done` event.
+
+### `answer`
+
+```
+<command> answer --job <id> --decision <id> --choice <x> [--notes <text>]
+```
+
+Sends the user's answer to a decision. `--decision` names the job's latest open decision, `--choice` is the `id` of the option the user picked, and `--notes` holds the user's notes, when there are any, as one argv element. The plugin starts the rest of the job in its own detached process and returns. The app then polls `events` again.
+
+The output matches `answer.schema.json`: exactly `{ "protocolVersion": 1 }`, with no other keys.
+
+### `message`
+
+```
+<command> message --thread <id> --text <text>
+```
+
+Sends the user's reply in a job's thread. `<id>` is the job id, and `--text` holds the reply as one argv element. The app sends `message` only for a thread with `acceptsText: true`. The plugin reports the reply, and anything it says back, as `message` events.
+
+The output matches `message.schema.json`: exactly `{ "protocolVersion": 1 }`, with no other keys.
+
 ## Changing the protocol
 
 When a change makes a fixture that used to pass now fail, or removes a field, it is a breaking change. It must do both of these ([ADR-0046](../docs/flow/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md) clause 8):
@@ -290,4 +372,17 @@ A change that only accepts more, such as a new optional field, keeps the version
 
 ## Changelog
 
-No changes since version 0.
+### Version 1
+
+Version 1 adds jobs: work that a plugin runs in its own detached process after the call that starts it returns ([ADR-0055](../docs/flow/adr/0055-protocol-version-1-lives-in-protocol-beside-an-unc.md)).
+
+- **Verbs.** `run`, `events`, `cancel`, `answer` and `message`. See [Job verbs](#job-verbs).
+- **Primitives.** `decision`, `progress` and `thread`.
+- **Describe.** An optional `actions` array. See [Actions in describe](#actions-in-describe).
+- **Status.** The `run` target and an optional `openDecisions` array. See [The run target](#the-run-target).
+
+Version 0 plugins keep working unchanged. The version 0 schemas and fixtures keep their paths and rules, every version 0 fixture still passes or fails as before, and the app checks each plugin only against the version its `describe` declares. A version 0 plugin gets only `describe` and `status`, so it needs no change.
+
+### Version 0
+
+The first version, with the `describe` and `status` verbs and seven primitives.

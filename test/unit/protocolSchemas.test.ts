@@ -72,8 +72,14 @@ const expectedErrorPaths: Record<string, string[]> = {
   'status.action-command.json': ['/actions/0/target/page', '/actions/0/target/command'],
   'status.action-url.json': ['/actions/0/target/page', '/actions/0/target/url'],
   'status.bad-primitive.json': ['/primitives/0'],
+  'status.job-answer.json': ['/primitives', '/protocolVersion'],
+  'status.job-cancel.json': ['/primitives', '/protocolVersion', '/state'],
+  'status.job-events.json': ['/protocolVersion', '/primitives', '/seq', '/time', '/jobId', '/kind', '/line'],
+  'status.job-message.json': ['/primitives', '/protocolVersion'],
+  'status.job-run.json': ['/primitives', '/protocolVersion', '/jobId'],
   'status.no-primitives.json': ['/primitives'],
   'status.protocol-version.json': ['/protocolVersion'],
+  'status.run-target.json': ['/actions/0/target/page', '/actions/0/target/run'],
   'status.three-actions.json': ['/actions'],
   'status.unknown-primitive.json': ['/primitives/0'],
   'table.cell-object.json': ['/rows/0/1'],
@@ -495,6 +501,8 @@ function readV1Fixture(kind: 'valid' | 'invalid', file: string): unknown {
 }
 
 const expectedV1ErrorPaths: Record<string, string[]> = {
+  'answer.extra-key.json': ['/state'],
+  'cancel.bad-state.json': ['/state'],
   'decision.no-options.json': ['/options'],
   'describe.action-no-id.json': ['/actions/0/id'],
   'describe.action-no-label.json': ['/actions/0/label'],
@@ -502,7 +510,13 @@ const expectedV1ErrorPaths: Record<string, string[]> = {
   'describe.duplicate-action-id.json': ['/actions/1/id'],
   'describe.input-secret.json': ['/actions/0/inputs/0/type', '/actions/0/inputs/0'],
   'describe.protocol-version.json': ['/protocolVersion'],
+  'events.done-bad-outcome.json': ['/outcome'],
+  'events.seq-zero.json': ['/seq'],
+  // Each field's value is fine; only the mix of two kinds' payloads fails.
+  'events.two-kinds.json': [''],
+  'message.extra-key.json': ['/reply'],
   'progress.fraction-above-one.json': ['/fraction'],
+  'run.bad-job-id.json': ['/jobId'],
   'status.bad-job-id.json': ['/openDecisions/0/jobId'],
   'status.page-and-run.json': ['/actions/0/target'],
   'status.target-url.json': ['/actions/0/target/url', '/actions/0/target'],
@@ -510,8 +524,19 @@ const expectedV1ErrorPaths: Record<string, string[]> = {
 };
 
 describe('protocol version 1 schema files', () => {
-  it('holds describe and status for version 1 and the decision, progress and thread primitives', () => {
-    expect(v1SchemaNames).toEqual(['decision', 'describe', 'progress', 'status', 'thread']);
+  it('holds the seven version 1 verbs and the decision, progress and thread primitives', () => {
+    expect(v1SchemaNames).toEqual([
+      'answer',
+      'cancel',
+      'decision',
+      'describe',
+      'events',
+      'message',
+      'progress',
+      'run',
+      'status',
+      'thread',
+    ]);
   });
 
   it('keeps every version 0 file in the version 1 set, adds the three primitives and the version 0 describe alias', () => {
@@ -575,6 +600,36 @@ describe('protocol version 1 fixtures', () => {
     expect(readV1Fixture('invalid', 'status.target-url.json')).toMatchObject({
       actions: [{ target: { url: 'https://example.com' } }],
     });
+  });
+});
+
+// ADR-0055 clause 2: version 0 refuses a run target and every job verb's output.
+describe('version 0 refuses version 1 job output', () => {
+  const jobFixtures: [string, string, string][] = [
+    ['status.job-run.json', 'run.started.json', 'run'],
+    ['status.job-events.json', 'events.log.json', 'events'],
+    ['status.job-cancel.json', 'cancel.cancelling.json', 'cancel'],
+    ['status.job-answer.json', 'answer.taken.json', 'answer'],
+    ['status.job-message.json', 'message.taken.json', 'message'],
+  ];
+
+  for (const [v0File, v1File, verb] of jobFixtures) {
+    it(`holds valid ${verb} output in invalid/${v0File}, which fails the version 0 status schema`, () => {
+      const output = readFixture('invalid', v0File);
+      expect(output).toEqual(readV1Fixture('valid', v1File));
+      expect(validateV1(`${verb}${SCHEMA_SUFFIX}`, output)).toEqual([]);
+      expect(validate('status.schema.json', output)).not.toEqual([]);
+    });
+  }
+
+  it('holds a version 0 status with a run target, which fails the version 0 status schema only for that target', () => {
+    const output = readFixture('invalid', 'status.run-target.json');
+    expect(output).toEqual({ protocolVersion: 0, primitives: [], actions: [{ label: 'Build', target: { run: 'x' } }] });
+    expect(validate('status.schema.json', output).map((error) => error.path)).toEqual([
+      '/actions/0/target/page',
+      '/actions/0/target/run',
+    ]);
+    expect(validateV1('status.schema.json', { ...(output as object), protocolVersion: 1 })).toEqual([]);
   });
 });
 
@@ -886,5 +941,166 @@ describe('protocol version 1 schema rules', () => {
         '/messages/0/time',
       ]);
     }
+  });
+});
+
+describe('protocol version 1 job verb rules', () => {
+  const JOB_ID_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$';
+  const JOB_ID_REF = { $ref: 'run.schema.json#/properties/jobId' };
+  const oneOfNone = { path: '', message: 'must match exactly one oneOf schema, matched 0' };
+  const log = readV1Fixture('valid', 'events.log.json') as Record<string, unknown>;
+  const done = readV1Fixture('valid', 'events.done.json') as Record<string, unknown>;
+  const progress = readV1Fixture('valid', 'events.progress.json') as Record<string, unknown>;
+  const messageEvent = readV1Fixture('valid', 'events.message.json') as { message: Record<string, unknown> };
+  const events = (value: unknown) => validateV1('events.schema.json', value);
+  const without = (value: Record<string, unknown>, key: string) => {
+    const copy = { ...value };
+    delete copy[key];
+    return copy;
+  };
+
+  it('defines the job id pattern only in run.schema.json, and every other job id $refs it', () => {
+    const schemaDir = fileURLToPath(new URL('schemas/', protocolDir));
+    const holders = readdirSync(schemaDir, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith(SCHEMA_SUFFIX))
+      .filter((file) => readFileSync(`${schemaDir}${file}`, 'utf8').includes(JSON.stringify(JOB_ID_PATTERN)));
+    expect(holders).toEqual(['v1/run.schema.json']);
+
+    type Props = { properties: Record<string, unknown> };
+    expect((v1Schemas['events.schema.json'] as Props).properties.jobId).toEqual(JOB_ID_REF);
+    const status = v1Schemas['status.schema.json'] as { properties: { openDecisions: { items: Props } } };
+    expect(status.properties.openDecisions.items.properties.jobId).toEqual(JOB_ID_REF);
+  });
+
+  it('accepts a job id up to 64 characters and rejects one that could leave a folder', () => {
+    const run = (jobId: string) => validateV1('run.schema.json', { protocolVersion: 1, jobId });
+    for (const jobId of ['a', 'Job_1.2-x', 'a'.repeat(64)]) {
+      expect(run(jobId)).toEqual([]);
+      expect(events({ ...log, jobId })).toEqual([]);
+    }
+    for (const jobId of ['', '.x', '-x', 'a/b', '../x', 'a b', 'a\\b', 'a'.repeat(65)]) {
+      const error = { path: '/jobId', message: `must match ${JOB_ID_PATTERN}` };
+      expect(run(jobId)).toEqual([error]);
+      expect(events({ ...log, jobId })).toEqual([error]);
+    }
+  });
+
+  it('requires both run fields, protocolVersion 1 and no other key', () => {
+    expect(validateV1('run.schema.json', { protocolVersion: 1 })).toEqual([{ path: '/jobId', message: 'is required' }]);
+    expect(validateV1('run.schema.json', { jobId: 'a' })).toEqual([{ path: '/protocolVersion', message: 'is required' }]);
+    expect(validateV1('run.schema.json', { protocolVersion: 0, jobId: 'a' })).toEqual([
+      { path: '/protocolVersion', message: 'must equal 1' },
+    ]);
+    expect(validateV1('run.schema.json', { protocolVersion: 1, jobId: 'a', pid: 4 })).toEqual([
+      { path: '/pid', message: 'is not allowed' },
+    ]);
+  });
+
+  it('accepts each cancel state and requires one', () => {
+    for (const state of ['cancelling', 'cancelled']) {
+      expect(validateV1('cancel.schema.json', { protocolVersion: 1, state })).toEqual([]);
+    }
+    expect(validateV1('cancel.schema.json', { protocolVersion: 1 })).toEqual([{ path: '/state', message: 'is required' }]);
+    expect(validateV1('cancel.schema.json', { protocolVersion: 0, state: 'cancelled' })).toEqual([
+      { path: '/protocolVersion', message: 'must equal 1' },
+    ]);
+  });
+
+  for (const verb of ['answer', 'message']) {
+    it(`accepts only { protocolVersion: 1 } from ${verb}`, () => {
+      const check = (value: unknown) => validateV1(`${verb}${SCHEMA_SUFFIX}`, value);
+      expect(check({ protocolVersion: 1 })).toEqual([]);
+      expect(check({})).toEqual([{ path: '/protocolVersion', message: 'is required' }]);
+      expect(check({ protocolVersion: 0 })).toEqual([{ path: '/protocolVersion', message: 'must equal 1' }]);
+      expect(check({ protocolVersion: 1, jobId: 'a' })).toEqual([{ path: '/jobId', message: 'is not allowed' }]);
+    });
+  }
+
+  it('requires seq, time, jobId and kind on every event', () => {
+    for (const key of ['seq', 'time', 'jobId', 'kind']) {
+      expect(events(without(log, key))).toEqual([{ path: `/${key}`, message: 'is required' }]);
+    }
+  });
+
+  it('takes seq as an integer of 1 or more and time as an ISO 8601 date-time', () => {
+    expect(events({ ...log, seq: 1 })).toEqual([]);
+    expect(events({ ...log, seq: 1.5 })).toEqual([{ path: '/seq', message: 'expected integer, got number' }]);
+    expect(events({ ...log, seq: -1 })).toEqual([{ path: '/seq', message: 'must be at least 1' }]);
+    expect(events({ ...log, seq: '2' })).toEqual([{ path: '/seq', message: 'expected integer, got string' }]);
+    for (const time of ['2026-12-06', '2026-12-06T10:00:00', 'yesterday', '2026-02-30T10:00:00Z']) {
+      expect(events({ ...log, time }).map((error) => error.path)).toEqual(['/time']);
+    }
+  });
+
+  it('rejects an unknown kind and a kind whose payload is missing or belongs to another kind', () => {
+    expect(events({ ...log, kind: 'error' }).map((error) => error.path)).toEqual(['/kind', '']);
+    expect(events({ ...log, kind: 'progress' })).toEqual([oneOfNone]);
+    expect(events({ ...progress, kind: 'log' })).toEqual([oneOfNone]);
+    expect(events(without(log, 'line'))).toEqual([oneOfNone]);
+    expect(events(without(progress, 'phase'))).toEqual([oneOfNone]);
+    expect(events(without(done, 'outcome'))).toEqual([oneOfNone]);
+    expect(events(without(done, 'summary'))).toEqual([oneOfNone]);
+    expect(events({ ...log, html: '<b>' })).toEqual([{ path: '/html', message: 'is not allowed' }, oneOfNone]);
+  });
+
+  it('accepts a progress event without a fraction and checks the fraction range', () => {
+    expect(events(without(progress, 'fraction'))).toEqual([]);
+    for (const fraction of [0, 1]) expect(events({ ...progress, fraction })).toEqual([]);
+    expect(events({ ...progress, fraction: 1.5 })).toEqual([{ path: '/fraction', message: 'must be at most 1' }]);
+    expect(events({ ...progress, fraction: -0.5 })).toEqual([{ path: '/fraction', message: 'must be at least 0' }]);
+  });
+
+  it('rejects a log line that holds a line break', () => {
+    expect(events({ ...log, line: '' })).toEqual([]);
+    for (const line of ['a\nb', 'a\r', '\r\n']) {
+      expect(events({ ...log, line }).map((error) => error.path)).toEqual(['/line']);
+    }
+  });
+
+  it('checks a decision event against the decision primitive', () => {
+    const decision = readV1Fixture('valid', 'decision.full.json') as Record<string, unknown>;
+    const event = { ...log, kind: 'decision', decision } as Record<string, unknown>;
+    delete event.line;
+    expect(events(event)).toEqual([]);
+    expect(events({ ...event, decision: { ...decision, options: [] } })).toEqual([
+      { path: '/decision/options', message: 'must have at least 1 items' },
+    ]);
+  });
+
+  it('checks a message event against the thread message, which never holds another thread', () => {
+    const nested = { type: 'thread', id: 't', acceptsText: false, messages: [] };
+    expect(events({ ...messageEvent, message: { ...messageEvent.message, body: [nested] } })).toEqual([
+      { path: '/message/body/0', message: 'must match exactly one oneOf schema, matched 0' },
+    ]);
+    expect(events({ ...messageEvent, message: without(messageEvent.message, 'from') })).toEqual([
+      { path: '/message/from', message: 'is required' },
+    ]);
+  });
+
+  it('accepts each done outcome and requires a string summary', () => {
+    for (const outcome of ['done', 'failed', 'cancelled']) expect(events({ ...done, outcome })).toEqual([]);
+    expect(events({ ...done, summary: 3 })).toEqual([{ path: '/summary', message: 'expected string, got number' }]);
+  });
+});
+
+describe('job verbs in SPEC.md', () => {
+  const spec = readFileSync(new URL('SPEC.md', protocolDir), 'utf8');
+
+  it('gives each job verb its argv form', () => {
+    for (const form of [
+      'run <action> [--repo <realpath>] [--input <json>]',
+      'events --job <id> --after <seq>',
+      'cancel --job <id>',
+      'answer --job <id> --decision <id> --choice <x> [--notes <text>]',
+      'message --thread <id> --text <text>',
+    ]) {
+      expect(spec).toContain(`<command> ${form}\n`);
+    }
+  });
+
+  it('never says the app kills a process group, only that it never does', () => {
+    const sentences = spec.split(/(?<=[.!?])\s+/).filter((sentence) => /process group/i.test(sentence));
+    expect(sentences.length).toBeGreaterThan(0);
+    for (const sentence of sentences) expect(sentence).toMatch(/\bnever\b/);
   });
 });

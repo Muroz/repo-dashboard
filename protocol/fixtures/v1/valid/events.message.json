@@ -1,0 +1,12 @@
+{
+  "seq": 4,
+  "time": "2026-12-06T10:03:00Z",
+  "jobId": "job-2026.12.06_1",
+  "kind": "message",
+  "message": {
+    "id": "m4",
+    "from": "user",
+    "time": "2026-12-06T10:03:00Z",
+    "body": [{ "type": "document", "markdown": "Please also run the linter." }]
+  }
+}

@@ -49,7 +49,7 @@
       "items": {
         "type": "object",
         "properties": {
-          "jobId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+          "jobId": { "$ref": "run.schema.json#/properties/jobId" },
           "decision": { "$ref": "decision.schema.json" }
         },
         "required": ["jobId", "decision"],

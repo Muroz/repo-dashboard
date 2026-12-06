@@ -246,7 +246,9 @@ describe('protocolSchemas', () => {
     const v1Dir = path.join(schemasDir, 'v1');
     const v1Listing = readdirSync(v1Dir).filter((name) => name.endsWith('.json'));
     expect(v1Listing.sort()).toEqual(
-      ['decision', 'describe', 'progress', 'status', 'thread'].map((name) => `${name}.schema.json`),
+      ['answer', 'cancel', 'decision', 'describe', 'events', 'message', 'progress', 'run', 'status', 'thread'].map(
+        (name) => `${name}.schema.json`,
+      ),
     );
     const v0 = loadSchemas(schemasDir);
     const listing = new Set([...Object.keys(v0), ...v1Listing, 'v0/describe.schema.json']);

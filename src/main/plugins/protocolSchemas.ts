@@ -16,9 +16,14 @@ import document from '../../../protocol/schemas/primitives/document.schema.json'
 import list from '../../../protocol/schemas/primitives/list.schema.json';
 import stats from '../../../protocol/schemas/primitives/stats.schema.json';
 import table from '../../../protocol/schemas/primitives/table.schema.json';
+import answerV1 from '../../../protocol/schemas/v1/answer.schema.json';
+import cancelV1 from '../../../protocol/schemas/v1/cancel.schema.json';
 import decisionV1 from '../../../protocol/schemas/v1/decision.schema.json';
 import describeV1 from '../../../protocol/schemas/v1/describe.schema.json';
+import eventsV1 from '../../../protocol/schemas/v1/events.schema.json';
+import messageV1 from '../../../protocol/schemas/v1/message.schema.json';
 import progressV1 from '../../../protocol/schemas/v1/progress.schema.json';
+import runV1 from '../../../protocol/schemas/v1/run.schema.json';
 import statusV1 from '../../../protocol/schemas/v1/status.schema.json';
 import threadV1 from '../../../protocol/schemas/v1/thread.schema.json';
 
@@ -48,4 +53,9 @@ export const PROTOCOL_SCHEMAS_V1: Schemas = {
   'decision.schema.json': decisionV1,
   'progress.schema.json': progressV1,
   'thread.schema.json': threadV1,
+  'run.schema.json': runV1,
+  'events.schema.json': eventsV1,
+  'cancel.schema.json': cancelV1,
+  'answer.schema.json': answerV1,
+  'message.schema.json': messageV1,
 };
