@@ -1,6 +1,7 @@
 // Turns a scan's timed events into the phase breakdown that
 // `scripts/bench-scan.mts` prints (ADR-0051 clause 1): when names streamed,
-// when git details ended and how long each repo waited for its details.
+// when git details ended, when the scan ended and how long each repo waited
+// for its details. It also says when a run is not a valid measurement.
 
 import type { ScanEvent } from '../../shared/types';
 
@@ -24,6 +25,11 @@ export interface ScanTimings {
   lastNameMs: number | null;
   /** The last `repoDetails` or `repoError`, or null when there is none. */
   detailsEndMs: number | null;
+  /**
+   * Scan end, the time ADR-0052 clause 1 limits: the later of the last
+   * `repoFound` and the last `repoDetails`. Null when neither arrived.
+   */
+  scanEndMs: number | null;
   /** `scanFinished`, or null when it never arrived. */
   totalMs: number | null;
   /**
@@ -63,6 +69,28 @@ export function medianAndMax(values: readonly number[]): { median: number | null
   return { median, max: sorted[sorted.length - 1]! };
 }
 
+/**
+ * Says why a benchmark run is not a valid measurement (ADR-0052 clause 4), or
+ * returns null for a valid run. A run is invalid when it found fewer distinct
+ * repos than `expectedCount`, when any repo ended in `repoError`, or when any
+ * `repoDetails` arrived after the first `scanFinished`.
+ */
+export function invalidRunReason(events: readonly TimedScanEvent[], expectedCount: number): string | null {
+  const finishedAt = events.find((e) => e.type === 'scanFinished')?.at ?? null;
+  const found = new Set<string>();
+  const errors: string[] = [];
+  let lateDetails = 0;
+  for (const event of events) {
+    if (event.type === 'repoFound' && event.realpath !== undefined) found.add(event.realpath);
+    else if (event.type === 'repoError') errors.push(event.realpath ?? 'unknown repo');
+    else if (event.type === 'repoDetails' && finishedAt !== null && event.at > finishedAt) lateDetails++;
+  }
+  if (found.size < expectedCount) return `expected ${expectedCount} repos, found ${found.size}`;
+  if (errors.length > 0) return `${errors.length} repo(s) ended with a git error instead of details, first ${errors[0]}`;
+  if (lateDetails > 0) return `${lateDetails} repoDetails event(s) arrived after scanFinished`;
+  return null;
+}
+
 function nearestRank(sorted: readonly number[], percent: number): number {
   const rank = Math.max(1, Math.ceil((percent / 100) * sorted.length));
   return sorted[rank - 1]!;
@@ -82,6 +110,7 @@ export function summarizeScanTimings(events: readonly TimedScanEvent[]): ScanTim
   let firstNameMs: number | null = null;
   let lastNameMs: number | null = null;
   let detailsEndMs: number | null = null;
+  let lastDetailsMs: number | null = null;
   let totalMs: number | null = null;
 
   for (const event of events) {
@@ -92,6 +121,7 @@ export function summarizeScanTimings(events: readonly TimedScanEvent[]): ScanTim
       if (event.realpath !== undefined && !foundAt.has(event.realpath)) foundAt.set(event.realpath, ms);
     } else if (event.type === 'repoDetails' || event.type === 'repoError') {
       if (detailsEndMs === null || ms > detailsEndMs) detailsEndMs = ms;
+      if (event.type === 'repoDetails' && (lastDetailsMs === null || ms > lastDetailsMs)) lastDetailsMs = ms;
       if (event.realpath !== undefined && !endedAt.has(event.realpath)) endedAt.set(event.realpath, ms);
     } else if (event.type === 'scanFinished' && totalMs === null) {
       totalMs = ms;
@@ -111,6 +141,7 @@ export function summarizeScanTimings(events: readonly TimedScanEvent[]): ScanTim
     firstNameMs,
     lastNameMs,
     detailsEndMs,
+    scanEndMs: lastNameMs === null ? lastDetailsMs : lastDetailsMs === null ? lastNameMs : Math.max(lastNameMs, lastDetailsMs),
     totalMs,
     p50Ms: hasGaps ? nearestRank(gaps, 50) : null,
     p95Ms: hasGaps ? nearestRank(gaps, 95) : null,
