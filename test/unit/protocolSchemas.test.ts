@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { createValidator, loadSchemas } from '../../protocol/validate.mjs';
+import { createValidator, loadSchemas, type Schemas } from '../../protocol/validate.mjs';
 
 const protocolDir = new URL('../../protocol/', import.meta.url);
 const schemas = loadSchemas(fileURLToPath(new URL('schemas/', protocolDir)));
@@ -471,9 +471,15 @@ describe('schema rules', () => {
 });
 
 // Protocol version 1 (ADR-0055): the version 0 files, with each file in
-// schemas/v1/ taking the place of the version 0 file of the same name.
+// schemas/v1/ taking the place of the version 0 file of the same name, and the
+// version 0 describe kept under an alias that the version 1 describe `$ref`s.
+const V0_DESCRIBE_ALIAS = 'v0/describe.schema.json';
 const v1SchemaDir = new URL('schemas/v1/', protocolDir);
-const v1Schemas = { ...schemas, ...loadSchemas(fileURLToPath(v1SchemaDir)) };
+const v1Schemas: Schemas = {
+  ...schemas,
+  ...loadSchemas(fileURLToPath(v1SchemaDir)),
+  [V0_DESCRIBE_ALIAS]: schemas['describe.schema.json'],
+};
 const validateV1 = createValidator(v1Schemas);
 const v1SchemaNames = readdirSync(v1SchemaDir)
   .filter((file) => file.endsWith(SCHEMA_SUFFIX))
@@ -508,12 +514,25 @@ describe('protocol version 1 schema files', () => {
     expect(v1SchemaNames).toEqual(['decision', 'describe', 'progress', 'status', 'thread']);
   });
 
-  it('keeps every version 0 file in the version 1 set and adds the three primitives', () => {
+  it('keeps every version 0 file in the version 1 set, adds the three primitives and the version 0 describe alias', () => {
     expect(Object.keys(v1Schemas).sort()).toEqual(
-      [...new Set([...Object.keys(schemas), ...v1SchemaNames.map((name) => `${name}${SCHEMA_SUFFIX}`)])].sort(),
+      [
+        ...new Set([
+          ...Object.keys(schemas),
+          ...v1SchemaNames.map((name) => `${name}${SCHEMA_SUFFIX}`),
+          V0_DESCRIBE_ALIAS,
+        ]),
+      ].sort(),
     );
     expect(v1Schemas['badge.schema.json']).toBe(schemas['badge.schema.json']);
     expect(v1Schemas['describe.schema.json']).not.toBe(schemas['describe.schema.json']);
+    expect(v1Schemas[V0_DESCRIBE_ALIAS]).toBe(schemas['describe.schema.json']);
+  });
+
+  it('refuses to build the version 1 set without the version 0 describe alias', () => {
+    const withoutAlias: Record<string, unknown> = { ...v1Schemas };
+    delete withoutAlias[V0_DESCRIBE_ALIAS];
+    expect(() => createValidator(withoutAlias)).toThrow(/names no loaded schema: v0\/describe\.schema\.json/);
   });
 });
 
@@ -570,22 +589,20 @@ describe('protocol version 1 schema rules', () => {
   const idPattern = 'must match ^[a-z0-9][a-z0-9-]*$';
   const oneOfNone = (path: string) => ({ path, message: 'must match exactly one oneOf schema, matched 0' });
 
-  // The version 1 set loads schemas/v1/describe.schema.json under the version 0
-  // name, so a bare-name $ref can't reach the version 0 describe. The v1 file
-  // repeats its fields instead, and action inputs point at the repeated
-  // settings field. These checks keep each copy equal to the version 0 rule.
-  it('copies every version 0 describe rule unchanged, including the settings field that action inputs use', () => {
+  // Each rule the version 1 describe shares with version 0 is a $ref into the
+  // version 0 file, so no copy can drift from it.
+  it('takes every version 0 describe field, the action id and action inputs from the version 0 file by $ref', () => {
     type Schema = { properties: Record<string, unknown>; required: string[] };
     const v0 = schemas['describe.schema.json'] as Schema;
     const v1 = v1Schemas['describe.schema.json'] as Schema;
-    const v0Keys = Object.keys(v0.properties);
-    expect(v0Keys.length).toBeGreaterThan(0);
-    for (const key of v0Keys.filter((name) => name !== 'protocolVersion')) {
-      expect(v1.properties[key], key).toEqual(v0.properties[key]);
+    const shared = Object.keys(v0.properties).filter((key) => key !== 'protocolVersion');
+    expect(shared).toEqual(['id', 'name', 'version', 'contributions', 'settingsFields', 'capabilities']);
+    for (const key of shared) {
+      expect(v1.properties[key], key).toEqual({ $ref: `${V0_DESCRIBE_ALIAS}#/properties/${key}` });
     }
-    expect((v1.properties.settingsFields as { items: unknown }).items).toEqual(
-      (v0.properties.settingsFields as { items: unknown }).items,
-    );
+    const actionItem = (v1.properties.actions as { items: { properties: Record<string, { items?: unknown }> } }).items;
+    expect(actionItem.properties.id).toEqual({ $ref: `${V0_DESCRIBE_ALIAS}#/properties/contributions/items/properties/id` });
+    expect(actionItem.properties.inputs?.items).toEqual({ $ref: `${V0_DESCRIBE_ALIAS}#/properties/settingsFields/items` });
     expect(v1.required).toEqual(v0.required);
   });
 

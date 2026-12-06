@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -15,8 +15,8 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadSchemas } from '../../protocol/validate.mjs';
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
+import { createValidator, loadSchemas } from '../../protocol/validate.mjs';
 import { hashPluginFiles, MANIFEST_FILE, MANIFEST_MAX_BYTES } from '../../src/main/plugins/pluginHash';
 import { openPage, type OpenPageDeps } from '../../src/main/plugins/pluginIpc';
 import * as statusCache from '../../src/main/plugins/statusCache';
@@ -181,6 +181,34 @@ const isAlive = (pid: number): boolean => {
 };
 
 const hangForever = 'setInterval(() => {}, 1000);';
+// A short-lived grandchild that shares the stub's stdout and stderr, so the
+// pipes stay open after the runner kills the stub.
+const holdPipes = "require('child_process').spawn('sleep', ['5'], { stdio: ['ignore', 'inherit', 'inherit'] });";
+
+/**
+ * Makes the next spawn a real child whose `kill` is spied on, still calling
+ * through. Returns the spies, one per child spawned.
+ */
+async function spyOnNextChildKill(): Promise<MockInstance<ChildProcess['kill']>[]> {
+  const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+  const spies: MockInstance<ChildProcess['kill']>[] = [];
+  spawnSpy.mockImplementationOnce(((...args: Parameters<typeof actual.spawn>) => {
+    const child = actual.spawn(...args);
+    spies.push(vi.spyOn(child, 'kill'));
+    return child;
+  }) as typeof actual.spawn);
+  return spies;
+}
+
+/**
+ * Checks that the runner destroyed the stdout and stderr of the child whose
+ * `kill` spy is given, so a process the plugin started can't feed it more.
+ */
+function expectPipesDestroyed(killSpy: MockInstance<ChildProcess['kill']>): void {
+  const child = killSpy.mock.contexts[0] as ChildProcess;
+  expect(child.stdout?.destroyed).toBe(true);
+  expect(child.stderr?.destroyed).toBe(true);
+}
 
 /** Replaces `file` with a FIFO that no process writes to. */
 function replaceWithFifo(file: string): void {
@@ -220,9 +248,19 @@ describe('protocolSchemas', () => {
     expect(v1Listing.sort()).toEqual(
       ['decision', 'describe', 'progress', 'status', 'thread'].map((name) => `${name}.schema.json`),
     );
-    const listing = new Set([...Object.keys(loadSchemas(schemasDir)), ...v1Listing]);
+    const v0 = loadSchemas(schemasDir);
+    const listing = new Set([...Object.keys(v0), ...v1Listing, 'v0/describe.schema.json']);
     expect(Object.keys(PROTOCOL_SCHEMAS_V1).sort()).toEqual([...listing].sort());
-    expect(PROTOCOL_SCHEMAS_V1).toEqual({ ...loadSchemas(schemasDir), ...loadSchemas(v1Dir) });
+    expect(PROTOCOL_SCHEMAS_V1).toEqual({
+      ...v0,
+      ...loadSchemas(v1Dir),
+      'v0/describe.schema.json': v0['describe.schema.json'],
+    });
+  });
+
+  it('keeps the version 0 describe under v0/describe.schema.json, so the version 1 describe can reach it', () => {
+    expect(PROTOCOL_SCHEMAS_V1['v0/describe.schema.json']).toBe(PROTOCOL_SCHEMAS['describe.schema.json']);
+    expect(() => createValidator(PROTOCOL_SCHEMAS_V1)).not.toThrow();
   });
 });
 
@@ -305,8 +343,9 @@ describe('runPlugin limits', () => {
   it('kills a run with SIGKILL at PLUGIN_TIMEOUT_MS and returns TIMEOUT', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const kill = vi.spyOn(process, 'kill');
-    const stub = stubIn({ before: `process.stderr.write('slow'); ${hangForever}` });
+    const stub = stubIn({ before: `${holdPipes} process.stderr.write('slow'); ${hangForever}` });
     const { runner } = runnerFor([await approved(stub.file)]);
+    const childKills = await spyOnNextChildKill();
     let done = false;
     const result = runner.runPlugin({ pluginPath: stub.file, verb: 'describe' }).finally(() => {
       done = true;
@@ -317,7 +356,11 @@ describe('runPlugin limits', () => {
     expect(done).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await expect(result).resolves.toMatchObject({ ok: false, kind: 'TIMEOUT' });
-    expect(kill).toHaveBeenCalledWith(-pid, 'SIGKILL');
+    expect(childKills).toHaveLength(1);
+    expect(childKills[0]).toHaveBeenCalledExactlyOnceWith('SIGKILL');
+    expectPipesDestroyed(childKills[0]!);
+    // Read before `isAlive`, which probes the pid with process.kill itself.
+    expect(kill).not.toHaveBeenCalled();
     await until(() => !isAlive(pid));
   });
 
@@ -329,12 +372,17 @@ describe('runPlugin limits', () => {
     ],
   ])('kills a run with SIGKILL when %s pass the cap and returns OUTPUT_CAP', async (_case, body) => {
     const kill = vi.spyOn(process, 'kill');
-    const stub = stubIn({ before: `${body} ${hangForever}` });
+    const stub = stubIn({ before: `${holdPipes} ${body} ${hangForever}` });
     const { runner } = runnerFor([await approved(stub.file)]);
+    const childKills = await spyOnNextChildKill();
     const result = await runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
     expect(result).toMatchObject({ ok: false, kind: 'OUTPUT_CAP' });
     const { pid } = stub.calls()[0]!;
-    expect(kill).toHaveBeenCalledWith(-pid, 'SIGKILL');
+    expect(childKills).toHaveLength(1);
+    expect(childKills[0]).toHaveBeenCalledExactlyOnceWith('SIGKILL');
+    expectPipesDestroyed(childKills[0]!);
+    // Read before `isAlive`, which probes the pid with process.kill itself.
+    expect(kill).not.toHaveBeenCalled();
     await until(() => !isAlive(pid));
   });
 

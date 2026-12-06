@@ -38,8 +38,11 @@ export const PROTOCOL_SCHEMAS: Schemas = {
 // Protocol version 1 (ADR-0055): the version 0 files, with each file in
 // `protocol/schemas/v1/` taking the place of the version 0 file of the same
 // name. The version 0 manifest schema stays and `$ref`s the version 1 describe.
+// `v0/describe.schema.json` keeps the version 0 describe reachable under a name
+// that v1 doesn't take, so the version 1 describe `$ref`s its fields there.
 export const PROTOCOL_SCHEMAS_V1: Schemas = {
   ...PROTOCOL_SCHEMAS,
+  'v0/describe.schema.json': describe,
   'describe.schema.json': describeV1,
   'status.schema.json': statusV1,
   'decision.schema.json': decisionV1,

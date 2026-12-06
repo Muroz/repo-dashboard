@@ -74,6 +74,10 @@ function readShellEnv(): Promise<ShellEnv> {
       resolve(env ?? { ...process.env });
     };
 
+    // Aborting makes Node send SIGKILL to the shell alone, so any process the
+    // shell started keeps running. Only the runner calls `.kill(` (ADR-0057
+    // clause 4).
+    const controller = new AbortController();
     let child: ReturnType<typeof spawn>;
     try {
       const shell = loginShell();
@@ -86,23 +90,21 @@ function readShellEnv(): Promise<ShellEnv> {
         cwd: os.homedir(),
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
+        signal: controller.signal,
+        killSignal: 'SIGKILL',
       });
     } catch {
       resolve({ ...process.env });
       return;
     }
 
+    // The abort also makes the child emit an AbortError 'error' event, which
+    // the handler below turns into the same fallback. A process the shell
+    // started may hold the pipes open, so destroying them stops the reads.
     const kill = (): void => {
-      // A negative pid signals the shell's whole process group, so children
-      // that stayed in that group die with it.
-      if (child.pid !== undefined) {
-        try {
-          process.kill(-child.pid, 'SIGKILL');
-        } catch {
-          // ESRCH when the group has already exited. The fallback applies
-          // whatever the error.
-        }
-      }
+      controller.abort();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
       finish(null);
     };
     const timer = setTimeout(kill, SHELL_ENV_TIMEOUT_MS);

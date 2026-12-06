@@ -6465,7 +6465,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-122
-    status: todo
+    status: done
     title: Kill only the plugin call's own child, never a process group, and lint
       that no src file calls process.kill
     description: "ADR-0057 clause 4 says no file under src/ calls `process.kill`,
@@ -6773,7 +6773,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-128
-    status: todo
+    status: done
     title: Protocol v1 describe and status schemas with actions and the run target,
       plus decision, progress and thread primitive schemas and fixtures
     description: 'Creates the version 1 schemas under protocol/schemas/v1/:

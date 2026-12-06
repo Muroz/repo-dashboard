@@ -202,7 +202,7 @@ The hashes catch a file that changed between one review and the next. They don't
 
 Version 1 adds actions, which start long-running jobs, and three primitives that show a job: `decision`, `progress` and `thread`. Version 0 stays as it is, and the version 0 files keep their paths ([ADR-0055](../docs/flow/adr/0055-protocol-version-1-lives-in-protocol-beside-an-unc.md)).
 
-The version 1 schema set is every version 0 file, with each file in `schemas/v1/` taking the place of the version 0 file of the same name. So in version 1, `describe.schema.json` and `status.schema.json` are the files in `schemas/v1/`, the seven version 0 primitives are unchanged, and `manifest.schema.json` checks a manifest against the version 1 describe. Fixture names follow the version 0 rule, under `fixtures/v1/`.
+The version 1 schema set is every version 0 file, with each file in `schemas/v1/` taking the place of the version 0 file of the same name. So in version 1, `describe.schema.json` and `status.schema.json` are the files in `schemas/v1/`, the seven version 0 primitives are unchanged, and `manifest.schema.json` checks a manifest against the version 1 describe. The set also holds the version 0 describe under the name `v0/describe.schema.json`, and the version 1 describe takes every version 0 field from it by `$ref`. Fixture names follow the version 0 rule, under `fixtures/v1/`.
 
 ### Actions in describe
 
