@@ -3,11 +3,12 @@
 Date: 2026-12-05
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0005](0005-scaling-upgrades-are-built-only-when-their-documen.md) clause 2
 - Related to [ADR-0051](0051-the-scanner-upgrade-is-measured-first-by-a-committ.md)
+- Related to [ADR-0052](0052-the-scanner-upgrade-s-acceptance-target-is-scan-en.md)
 
 ## Context
 ADR-0005 clause 2 makes a missed 3-second listing target the trigger for the scanner upgrade. The e2e test "lists 100 repos within 3 seconds" measured 3,057 to 3,330 ms on a loaded machine and 2,808 ms on a rerun (feedback 1), so that trigger is now met. Until the upgrade lands, the check fails on nearly every task, though none of them touches the scanner. Each failure costs a delivery round (feedback 2).

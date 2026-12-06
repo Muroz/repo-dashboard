@@ -5797,76 +5797,99 @@ tasks:
     estimate: M
   - id: T-115
     status: todo
-    title: Tune the scanner within ADR-0003 so 100 repo names list within 2 s under load
-    description: "Uses the T-114 baseline to make the 100-repo walk and name
-      streaming finish within 2000 ms under `--load 4`. It stays inside ADR-0003's
-      design and uses only the tuning that ADR-0051 clause 4 allows: bounded
-      concurrent `fs.readdir` in `src/main/scan/walker.ts`, fewer `stat`, `lstat`
-      and `realpath` calls, cheaper matching in `src/main/scan/ignorePatterns.ts`,
-      and a pool size of at most 8 in `src/main/scan/pool.ts`. It trusts the
-      benchmark from T-114 and the timing check from T-113, and it does not change
-      how git runs."
+    title: Cut redundant read-only git calls per repo, still reading every detail
+      field fresh on each refresh
+    description: "This task cuts the git calls per repo in the details phase, which
+      the benchmark blames for missing the target. It skips `log -1` and its
+      `rev-parse --verify` fallback when `status` already shows that HEAD has no
+      commit. Within the same scan, it reuses the `worktree list` output that
+      grouping already read for a repo with a `.git` file. A plain repo with
+      commits still needs 4 calls (`status`, `log -1`, `remote -v`, `worktree
+      list`): no allowlisted shape returns two of their fields together, and
+      ADR-0053 clause 2 forbids adding one. The task trusts the T-116 call counter
+      and the T-117 lint rule, and it leaves the walk alone."
     requirementIds:
-      - R-115
-      - R-116
+      - R-119
+      - R-118
     adrRefs:
-      - ADR-0051
-      - ADR-0003
-      - ADR-0007
+      - ADR-0053
+      - ADR-0052
       - ADR-0001
-      - ADR-0006
       - ADR-0005
-      - ADR-0019
-      - ADR-0022
+      - ADR-0006
+      - ADR-0011
+      - ADR-0012
+      - ADR-0020
+      - ADR-0003
     dependsOn:
       - T-113
       - T-114
+      - T-116
+      - T-117
     acceptanceCriteria:
-      - "`docs/perf/scan-100.md` gains an After section with the output of `pnpm
-        run bench:scan -- --load 4` on the changed scanner, from the same machine
-        as the Baseline. The max of `lastNameMs` it prints across the 5 runs is at
-        most 2000."
-      - "`src/main/scan/walker.ts` exports `WALK_CONCURRENCY`, a number from 2 to
-        32. A new case in `test/main/scan/walker.test.ts` spies on `readdir` and
-        asserts that the number of `readdir` calls in flight never exceeds
-        `WALK_CONCURRENCY` on a fixture with 3 levels and 30 repos."
-      - A new case in `test/main/scan/walker.test.ts` asserts that a 3-level,
-        30-repo fixture yields exactly the expected set of repo realpaths and
-        folder errors. The order of emission is not asserted.
-      - The existing cases in `test/main/scan/walker.test.ts` pass unchanged,
-        including the cases that check symlinks below the root are not followed
-        and that repos are deduped by realpath.
-      - "`DEFAULT_CONCURRENCY` in `src/main/scan/pool.ts` is at most 8. The case
-        'never has more than 8 git detail jobs in flight' in
-        `src/main/scan/__tests__/orchestrator.test.ts` passes unchanged."
-      - The case 'emits repoFound for a repo before any git command runs for it'
-        in `src/main/scan/__tests__/orchestrator.test.ts` passes unchanged.
-      - "`test/git-allowlist.test.ts`, `test/run-git.test.ts`,
-        `test/unit/allowlistUnchanged.test.ts` and
-        `src/renderer/selectors/repoList.test.ts` pass unchanged."
-      - "`pnpm run lint:git` passes, so no file under `src/main/scan/` imports
-        `worker_threads`."
+      - "`getRepoDetails` in `src/main/git/repoDetails.ts` runs no `log -1` and no
+        `rev-parse --verify -q HEAD` when the parsed status shows `# branch.oid
+        (initial)`, and returns `lastCommit: null`. A new case in
+        `src/main/scan/__tests__/orchestrator.test.ts` scans a repo that `fakeGit`
+        reports as `(initial)`. It asserts exactly one `status --porcelain=v2
+        --branch`, one `remote -v` and one `worktree list --porcelain` for that
+        repo, and no other call."
+      - A new case in `src/main/scan/__tests__/orchestrator.test.ts` scans a plain
+        repo with commits under default settings. It asserts exactly 4 `runGit`
+        calls for that repo, one each of `status --porcelain=v2 --branch`, `log -1
+        --format=…`, `remote -v` and `worktree list --porcelain`, and no
+        `rev-parse` call. The expected count is a named constant in the test.
+      - A new case in `src/main/scan/__tests__/orchestrator.test.ts` scans a repo
+        with a `.git` file whose main repo is outside the roots. It asserts
+        exactly one `rev-parse --path-format=absolute --git-common-dir --git-dir`,
+        one `worktree list --porcelain`, one `status`, one `log -1` and one
+        `remote -v`, which makes 5 calls. It also asserts that the entry's
+        `worktrees` match a parse of that single `worktree list` output.
+      - A new case in `src/main/scan/__tests__/orchestrator.test.ts` runs two
+        scans with `fakeGit` over one plain repo, one `(initial)` repo and one
+        `.git`-file repo. It asserts that the second scan's per-repo calls, by
+        shape and count, equal the first scan's, so no output from the first scan
+        is reused.
+      - A new case in `src/main/scan/__tests__/orchestrator.test.ts` asserts that
+        `readRepoDetails(repoPath, projectTypes)` runs its own `worktree list
+        --porcelain`.
+      - A default-settings scan in `src/main/scan/__tests__/orchestrator.test.ts`
+        makes no call whose arguments include `--abbrev-ref` and no ranged `log
+        --no-show-signature`, so branch, upstream and ahead/behind come only from
+        `status`.
+      - "A new case in `src/main/git/getStatus.integration.test.ts` runs
+        `getRepoDetails` on a real repo with no commits. It asserts `lastCommit:
+        null` and the branch name that `status` reports."
+      - A new case in `src/main/scan/orchestrator.integration.test.ts` scans a
+        real linked worktree whose main repo is outside the roots. It asserts that
+        the entry lists its worktrees and shows branch, changes, last commit and
+        remote. The existing cases in that file and in
+        `src/main/git/getStatus.integration.test.ts` pass unchanged.
+      - "`test/git-allowlist.test.ts`, `test/run-git.test.ts` and
+        `test/unit/allowlistUnchanged.test.ts` pass unchanged. The diff leaves
+        `src/main/git/allowlist.ts`, `src/main/scan/walker.ts`,
+        `src/main/scan/ignorePatterns.ts` and `src/main/scan/pool.ts` unchanged."
+      - "`pnpm run lint:git` passes, including the T-117 rule against `fs` content
+        reads."
+      - "`docs/perf/scan-100.md` gains an `After call cuts` section with the
+        output of `pnpm run bench:scan -- --load 4`, including its `git calls per
+        repo` line."
       - In `pnpm run test:e2e`, `e2e/layoutShift.spec.ts` passes unchanged, and
         the test 'lists 100 repos within 3 seconds' in
         `e2e/readonly-offline.spec.ts` passes.
     outOfScope:
-      - Changes to `src/main/git/`, the git allowlist or `runGit`. ADR-0001 and
-        ADR-0006 stay as they are, and `test/git-allowlist.test.ts`,
-        `test/run-git.test.ts` and `test/unit/allowlistUnchanged.test.ts` guard
-        them.
-      - Renderer changes under `src/renderer/`. Skeleton and layout behaviour is
-        guarded by `e2e/layoutShift.spec.ts`, and no task changes the renderer for
-        this upgrade.
-      - Moving the walk off the main thread, starting git details before the walk
-        ends, or any other change to an ADR-0003 clause. If the T-114 baseline
-        shows that main-thread contention is the cost, that needs a new ADR
-        amending ADR-0003 and a new task (R-116).
-      - Making git details, fetch or host counts faster. T-114 profiles them, but
-        they are not part of the 2000 ms time.
-      - "Changing the e2e check limits: T-113 and ADR-0050 clause 5."
-      - Changing the 3000 ms limit in
+      - "Choosing the pool size and meeting the 2500 ms After figure: T-119."
+      - Merging `log -1` with `remote -v`, or any other merge that needs a new or
+        wider allowlist shape (ADR-0053 clause 2).
+      - Reusing any git output across refreshes, or building the ADR-0005 clause 7
+        cache (ADR-0053 clauses 7 and 8).
+      - "Tuning the walk: concurrent `readdir`, fewer `stat` calls or ignore
+        matching (ADR-0052 clause 7)."
+      - "Tagging detail results with their scan id and dropping previous details
+        in the renderer: T-118."
+      - The fetch path, which already reads the remote once and reuses it.
+      - Changing the e2e limits (ADR-0050) or the 3000 ms limit in
         `src/main/scan/__tests__/orchestrator.bench.test.ts`.
-      - "Plugin jobs in the pool: T-096."
     risk: high
     estimate: M
   - id: A-384
@@ -5959,3 +5982,277 @@ tasks:
       - Creating src/main/plugins/pluginIpc.ts or changing RUNNER_IMPORTERS.
       - Making the transitive walk cover anything beyond renderer and preload
         starting files, or package imports.
+  - id: T-116
+    status: todo
+    title: bench:scan measures scan end on a loaded run, rejects invalid runs, and
+      prints git calls per repo and the pool size
+    description: This task changes `scripts/bench-scan.mts` so it measures what
+      ADR-0052 limits. Scan end is the time from `scanStarted` until all fixture
+      repos are listed and every repo's git details have arrived. The script
+      refuses invalid runs, prints git calls per repo and the pool size, takes a
+      `--pool` option, and reads its settings from `defaultSettings.ts`. It trusts
+      `runScan` and the T-114 fixture, and it records a loaded Before run for the
+      upgrade tasks to beat.
+    requirementIds:
+      - R-118
+    adrRefs:
+      - ADR-0052
+      - ADR-0051
+      - ADR-0003
+      - ADR-0001
+    dependsOn:
+      - T-114
+      - T-113
+    acceptanceCriteria:
+      - "`ScanTimings` in `src/main/scan/scanTimings.ts` gains `scanEndMs`: the
+        later of the last `repoFound` and the last `repoDetails`, measured from
+        `scanStarted`. A new case in `src/main/scan/__tests__/scanTimings.test.ts`
+        asserts that events with the last name at 900 ms and the last details at
+        2400 ms give `scanEndMs` 2400."
+      - "`src/main/scan/scanTimings.ts` exports `invalidRunReason(events,
+        expectedCount)`. It returns null for a valid run and a non-empty string
+        when (a) fewer `repoFound` events than `expectedCount` arrived, (b) any
+        `repoError` arrived, or (c) any `repoDetails` arrived after
+        `scanFinished`. `src/main/scan/__tests__/scanTimings.test.ts` has one case
+        for each of (a), (b) and (c), plus one valid case that returns null."
+      - "`scripts/bench-scan.mts` calls `invalidRunReason` with the `--count`
+        value after each run. When it returns a reason, the script prints the
+        reason, stops the load processes, removes its temp folder and exits with a
+        non-zero code."
+      - "For each run, `scripts/bench-scan.mts` prints `last name (walk)` and
+        `details end (git)` as before. It also prints three new lines: `scan end`,
+        `git calls per repo` (the run's `gitCallCount()` difference divided by
+        repos found) and `pool size`. The final summary prints the median and max
+        of `scan end` over all runs."
+      - "When `--load` is 0, the final summary line contains the text `idle run:
+        does not count toward the 2500 ms limit`."
+      - "`scripts/bench-scan.mts` accepts `--pool <n>` and passes it to `runScan`
+        as `deps.concurrency`. The option accepts only integers from 4 to 8 and
+        defaults to `DEFAULT_CONCURRENCY` from `src/main/scan/pool.ts`. Any other
+        value makes the script exit non-zero with a message before the fixture is
+        built."
+      - "`scripts/bench-scan.mts` builds the scan request from
+        `defaultSettings(<its temp folder>)` in
+        `src/main/persistence/defaultSettings.ts`, taking `skipList`,
+        `ignorePatterns` and `fetchOnRefresh` from it, and passes no `hostCounts`
+        and no plugin deps. A new case in `test/benchScan.test.ts` parses
+        `scripts/bench-scan.mts` with the TypeScript compiler API and asserts that
+        an import declaration's specifier resolves to
+        `src/main/persistence/defaultSettings.ts`."
+      - The existing cases in `test/benchScan.test.ts` pass unchanged, so neither
+        `test` nor `test:e2e` runs the benchmark.
+      - "`src/main/git/runGit.ts` exports `gitCallCount()`, which returns how many
+        git processes `runGit` has started in this process. New cases in
+        `test/run-git.test.ts` assert that it rises by 1 for an allowlisted call
+        and stays the same for a call the allowlist refuses."
+      - "`test/clickAndTimeScan.test.ts` gains a helper that parses TypeScript
+        source with the compiler API and reports every numeric literal equal to
+        2500. One new case asserts that the helper reports the sample `const limit
+        = 2500;`. Another asserts that it reports nothing for every `.ts` file
+        under `e2e/`."
+      - "`LIST_TARGET_MS` and `LIST_FAIL_MS` in `e2e/clickAndTimeScan.ts` stay
+        3000 and 4000, and the existing `classifyListingTime` cases pass
+        unchanged."
+      - "`docs/perf/scan-100.md` makes these changes: (a) it defines scan end, (b)
+        it states the limit as a max scan end of at most 2500 ms over the 5 runs
+        of `pnpm run bench:scan -- --load 4`, (c) it states that `--load 4` is the
+        fixed stand-in for the e2e background load, and (d) it gains a `Before
+        (scan end, --load 4)` section with that command's output on the current
+        scanner. The existing Baseline section is unchanged."
+      - In `docs/adr/0051-the-scanner-upgrade-is-measured-first-by-a-committ.md`,
+        the diff adds only one `Amended by` line, in the Relations section, naming
+        the ADR that records ADR-0052. Its Context, Decision and Consequences are
+        unchanged.
+    outOfScope:
+      - "Cutting git calls per repo: T-115."
+      - "Choosing the pool size and recording the After run: T-119."
+      - Changing the e2e limits or adding 2500 ms to any e2e file, which ADR-0052
+        clause 8 forbids.
+      - Any change to `src/main/scan/walker.ts` or
+        `src/main/scan/ignorePatterns.ts` (ADR-0052 clause 7).
+      - Benchmarking with Fetch on refresh, counts or plugins on (ADR-0052 clause
+        3).
+    risk: high
+    estimate: M
+  - id: T-117
+    status: todo
+    title: "Git boundary check: no file content reads from a repo's .git folder in
+      src/main/git or src/main/scan, except repoFilters.ts"
+    description: This task adds the parsed-code rule that ADR-0053 clause 5 requires
+      to `scripts/check-git-boundaries.mts`, which `pnpm run lint:git` runs. The
+      rule stops the call-cutting work from reading `HEAD`, refs or the index
+      straight from disk. It reports `fs` content-read APIs in non-test files
+      under `src/main/git/` and `src/main/scan/`, and allows them only in
+      `src/main/git/repoFilters.ts` for its ADR-0006 clause 7 and ADR-0014 config
+      reads. It trusts the TypeScript parser that the script already uses.
+    requirementIds:
+      - R-119
+    adrRefs:
+      - ADR-0053
+      - ADR-0001
+      - ADR-0006
+      - ADR-0014
+    dependsOn:
+      - T-114
+    acceptanceCriteria:
+      - "`scripts/check-git-boundaries.mts` exports
+        `findGitFileReadViolations(sources)`. It parses each source with the
+        TypeScript compiler API and returns one message, naming the file and line,
+        for each use of `readFile`, `readFileSync`, `createReadStream`, `open`,
+        `openSync`, `read`, `readSync`, `readv` or `readvSync` from `fs`,
+        `node:fs`, `fs/promises` or `node:fs/promises`."
+      - "`test/git-boundaries.test.ts` asserts one reported violation for each of
+        these samples in a file under `src/main/git/`: a named import `import {
+        readFile } from 'node:fs/promises'`, an aliased named import `import {
+        readFile as rf } from 'fs/promises'`, a namespace access `import * as fs
+        from 'node:fs'; fs.readFileSync(p)`, a default-import access `import fs
+        from 'fs'; fs.promises.readFile(p)`, and a dynamic `await
+        import('node:fs/promises')` whose result is used as `.readFile(p)`."
+      - "`test/git-boundaries.test.ts` asserts that the same `readFile` import
+        produces no violation in `src/main/git/repoFilters.ts`, in a `*.test.ts`
+        file, or in a file under a `__tests__/` or `__fixtures__/` folder."
+      - "`test/git-boundaries.test.ts` asserts that `lstat`, `stat`, `readdir`,
+        `realpath` and `existsSync` imported from `node:fs/promises` or `node:fs`
+        in `src/main/scan/walker.ts` or `src/main/git/worktrees.ts` produce no
+        violation."
+      - "`test/git-boundaries.test.ts` asserts that a `readFile` import in a file
+        under `src/main/plugins/` produces no violation, so the rule covers only
+        `src/main/git/` and `src/main/scan/`."
+      - The `main()` of `scripts/check-git-boundaries.mts` runs
+        `findGitFileReadViolations` over the repo's sources and exits non-zero
+        when it finds any. `pnpm run lint:git` passes on the repo as it is after
+        this task.
+    outOfScope:
+      - "Cutting git calls: T-115."
+      - The existing remote URL, credential fill and `worker_threads` rules, which
+        stay as they are.
+      - Reads of `.git` files through other modules, for example a shelled `cat`.
+        `runGit`'s allowlist already blocks that.
+    risk: medium
+    estimate: S
+  - id: T-118
+    status: todo
+    title: Tag each repoDetails event with its scan id, and drop details from
+      another scan or for a repo the scan doesn't hold
+    description: ADR-0053 clause 9 requires every detail result to be tagged with
+      its scan and repo realpath, and the store to drop a result from another
+      scan. This task adds a required `scanId` to the `repoDetails` scan event and
+      makes `src/renderer/store/scanStore.ts` drop a result from any scan other
+      than the current one, or for a realpath the current scan hasn't found. When
+      the current scan finds an entry again, the store keeps the entry's current
+      details on screen until this scan's result or error arrives (R-54, ADR-0019
+      clause 5), so nothing on the card jumps during a refresh.
+    requirementIds:
+      - R-119
+      - R-118
+    adrRefs:
+      - ADR-0053
+      - ADR-0005
+      - ADR-0019
+      - ADR-0022
+    dependsOn:
+      - T-114
+    acceptanceCriteria:
+      - "In `src/shared/types.ts`, the `repoDetails` variant of `ScanEvent` gains
+        a required `scanId: number`, and `pnpm run typecheck` passes."
+      - A new case in `src/main/scan/__tests__/orchestrator.test.ts` asserts that
+        every `repoDetails` event in a scan carries the same `scanId` as that
+        scan's `scanStarted`. It also asserts that a second scan's events carry a
+        larger `scanId`.
+      - A new case in `src/renderer/store/scanStore.test.ts` asserts that a
+        `repoDetails` event whose `scanId` differs from the current scan's leaves
+        the store state unchanged.
+      - A new case in `src/renderer/store/scanStore.test.ts` asserts that a
+        `repoDetails` event for a realpath with no `repoFound` in the current scan
+        leaves the store state unchanged.
+      - A new case in `src/renderer/store/scanStore.test.ts` asserts that when an
+        entry holds details from the previous scan and the current scan sends
+        `repoFound` for the same realpath, the entry keeps those details until
+        this scan's `repoDetails` or `repoError` for it arrives, which then
+        replaces them.
+      - The existing cases in `src/renderer/store/scanStore.test.ts` pass
+        unchanged.
+      - In `pnpm run test:e2e`, `e2e/layoutShift.spec.ts` passes unchanged.
+    outOfScope:
+      - "Cutting git calls per repo: T-115."
+      - Tagging `worktreeSummary`, host counts or plugin results, which already
+        carry their own ids or index into this scan's details.
+      - The details that `readRepoDetails` returns after a fast-forward, which
+        travel by the update IPC reply and not as a scan event.
+      - Any git-result cache (ADR-0053 clause 8).
+      - Changing skeleton sizes or styles, which T-033 already set.
+    risk: medium
+    estimate: S
+  - id: T-119
+    status: todo
+    title: Choose the git detail pool size from 4 to 8 by loaded bench:scan runs,
+      and record the After run within 2500 ms
+    description: After the call cuts in T-115, this task runs `pnpm run bench:scan
+      -- --load 4 --pool <n>` for each n from 4 to 8. It sets
+      `DEFAULT_CONCURRENCY` in `src/main/scan/pool.ts` to the size with the lowest
+      max scan end, and records the results as ADR-0052 clause 6 and ADR-0054
+      clause 3 require. Plugin launch and Refresh calls keep sharing the same pool
+      and limit (R-99, ADR-0047 clause 14). The task trusts the T-116 benchmark
+      and keeps the size inside ADR-0003's 'about 8'.
+    requirementIds:
+      - R-120
+      - R-118
+      - R-116
+      - R-99
+    adrRefs:
+      - ADR-0054
+      - ADR-0052
+      - ADR-0003
+      - ADR-0047
+      - ADR-0051
+      - ADR-0019
+      - ADR-0022
+    dependsOn:
+      - T-115
+      - T-116
+      - T-118
+    acceptanceCriteria:
+      - "`DEFAULT_CONCURRENCY` in `src/main/scan/pool.ts` is the size that the
+        pool-size table in `docs/perf/scan-100.md` shows with the lowest max scan
+        end. A comment beside it cites ADR-0054."
+      - A new case in `src/main/scan/__tests__/orchestrator.test.ts` imports
+        `DEFAULT_CONCURRENCY` and asserts that it is an integer from 4 to 8
+        inclusive.
+      - The cases 'never has more than 8 git detail jobs in flight' and 'fetches
+        each repo with a remote once, before its status, never more than 8 at a
+        time' in `src/main/scan/__tests__/orchestrator.test.ts` use
+        `DEFAULT_CONCURRENCY` in place of the literal 8, in both their probe and
+        their title, and pass.
+      - A new case in `src/main/scan/__tests__/orchestrator.test.ts` runs a scan
+        of 20 repos with one enabled plugin `repo.card` view, passing no
+        `concurrency` dep. Using `poolProbe`, it asserts that git and plugin jobs
+        in flight together never exceed `DEFAULT_CONCURRENCY` and that they reach
+        it at least once.
+      - The diff adds no `createPool` call and no second concurrency constant
+        under `src/main/`.
+      - "`docs/perf/scan-100.md` gains a pool-size table. It has one row for each
+        n from 4 to 8, with the median and max scan end from `pnpm run bench:scan
+        -- --load 4 --pool <n>`, and every row's runs pass `invalidRunReason`."
+      - "`docs/perf/scan-100.md` gains an After section with the output of `pnpm
+        run bench:scan -- --load 4` at the chosen size. The max `scan end` it
+        prints over the 5 runs is at most 2500 ms, and no run printed an
+        invalid-run reason."
+      - The diff leaves `src/main/scan/walker.ts`,
+        `src/main/scan/ignorePatterns.ts` and `src/main/git/allowlist.ts`
+        unchanged.
+      - In `pnpm run test:e2e`, `e2e/layoutShift.spec.ts` passes unchanged, and
+        the test 'lists 100 repos within 3 seconds' in
+        `e2e/readonly-offline.spec.ts` passes.
+    outOfScope:
+      - "Cutting git calls per repo: T-115."
+      - A size below 4 or above 8, which needs a new ADR that amends ADR-0003
+        clause 6 (ADR-0054 clause 5).
+      - Any edit to ADR files under `docs/adr/`. The size stays within ADR-0003's
+        'about 8', so nothing there is amended.
+      - A separate limit or pool for plugins, which ADR-0054 clause 4 forbids.
+      - Changing the e2e limits, which stay 3000 ms and 4000 ms (ADR-0052 clause
+        8).
+      - Changing the 3000 ms limit in
+        `src/main/scan/__tests__/orchestrator.bench.test.ts`.
+    risk: high
+    estimate: S

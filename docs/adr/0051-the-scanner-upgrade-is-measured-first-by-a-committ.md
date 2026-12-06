@@ -3,7 +3,7 @@
 Date: 2026-12-05
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Related to [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md)
@@ -11,6 +11,8 @@ Proposed
 - Related to [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md)
 - Related to [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md)
 - Related to [ADR-0050](0050-the-100-repo-listing-e2e-check-fails-only-above-4-.md)
+- Amended by [ADR-0052](0052-the-scanner-upgrade-s-acceptance-target-is-scan-en.md) clauses 1, 3, 4
+- Related to [ADR-0054](0054-the-git-detail-pool-size-is-one-constant-from-4-to.md)
 
 ## Context
 Feedback 1 says the ADR-0005 trigger has been hit, so the scanner upgrade is now due. The owner chose these answers:

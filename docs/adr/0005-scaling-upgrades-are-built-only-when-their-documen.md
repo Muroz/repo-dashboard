@@ -12,6 +12,8 @@ Accepted
 - Related to [ADR-0004](0004-settings-and-notes-live-in-two-atomically-written-.md)
 - Amended by [ADR-0050](0050-the-100-repo-listing-e2e-check-fails-only-above-4-.md) clause 2
 - Related to [ADR-0051](0051-the-scanner-upgrade-is-measured-first-by-a-committ.md)
+- Related to [ADR-0052](0052-the-scanner-upgrade-s-acceptance-target-is-scan-en.md)
+- Related to [ADR-0053](0053-per-repo-git-work-is-cut-only-by-merging-or-droppi.md)
 
 ## Context
 The MVP design of a main-thread scanner, one git process per command and JSON storage covers about 100 repos and hundreds of notes. A documented scaling path lists each upgrade and its trigger: fdir with a worker-thread scanner, fewer git calls per repo, a git-result cache, SQLite with migrations, and a zod-typed IPC contract with a GitSource interface. Building these early adds complexity. Some upgrades also carry correctness traps: index and HEAD mtimes do not change on working-tree edits, and fetch would break R-19 and R-30.

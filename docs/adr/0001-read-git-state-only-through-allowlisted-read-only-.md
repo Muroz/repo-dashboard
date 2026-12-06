@@ -18,6 +18,7 @@ Accepted
 - Amended by [ADR-0044](0044-counts-requests-get-credentials-from-git-credentia.md) clause 3
 - Amended by [ADR-0048](0048-the-network-and-read-only-lockdowns-bind-the-app-s.md) clause 4
 - Related to [ADR-0051](0051-the-scanner-upgrade-is-measured-first-by-a-committ.md)
+- Related to [ADR-0053](0053-per-repo-git-work-is-cut-only-by-merging-or-droppi.md)
 
 ## Context
 Branch, dirty counts, ahead/behind, last commit, remotes and worktrees must match what `git status` and `git worktree list` report (R-13 to R-18). Scanning must never change repo state or file modification times (R-19). Parsing git's own porcelain output gives exact parity with no native modules. Git's index refresh during status would otherwise write to .git and change mtimes.
