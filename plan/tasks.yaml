@@ -6075,7 +6075,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-117
-    status: todo
+    status: done
     title: "Git boundary check: no file content reads from a repo's .git folder in
       src/main/git or src/main/scan, except repoFilters.ts"
     description: This task adds the parsed-code rule that ADR-0053 clause 5 requires
