@@ -228,6 +228,7 @@ describe('a hostile worktree path from git (ADR-0020 clause 8)', () => {
       { type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false },
       {
         type: 'repoDetails',
+        scanId: 1,
         id: repo,
         details: {
           head: { kind: 'branch', name: 'main' },

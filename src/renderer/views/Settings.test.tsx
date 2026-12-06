@@ -1524,6 +1524,35 @@ describe('plugin settings sections (ADR-0049 clause 12)', () => {
     expect(within(section('Flows settings')).getByRole('alert').textContent).toBe('Could not save the change. Try again.');
   });
 
+  type SaveMock = ReturnType<typeof fakeApi>['api']['setPluginSettingValue'];
+  const FAILURES = [
+    { failure: 'STALE', fail: (mock: SaveMock) => mock.mockResolvedValueOnce({ ok: false, error: 'STALE' }) },
+    { failure: 'invalid-value', fail: (mock: SaveMock) => mock.mockResolvedValueOnce({ ok: false, error: 'invalid-value' }) },
+    { failure: 'a rejected call', fail: (mock: SaveMock) => mock.mockRejectedValueOnce(new Error('ipc down')) },
+  ];
+  it.each(
+    (['text', 'number'] as const).flatMap((type) =>
+      FAILURES.map((row) => ({ ...row, type, typed: type === 'text' ? 'main' : '12', saved: type === 'text' ? 'main' : 12 })),
+    ),
+  )('saves the same $type draft again after $failure', async ({ type, fail, typed, saved }) => {
+    const control = CONTROLS[type];
+    const api = await renderSections([sectionOf([control.field])]);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    fail(api.setPluginSettingValue);
+    const input = control.find() as HTMLInputElement;
+    fireEvent.change(input, { target: { value: typed } });
+    fireEvent.blur(input);
+    await settle();
+    expect(within(section('Flows settings')).getByRole('alert')).toBeTruthy();
+
+    fireEvent.submit(input.closest('form')!);
+    await settle();
+    expect(api.setPluginSettingValue).toHaveBeenCalledTimes(2);
+    expect(api.setPluginSettingValue).toHaveBeenLastCalledWith(FOLDER, control.field.id, saved);
+    expect(within(section('Flows settings')).queryByRole('alert')).toBeNull();
+    expect(input.value).toBe(String(saved));
+  });
+
   it('shows an error in place of the sections when they cannot be read', async () => {
     const { api } = fakeApi();
     vi.spyOn(console, 'error').mockImplementation(() => {});

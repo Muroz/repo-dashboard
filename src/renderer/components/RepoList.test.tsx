@@ -146,13 +146,13 @@ function details(date: string | null, dirty = false, projectTypes: ProjectType[]
  */
 function scanThreeRepos(emit: ReturnType<typeof fakeApi>['emit']) {
   emit(
-    { type: 'scanStarted', roots: ['/code'] },
+    { type: 'scanStarted', roots: ['/code'], scanId: 1 },
     found('/code/alpha'),
     found('/code/beta'),
     found('/code/gamma'),
-    { type: 'repoDetails', id: '/code/alpha', details: details('2025-01-01T00:00:00Z', false, ['rust']) },
-    { type: 'repoDetails', id: '/code/beta', details: details('2026-06-01T00:00:00Z', true, ['node', 'rust']) },
-    { type: 'repoDetails', id: '/code/gamma', details: details('2025-06-01T00:00:00Z') },
+    { type: 'repoDetails', scanId: 1, id: '/code/alpha', details: details('2025-01-01T00:00:00Z', false, ['rust']) },
+    { type: 'repoDetails', scanId: 1, id: '/code/beta', details: details('2026-06-01T00:00:00Z', true, ['node', 'rust']) },
+    { type: 'repoDetails', scanId: 1, id: '/code/gamma', details: details('2025-06-01T00:00:00Z') },
     { type: 'scanFinished' },
   );
 }
@@ -192,9 +192,9 @@ describe('App with the Update button (ADR-0009)', () => {
 
   function scanBehindRepo(emit: ReturnType<typeof fakeApi>['emit']) {
     emit(
-      { type: 'scanStarted', roots: ['/code'] },
+      { type: 'scanStarted', roots: ['/code'], scanId: 1 },
       found('/code/alpha'),
-      { type: 'repoDetails', id: '/code/alpha', details: behindDetails() },
+      { type: 'repoDetails', scanId: 1, id: '/code/alpha', details: behindDetails() },
       { type: 'scanFinished' },
     );
   }
@@ -251,7 +251,7 @@ describe('App with the Update button (ADR-0009)', () => {
   });
 
   it.each([
-    { kind: 'details', stale: { type: 'repoDetails', id: '/code/alpha', details: behindDetails() } },
+    { kind: 'details', stale: { type: 'repoDetails', scanId: 1, id: '/code/alpha', details: behindDetails() } },
     { kind: 'an error', stale: { type: 'repoError', id: '/code/alpha', message: 'git status failed' } },
   ] satisfies { kind: string; stale: ScanEvent }[])(
     'drops $kind for the repo from a scan that ran during the update, but takes the next scan',
@@ -266,7 +266,7 @@ describe('App with the Update button (ADR-0009)', () => {
       await settle();
       scanBehindRepo(emit);
 
-      emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/alpha'));
+      emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 }, found('/code/alpha'));
       fireEvent.click(screen.getByTestId('update-button'));
       fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Update' }));
       await settle();
@@ -329,10 +329,11 @@ describe('App', () => {
     render(<App api={api} store={createScanStore()} />);
     await settle();
     emit(
-      { type: 'scanStarted', roots: ['/code'] },
+      { type: 'scanStarted', roots: ['/code'], scanId: 1 },
       found('/code/alpha'),
       {
         type: 'repoDetails',
+        scanId: 1,
         id: '/code/alpha',
         details: { ...details('2025-01-01T00:00:00Z'), upstream: { name: 'origin/main', ahead: 1, behind: 0 } },
       },
@@ -362,7 +363,7 @@ describe('App', () => {
     api.startScan.mockClear();
     const button = screen.getByRole<HTMLButtonElement>('button', { name: /refresh/i });
 
-    emit({ type: 'scanStarted', roots: ['/code'] });
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 });
     expect(button.disabled).toBe(true);
     expect(screen.queryByRole('progressbar', { name: 'Scanning' })).not.toBeNull();
     fireEvent.click(button);
@@ -377,7 +378,7 @@ describe('App', () => {
 
     // After `scanStarted` arrives, the button is disabled again, so clicks send
     // no IPC. The main process drops clicks that land before it (ADR-0003 clause 7).
-    emit({ type: 'scanStarted', roots: ['/code'] });
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 });
     fireEvent.click(button);
     expect(api.startScan).toHaveBeenCalledTimes(1);
   });
@@ -386,7 +387,7 @@ describe('App', () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);
     await settle();
-    emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/b'));
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 }, found('/code/b'));
     // Until discovery ends, placeholder rows stand in for the list, so a later
     // find can't push a shown entry down (R-22).
     expect(screen.getByRole('status', { name: 'Finding repositories' })).toBeTruthy();
@@ -427,7 +428,7 @@ describe('App', () => {
     await settle();
     const message = 'git was not found. Install it with `xcode-select --install` or `brew install git`, then refresh.';
     emit(
-      { type: 'scanStarted', roots: ['/code'] },
+      { type: 'scanStarted', roots: ['/code'], scanId: 1 },
       { type: 'scanError', code: 'GIT_NOT_FOUND', message },
       found('/code/a'),
       found('/code/b'),
@@ -442,7 +443,7 @@ describe('App', () => {
     expect(within(list).queryAllByRole('status', { name: 'Loading details' })).toEqual([]);
 
     // A scan that finds git clears the message.
-    emit({ type: 'scanStarted', roots: ['/code'] }, { type: 'scanFinished' });
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 }, { type: 'scanFinished' });
     expect(screen.queryByText(message)).toBeNull();
   });
 
@@ -450,7 +451,7 @@ describe('App', () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);
     emit(
-      { type: 'scanStarted', roots: ['/code'] },
+      { type: 'scanStarted', roots: ['/code'], scanId: 1 },
       { type: 'scanError', code: 'GIT_NOT_FOUND', message: 'git was not found.' },
       { type: 'scanFinished' },
     );
@@ -518,7 +519,7 @@ describe('folder errors', () => {
   it('says "1 folder" for a single error', () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);
-    emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/a'), locked, { type: 'scanFinished' });
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 }, found('/code/a'), locked, { type: 'scanFinished' });
     expect(screen.getByRole('button', { name: '1 folder could not be read' })).toBeTruthy();
   });
 
@@ -526,7 +527,7 @@ describe('folder errors', () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);
     emit(
-      { type: 'scanStarted', roots: ['/code'] },
+      { type: 'scanStarted', roots: ['/code'], scanId: 1 },
       found('/code/a'),
       { type: 'dirError', path: '/elsewhere/x', code: 'EPERM', message: 'not allowed' },
       { type: 'scanFinished' },
@@ -542,7 +543,7 @@ describe('folder errors', () => {
   it('shows folder errors when a root holds no repos', () => {
     const { api, emit } = fakeApi();
     render(<App api={api} store={createScanStore()} />);
-    emit({ type: 'scanStarted', roots: ['/code'] }, locked, { type: 'scanFinished' });
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 }, locked, { type: 'scanFinished' });
     expect(within(screen.getByRole('region', { name: '/code' })).getByRole('button').textContent).toBe(
       '1 folder could not be read',
     );
@@ -612,12 +613,12 @@ describe('list toolbar', () => {
     expect(listedNames()).toEqual(['beta', 'gamma', 'alpha']);
 
     emit(
-      { type: 'scanStarted', roots: ['/code'] },
+      { type: 'scanStarted', roots: ['/code'], scanId: 1 },
       found('/code/alpha'),
       found('/code/beta'),
       found('/code/gamma'),
       { type: 'discoveryFinished' },
-      { type: 'repoDetails', id: '/code/alpha', details: details('2026-09-01T00:00:00Z') },
+      { type: 'repoDetails', scanId: 1, id: '/code/alpha', details: details('2026-09-01T00:00:00Z') },
       { type: 'repoError', id: '/code/beta', message: 'git status failed' },
     );
     expect(listedNames()).toEqual(['beta', 'gamma', 'alpha']);
@@ -744,10 +745,10 @@ describe('list toolbar', () => {
         .map((toggle) => toggle.textContent);
 
     emit(
-      { type: 'scanStarted', roots: ['/code'] },
+      { type: 'scanStarted', roots: ['/code'], scanId: 1 },
       found('/code/alpha'),
       { type: 'discoveryFinished' },
-      { type: 'repoDetails', id: '/code/alpha', details: details('2025-01-01T00:00:00Z', false, ['rust']) },
+      { type: 'repoDetails', scanId: 1, id: '/code/alpha', details: details('2025-01-01T00:00:00Z', false, ['rust']) },
     );
     expect(listedNames()).toEqual(['alpha']);
     expect(toggleNames()).toEqual([]);
@@ -755,9 +756,9 @@ describe('list toolbar', () => {
     expect(toggleNames()).toEqual(['Rust']);
 
     emit(
-      { type: 'scanStarted', roots: ['/code'] },
+      { type: 'scanStarted', roots: ['/code'], scanId: 1 },
       found('/code/alpha'),
-      { type: 'repoDetails', id: '/code/alpha', details: details('2025-01-01T00:00:00Z', false, ['go']) },
+      { type: 'repoDetails', scanId: 1, id: '/code/alpha', details: details('2025-01-01T00:00:00Z', false, ['go']) },
     );
     expect(toggleNames()).toEqual(['Rust']);
     emit({ type: 'scanFinished' });
@@ -961,7 +962,7 @@ describe('group sections', () => {
     api.listGroups.mockImplementationOnce(() => new Promise((resolve, reject) => (load = { resolve, reject })));
     render(<App api={api} store={createScanStore()} />);
     await settle();
-    emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/alpha'), found('/code/beta'), found('/code/gamma'), {
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 }, found('/code/alpha'), found('/code/beta'), found('/code/gamma'), {
       type: 'discoveryFinished',
     });
     expect(screen.getByRole('status', { name: 'Finding repositories' })).toBeTruthy();
@@ -985,7 +986,7 @@ describe('group sections', () => {
     scanThreeRepos(emit);
 
     // The reload from that scan's end replies only after a Refresh has started.
-    emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/alpha'), found('/code/beta'), found('/code/gamma'));
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 }, found('/code/alpha'), found('/code/beta'), found('/code/gamma'));
     await act(async () => resolveLate(after));
     expect(sectionNames('Work (1)')).toEqual(['beta']);
     expect(screen.queryByRole('button', { name: /^Side/ })).toBeNull();
@@ -1011,7 +1012,7 @@ describe('group sections', () => {
 
   it('shows a move made during a Refresh in the select at once, and moves the card when the Refresh ends', async () => {
     const { api, emit } = await withGroups(list([work]));
-    emit({ type: 'scanStarted', roots: ['/code'] }, found('/code/alpha'), found('/code/beta'), found('/code/gamma'));
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 }, found('/code/alpha'), found('/code/beta'), found('/code/gamma'));
     api.listGroups.mockResolvedValue(list([work], [{ realpath: '/code/beta', groupId: work.id }]));
     await chooseOption(groupSelectOf('beta'), work.name);
     expect(groupSelectOf('beta').textContent).toBe(work.name);

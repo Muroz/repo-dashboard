@@ -12,6 +12,12 @@
 //
 // Also enforces ADR-0051 clause 6: no file under src/main/scan/ imports
 // worker_threads.
+//
+// Also enforces ADR-0053 clause 5. Only src/main/git/repoFilters.ts may use an
+// fs read API under src/main/git/ or src/main/scan/; test files are exempt.
+// This keeps detail values coming from git's output, never from files under
+// .git. Detail values are the fields a repo card shows: branch, upstream
+// state, changes, last commit, remote and worktree list (ADR-0053 clause 4).
 
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -353,6 +359,260 @@ export function findWorkerThreadsImportViolations(sources: Source[]): string[] {
   return problems;
 }
 
+/** The one non-test file under the git and scan folders that may read files (ADR-0053 clause 5). */
+export const GIT_FILE_READER = 'src/main/git/repoFilters.ts';
+const GIT_FILE_READ_DIRS = ['src/main/git/', 'src/main/scan/'];
+const FS_MODULES = new Set(['fs', 'node:fs', 'fs/promises', 'node:fs/promises']);
+const FS_READ_APIS = new Set([
+  'readFile',
+  'readFileSync',
+  'createReadStream',
+  'open',
+  'openSync',
+  'read',
+  'readSync',
+  'readv',
+  'readvSync',
+  'openAsBlob',
+]);
+// Properties of an fs module that hold the module or its promise API.
+const FS_OBJECT_KEYS = new Set(['promises', 'default']);
+
+function inGitFileReadScope(file: string): boolean {
+  const normalized = file.replaceAll('\\', '/');
+  if (!GIT_FILE_READ_DIRS.some((dir) => normalized.startsWith(dir))) return false;
+  if (normalized === GIT_FILE_READER) return false;
+  if (/\.(?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/.test(normalized)) return false;
+  const segments = normalized.split('/');
+  return !segments.includes('__tests__') && !segments.includes('__fixtures__');
+}
+
+/** Strips the wrappers that leave a value unchanged: parentheses, `await`, `as`, `satisfies` and `!`. */
+function unwrap(node: ts.Expression): ts.Expression {
+  let current = node;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAwaitExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isNonNullExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+/**
+ * True for any call whose first argument names an fs module. Loaders come in
+ * many forms (`require`, `import()`, `module.require`,
+ * `process.getBuiltinModule`, a `createRequire` result under any name), so the
+ * callee is not checked.
+ */
+function isFsModuleCall(node: ts.Expression): boolean {
+  if (!ts.isCallExpression(node)) return false;
+  const arg = node.arguments[0];
+  return arg !== undefined && ts.isStringLiteralLike(arg) && FS_MODULES.has(arg.text);
+}
+
+function propertyNameText(name: ts.PropertyName | ts.MemberName | ts.Expression): string | null {
+  if (ts.isIdentifier(name) || ts.isPrivateIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
+  return null;
+}
+
+/**
+ * Returns one message per use of an `fs` read API (`readFile`, `open`, `read`,
+ * `openAsBlob` and their sync, stream and vector forms) in a non-test file
+ * under `src/main/git/` or `src/main/scan/` other than
+ * `src/main/git/repoFilters.ts` (ADR-0053 clause 5). It reports named imports
+ * and re-exports, destructuring in declarations, parameters and assignments,
+ * and property access on a namespace, default or loaded binding of `fs`,
+ * `fs/promises` or their `node:` forms, including through `.promises` and
+ * `.default`. It also reports a re-export of a whole fs module or of its
+ * `promises` or `default` object. Bindings are matched by name, without scope
+ * analysis, so a shadowing local of the same name is reported too.
+ */
+export function findGitFileReadViolations(sources: Source[]): string[] {
+  const problems: string[] = [];
+  for (const { file, text } of sources) {
+    if (!inGitFileReadScope(file)) continue;
+    const kind = /\.[jt]sx$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+    // Names bound to an fs module or to its `promises` or `default` object.
+    const bindings = new Set<string>();
+
+    const isFsObject = (node: ts.Expression): boolean => {
+      const inner = unwrap(node);
+      if (isFsModuleCall(inner)) return true;
+      if (ts.isIdentifier(inner)) return bindings.has(inner.text);
+      if (ts.isPropertyAccessExpression(inner)) {
+        return FS_OBJECT_KEYS.has(inner.name.text) && isFsObject(inner.expression);
+      }
+      if (ts.isElementAccessExpression(inner)) {
+        const key = propertyNameText(inner.argumentExpression);
+        return key !== null && FS_OBJECT_KEYS.has(key) && isFsObject(inner.expression);
+      }
+      return false;
+    };
+
+    // Walks `{ ... } = <fs object>` in an assignment, at any depth through
+    // `promises` and `default`, and calls `onKey` with each key and target.
+    const walkAssignmentPattern = (
+      pattern: ts.ObjectLiteralExpression,
+      onKey: (key: string, node: ts.Node, target: ts.Expression) => void,
+    ): void => {
+      for (const prop of pattern.properties) {
+        let key: string | null = null;
+        let target: ts.Expression | null = null;
+        if (ts.isShorthandPropertyAssignment(prop)) {
+          key = prop.name.text;
+          target = prop.name;
+        } else if (ts.isPropertyAssignment(prop)) {
+          key = propertyNameText(prop.name);
+          target = prop.initializer;
+          // `{ a: b = fallback }` assigns to `b`.
+          if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+            target = target.left;
+          }
+        }
+        if (key === null || target === null) continue;
+        onKey(key, prop, target);
+        if (FS_OBJECT_KEYS.has(key) && ts.isObjectLiteralExpression(target)) walkAssignmentPattern(target, onKey);
+      }
+    };
+    const fsAssignmentPattern = (node: ts.Node): ts.ObjectLiteralExpression | null => {
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isObjectLiteralExpression(unwrap(node.left)) &&
+        isFsObject(node.right)
+      ) {
+        return unwrap(node.left) as ts.ObjectLiteralExpression;
+      }
+      return null;
+    };
+
+    // Imports are hoisted and one binding can feed another
+    // (`const p = fs.promises`), so collect bindings until none are new.
+    const collect = (node: ts.Node): void => {
+      if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
+        const clause = node.importClause;
+        if (FS_MODULES.has(node.moduleSpecifier.text) && clause) {
+          if (clause.name) bindings.add(clause.name.text);
+          const named = clause.namedBindings;
+          if (named && ts.isNamespaceImport(named)) bindings.add(named.name.text);
+          if (named && ts.isNamedImports(named)) {
+            for (const spec of named.elements) {
+              if (FS_OBJECT_KEYS.has((spec.propertyName ?? spec.name).text)) bindings.add(spec.name.text);
+            }
+          }
+        }
+      } else if (
+        ts.isImportEqualsDeclaration(node) &&
+        ts.isExternalModuleReference(node.moduleReference) &&
+        ts.isStringLiteralLike(node.moduleReference.expression) &&
+        FS_MODULES.has(node.moduleReference.expression.text)
+      ) {
+        bindings.add(node.name.text);
+      } else if (ts.isVariableDeclaration(node) && node.initializer && isFsObject(node.initializer)) {
+        if (ts.isIdentifier(node.name)) bindings.add(node.name.text);
+      } else if (ts.isBindingElement(node) && ts.isIdentifier(node.name) && isFsBindingElement(node)) {
+        const key = bindingElementKey(node);
+        if (key !== null && FS_OBJECT_KEYS.has(key)) bindings.add(node.name.text);
+      } else {
+        const pattern = fsAssignmentPattern(node);
+        if (pattern) {
+          walkAssignmentPattern(pattern, (key, _, target) => {
+            if (FS_OBJECT_KEYS.has(key) && ts.isIdentifier(target)) bindings.add(target.text);
+          });
+        }
+      }
+      ts.forEachChild(node, collect);
+    };
+
+    // An element of `{ ... } = <fs object>` in a declaration or a parameter
+    // default, at any depth through `promises` and `default`.
+    const isFsBindingElement = (element: ts.BindingElement): boolean => {
+      const pattern = element.parent;
+      if (!ts.isObjectBindingPattern(pattern)) return false;
+      const owner = pattern.parent;
+      if (ts.isVariableDeclaration(owner) || ts.isParameter(owner)) {
+        return owner.initializer !== undefined && isFsObject(owner.initializer);
+      }
+      if (ts.isBindingElement(owner)) {
+        const key = bindingElementKey(owner);
+        return key !== null && FS_OBJECT_KEYS.has(key) && isFsBindingElement(owner);
+      }
+      return false;
+    };
+
+    let size = -1;
+    while (bindings.size !== size) {
+      size = bindings.size;
+      collect(sourceFile);
+    }
+
+    const report = (node: ts.Node, name: string): void => {
+      const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+      problems.push(
+        `${file}:${line + 1}: fs read API '${name}' not allowed in src/main/git or src/main/scan (ADR-0053 clause 5)`,
+      );
+    };
+
+    // A re-export hands the module's read APIs to files outside this rule.
+    const reportReExport = (node: ts.Node, what: string, specifier: string): void => {
+      const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+      problems.push(
+        `${file}:${line + 1}: re-export of '${what}' from '${specifier}' not allowed in src/main/git or src/main/scan (ADR-0053 clause 5)`,
+      );
+    };
+
+    const visit = (node: ts.Node): void => {
+      if (
+        (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+        node.moduleSpecifier &&
+        ts.isStringLiteralLike(node.moduleSpecifier) &&
+        FS_MODULES.has(node.moduleSpecifier.text)
+      ) {
+        const specifier = node.moduleSpecifier.text;
+        const named = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : node.exportClause;
+        if (ts.isExportDeclaration(node) && (named === undefined || ts.isNamespaceExport(named))) {
+          reportReExport(node, '*', specifier);
+        } else if (named && (ts.isNamedImports(named) || ts.isNamedExports(named))) {
+          for (const spec of named.elements) {
+            const original = (spec.propertyName ?? spec.name).text;
+            if (FS_READ_APIS.has(original)) report(spec, original);
+            else if (ts.isExportSpecifier(spec) && FS_OBJECT_KEYS.has(original)) reportReExport(spec, original, specifier);
+          }
+        }
+      } else if (ts.isPropertyAccessExpression(node)) {
+        if (FS_READ_APIS.has(node.name.text) && isFsObject(node.expression)) report(node, node.name.text);
+      } else if (ts.isElementAccessExpression(node)) {
+        const name = propertyNameText(node.argumentExpression);
+        if (name !== null && FS_READ_APIS.has(name) && isFsObject(node.expression)) report(node, name);
+      } else if (ts.isBindingElement(node) && isFsBindingElement(node)) {
+        const key = bindingElementKey(node);
+        if (key !== null && FS_READ_APIS.has(key)) report(node, key);
+      } else {
+        const pattern = fsAssignmentPattern(node);
+        if (pattern) {
+          walkAssignmentPattern(pattern, (key, prop) => {
+            if (FS_READ_APIS.has(key)) report(prop, key);
+          });
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+  }
+  return problems;
+}
+
+/** The property a binding element reads: `b` in `{ b }` and in `{ b: c }`. */
+function bindingElementKey(element: ts.BindingElement): string | null {
+  if (element.propertyName) return propertyNameText(element.propertyName);
+  return ts.isIdentifier(element.name) ? element.name.text : null;
+}
+
 /** Reads an allowlist from JSON, for tests that need entries other than the real ones. */
 export function parseAllowlist(json: string): AllowlistEntry[] {
   const value: unknown = JSON.parse(json);
@@ -410,16 +670,18 @@ async function main(): Promise<void> {
     ...findRemoteUrlViolations(sources, allowlist),
     ...findCredentialFillImportViolations(sources),
     ...findWorkerThreadsImportViolations(sources),
+    ...findGitFileReadViolations(sources),
   ];
   if (problems.length > 0) {
-    console.error('Git boundary violations found (see ADR-0001, ADR-0026, ADR-0044 and ADR-0051):');
+    console.error('Git boundary violations found (see ADR-0001, ADR-0026, ADR-0044, ADR-0051 and ADR-0053):');
     for (const problem of problems) console.error(`  ${problem}`);
     process.exit(1);
   }
   console.log(
     'lint:git: git runs only through src/main/git/runGit.ts, only src/main/git/remoteUrl.ts parses remote URLs, ' +
       `only ${CREDENTIAL_FILL_IMPORTER} imports ${CREDENTIAL_FILL_MODULE}, ` +
-      `and no file under ${SCAN_DIR} imports worker_threads.`,
+      `no file under ${SCAN_DIR} imports worker_threads, ` +
+      `and no non-test file under src/main/git/ or ${SCAN_DIR} other than ${GIT_FILE_READER} uses an fs read API.`,
   );
 }
 

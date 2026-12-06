@@ -51,7 +51,7 @@ const CHANNELS = [
 ] as const;
 
 function setup(
-  events: ScanEvent[] = scanOf(found(REPO, REPO_REAL), { type: 'repoDetails', id: REPO_REAL, details: details([WORKTREE]) }),
+  events: ScanEvent[] = scanOf(found(REPO, REPO_REAL), { type: 'repoDetails', scanId: 1, id: REPO_REAL, details: details([WORKTREE]) }),
   // The fake paths above do not exist on disk. Pass `null` to check the real disk.
   isDirectory: ((folder: string) => boolean) | null = () => true,
 ) {
@@ -139,7 +139,7 @@ describe('open IPC handlers', () => {
 
       const known = (name: string) => {
         const worktree = path.join(root, name);
-        const t = setup(scanOf(found(REPO), { type: 'repoDetails', id: REPO, details: details([worktree]) }), null);
+        const t = setup(scanOf(found(REPO), { type: 'repoDetails', scanId: 1, id: REPO, details: details([worktree]) }), null);
         return { t, worktree };
       };
 
@@ -181,7 +181,7 @@ describe('open IPC handlers', () => {
 
       const scanWith = (...worktrees: WorktreeInfo[]) => {
         const info = details([]);
-        return setup(scanOf(found(REPO), { type: 'repoDetails', id: REPO, details: { ...info, worktrees } }), null);
+        return setup(scanOf(found(REPO), { type: 'repoDetails', scanId: 1, id: REPO, details: { ...info, worktrees } }), null);
       };
       const listed = (name: string, flags: Partial<WorktreeInfo> = {}): WorktreeInfo => ({
         path: path.join(root, name),
@@ -245,13 +245,13 @@ describe('knownPaths', () => {
     known.observe({ type: 'scanStarted', roots: ['/code'] });
     known.observe(found(REPO));
     expect(known.isKnownPath(REPO)).toBe(true);
-    known.observe({ type: 'repoDetails', id: REPO, details: details([WORKTREE]) });
+    known.observe({ type: 'repoDetails', scanId: 1, id: REPO, details: details([WORKTREE]) });
     expect(known.isKnownPath(WORKTREE)).toBe(true);
   });
 
   it("keeps the last scan's paths while the next scan runs, then drops the ones it did not find", () => {
     const known = createKnownPaths();
-    for (const event of scanOf(found(REPO), { type: 'repoDetails', id: REPO, details: details([WORKTREE]) })) {
+    for (const event of scanOf(found(REPO), { type: 'repoDetails', scanId: 1, id: REPO, details: details([WORKTREE]) })) {
       known.observe(event);
     }
     known.observe({ type: 'scanStarted', roots: ['/code'] });
@@ -293,7 +293,7 @@ describe('scan IPC feeds knownPaths', () => {
       ipcMain: { on: (_channel, fn) => (listener = fn) },
       getSettings: () => ({ roots: ['/code'], skipList: [], ignorePatterns: [] }),
       runScan: async (_request, emit) => {
-        for (const event of scanOf(found(REPO), { type: 'repoDetails', id: REPO, details: details([WORKTREE]) })) {
+        for (const event of scanOf(found(REPO), { type: 'repoDetails', scanId: 1, id: REPO, details: details([WORKTREE]) })) {
           emit(event);
         }
         return { roots: ['/code'], repos: [], grouped: [], rootErrors: [], dirErrors: [] };

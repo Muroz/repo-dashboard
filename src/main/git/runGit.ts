@@ -510,6 +510,19 @@ function stopChild(child: unknown): void {
   if (typeof kill === 'function') kill.call(child, 'SIGTERM');
 }
 
+let gitCalls = 0;
+
+/**
+ * How many git processes `runGit` has started in this process, counting the
+ * `rev-parse` it runs itself before a `status`, fetch or fast-forward. A call
+ * that returns before spawning git, such as one the allowlist refuses, adds
+ * nothing.
+ * `scripts/bench-scan.mts` reads it to print git calls per repo.
+ */
+export function gitCallCount(): number {
+  return gitCalls;
+}
+
 /**
  * Runs one allowlisted git command in `repoPath`. It never rejects. `locate`
  * finds the git binary; tests pass a fake. A credential lookup ignores
@@ -655,6 +668,7 @@ export async function runGit(
       resolve(result);
     }
     try {
+      gitCalls++;
       child = spawner(git, argv, options, (error, stdout, stderr) => {
         if (!error) {
           settle({ ok: true, stdout });

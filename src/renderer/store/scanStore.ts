@@ -1,6 +1,7 @@
 // Renderer state for scans. `reduceScan` applies one `ScanEvent` from the main
-// process and `reduceHostCounts` one `HostCountsMessage`; `createScanStore`
-// wraps them so React can subscribe.
+// process, `reduceHostCounts` one `HostCountsMessage` and `reduceUpdatedDetails`
+// one repo's details after an update; `createScanStore` wraps them so React can
+// subscribe.
 
 import {
   worktreeState,
@@ -322,10 +323,16 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
       return { ...state, seen, entries: withEntry(state.entries, entry) };
     }
 
+    // A result from another scan, or for a repo this scan has not found, would
+    // put details on screen that this scan did not read (ADR-0053 clause 9).
     case 'repoDetails':
+      if (event.scanId !== state.scanId || !state.seen.has(event.id)) return state;
       return settle(state, event.id, { status: 'loaded', details: event.details });
 
+    // Main always sets `scanId`; an error without one is gated on the
+    // realpath alone.
     case 'repoError':
+      if ((event.scanId !== undefined && event.scanId !== state.scanId) || !state.seen.has(event.id)) return state;
       return settle(state, event.id, { status: 'error', error: event.message });
 
     case 'worktreeSummary': {
@@ -413,9 +420,20 @@ export function reduceScan(state: ScanState, event: ScanEvent): ScanState {
   }
 }
 
+/**
+ * Shows the details main read again after an update (ADR-0009 clause 7). They
+ * come from the update's IPC reply, not from a scan, so no scan id or
+ * `repoFound` gates them. They apply to any entry the store still holds.
+ */
+export function reduceUpdatedDetails(state: ScanState, id: string, details: RepoDetails): ScanState {
+  return settle(state, id, { status: 'loaded', details });
+}
+
 export interface ScanStore {
   getState(): ScanState;
   dispatch(event: ScanEvent): void;
+  /** Applies `reduceUpdatedDetails`. */
+  applyUpdatedDetails(id: string, details: RepoDetails): void;
   addHostCounts(message: HostCountsMessage): void;
   /** Returns a function that removes the listener. */
   subscribe(listener: () => void): () => void;
@@ -432,6 +450,7 @@ export function createScanStore(initial: ScanState = initialScanState): ScanStor
   return {
     getState: () => state,
     dispatch: (event) => update(reduceScan(state, event)),
+    applyUpdatedDetails: (id, details) => update(reduceUpdatedDetails(state, id, details)),
     addHostCounts: (message) => update(reduceHostCounts(state, message)),
     subscribe(listener) {
       listeners.add(listener);

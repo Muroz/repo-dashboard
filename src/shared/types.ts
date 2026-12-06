@@ -256,8 +256,16 @@ export type ScanEvent =
        */
       maybeWorktree: boolean;
     }
-  | { type: 'repoDetails'; id: string; details: RepoDetails }
-  | { type: 'repoError'; id: string; message: string }
+  /**
+   * `scanId` is the id from this scan's `scanStarted`. The renderer drops
+   * details from any other scan (ADR-0053 clause 9).
+   */
+  | { type: 'repoDetails'; scanId: number; id: string; details: RepoDetails }
+  /**
+   * Main always sets `scanId`, as on `repoDetails`. The renderer drops an
+   * error whose `scanId` names another scan (ADR-0053 clause 9).
+   */
+  | { type: 'repoError'; scanId?: number; id: string; message: string }
   /**
    * The repo is a linked worktree of `mainId`, which this scan also found.
    * Drop the entry: the main repo's `worktrees` lists it. The scan can only

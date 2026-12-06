@@ -433,6 +433,7 @@ describe('the worktree details channel', () => {
       emit({ type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false });
       emit({
         type: 'repoDetails',
+        scanId: 1,
         id: repo,
         details: {
           head: { kind: 'branch', name: 'main' },
@@ -616,6 +617,7 @@ function scanListing(repo: string, worktrees: WorktreeInfo[], remoteUrl: string 
     emit({ type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false });
     emit({
       type: 'repoDetails',
+      scanId: 1,
       id: repo,
       details: {
         head: { kind: 'branch', name: 'main' },
