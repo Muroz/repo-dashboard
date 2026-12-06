@@ -138,7 +138,7 @@ describe('the settings update channel and the theme', () => {
 });
 
 describe('the plugin channels', () => {
-  it('registers all eight channels', async () => {
+  it('registers all nine channels', async () => {
     const app = await launch();
     const channels = [...app.handlers.keys()].filter((channel) => channel.startsWith('plugins:')).sort();
     expect(channels).toEqual(
@@ -148,6 +148,7 @@ describe('the plugin channels', () => {
         'plugins:disable',
         'plugins:list',
         'plugins:openLink',
+        'plugins:openPage',
         'plugins:pick',
         'plugins:remove',
         'plugins:review',
@@ -194,7 +195,10 @@ describe('plugin card views during a scan', () => {
     name: 'Stub',
     version: '1.0.0',
     protocolVersion: 0,
-    contributions: [{ kind: 'repo.card', id: 'card', title: 'Card', view: 'summary' }],
+    contributions: [
+      { kind: 'repo.card', id: 'card', title: 'Card', view: 'summary' },
+      { kind: 'repo.page', id: 'detail', title: 'Detail', view: 'detail-view' },
+    ],
     settingsFields: [],
     capabilities: { writesFiles: false, usesNetwork: false, runsCommandsInRepos: false },
   };
@@ -251,6 +255,24 @@ process.stdout.write(args[0] === 'describe' ? ${JSON.stringify(JSON.stringify(DE
     ]);
     expect(plugin.calls()).toEqual([['describe'], ['status', '--view', 'summary', '--repo', repo]]);
     expect(ensureShellEnv).toHaveBeenCalled();
+  });
+
+  it('opens a page with the describe and the scan that launch produced, without a second describe', async () => {
+    const { app, repo, plugin } = await launchWithPlugin(true);
+    const openPage = (...args: unknown[]) => app.handlers.get(IPC_CHANNELS.pluginsOpenPage)!({}, ...args);
+
+    // Before any scan, main has no describe and no repo, so nothing runs.
+    await expect(openPage(plugin.file, 'detail', repo)).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(plugin.calls()).toEqual([]);
+
+    app.startScan();
+    await app.scan.idle();
+    await expect(openPage(plugin.file, 'detail', repo)).resolves.toEqual({ ok: true, value: STATUS });
+    expect(plugin.calls()).toEqual([
+      ['describe'],
+      ['status', '--view', 'summary', '--repo', repo],
+      ['status', '--view', 'detail-view', '--repo', repo],
+    ]);
   });
 
   it('spawns nothing and sends no card result when the stored plugin is disabled', async () => {

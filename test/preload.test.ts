@@ -349,6 +349,16 @@ describe('preload plugins bridge', () => {
       call: () => api.plugins.openLink('https://user:pw@example.com/a?b=1#c'),
       args: ['plugins:openLink', 'https://user:pw@example.com/a?b=1#c'],
     },
+    {
+      method: 'openPage for a repo.page',
+      call: () => api.plugins.openPage('/p/lint', 'detail', '/repos/a'),
+      args: ['plugins:openPage', '/p/lint', 'detail', '/repos/a'],
+    },
+    {
+      method: 'openPage for a nav.page',
+      call: () => api.plugins.openPage('/p/lint', 'home'),
+      args: ['plugins:openPage', '/p/lint', 'home', undefined],
+    },
   ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
     const reply = { ok: false, error: 'STALE', message: 'gone' };
     electron.invoke.mockResolvedValueOnce(reply);
@@ -356,9 +366,9 @@ describe('preload plugins bridge', () => {
     expect(electron.invoke.mock.calls).toEqual([args]);
   });
 
-  it('exposes exactly the eight plugin calls', () => {
+  it('exposes exactly the nine plugin calls', () => {
     expect(Object.keys(api.plugins).sort()).toEqual(
-      ['approve', 'confirmWarning', 'disable', 'list', 'openLink', 'pick', 'remove', 'review'].sort(),
+      ['approve', 'confirmWarning', 'disable', 'list', 'openLink', 'openPage', 'pick', 'remove', 'review'].sort(),
     );
   });
 });

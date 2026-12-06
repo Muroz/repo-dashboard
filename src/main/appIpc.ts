@@ -34,6 +34,9 @@ export interface AppIpcDeps {
 
 export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScanAndNotesIpc> {
   const { ipcMain } = deps;
+  // Scans and page opens share one runner, and with it each plugin's latest
+  // `describe`.
+  const shared: { plugins?: ReturnType<typeof createScanPlugins> } = {};
   // The handlers read settings only when a request arrives, and the renderer
   // can only send one after the stores load and the window opens.
   const scan = registerScanAndNotesIpc({
@@ -42,7 +45,10 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     getSettingsStore: deps.getSettingsStore,
     getNotesStore: deps.getNotesStore,
     getHostCounts: (remote) => getHostCounts(remote),
-    createPlugins: (scannedRepos) => createScanPlugins({ getStore: deps.getSettingsStore, scannedRepos }),
+    createPlugins: (scannedRepos) => {
+      shared.plugins = createScanPlugins({ getStore: deps.getSettingsStore, scannedRepos });
+      return shared.plugins;
+    },
     ...(deps.runScan === undefined ? {} : { runScan: deps.runScan }),
   });
   registerSettingsIpc({ ipcMain, getStore: deps.getSettingsStore, applyTheme });
@@ -71,11 +77,15 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     getSettings: () => deps.getSettingsStore().get(),
   });
   registerWorktreeDetailsIpc({ ipcMain, scannedRepos: scan.scannedRepos });
+  // `registerScanAndNotesIpc` calls `createPlugins` before it returns.
+  if (shared.plugins === undefined) throw new Error('The scan wiring built no plugin runner.');
   registerPluginIpc({
     ipcMain,
     showOpenDialog: deps.showOpenDialog,
     registry: createPluginRegistry({ getStore: deps.getSettingsStore }),
     listPlugins: () => deps.getSettingsStore().get().plugins,
+    runner: shared.plugins.runner,
+    scannedRepos: scan.scannedRepos,
   });
   return scan;
 }

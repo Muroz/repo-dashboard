@@ -21,8 +21,10 @@ beforeEach(() => {
 });
 import type { FolderPickResult } from '../../src/main/ipc/settingsHandlers';
 import { SETTINGS_LIST_CAP, SettingsListCapError } from '../../src/main/persistence/settingsStore';
-import { registerPluginIpc } from '../../src/main/plugins/pluginIpc';
+import { registerPluginIpc, type OpenPageDeps } from '../../src/main/plugins/pluginIpc';
 import type { PluginRegistry } from '../../src/main/plugins/registry';
+import type { ScannedRepo } from '../../src/main/scannedRepos';
+import * as statusCache from '../../src/main/plugins/statusCache';
 import { IPC_CHANNELS, type PluginRecord, type PluginReview } from '../../src/shared/types';
 
 const STALE_CHANGE = { ok: false, error: 'STALE', message: 'No plugin is stored at that path.' };
@@ -45,17 +47,32 @@ function setup(initial: PluginRecord[] = []) {
     disable: vi.fn<PluginRegistry['disable']>(async () => ({ ok: true })),
     remove: vi.fn<PluginRegistry['remove']>(async () => ({ ok: true })),
   };
+  const runner = {
+    runPlugin: vi.fn<OpenPageDeps['runner']['runPlugin']>(async () => PAGE_STATUS),
+    latestDescribe: vi.fn<OpenPageDeps['runner']['latestDescribe']>(() => PAGE_DESCRIBE),
+  };
+  const scannedRepos = { get: vi.fn((realpath: unknown) => (realpath === '/repos/a' ? ({} as ScannedRepo) : undefined)) };
   registerPluginIpc({
     ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
     showOpenDialog,
     registry,
     listPlugins: () => plugins,
+    runner,
+    scannedRepos,
   });
   const event = { sender: 'window' };
   const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!(event, ...args);
   const registryCalls = () => Object.values(registry).reduce((sum, fn) => sum + fn.mock.calls.length, 0);
-  return { plugins, handlers, showOpenDialog, registry, event, invoke, registryCalls };
+  return { plugins, handlers, showOpenDialog, registry, runner, event, invoke, registryCalls };
 }
+
+const PAGE_DESCRIBE = {
+  contributions: [
+    { kind: 'repo.page', id: 'detail', view: 'detail-view' },
+    { kind: 'nav.page', id: 'home', view: 'home-view' },
+  ],
+};
+const PAGE_STATUS = { ok: true as const, value: { protocolVersion: 0 as const, primitives: [] } };
 
 const GUARDED = [
   { channel: IPC_CHANNELS.pluginsReview, stale: staleReview },
@@ -164,6 +181,44 @@ describe('plugins:openLink', () => {
     });
     expect(electron.showMessageBox).not.toHaveBeenCalled();
     expect(electron.openExternal).not.toHaveBeenCalled();
+  });
+});
+
+describe('plugins:openPage', () => {
+  const enabled: PluginRecord = { path: '/p/lint', kind: 'executable', enabled: true, approvedHashes: { command: 'c1' } };
+
+  it.each([
+    { name: 'a non-string path', args: [42, 'detail', '/repos/a'] },
+    { name: 'a non-string page id', args: ['/p/lint', { id: 'detail' }, '/repos/a'] },
+    { name: 'a missing page id', args: ['/p/lint'] },
+    { name: 'a non-string repo', args: ['/p/lint', 'detail', ['/repos/a']] },
+    { name: 'a null repo', args: ['/p/lint', 'detail', null] },
+  ])('returns STALE for $name and calls no runner', async ({ args }) => {
+    const { invoke, runner } = setup([enabled]);
+    await expect(invoke(IPC_CHANNELS.pluginsOpenPage, ...args)).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(runner.runPlugin).not.toHaveBeenCalled();
+    expect(runner.latestDescribe).not.toHaveBeenCalled();
+  });
+
+  it('runs a repo.page view through the runner it was given, against the scan it was given', async () => {
+    const { invoke, runner } = setup([enabled]);
+    await expect(invoke(IPC_CHANNELS.pluginsOpenPage, '/p/lint', 'detail', '/repos/a')).resolves.toEqual(PAGE_STATUS);
+    expect(runner.runPlugin.mock.calls).toEqual([
+      [{ pluginPath: '/p/lint', verb: 'status', viewId: 'detail-view', repoRealpath: '/repos/a' }],
+    ]);
+    await expect(invoke(IPC_CHANNELS.pluginsOpenPage, '/p/lint', 'detail', '/repos/b')).resolves.toMatchObject({ kind: 'STALE' });
+    expect(runner.runPlugin).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores card results in the real statusCache', async () => {
+    const { invoke, runner } = setup([enabled]);
+    runner.latestDescribe.mockReturnValue({
+      contributions: [...PAGE_DESCRIBE.contributions, { kind: 'repo.card', id: 'slow', view: 'slow-view', statusOnRefresh: false }],
+    });
+    statusCache.clear();
+    await invoke(IPC_CHANNELS.pluginsOpenPage, '/p/lint', 'detail', '/repos/a');
+    expect(statusCache.get({ pluginPath: '/p/lint', viewId: 'slow-view', repoRealpath: '/repos/a' })?.result).toEqual(PAGE_STATUS);
+    statusCache.clear();
   });
 });
 
