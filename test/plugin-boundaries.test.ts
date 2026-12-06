@@ -5,7 +5,9 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   checkFile,
+  checkJobCallImports,
   checkKillCalls,
+  checkPluginTimers,
   checkRunnerImports,
   checkSourceFile,
   checkTransitivePluginImports,
@@ -258,6 +260,42 @@ describe('checkFile under protocol/examples/', () => {
   it('allows fs in protocol/validate.mjs, which reads the schemas', () => {
     expect(checkFile(VALIDATOR, "import { readFileSync } from 'node:fs';\n", REPO)).toEqual([]);
   });
+
+  describe('the example plugin job-state file', () => {
+    const JOB_STATE = path.join(REPO, 'protocol/examples/example-plugin/jobState.mjs');
+    const PLUGIN = path.join(REPO, 'protocol/examples/example-plugin/plugin.mjs');
+
+    it.each([['fs'], ['node:fs'], ['os'], ['node:os'], ['path'], ['node:process']])('allows %s in jobState.mjs', (specifier) => {
+      expect(checkFile(JOB_STATE, `import * as m from '${specifier}';\n`, REPO)).toEqual([]);
+    });
+
+    it.each([['fs'], ['node:fs'], ['os'], ['node:os']])('still reports %s in plugin.mjs', (specifier) => {
+      expect(checkFile(PLUGIN, `import * as m from '${specifier}';\n`, REPO)).toEqual([
+        expect.objectContaining({ specifier, reason: expect.stringContaining('only the path, process, url and util built-ins') }),
+      ]);
+    });
+
+    it.each([['child_process'], ['node:child_process'], ['fs/promises'], ['net']])('still reports %s in jobState.mjs', (specifier) => {
+      expect(checkFile(JOB_STATE, `import * as m from '${specifier}';\n`, REPO)).toEqual([
+        expect.objectContaining({
+          specifier,
+          reason: 'the example plugin may import only the path, process, url, util, fs and os built-ins in this file (ADR-0046 clause 9)',
+        }),
+      ]);
+    });
+
+    it('still reports child_process loaded by require and the banned names in jobState.mjs', () => {
+      expect(specifiers(JOB_STATE, "const cp = require('child_process');\nprocess.getBuiltinModule('fs');\n")).toEqual([
+        'child_process',
+        'getBuiltinModule',
+      ]);
+    });
+
+    it('allows fs only in that exact file, not in another jobState.mjs', () => {
+      const other = path.join(REPO, 'protocol/examples/other-plugin/jobState.mjs');
+      expect(specifiers(other, "import fs from 'node:fs';\n")).toEqual(['node:fs']);
+    });
+  });
 });
 
 describe('checkFile on protocol/plugin-check', () => {
@@ -343,6 +381,8 @@ describe('checkRunnerImports', () => {
     'src/main/plugins/registry.ts',
     'src/main/plugins/pluginIpc.ts',
     'test/unit/pluginRunner.test.ts',
+    'src/main/plugins/jobPool.ts',
+    'test/unit/jobPool.test.ts',
   ])('allows %s to import the runner', (file) => {
     const specifier = path.posix.relative(path.posix.dirname(file), 'src/main/plugins/runner');
     const text = `import { createPluginRunner } from '${specifier.startsWith('.') ? specifier : `./${specifier}`}';\n`;
@@ -372,6 +412,160 @@ describe('checkRunnerImports', () => {
   ])('allows %s with %j', (file, text) => {
     expect(checkRunnerImports(file, text, ROOT)).toEqual([]);
   });
+});
+
+describe('checkJobCallImports', () => {
+  const ROOT = '/repo';
+  const IPC = 'src/main/plugins/pluginIpc.ts';
+  const found = (file: string, text: string): string[] =>
+    checkJobCallImports(file, text, ROOT).map((violation) => `${violation.line} ${violation.specifier}`);
+
+  it('reports runJobCall imported by name into pluginIpc.ts', () => {
+    expect(checkJobCallImports(IPC, "import { runJobCall } from './runner';\n", ROOT)).toEqual([
+      {
+        file: IPC,
+        line: 1,
+        specifier: './runner',
+        reason:
+          'imports runJobCall from src/main/plugins/runner.ts, which only src/main/plugins/jobPool.ts, test/unit/jobPool.test.ts or test/unit/pluginRunner.test.ts may do (ADR-0057 clause 2)',
+      },
+    ]);
+  });
+
+  it.each([
+    ["import { createPluginRunner, runJobCall as run } from './runner.ts';\n"],
+    ["import type { runJobCall } from './runner.js';\n"],
+    ["import { type runJobCall } from './Runner';\n"],
+    ["import def, { runJobCall } from './runner';\n"],
+    ["import { runJobCall } from '/repo/src/main/plugins/runner';\n"],
+    ["import { runJobCall } from './runner/index';\n"],
+    ["export { runJobCall } from './runner';\n"],
+    ["export { runJobCall as call } from './runner';\n"],
+  ])('reports the named import or re-export in %j', (text) => {
+    expect(found(IPC, text)).toEqual([expect.stringMatching(/^1 /)]);
+    expect(checkJobCallImports(IPC, text, ROOT)[0]?.reason).toMatch(/^imports runJobCall from/);
+  });
+
+  it.each([
+    ["import * as runner from './runner';\n"],
+    ["import type * as runner from './runner';\n"],
+    ["export * from './runner';\n"],
+    ["export * as runner from './runner';\n"],
+    ["const runner = require('./runner');\n"],
+    ["const runner = module.require('./runner.ts');\n"],
+    ["import runner = require('./runner');\n"],
+    ["const runner = await import('./runner');\n"],
+  ])('reports loading the whole runner with %j', (text) => {
+    expect(found(IPC, text)).toEqual(['1 ' + /'([^']+)'/.exec(text)![1]]);
+    expect(checkJobCallImports(IPC, text, ROOT)[0]?.reason).toMatch(/^loads all of src\/main\/plugins\/runner\.ts, runJobCall included/);
+  });
+
+  it.each([
+    ['src/main/plugins/registry.ts', "\nimport * as runner from './runner';\n", ['2 ./runner']],
+    ['src/main/scan/orchestrator.ts', "import { runJobCall } from '../plugins/runner';\n", ['1 ../plugins/runner']],
+    ['test/unit/other.test.ts', "require('../../src/main/plugins/runner');\n", ['1 ../../src/main/plugins/runner']],
+  ])('reports %s too', (file, text, expected) => {
+    expect(found(file, text)).toEqual(expected);
+  });
+
+  it.each([
+    ['src/main/plugins/jobPool.ts', "import { runJobCall } from './runner';\nimport * as runner from './runner';\n"],
+    ['test/unit/jobPool.test.ts', "import { runJobCall } from '../../src/main/plugins/runner';\n"],
+    ['test/unit/pluginRunner.test.ts', "import * as runner from '../../src/main/plugins/runner';\nrequire('../../src/main/plugins/runner');\n"],
+  ])('allows %s to import runJobCall', (file, text) => {
+    expect(checkJobCallImports(file, text, ROOT)).toEqual([]);
+  });
+
+  it.each([
+    ["import { createPluginRunner, describeForReview } from './runner';\n"],
+    ["import { runJobCall } from './jobPool';\n"],
+    ["import * as other from './registry';\n"],
+    ["export * from './runnerUtils';\n"],
+    ["import { runJobCall } from 'runner';\n"],
+    ["import { runJobCall } from '/elsewhere/src/main/plugins/runner';\n"],
+    ["import def from './runner';\n"],
+    ["import './runner';\n"],
+    ["let t: typeof import('./runner').runJobCall;\n"],
+    ["// import { runJobCall } from './runner'\nconst s = \"require('./runner')\";\n"],
+    ["load('./runner');\n"],
+  ])('allows %j in pluginIpc.ts', (text) => {
+    expect(checkJobCallImports(IPC, text, ROOT)).toEqual([]);
+  });
+});
+
+describe('checkPluginTimers', () => {
+  const IPC = 'src/main/plugins/pluginIpc.ts';
+  const found = (file: string, text: string): string[] =>
+    checkPluginTimers(file, text).map((violation) => `${violation.line} ${violation.specifier}`);
+
+  it('reports setTimeout in pluginIpc.ts', () => {
+    expect(checkPluginTimers(IPC, '\nsetTimeout(() => refresh(), 1000);\n')).toEqual([
+      {
+        file: IPC,
+        line: 2,
+        specifier: 'setTimeout',
+        reason:
+          'uses setTimeout; under src/main/plugins/ only src/main/plugins/jobPoller.ts, src/main/plugins/runner.ts or src/main/plugins/shellEnv.ts may use timers (ADR-0057 clause 8, ADR-0047 clause 13)',
+      },
+    ]);
+  });
+
+  it.each([
+    ['setInterval(tick, 1000);\n', ['1 setInterval']],
+    ['globalThis.setInterval(tick, 1000);\n', ['1 globalThis.setInterval']],
+    ["globalThis['setTimeout'](tick, 1);\n", ['1 globalThis.setTimeout']],
+    ['global.setTimeout(tick, 1);\n', ['1 global.setTimeout']],
+    ['(globalThis as any).setTimeout(tick, 1);\n', ['1 globalThis.setTimeout']],
+    ['setTimeout?.(tick, 1);\n', ['1 setTimeout']],
+    ['const later = setTimeout;\nlater(tick, 1);\n', ['1 setTimeout']],
+    ['queue.forEach(() => void 0, setInterval);\n', ['1 setInterval']],
+    ['const o = { setTimeout };\n', ['1 setTimeout']],
+    ["import { setTimeout } from 'node:timers';\n", ['1 node:timers']],
+    ["import { setInterval as every } from 'timers';\n", ['1 timers']],
+    ["import { setTimeout as sleep } from 'node:timers/promises';\n", ['1 node:timers/promises']],
+    ["import * as t from 'timers/promises';\n", ['1 timers/promises']],
+    ["const t = require('timers');\n", ['1 timers']],
+    ["const t = await import('node:timers');\n", ['1 node:timers']],
+    ["export { setTimeout } from 'timers';\n", ['1 timers']],
+  ])('reports %j', (text, expected) => {
+    expect(found(IPC, text)).toEqual(expected);
+  });
+
+  it('does not report setTimeout in a comment, a string, a type or a member name', () => {
+    const text = [
+      '// setTimeout(() => refresh(), 1000);',
+      "/* globalThis.setInterval(tick) */",
+      "const s = 'setTimeout(tick, 1)';",
+      'const t = `setInterval`;',
+      'let handle: ReturnType<typeof setTimeout> | undefined;',
+      'const o = { setTimeout: 1 };',
+      'clock.setTimeout(tick, 1);',
+      'class A { setInterval() {} }',
+      "import { x } from './timers';",
+    ].join('\n');
+    expect(checkPluginTimers(IPC, text)).toEqual([]);
+  });
+
+  it.each([
+    ['src/main/plugins/jobPoller.ts'],
+    ['src/main/plugins/runner.ts'],
+    ['src/main/plugins/shellEnv.ts'],
+    ['src/main/plugins/pluginIpc.test.ts'],
+    ['src/main/plugins/__tests__/statusCache.test.ts'],
+    ['src/main/plugins/__tests__/helper.ts'],
+    ['src/main/scan/orchestrator.ts'],
+    ['test/unit/pluginIpc.test.ts'],
+    ['src/main/plugins/notes.md'],
+  ])('skips %s', (file) => {
+    expect(checkPluginTimers(file, "import { setTimeout } from 'node:timers';\nsetTimeout(tick, 1);\nsetInterval(tick, 1);\n")).toEqual([]);
+  });
+
+  it.each([['src/main/plugins/jobs/poll.ts'], ['src/main/plugins/View.tsx'], ['src/main/plugins/x.mts']])(
+    'checks %s, a non-test file under src/main/plugins/',
+    (file) => {
+      expect(found(file, 'setTimeout(tick, 1);\n')).toEqual(['1 setTimeout']);
+    },
+  );
 });
 
 describe('checkKillCalls', () => {
@@ -842,6 +1036,28 @@ describe('check-plugin-boundaries script', () => {
     expect(output).not.toContain('src/main/plugins/runner.ts:1');
     expect(output).not.toContain('src/main/ok.test.ts');
     expect(output).not.toContain('scripts/tool.ts');
+  });
+
+  it('fails on a job-call import outside the job pool and a timer under src/main/plugins/, naming file and line', () => {
+    const dir = fixture({
+      'src/main/plugins/runner.ts': 'export const runJobCall = 1;\nsetTimeout(() => undefined, 1);\n',
+      'src/main/plugins/pluginIpc.ts': "import { runJobCall } from './runner';\n\nsetTimeout(() => undefined, 1);\n",
+      'src/main/plugins/registry.ts': "import * as runner from './runner';\n",
+      'src/main/plugins/jobPool.ts': "import { runJobCall } from './runner';\n",
+      'src/main/plugins/jobPoller.ts': 'setInterval(() => undefined, 1000);\n',
+      'src/main/plugins/shellEnv.ts': 'setTimeout(() => undefined, 1);\n',
+      'src/main/plugins/pluginIpc.test.ts': 'setTimeout(() => undefined, 1);\n',
+      'src/main/other.ts': 'setTimeout(() => undefined, 1);\n',
+    });
+    const { status, output } = run(dir);
+    expect(status).toBe(1);
+    expect(output).toContain('src/main/plugins/pluginIpc.ts:1 ./runner imports runJobCall from src/main/plugins/runner.ts');
+    expect(output).toContain('src/main/plugins/registry.ts:1 ./runner loads all of src/main/plugins/runner.ts, runJobCall included');
+    expect(output).toContain('src/main/plugins/pluginIpc.ts:3 setTimeout uses setTimeout; under src/main/plugins/ only');
+    for (const file of ['jobPool.ts', 'jobPoller.ts', 'runner.ts', 'shellEnv.ts', 'pluginIpc.test.ts']) {
+      expect(output).not.toContain(`src/main/plugins/${file}:`);
+    }
+    expect(output).not.toContain('src/main/other.ts');
   });
 
   it('passes on this repo', () => {

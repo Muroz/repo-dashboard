@@ -12,7 +12,9 @@
 //   start a process. It may import only the built-ins in EXAMPLE_BUILTINS, and
 //   load only `.json` data or scripts under `protocol/examples/`. It may not
 //   touch the names in EXAMPLE_BANNED_NAMES, which reach other built-ins or
-//   run strings as code.
+//   run strings as code. The one exception is EXAMPLE_JOB_STATE, the example
+//   plugin's job-state store, which may also import `fs` and `os` (ADR-0055
+//   clause 9). It still may not import `child_process`.
 // - `protocol/plugin-check` counts as a script. So does any other file under
 //   `protocol/`, except `.json` data, whose `#!` line names node.
 // - A symlink anywhere under `protocol/` is reported, because the check would
@@ -35,6 +37,12 @@
 //   and the chain of files. The walk skips package imports.
 // - No file under `src/`, test files included, uses `process.kill`, and no such
 //   file other than `src/main/plugins/runner.ts` calls `.kill(` (ADR-0057 clause 4).
+// - Only the files in JOB_CALL_IMPORTERS import the runner's `runJobCall`, the
+//   export that spawns a job verb, by name or by loading the whole runner
+//   module, such as with `import * as` or `require` (ADR-0057 clause 2).
+// - No non-test file under `src/main/plugins/` other than those in TIMER_FILES
+//   uses `setTimeout` or `setInterval` or imports `timers`, so no timer starts
+//   a plugin call outside the job poller (ADR-0057 clause 8, ADR-0047 clause 13).
 //
 // Usage: tsx scripts/check-plugin-boundaries.mts [repo root]   (default: the working directory)
 //
@@ -88,6 +96,13 @@ const NODE_SHEBANG = /^#!.*\bnode/;
 
 /** The only built-ins, without `node:`, that a file under `protocol/examples/` may import. */
 const EXAMPLE_BUILTINS = new Set(['path', 'process', 'url', 'util']);
+
+/**
+ * The example plugin's job-state store, the one file under `protocol/examples/`
+ * that keeps state between calls, so it may also read and write files.
+ */
+export const EXAMPLE_JOB_STATE = 'protocol/examples/example-plugin/jobState.mjs';
+const JOB_STATE_BUILTINS = new Set([...EXAMPLE_BUILTINS, 'fs', 'os']);
 
 /**
  * Property names that load a built-in or native code without an import
@@ -184,6 +199,9 @@ export function checkFile(absPath: string, sourceText: string, repoRoot: string)
   const protocolDir = path.join(repoRoot, 'protocol');
   const examplesDir = path.join(repoRoot, EXAMPLES_FOLDER);
   const inExamples = isInside(examplesDir, absPath);
+  const isJobState = absPath === path.join(repoRoot, EXAMPLE_JOB_STATE);
+  const builtins = isJobState ? JOB_STATE_BUILTINS : EXAMPLE_BUILTINS;
+  const builtinNames = isJobState ? 'path, process, url, util, fs and os' : 'path, process, url and util';
   const clause = inExamples ? 'ADR-0046 clause 9' : 'ADR-0046 clause 5';
   const violations: Violation[] = [];
   const { imports, names } = parseFile(absPath, sourceText);
@@ -205,8 +223,8 @@ export function checkFile(absPath: string, sourceText: string, repoRoot: string)
       }
     } else if (!isBuiltin(specifier)) {
       report(`not a Node built-in or a file under protocol/ (${clause})`);
-    } else if (inExamples && !EXAMPLE_BUILTINS.has(specifier.replace(/^node:/, ''))) {
-      report(`the example plugin may import only the path, process, url and util built-ins (${clause})`);
+    } else if (inExamples && !builtins.has(specifier.replace(/^node:/, ''))) {
+      report(`the example plugin may import only the ${builtinNames} built-ins in this file (${clause})`);
     }
   }
   if (inExamples) {
@@ -330,6 +348,18 @@ export const RUNNER_IMPORTERS = new Set([
   'src/main/plugins/registry.ts',
   'src/main/plugins/pluginIpc.ts',
   'test/unit/pluginRunner.test.ts',
+  'src/main/plugins/jobPool.ts',
+  'test/unit/jobPool.test.ts',
+]);
+
+/** The runner's export that spawns a job verb (ADR-0057 clause 2). */
+export const JOB_CALL = 'runJobCall';
+
+/** The only files that may import JOB_CALL, or load all of RUNNER in a way that includes it. */
+export const JOB_CALL_IMPORTERS = new Set([
+  'src/main/plugins/jobPool.ts',
+  'test/unit/jobPool.test.ts',
+  'test/unit/pluginRunner.test.ts',
 ]);
 
 const SKIPPED_DIRS = new Set(['node_modules', '.git']);
@@ -371,38 +401,176 @@ function importTarget(importer: string, specifier: string): string | null {
 }
 
 /**
+ * Like importTarget, but an absolute module path comes back relative to
+ * `root`, the lower-case repo root, and one outside it gives null.
+ */
+function repoTarget(importer: string, specifier: string, root: string): string | null {
+  const target = importTarget(importer, specifier);
+  if (target === null || !target.startsWith('/')) return target;
+  const relative = path.posix.relative(root, target);
+  return relative.startsWith('..') ? null : relative;
+}
+
+const RUNNER_TARGET = RUNNER.replace(SCRIPT_FILE, '').toLowerCase();
+const isRunnerTarget = (target: string | null): boolean => target === RUNNER_TARGET || target === `${RUNNER_TARGET}/index`;
+
+const listNames = (names: Iterable<string>): string => {
+  const list = [...names];
+  return `${list.slice(0, -1).join(', ')} or ${list.at(-1)}`;
+};
+
+/**
  * The runner import violations in one file. `file` is the importer's path
  * relative to the repo root, with `/` separators. An absolute module path is
  * read as relative to `repoRoot`, which the caller passes as a `/`-separated
  * absolute path.
  */
 export function checkRunnerImports(file: string, sourceText: string, repoRoot: string): Violation[] {
-  const runner = RUNNER.replace(SCRIPT_FILE, '').toLowerCase();
-  const importers = [...RUNNER_IMPORTERS];
-  const allowed = `${importers.slice(0, -1).join(', ')} or ${importers.at(-1)}`;
+  const allowed = listNames(RUNNER_IMPORTERS);
   const pluginsFolder = PLUGINS_FOLDER.toLowerCase();
   const root = repoRoot.toLowerCase();
   const inUi = file.startsWith('src/renderer/') || file.startsWith('src/preload/');
   const violations: Violation[] = [];
   for (const { line, specifier } of collectImports(file, sourceText)) {
     if (specifier === null) continue;
-    let target = importTarget(file, specifier);
+    const target = repoTarget(file, specifier, root);
     if (target === null) continue;
-    if (target.startsWith('/')) {
-      const relative = path.posix.relative(root, target);
-      if (relative.startsWith('..')) continue;
-      target = relative;
-    }
     const report = (reason: string): void => {
       violations.push({ file, line, specifier, reason });
     };
     if (inUi && (target === pluginsFolder || target.startsWith(`${pluginsFolder}/`))) {
       report('a renderer or preload file imports from src/main/plugins/ (ADR-0047 clause 9)');
-    } else if ((target === runner || target === `${runner}/index`) && !RUNNER_IMPORTERS.has(file)) {
+    } else if (isRunnerTarget(target) && !RUNNER_IMPORTERS.has(file)) {
       report(`imports ${RUNNER}, which only ${allowed} may import (ADR-0047 clause 9)`);
     }
   }
   return violations;
+}
+
+/**
+ * The job-call import violations in one file (ADR-0057 clause 2). Arguments
+ * are as for `checkRunnerImports`. Files in JOB_CALL_IMPORTERS pass. Any
+ * other file fails when it imports or re-exports JOB_CALL (`runJobCall`) by
+ * name, type-only forms included, or loads the whole runner module in a way
+ * that would include it: `import * as`, `export *`, `export * as`, `import x
+ * = require()`, `import()` or a call to `require` or to any property named
+ * `require`. A module path counts when it resolves to RUNNER with or without
+ * an extension, or to its folder's `index`. Other imports of the runner are
+ * left to `checkRunnerImports`.
+ */
+export function checkJobCallImports(file: string, sourceText: string, repoRoot: string): Violation[] {
+  if (JOB_CALL_IMPORTERS.has(file)) return [];
+  const source = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest, true, scriptKind(file));
+  const root = repoRoot.toLowerCase();
+  const allowed = listNames(JOB_CALL_IMPORTERS);
+  const violations: Violation[] = [];
+  const runnerSpecifier = (module: ts.Node | undefined): string | undefined =>
+    module && ts.isStringLiteralLike(module) && isRunnerTarget(repoTarget(file, module.text, root)) ? module.text : undefined;
+  const report = (node: ts.Node, specifier: string, wholeModule: boolean): void => {
+    const what = wholeModule ? `loads all of ${RUNNER}, ${JOB_CALL} included` : `imports ${JOB_CALL} from ${RUNNER}`;
+    violations.push({
+      file,
+      line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
+      specifier,
+      reason: `${what}, which only ${allowed} may do (ADR-0057 clause 2)`,
+    });
+  };
+  const namesJobCall = (elements: readonly (ts.ImportSpecifier | ts.ExportSpecifier)[]): boolean =>
+    elements.some((element) => (element.propertyName ?? element.name).text === JOB_CALL);
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node)) {
+      const specifier = runnerSpecifier(node.moduleSpecifier);
+      const bindings = node.importClause?.namedBindings;
+      if (specifier !== undefined && bindings) {
+        if (ts.isNamespaceImport(bindings)) report(node, specifier, true);
+        else if (namesJobCall(bindings.elements)) report(node, specifier, false);
+      }
+    } else if (ts.isExportDeclaration(node)) {
+      const specifier = runnerSpecifier(node.moduleSpecifier);
+      const clause = node.exportClause;
+      if (specifier !== undefined) {
+        if (!clause || ts.isNamespaceExport(clause)) report(node, specifier, true);
+        else if (namesJobCall(clause.elements)) report(node, specifier, false);
+      }
+    } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      const specifier = runnerSpecifier(node.moduleReference.expression);
+      if (specifier !== undefined) report(node, specifier, true);
+    } else if (ts.isCallExpression(node)) {
+      const callee = unwrap(node.expression);
+      const loads =
+        callee.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(callee) && callee.text === 'require') ||
+        accessedName(callee) === 'require';
+      const specifier = loads ? runnerSpecifier(node.arguments[0]) : undefined;
+      if (specifier !== undefined) report(node, specifier, true);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return violations;
+}
+
+/** The files under `src/main/plugins/` that may call `setTimeout` or `setInterval` (ADR-0057 clause 8). */
+export const TIMER_FILES = new Set(['src/main/plugins/jobPoller.ts', 'src/main/plugins/runner.ts', 'src/main/plugins/shellEnv.ts']);
+
+const TIMER_NAMES = new Set(['setTimeout', 'setInterval']);
+const TIMER_MODULES = new Set(['timers', 'node:timers', 'timers/promises', 'node:timers/promises']);
+const GLOBAL_OBJECTS = new Set(['globalThis', 'global']);
+const isTestFile = (file: string): boolean => /\.(?:test|spec)\.[^/]+$/.test(file) || file.includes('/__tests__/');
+
+/** True when the timer rule reads `file`, a repo-relative path with `/` separators. */
+export function isTimerChecked(file: string): boolean {
+  return file.startsWith(`${PLUGINS_FOLDER}/`) && SOURCE_SCRIPT.test(file) && !isTestFile(file) && !TIMER_FILES.has(file);
+}
+
+/**
+ * The timer uses in one file under `src/main/plugins/` (ADR-0057 clause 8,
+ * ADR-0047 clause 13). Returns nothing for a file `isTimerChecked` skips: a
+ * test file, a file in TIMER_FILES or a file outside the folder.
+ *
+ * It reports `setTimeout` or `setInterval` used as a value anywhere outside a
+ * type, whether called, aliased or passed along; the same names read from
+ * `globalThis` or `global` with `.` or `['…']`; and any import, re-export or
+ * `require` of `timers`, `timers/promises` or their `node:` forms. Only parsed
+ * code counts, so comments and strings never do. A name declared in the file
+ * that shadows a timer is reported too.
+ */
+export function checkPluginTimers(file: string, sourceText: string): Violation[] {
+  if (!isTimerChecked(file)) return [];
+  const source = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest, true, scriptKind(file));
+  const lineOf = (node: ts.Node): number => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const exempt = listNames(TIMER_FILES);
+  const violations: Violation[] = [];
+  const report = (line: number, specifier: string, what: string): void => {
+    violations.push({
+      file,
+      line,
+      specifier,
+      reason: `${what}; under src/main/plugins/ only ${exempt} may use timers (ADR-0057 clause 8, ADR-0047 clause 13)`,
+    });
+  };
+  for (const { line, specifier } of parseFile(file, sourceText).imports) {
+    if (specifier !== null && TIMER_MODULES.has(specifier)) report(line, specifier, `imports ${specifier}`);
+  }
+  const visit = (node: ts.Node): void => {
+    // `typeof setTimeout` in a type starts no timer.
+    if (ts.isTypeNode(node)) return;
+    if (ts.isIdentifier(node) && TIMER_NAMES.has(node.text)) {
+      const { parent } = node;
+      // The import itself is reported above, by module name.
+      const inImport = ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent);
+      if (!inImport && !isMemberName(node)) report(lineOf(node), node.text, `uses ${node.text}`);
+    } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const name = accessedName(node);
+      const owner = unwrap(node.expression);
+      if (name !== undefined && TIMER_NAMES.has(name) && ts.isIdentifier(owner) && GLOBAL_OBJECTS.has(owner.text)) {
+        report(lineOf(node), `${owner.text}.${name}`, `uses ${owner.text}.${name}`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return violations.sort((a, b) => a.line - b.line);
 }
 
 const isAssignment = (node: ts.Node): node is ts.BinaryExpression =>
@@ -671,7 +839,11 @@ function main(): void {
   const posixRoot = repoRoot.split(path.sep).join('/');
   const codeTexts = new Map(codeFiles.map((file) => [shown(file), readFileSync(file, 'utf8')]));
   const killChecked = [...codeTexts].filter(([file]) => file.startsWith(`${SOURCE_FOLDER}/`) && SOURCE_SCRIPT.test(file));
+  const timerChecked = [...codeTexts].filter(([file]) => isTimerChecked(file));
+  const atRoot = (violation: Violation): Violation => ({ ...violation, file: path.join(repoRoot, violation.file) });
   const violations = [
+    ...[...codeTexts].flatMap(([file, text]) => checkJobCallImports(file, text, posixRoot).map(atRoot)),
+    ...timerChecked.flatMap(([file, text]) => checkPluginTimers(file, text).map(atRoot)),
     ...killChecked.flatMap(([file, text]) =>
       checkKillCalls(file, text).map((violation) => ({ ...violation, file: path.join(repoRoot, file) })),
     ),
@@ -686,7 +858,7 @@ function main(): void {
     })),
   ];
   if (violations.length > 0 || problems.length > 0) {
-    console.error('Plugin boundary violations (see ADR-0046 clauses 5, 6 and 9, ADR-0047 clause 9 and ADR-0057 clause 4):');
+    console.error('Plugin boundary violations (see ADR-0046 clauses 5, 6 and 9, ADR-0047 clauses 9 and 13 and ADR-0057 clauses 2, 4 and 8):');
     for (const { file, reason } of problems) console.error(`${shown(file)} ${reason}`);
     for (const { file, line, specifier, reason } of violations) {
       console.error(`${shown(file)}:${line} ${specifier ?? '<non-literal>'} ${reason}`);
@@ -695,7 +867,7 @@ function main(): void {
     return;
   }
   console.log(
-    `lint:plugins: ${files.length} file(s) under protocol/ import only Node built-ins and protocol/ files, and the example plugin only the path, process, url and util built-ins. ${sourceFiles.length} file(s) under src/ hold no schema copy. ${codeFiles.length} script(s) respect the plugin runner import rule, and no renderer or preload file reaches src/main/plugins/ through other files. ${killChecked.length} file(s) under src/ never use process.kill, and only ${RUNNER} calls .kill(.`,
+    `lint:plugins: ${files.length} file(s) under protocol/ import only Node built-ins and protocol/ files, and the example plugin only the path, process, url and util built-ins. ${sourceFiles.length} file(s) under src/ hold no schema copy. ${codeFiles.length} script(s) respect the plugin runner import rule, and no renderer or preload file reaches src/main/plugins/ through other files. ${killChecked.length} file(s) under src/ never use process.kill, and only ${RUNNER} calls .kill(. Only ${listNames(JOB_CALL_IMPORTERS)} may import ${JOB_CALL}, and ${timerChecked.length} non-test file(s) under src/main/plugins/ that may not use timers use none.`,
   );
 }
 

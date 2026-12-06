@@ -6517,7 +6517,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-123
-    status: todo
+    status: done
     title: Plugin boundary rules for the job pool, plugin timers and the example
       plugin's job state file
     description: Adds the parsed-code rules from ADR-0057 clauses 2 and 8 to
