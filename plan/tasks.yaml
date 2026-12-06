@@ -5028,7 +5028,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-098
-    status: todo
+    status: done
     title: "Renderer plugin store: enabled contributions, streamed card results and
       cached results with their age"
     description: This task adds src/renderer/store/pluginStore.ts, which holds the
