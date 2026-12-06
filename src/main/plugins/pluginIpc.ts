@@ -3,7 +3,8 @@
 // clause 1). The channels that take a path from the renderer, which is
 // untrusted, act only when that path is a stored plugin (ADR-0047 clause 8).
 // `plugins:openLink` takes a URL instead, and `openPluginLink.ts` checks it
-// (ADR-0049 clause 6). This file takes its Electron objects as arguments so a
+// (ADR-0049 clause 6). `plugins:openPage` also checks the page id and the repo
+// (ADR-0049 clause 14). This file takes its Electron objects as arguments so a
 // test can drive it without Electron, except that `openPluginLink.ts` imports
 // Electron itself.
 
@@ -14,27 +15,118 @@ import {
   type PluginPickResult,
   type PluginRecord,
   type PluginReview,
+  type PluginRunResult,
+  type PluginStatus,
 } from '../../shared/types';
 import type { OpenDialogOptions, SettingsHandlersDeps, SettingsHandlersIpcMain } from '../ipc/settingsHandlers';
 import { SETTINGS_LIST_CAP, SettingsListCapError } from '../persistence/settingsStore';
 import type { ScanPlugins } from '../scan/orchestrator';
+import type { ScannedRepos } from '../scannedRepos';
 import { openPluginLink } from './openPluginLink';
 import type { PluginRegistry } from './registry';
-import { createPluginRunner, type PluginRunnerDeps } from './runner';
+import { createPluginRunner, type PluginRunner, type PluginRunnerDeps } from './runner';
 import { ensureShellEnv } from './shellEnv';
+import * as statusCache from './statusCache';
 
 /**
  * What scans need to call plugins: the stored plugin list, one runner and the
  * shared login shell environment. Only this file, the orchestrator and the
  * registry may import the runner (ADR-0047 clause 9), so the scan wiring gets
- * it from here.
+ * it from here. Pass the same `runner` to `registerPluginIpc`, so a page opens
+ * against the `describe` that launch or Refresh got.
  */
-export function createScanPlugins(deps: PluginRunnerDeps): ScanPlugins {
+export function createScanPlugins(deps: PluginRunnerDeps): ScanPlugins & { runner: PluginRunner } {
   return {
     listPlugins: () => deps.getStore().get().plugins,
     runner: createPluginRunner(deps),
     ensureShellEnv,
   };
+}
+
+export interface OpenPageDeps {
+  /** The plugins stored in `settings.json`. */
+  listPlugins(): readonly PluginRecord[];
+  runner: Pick<PluginRunner, 'runPlugin' | 'latestDescribe'>;
+  /** The current or last finished scan. */
+  scannedRepos: Pick<ScannedRepos, 'get'>;
+  statusCache: Pick<typeof statusCache, 'set'>;
+}
+
+type PageResult = PluginRunResult<PluginStatus>;
+
+const stalePage = (message: string): PageResult => ({ ok: false, kind: 'STALE', message, stderr: '' });
+
+// The runner returns its failures as results. This covers a bug that makes it
+// reject, so the page or card still gets an error result.
+const callFailed = (error: unknown): PageResult => ({
+  ok: false,
+  kind: 'SPAWN',
+  message: `The plugin call failed: ${error instanceof Error ? error.message : String(error)}`,
+  stderr: '',
+});
+
+/**
+ * Runs the view of the page `pageId` from the plugin at `pluginPath`. The
+ * arguments come from the renderer, which is untrusted, so it returns `STALE`
+ * before any `runPlugin` call when an argument has the wrong type, when the
+ * path is not a stored, enabled plugin, when this session has no `describe`
+ * for it or its latest one declares no `repo.page` or `nav.page` with that id
+ * and a view, or when the repo doesn't fit the page: a `repo.page` needs a
+ * realpath from the latest scan and a `nav.page` takes none (ADR-0047 clause 8,
+ * ADR-0049 clause 14). `runPlugin` then checks the hashes again.
+ *
+ * Page calls skip the scan pool (ADR-0047 clause 14). Opening a `repo.page`
+ * also runs each of the plugin's `repo.card` views marked `statusOnRefresh:
+ * false` for that repo, and stores every result, errors too, in `statusCache`.
+ * It resolves after those card calls end, so the cache is fresh by then; a
+ * card call that fails never changes the page result.
+ */
+export async function openPage(
+  deps: OpenPageDeps,
+  pluginPath: unknown,
+  pageId: unknown,
+  repoRealpath?: unknown,
+): Promise<PageResult> {
+  if (typeof pluginPath !== 'string' || typeof pageId !== 'string') return stalePage('The request names no plugin page.');
+  if (repoRealpath !== undefined && typeof repoRealpath !== 'string') return stalePage('The request names no repo.');
+
+  const record = deps.listPlugins().find((plugin) => plugin.path === pluginPath);
+  if (record === undefined || !record.enabled || record.approvedHashes === null) {
+    return stalePage('The plugin is not stored or not enabled.');
+  }
+  const describe = deps.runner.latestDescribe(pluginPath);
+  const page = describe?.contributions.find(
+    (contribution) => (contribution.kind === 'repo.page' || contribution.kind === 'nav.page') && contribution.id === pageId,
+  );
+  if (describe === null || page === undefined || page.view === undefined) {
+    return stalePage("The plugin's latest describe declares no such page.");
+  }
+
+  if (page.kind === 'nav.page') {
+    if (repoRealpath !== undefined) return stalePage('A nav.page takes no repo.');
+    return deps.runner
+      .runPlugin({ pluginPath, verb: 'status', viewId: page.view })
+      .then((result) => result as PageResult, callFailed);
+  }
+
+  if (repoRealpath === undefined || deps.scannedRepos.get(repoRealpath) === undefined) {
+    return stalePage('The repo is not in the latest scan.');
+  }
+  const runView = (viewId: string): Promise<PageResult> =>
+    deps.runner.runPlugin({ pluginPath, verb: 'status', viewId, repoRealpath }).then((result) => result as PageResult, callFailed);
+
+  const cardViews = new Set(
+    describe.contributions
+      .filter((contribution) => contribution.kind === 'repo.card' && contribution.statusOnRefresh === false)
+      .flatMap((contribution) => (contribution.view === undefined ? [] : [contribution.view])),
+  );
+  const cards = Promise.allSettled(
+    [...cardViews].map(async (viewId) => {
+      deps.statusCache.set({ pluginPath, viewId, repoRealpath }, await runView(viewId));
+    }),
+  );
+  const [result] = await Promise.all([runView(page.view), cards]);
+  return result;
 }
 
 export const PLUGIN_PICKER_OPTIONS: OpenDialogOptions = { properties: ['openFile', 'openDirectory'] };
@@ -48,6 +140,9 @@ export interface PluginIpcDeps {
   registry: PluginRegistry;
   /** The plugins stored in `settings.json`. */
   listPlugins(): PluginRecord[];
+  /** The runner `createScanPlugins` made, which holds the latest `describe` of each plugin. */
+  runner: OpenPageDeps['runner'];
+  scannedRepos: OpenPageDeps['scannedRepos'];
 }
 
 export function registerPluginIpc(deps: PluginIpcDeps): void {
@@ -113,4 +208,11 @@ export function registerPluginIpc(deps: PluginIpcDeps): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.pluginsOpenLink, (_event, url): Promise<PluginOpenLinkResult> => openPluginLink(url));
+
+  const pageDeps: OpenPageDeps = { listPlugins: deps.listPlugins, runner: deps.runner, scannedRepos: deps.scannedRepos, statusCache };
+  ipcMain.handle(
+    IPC_CHANNELS.pluginsOpenPage,
+    (_event, pluginPath, pageId, repoRealpath): Promise<PluginRunResult<PluginStatus>> =>
+      openPage(pageDeps, pluginPath, pageId, repoRealpath),
+  );
 }
