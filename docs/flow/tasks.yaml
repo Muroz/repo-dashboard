@@ -6357,7 +6357,7 @@ tasks:
       - Changes to the protocol schemas, the example plugin or plugin-check.
       - Reworking the orchestrator's plugin call order or pool usage.
   - id: T-120
-    status: todo
+    status: done
     title: Add 'Amended by' lines to ADR-0004, ADR-0046, ADR-0047 and ADR-0049 for
       the version 1 decisions
     description: Adds one line to each of four old ADRs, naming the new decision
