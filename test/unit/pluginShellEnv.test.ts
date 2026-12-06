@@ -20,17 +20,21 @@ const HOME = '/Users/someone';
 
 const PID = 4242;
 
+type FakeStream = EventEmitter & { destroy: ReturnType<typeof vi.fn> };
+
 interface FakeChild extends EventEmitter {
-  stdout: EventEmitter;
-  stderr: EventEmitter;
+  stdout: FakeStream;
+  stderr: FakeStream;
   pid: number | undefined;
   kill: ReturnType<typeof vi.fn>;
 }
 
+const fakeStream = (): FakeStream => Object.assign(new EventEmitter(), { destroy: vi.fn() });
+
 function fakeChild(): FakeChild {
   return Object.assign(new EventEmitter(), {
-    stdout: new EventEmitter(),
-    stderr: new EventEmitter(),
+    stdout: fakeStream(),
+    stderr: fakeStream(),
     pid: PID as number | undefined,
     kill: vi.fn(() => true),
   });
@@ -47,6 +51,11 @@ function userInfo(shell: string | null): void {
 function marker(): string {
   const command = spawn.mock.calls[0]![1][1] as string;
   return /printf '%s' ([0-9a-f]{32});/.exec(command)![1]!;
+}
+
+/** The abort signal passed to the shell's spawn. */
+function spawnSignal(): AbortSignal {
+  return (spawn.mock.calls[0]![2] as { signal: AbortSignal }).signal;
 }
 
 function envOutput(entries: string[]): string {
@@ -77,7 +86,15 @@ describe('ensureShellEnv', () => {
     expect(file).toBe('/bin/bash');
     const m = marker();
     expect(args).toEqual(['-ilc', `printf '%s' ${m}; /usr/bin/env -0; printf '%s' ${m}`]);
-    expect(options).toEqual({ shell: false, cwd: HOME, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    expect(options).toEqual({
+      shell: false,
+      cwd: HOME,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+      signal: expect.any(AbortSignal),
+      killSignal: 'SIGKILL',
+    });
+    expect(spawnSignal().aborted).toBe(false);
   });
 
   it('exports a 5 second timeout and a 1 MiB output cap', () => {
@@ -141,16 +158,20 @@ describe('ensureShellEnv', () => {
   });
 
   describe('falls back to a copy of process.env', () => {
-    it("on a timeout, and kills the shell's process group", async () => {
+    it('on a timeout, and aborts the spawn signal without process.kill', async () => {
       vi.useFakeTimers();
       const result = ensureShellEnv();
 
       vi.advanceTimersByTime(SHELL_ENV_TIMEOUT_MS - 1);
-      expect(processKill).not.toHaveBeenCalled();
+      expect(spawnSignal().aborted).toBe(false);
+      expect(child.stdout.destroy).not.toHaveBeenCalled();
       vi.advanceTimersByTime(1);
 
-      expect(processKill).toHaveBeenCalledOnce();
-      expect(processKill).toHaveBeenCalledWith(-PID, 'SIGKILL');
+      expect(spawnSignal().aborted).toBe(true);
+      expect(child.stdout.destroy).toHaveBeenCalledOnce();
+      expect(child.stderr.destroy).toHaveBeenCalledOnce();
+      expect(processKill).not.toHaveBeenCalled();
+      expect(child.kill).not.toHaveBeenCalled();
       const env = await result;
       expect(env).toEqual({ ...process.env });
       expect(env).not.toBe(process.env);
@@ -162,44 +183,45 @@ describe('ensureShellEnv', () => {
       const result = ensureShellEnv();
       const m = marker();
       vi.advanceTimersByTime(SHELL_ENV_TIMEOUT_MS);
+      expect(spawnSignal().aborted).toBe(true);
+      expect(processKill).not.toHaveBeenCalled();
       child.stdout.emit('data', Buffer.from(`${m}${envOutput(['LATE=1'])}${m}`));
       child.emit('close', 0, null);
 
       expect(await result).toEqual({ ...process.env });
     });
 
-    const killed = (): true => true;
-    const esrch = (): true => {
-      throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
-    };
-    it.each([
-      ['the group is killed', killed, true],
-      ['the group has already exited', esrch, true],
-      ['the shell has no pid', killed, false],
-    ])('on a timeout when %s', async (_, killImpl, hasPid) => {
+    it('on a timeout whose abort makes the shell emit an AbortError before output arrives', async () => {
       vi.useFakeTimers();
-      processKill.mockImplementation(killImpl);
-      if (!hasPid) child.pid = undefined;
       const result = ensureShellEnv();
+      const m = marker();
+      // Node emits the AbortError as soon as the signal aborts.
+      spawnSignal().addEventListener('abort', () => child.emit('error', Object.assign(new Error('aborted'), { name: 'AbortError' })));
 
       vi.advanceTimersByTime(SHELL_ENV_TIMEOUT_MS);
+      child.stdout.emit('data', Buffer.from(`${m}${envOutput(['LATE=1'])}${m}`));
+      child.emit('close', null, 'SIGKILL');
 
-      if (hasPid) expect(processKill).toHaveBeenCalledWith(-PID, 'SIGKILL');
-      else expect(processKill).not.toHaveBeenCalled();
-      expect(child.kill).not.toHaveBeenCalled();
+      expect(spawnSignal().aborted).toBe(true);
+      expect(processKill).not.toHaveBeenCalled();
       expect(await result).toEqual({ ...process.env });
     });
 
     it.each(['stdout', 'stderr'] as const)(
-      "on output past the cap on %s, and kills the shell's process group",
+      'on output past the cap on %s, and aborts the spawn signal without process.kill',
       async (stream) => {
         const result = ensureShellEnv();
         const m = marker();
         child.stdout.emit('data', Buffer.from(m));
         child[stream].emit('data', Buffer.alloc(SHELL_ENV_OUTPUT_CAP_BYTES - m.length));
-        expect(processKill).not.toHaveBeenCalled();
+        expect(spawnSignal().aborted).toBe(false);
+        expect(child.stdout.destroy).not.toHaveBeenCalled();
         child[stream].emit('data', Buffer.from('x'));
-        expect(processKill).toHaveBeenCalledWith(-PID, 'SIGKILL');
+        expect(spawnSignal().aborted).toBe(true);
+        expect(child.stdout.destroy).toHaveBeenCalledOnce();
+        expect(child.stderr.destroy).toHaveBeenCalledOnce();
+        expect(processKill).not.toHaveBeenCalled();
+        expect(child.kill).not.toHaveBeenCalled();
         child.emit('close', null, 'SIGKILL');
 
         expect(await result).toEqual({ ...process.env });

@@ -308,23 +308,19 @@ function spawnPlugin(
         // Set last, so an inherited variable of the same name never reaches the plugin.
         env: { ...(getLoadedShellEnv() ?? process.env), ...settingsEnv },
         stdio: ['ignore', 'pipe', 'pipe'],
-        // Its own process group, so the kill below also reaches any process
-        // the plugin started that still holds its stdout open.
-        detached: true,
       });
     } catch (error) {
       resolve(fail('SPAWN', `The plugin could not start: ${(error as Error).message}`));
       return;
     }
 
+    // Signals only the child this call spawned, so any process the plugin
+    // started keeps running (ADR-0057 clause 4). Such a process may hold the
+    // pipes open, so destroying them stops the runner reading its output.
     const kill = (kind: PluginRunErrorKind, message: string): void => {
-      if (child.pid !== undefined) {
-        try {
-          process.kill(-child.pid, 'SIGKILL');
-        } catch {
-          // ESRCH when the group has already exited.
-        }
-      }
+      child.kill('SIGKILL');
+      child.stdout?.destroy();
+      child.stderr?.destroy();
       finish(fail(kind, message, stderrText()));
     };
     const timer = setTimeout(() => kill('TIMEOUT', `The plugin ran longer than ${PLUGIN_TIMEOUT_MS} ms.`), PLUGIN_TIMEOUT_MS);

@@ -33,6 +33,8 @@
 //   `src/renderer/a.ts` importing `src/shared/b.ts`, which imports the runner
 //   (ADR-0047 clause 9). The report names the import line in the starting file
 //   and the chain of files. The walk skips package imports.
+// - No file under `src/`, test files included, uses `process.kill`, and no such
+//   file other than `src/main/plugins/runner.ts` calls `.kill(` (ADR-0057 clause 4).
 //
 // Usage: tsx scripts/check-plugin-boundaries.mts [repo root]   (default: the working directory)
 //
@@ -403,6 +405,150 @@ export function checkRunnerImports(file: string, sourceText: string, repoRoot: s
   return violations;
 }
 
+const isAssignment = (node: ts.Node): node is ts.BinaryExpression =>
+  ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+
+const PROCESS_MODULES = new Set(['process', 'node:process']);
+
+/** `node` without the parentheses, `!` and `as` casts around it. */
+function unwrap(node: ts.Expression): ts.Expression {
+  let current = node;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isNonNullExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isTypeAssertionExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+/** The property name that `a.name` or `a['name']` reads, or undefined for any other node. */
+function accessedName(node: ts.Expression): string | undefined {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) return node.argumentExpression.text;
+  return undefined;
+}
+
+/**
+ * The `process.kill` references and `.kill(` calls in one file under `src/`
+ * (ADR-0057 clause 4). `file` is the path relative to the repo root, with `/`
+ * separators.
+ *
+ * A `process.kill` reference is `kill` read by `.kill` or `['kill']` from the
+ * process object; a `kill` destructured from it in a declaration or an
+ * assignment; or a `kill` imported from `process` or `node:process`. The
+ * process object is `process`, `globalThis.process`, `global.process`,
+ * `require()` or awaited `import()` of `process` or `node:process`, the
+ * `.default` of either, and any local name bound to one of these by an import,
+ * a declaration or a plain `=` assignment.
+ *
+ * Any other call of a `.kill` or `['kill']` member, directly or through its
+ * `.call`, `.apply` or `.bind`, counts as a `.kill(` call, except in `RUNNER`
+ * (`src/main/plugins/runner.ts`). A `process.kill(...)` call is reported once,
+ * as a reference. Only parsed code counts, so comments and strings never do.
+ */
+export function checkKillCalls(file: string, sourceText: string): Violation[] {
+  const source = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest, true, scriptKind(file));
+  const lineOf = (node: ts.Node): number => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const violations: Violation[] = [];
+  const reportProcessKill = (node: ts.Node): void => {
+    violations.push({ file, line: lineOf(node), specifier: 'process.kill', reason: 'no file under src/ may call process.kill (ADR-0057 clause 4)' });
+  };
+
+  // Local names that hold the process object, found before the main walk so a
+  // use above its declaration still counts.
+  const processNames = new Set(['process']);
+  // `require('process')` or `await import('process')`, either module name.
+  const isProcessModule = (node: ts.Expression): boolean => {
+    let inner = unwrap(node);
+    if (ts.isAwaitExpression(inner)) inner = unwrap(inner.expression);
+    if (!ts.isCallExpression(inner) || inner.arguments.length !== 1) return false;
+    const [argument] = inner.arguments;
+    if (!ts.isStringLiteralLike(argument!) || !PROCESS_MODULES.has(argument.text)) return false;
+    const callee = inner.expression;
+    return callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === 'require');
+  };
+  const isProcess = (node: ts.Expression): boolean => {
+    const inner = unwrap(node);
+    if (ts.isIdentifier(inner)) return processNames.has(inner.text);
+    if (isProcessModule(inner)) return true;
+    const name = accessedName(inner);
+    if (name === undefined) return false;
+    const owner = unwrap((inner as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression);
+    if (name === 'default') return isProcessModule(owner);
+    return name === 'process' && ts.isIdentifier(owner) && (owner.text === 'globalThis' || owner.text === 'global');
+  };
+  const reportKillProperties = (pattern: ts.ObjectBindingPattern | ts.ObjectLiteralExpression): void => {
+    const keys = ts.isObjectBindingPattern(pattern)
+      ? pattern.elements.map((element) => [element, element.propertyName ?? element.name] as const)
+      : pattern.properties.map((property) => [property, property.name] as const);
+    for (const [element, key] of keys) {
+      const name = key && (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) ? key.text : undefined;
+      if (name === 'kill') reportProcessKill(element);
+    }
+  };
+  const collectAliases = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier) && PROCESS_MODULES.has(node.moduleSpecifier.text)) {
+      const clause = node.importClause;
+      if (clause?.name) processNames.add(clause.name.text);
+      if (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) processNames.add(clause.namedBindings.name.text);
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference) &&
+      ts.isStringLiteralLike(node.moduleReference.expression) &&
+      PROCESS_MODULES.has(node.moduleReference.expression.text)
+    ) {
+      processNames.add(node.name.text);
+    } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && isProcess(node.initializer)) {
+      processNames.add(node.name.text);
+    } else if (isAssignment(node) && ts.isIdentifier(node.left) && isProcess(node.right)) {
+      processNames.add(node.left.text);
+    }
+    ts.forEachChild(node, collectAliases);
+  };
+  collectAliases(source);
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier) && PROCESS_MODULES.has(node.moduleSpecifier.text)) {
+      const bindings = node.importClause?.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) {
+        for (const element of bindings.elements) {
+          if ((element.propertyName ?? element.name).text === 'kill') reportProcessKill(element);
+        }
+      }
+    } else if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer && isProcess(node.initializer)) {
+      reportKillProperties(node.name);
+    } else if (isAssignment(node) && ts.isObjectLiteralExpression(unwrap(node.left)) && isProcess(node.right)) {
+      reportKillProperties(unwrap(node.left) as ts.ObjectLiteralExpression);
+    } else if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && accessedName(node) === 'kill') {
+      if (isProcess(node.expression)) reportProcessKill(node);
+    } else if (ts.isCallExpression(node) && file !== RUNNER) {
+      let callee = unwrap(node.expression);
+      // `x.kill.call(x)`, `.apply` and `.bind` run `x.kill` too.
+      const method = accessedName(callee);
+      if (method === 'call' || method === 'apply' || method === 'bind') {
+        callee = unwrap((callee as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression);
+      }
+      // A process.kill callee is already reported as a reference.
+      const owner = (callee as Partial<ts.PropertyAccessExpression>).expression;
+      if (accessedName(callee) === 'kill' && !(owner && isProcess(owner))) {
+        violations.push({
+          file,
+          line: lineOf(node),
+          specifier: '.kill(',
+          reason: `only ${RUNNER} may call .kill( on a child process (ADR-0057 clause 4)`,
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return violations;
+}
+
 /** The extensions the transitive rule tries, in order, on a module path that names no existing file. */
 const RESOLVE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
 
@@ -524,7 +670,11 @@ function main(): void {
   const codeFiles = listCodeFiles(repoRoot);
   const posixRoot = repoRoot.split(path.sep).join('/');
   const codeTexts = new Map(codeFiles.map((file) => [shown(file), readFileSync(file, 'utf8')]));
+  const killChecked = [...codeTexts].filter(([file]) => file.startsWith(`${SOURCE_FOLDER}/`) && SOURCE_SCRIPT.test(file));
   const violations = [
+    ...killChecked.flatMap(([file, text]) =>
+      checkKillCalls(file, text).map((violation) => ({ ...violation, file: path.join(repoRoot, file) })),
+    ),
     ...files.flatMap((file) => checkFile(file, readFileSync(file, 'utf8'), repoRoot)),
     ...sourceFiles.flatMap((file) => checkSourceFile(file, readFileSync(file, 'utf8'))),
     ...[...codeTexts].flatMap(([file, text]) =>
@@ -536,7 +686,7 @@ function main(): void {
     })),
   ];
   if (violations.length > 0 || problems.length > 0) {
-    console.error('Plugin boundary violations (see ADR-0046 clauses 5, 6 and 9, and ADR-0047 clause 9):');
+    console.error('Plugin boundary violations (see ADR-0046 clauses 5, 6 and 9, ADR-0047 clause 9 and ADR-0057 clause 4):');
     for (const { file, reason } of problems) console.error(`${shown(file)} ${reason}`);
     for (const { file, line, specifier, reason } of violations) {
       console.error(`${shown(file)}:${line} ${specifier ?? '<non-literal>'} ${reason}`);
@@ -545,7 +695,7 @@ function main(): void {
     return;
   }
   console.log(
-    `lint:plugins: ${files.length} file(s) under protocol/ import only Node built-ins and protocol/ files, and the example plugin only the path, process, url and util built-ins. ${sourceFiles.length} file(s) under src/ hold no schema copy. ${codeFiles.length} script(s) respect the plugin runner import rule, and no renderer or preload file reaches src/main/plugins/ through other files.`,
+    `lint:plugins: ${files.length} file(s) under protocol/ import only Node built-ins and protocol/ files, and the example plugin only the path, process, url and util built-ins. ${sourceFiles.length} file(s) under src/ hold no schema copy. ${codeFiles.length} script(s) respect the plugin runner import rule, and no renderer or preload file reaches src/main/plugins/ through other files. ${killChecked.length} file(s) under src/ never use process.kill, and only ${RUNNER} calls .kill(.`,
   );
 }
 
