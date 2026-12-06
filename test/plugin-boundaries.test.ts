@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   checkFile,
+  checkKillCalls,
   checkRunnerImports,
   checkSourceFile,
   checkTransitivePluginImports,
@@ -373,6 +374,108 @@ describe('checkRunnerImports', () => {
   });
 });
 
+describe('checkKillCalls', () => {
+  const RUNNER_FILE = 'src/main/plugins/runner.ts';
+  const SHELL_ENV = 'src/main/plugins/shellEnv.ts';
+  const found = (file: string, text: string): string[] =>
+    checkKillCalls(file, text).map((violation) => `${violation.line} ${violation.specifier}`);
+
+  it('reports process.kill(pid) in runner.ts', () => {
+    expect(found(RUNNER_FILE, "\nprocess.kill(pid, 'SIGKILL');\n")).toEqual(['2 process.kill']);
+  });
+
+  it('reports globalThis.process.kill(1)', () => {
+    expect(found(SHELL_ENV, 'globalThis.process.kill(1);\n')).toEqual(['1 process.kill']);
+  });
+
+  it('reports const { kill } = process', () => {
+    expect(found(SHELL_ENV, 'const { kill } = process;\nkill(1);\n')).toEqual(['1 process.kill']);
+  });
+
+  it('reports child.kill() in shellEnv.ts', () => {
+    expect(found(SHELL_ENV, "const child = spawn('sh');\nchild.kill();\n")).toEqual(['2 .kill(']);
+  });
+
+  it('does not report process.kill in a comment or a string', () => {
+    expect(found(SHELL_ENV, "// process.kill(-pid)\nconst s = 'process.kill(1)';\nconst t = `process['kill']`;\n")).toEqual([]);
+  });
+
+  it.each([
+    ["process['kill'](1);\n"],
+    ['global.process.kill(1);\n'],
+    ["globalThis['process'].kill(1);\n"],
+    ['(process as NodeJS.Process).kill(1);\n'],
+    ['const k = process?.kill;\n'],
+    ["const { kill: k } = globalThis.process;\n"],
+    ["const { 'kill': k } = process;\n"],
+    ["import { kill } from 'node:process';\n"],
+    ["import { kill as k } from 'process';\n"],
+    ["import proc from 'node:process';\nproc.kill(1);\n"],
+    ["import * as proc from 'process';\nproc.kill(1);\n"],
+    ["import proc = require('node:process');\nproc.kill(1);\n"],
+    ['p.kill(1);\nconst p = process;\n'],
+    ["require('process').kill(1);\n"],
+    ["const { kill } = require('node:process');\n"],
+    ["const p = require('process');\np.kill(1);\n"],
+    ["(await import('node:process')).kill(1);\n"],
+    ["const { kill } = await import('process');\n"],
+    ["const p = await import('node:process');\np.kill(1);\n"],
+    ["(await import('process')).default.kill(1);\n"],
+    ['let p;\np = process;\np.kill(1);\n'],
+    ['let p;\np = globalThis.process;\np.kill(1);\n'],
+    ['let kill;\n({ kill } = process);\n'],
+    ["let k;\n({ kill: k } = require('process'));\n"],
+  ])('reports process.kill in %j, once, even in runner.ts', (text) => {
+    expect(found(RUNNER_FILE, text)).toEqual([expect.stringMatching(/^\d+ process\.kill$/)]);
+    expect(found(SHELL_ENV, text)).toEqual([expect.stringMatching(/^\d+ process\.kill$/)]);
+  });
+
+  it.each([
+    ["child['kill']('SIGKILL');\n"],
+    ['child?.kill();\n'],
+    ['(child.kill)();\n'],
+    ['child!.kill();\n'],
+    ["child.kill.call(child, 'SIGKILL');\n"],
+    ['child.kill.apply(child, []);\n'],
+    ["child['kill'].bind(child);\n"],
+    ["child.kill['call'](child);\n"],
+  ])(
+    'reports the .kill( call %j outside runner.ts only',
+    (text) => {
+      expect(found(SHELL_ENV, text)).toEqual(['1 .kill(']);
+      expect(found(RUNNER_FILE, text)).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['const kill = () => undefined;\nkill();\n'],
+    ['const { kill } = child;\n'],
+    ["import { kill } from './helpers';\n"],
+    ['const o = { kill: 1 };\n'],
+    ['const signal = controller.signal;\ncontroller.abort();\n'],
+    // How src/main/git/runGit.ts stops its own git child.
+    ["const kill = child?.kill;\nif (typeof kill === 'function') kill.call(child, 'SIGTERM');\n"],
+    ["const p = require('child_process');\nconst k = p.kill;\n"],
+    ["const { kill } = await import('./helpers');\n"],
+    ["const m = await import('node:os');\nconst k = m.default.kill;\n"],
+    ['let p;\np = other;\np.kill;\n'],
+    ['let p;\np += process;\np.kill;\n'],
+    ['({ kill } = child);\n'],
+    ['process.exit.call(process, 1);\nprocess.on.bind(process);\n'],
+  ])('allows %j outside runner.ts', (text) => {
+    expect(found(SHELL_ENV, text)).toEqual([]);
+  });
+
+  it('names ADR-0057 clause 4 in each reason', () => {
+    const reasons = checkKillCalls(SHELL_ENV, 'process.kill(1);\nchild.kill();\n').map((violation) => violation.reason);
+    expect(reasons).toEqual([
+      'no file under src/ may call process.kill (ADR-0057 clause 4)',
+      `only ${RUNNER_FILE} may call .kill( on a child process (ADR-0057 clause 4)`,
+    ]);
+  });
+
+});
+
 describe('checkTransitivePluginImports', () => {
   const ROOT = '/repo';
   const RUNNER_FILE = 'src/main/plugins/runner.ts';
@@ -719,6 +822,27 @@ describe('check-plugin-boundaries script', () => {
     expect(output).not.toContain('src/renderer/ok.ts');
   });
 
+
+  it('fails on process.kill and .kill( in every src/ file, test files included, naming file and line', () => {
+    const dir = fixture({
+      'src/main/plugins/runner.ts': "child.kill('SIGKILL');\n\nprocess.kill(-1);\n",
+      'src/main/plugins/shellEnv.ts': '\nchild.kill();\n',
+      'src/main/plugins/shellEnv.test.ts': 'process.kill(1);\nchild.kill();\n',
+      'src/main/scan/__tests__/helper.ts': '\nprocess.kill(1);\n',
+      'src/main/ok.test.ts': 'expect(child.kill).toHaveBeenCalled();\n',
+      'scripts/tool.ts': 'process.kill(1);\nchild.kill();\n',
+    });
+    const { status, output } = run(dir);
+    expect(status).toBe(1);
+    expect(output).toContain('src/main/plugins/runner.ts:3 process.kill no file under src/ may call process.kill (ADR-0057 clause 4)');
+    expect(output).toContain('src/main/plugins/shellEnv.ts:2 .kill( only src/main/plugins/runner.ts may call .kill(');
+    expect(output).toContain('src/main/plugins/shellEnv.test.ts:1 process.kill');
+    expect(output).toContain('src/main/plugins/shellEnv.test.ts:2 .kill(');
+    expect(output).toContain('src/main/scan/__tests__/helper.ts:2 process.kill');
+    expect(output).not.toContain('src/main/plugins/runner.ts:1');
+    expect(output).not.toContain('src/main/ok.test.ts');
+    expect(output).not.toContain('scripts/tool.ts');
+  });
 
   it('passes on this repo', () => {
     const { status, output } = run();

@@ -6465,7 +6465,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-122
-    status: todo
+    status: done
     title: Kill only the plugin call's own child, never a process group, and lint
       that no src file calls process.kill
     description: "ADR-0057 clause 4 says no file under src/ calls `process.kill`,
