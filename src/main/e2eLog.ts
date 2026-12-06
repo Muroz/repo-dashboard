@@ -9,6 +9,16 @@ import { appendFileSync } from 'node:fs';
 export const E2E_GIT_LOG = 'E2E_GIT_LOG';
 /** Names the file that gets one line per request the network lockdown blocks. */
 export const E2E_NET_LOG = 'E2E_NET_LOG';
+/** Names the file that gets one line per plugin or login shell process the app starts. */
+export const E2E_SPAWN_LOG = 'E2E_SPAWN_LOG';
+
+/** A line of the `E2E_SPAWN_LOG` file. */
+export interface SpawnLogEntry {
+  /** `plugin` for a plugin command `runner.ts` starts, `shellEnv` for the login shell `shellEnv.ts` starts. */
+  kind: 'plugin' | 'shellEnv';
+  /** The file the app spawns. */
+  path: string;
+}
 
 export type E2eLogger = (record: unknown) => void;
 
@@ -42,4 +52,12 @@ export function e2eLogger(file: string | undefined, packaged = isPackagedElectro
       console.error(`Could not write the e2e log ${file}`, error);
     }
   };
+}
+
+/**
+ * Appends `entry` to the `E2E_SPAWN_LOG` file. Does nothing in a packaged app
+ * or when the variable is unset or empty, so a normal run keeps no record.
+ */
+export function recordSpawn(entry: SpawnLogEntry, packaged = isPackagedElectron()): void {
+  e2eLogger(process.env[E2E_SPAWN_LOG], packaged)?.(entry);
 }

@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { recordSpawn } from '../e2eLog';
 
 export const SHELL_ENV_TIMEOUT_MS = 5000;
 /** Limit on the shell's stdout and stderr together. */
@@ -75,10 +76,12 @@ function readShellEnv(): Promise<ShellEnv> {
 
     let child: ReturnType<typeof spawn>;
     try {
+      const shell = loginShell();
+      recordSpawn({ kind: 'shellEnv', path: shell });
       // `detached` puts the shell in its own session with no controlling
       // terminal. Otherwise an interactive shell started from a terminal can be
       // stopped by SIGTTOU or SIGTTIN when it sets up job control.
-      child = spawn(loginShell(), ['-ilc', command], {
+      child = spawn(shell, ['-ilc', command], {
         shell: false,
         cwd: os.homedir(),
         stdio: ['ignore', 'pipe', 'pipe'],

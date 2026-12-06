@@ -20,6 +20,7 @@ import {
   type PluginRunResult,
   type PluginStatus,
 } from '../../shared/types';
+import { recordSpawn } from '../e2eLog';
 import type { SettingsStore } from '../persistence/settingsStore';
 import type { ScannedRepos } from '../scannedRepos';
 import { declaredSettingFields, declaredSettingValues } from '../../shared/pluginSettings';
@@ -232,6 +233,7 @@ function spawnPlugin(
 
     let child: ReturnType<typeof spawn>;
     try {
+      recordSpawn({ kind: 'plugin', path: commandPath });
       child = spawn(commandPath, args, {
         shell: false,
         // Set last, so an inherited variable of the same name never reaches the plugin.

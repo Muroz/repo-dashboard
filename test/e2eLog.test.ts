@@ -1,14 +1,22 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { E2E_GIT_LOG, e2eLogger, isPackagedElectron } from '../src/main/e2eLog';
+import { E2E_GIT_LOG, E2E_SPAWN_LOG, e2eLogger, isPackagedElectron, recordSpawn } from '../src/main/e2eLog';
 import { runGit, type Spawner } from '../src/main/git/runGit';
+import { hashPluginFiles } from '../src/main/plugins/pluginHash';
+import { createScanPlugins } from '../src/main/plugins/pluginIpc';
+import { __resetShellEnvForTests } from '../src/main/plugins/shellEnv';
+import { createScannedRepos } from '../src/main/scannedRepos';
+import type { PluginRecord, PluginResult, Settings } from '../src/shared/types';
+
+// `pluginIpc.ts` imports `openPluginLink.ts`, which imports Electron.
+vi.mock('electron', () => ({}));
 
 let dir = '';
 
 beforeEach(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-e2elog-'));
+  dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-e2elog-')));
 });
 
 afterEach(() => {
@@ -154,5 +162,122 @@ describe('runGit with E2E_GIT_LOG set', () => {
     await runGit(dir, ['remote', '-v'], spawner, locate);
     expect(spawner).toHaveBeenCalledOnce();
     expect(() => readFileSync(path.join(dir, 'git.jsonl'))).toThrow();
+  });
+});
+
+describe('the spawn log', () => {
+  const DESCRIBE = {
+    id: 'stub',
+    name: 'Stub',
+    version: '1.0.0',
+    protocolVersion: 0,
+    contributions: [{ kind: 'repo.card', id: 'card', title: 'Card', view: 'summary' }],
+    settingsFields: [],
+    capabilities: { writesFiles: false, usesNetwork: false, runsCommandsInRepos: false },
+  };
+
+  let file = '';
+  const spawnLog = (): unknown[] => (existsSync(file) ? readLines(file) : []);
+
+  /**
+   * Writes an executable shell script that adds a line to `<scriptPath>.ran`
+   * each time it runs, then runs `body`.
+   */
+  function writeScript(scriptPath: string, body: string): { file: string; runs(): number } {
+    const ran = `${scriptPath}.ran`;
+    writeFileSync(scriptPath, `#!/bin/sh\necho x >> '${ran}'\n${body}\n`);
+    chmodSync(scriptPath, 0o755);
+    return { file: scriptPath, runs: () => (existsSync(ran) ? readFileSync(ran, 'utf8').split('\n').length - 1 : 0) };
+  }
+
+  /**
+   * The scan wiring's plugins around one stored plugin, a script that prints
+   * `DESCRIBE`, approved at its current hash.
+   */
+  async function scanPluginsWithStub(enabled = true) {
+    const stub = writeScript(path.join(dir, 'plugin'), `cat <<'JSON'\n${JSON.stringify(DESCRIBE)}\nJSON`);
+    const hashes = await hashPluginFiles({ path: stub.file, kind: 'executable' });
+    if (hashes.command === null) throw new Error('could not hash the stub');
+    let plugins: PluginRecord[] = [{ path: stub.file, kind: 'executable', enabled, approvedHashes: { command: hashes.command } }];
+    const store = {
+      get: () => ({ plugins }) as unknown as Settings,
+      updatePlugin: async (pluginPath: string, patch: Partial<PluginRecord>): Promise<PluginResult> => {
+        plugins = plugins.map((plugin) => (plugin.path === pluginPath ? { ...plugin, ...patch } : plugin));
+        return { ok: true };
+      },
+    };
+    return { stub, scanPlugins: createScanPlugins({ getStore: () => store, scannedRepos: createScannedRepos() }) };
+  }
+
+  beforeEach(() => {
+    file = path.join(dir, 'spawn.jsonl');
+    vi.stubEnv(E2E_SPAWN_LOG, file);
+    __resetShellEnvForTests();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it('appends one line per entry while E2E_SPAWN_LOG names a file', () => {
+    recordSpawn({ kind: 'plugin', path: '/a' });
+    recordSpawn({ kind: 'shellEnv', path: '/bin/zsh' });
+    expect(spawnLog()).toEqual([
+      { kind: 'plugin', path: '/a' },
+      { kind: 'shellEnv', path: '/bin/zsh' },
+    ]);
+  });
+
+  it.each([undefined, ''])('records nothing when E2E_SPAWN_LOG is %j', (value) => {
+    if (value === undefined) delete process.env[E2E_SPAWN_LOG];
+    else vi.stubEnv(E2E_SPAWN_LOG, value);
+    recordSpawn({ kind: 'plugin', path: '/a' });
+    expect(spawnLog()).toEqual([]);
+  });
+
+  it('records nothing in a packaged app even when E2E_SPAWN_LOG is set', () => {
+    recordSpawn({ kind: 'plugin', path: '/a' }, true);
+    expect(spawnLog()).toEqual([]);
+  });
+
+  it('gets one plugin line, naming the command, for one runner spawn', async () => {
+    const { stub, scanPlugins } = await scanPluginsWithStub();
+    const result = await scanPlugins.runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
+    expect(result.ok).toBe(true);
+    expect(stub.runs()).toBe(1);
+    expect(spawnLog()).toEqual([{ kind: 'plugin', path: stub.file }]);
+  });
+
+  it('gets no line when the runner refuses a plugin whose file changed since approval', async () => {
+    const { stub, scanPlugins } = await scanPluginsWithStub();
+    writeFileSync(stub.file, `${readFileSync(stub.file, 'utf8')}# changed\n`);
+    const result = await scanPlugins.runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
+    expect(result).toMatchObject({ ok: false, kind: 'NEEDS_REVIEW' });
+    expect(stub.runs()).toBe(0);
+    expect(spawnLog()).toEqual([]);
+  });
+
+  it('gets no line when the runner refuses a plugin that is not enabled', async () => {
+    const { stub, scanPlugins } = await scanPluginsWithStub(false);
+    const result = await scanPlugins.runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
+    expect(result).toMatchObject({ ok: false, kind: 'STALE' });
+    expect(stub.runs()).toBe(0);
+    expect(spawnLog()).toEqual([]);
+  });
+
+  it('gets one shellEnv line, naming the login shell, for the first read and none for a second', async () => {
+    // A stand-in login shell that prints no environment, so the read falls back to process.env.
+    const shell = writeScript(path.join(dir, 'shell'), 'exit 1');
+    vi.spyOn(os, 'userInfo').mockReturnValue({ shell: shell.file } as ReturnType<typeof os.userInfo>);
+    const { scanPlugins } = await scanPluginsWithStub();
+
+    await scanPlugins.ensureShellEnv();
+    expect(shell.runs()).toBe(1);
+    expect(spawnLog()).toEqual([{ kind: 'shellEnv', path: shell.file }]);
+
+    await scanPlugins.ensureShellEnv();
+    expect(shell.runs()).toBe(1);
+    expect(spawnLog()).toEqual([{ kind: 'shellEnv', path: shell.file }]);
   });
 });

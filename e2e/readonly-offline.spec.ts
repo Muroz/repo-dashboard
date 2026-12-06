@@ -4,6 +4,10 @@
 // buttons draw their icons without the network (ADR-0034). The app writes
 // two spy logs for this test, named by `E2E_GIT_LOG` and `E2E_NET_LOG` (see
 // `src/main/e2eLog.ts`).
+//
+// The last two cases cover plugins (ADR-0047 clause 16, ADR-0048 clause 4).
+// They also read a third log, named by `E2E_SPAWN_LOG`, with one line per
+// plugin or login shell process the app starts.
 
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -20,6 +24,9 @@ import {
   porcelainStatus,
   writeFixtureSettings,
 } from './fixtures/buildFixtures';
+import { writeFileSync } from 'node:fs';
+import type { SpawnLogEntry } from '../src/main/e2eLog';
+import { EXAMPLE_PLUGIN_DIR, writeExamplePluginSettings } from './fixtures/buildFixtures';
 
 const APP_DIR = path.resolve(__dirname, '..');
 
@@ -453,5 +460,94 @@ test.describe('read-only and offline', () => {
     }
 
     assertGitLog(ws.gitLog);
+  });
+
+  const spawnLogOf = (workspace: Workspace): string => path.join(path.dirname(workspace.gitLog), 'spawn.jsonl');
+
+  /**
+   * Like `launch`, but it leaves `settings.json` to the caller, turns the spawn
+   * log on and adds `blocked` to the arguments and environment.
+   */
+  function launchWithSpawnLog(
+    workspace: Workspace,
+    blocked: { args: string[]; env: object } = { args: [], env: {} },
+  ): Promise<ElectronApplication> {
+    return _electron.launch({
+      args: [APP_DIR, `--user-data-dir=${workspace.userDataDir}`, ...blocked.args],
+      cwd: APP_DIR,
+      env: {
+        ...process.env,
+        E2E_GIT_LOG: workspace.gitLog,
+        E2E_NET_LOG: workspace.netLog,
+        E2E_SPAWN_LOG: spawnLogOf(workspace),
+        ...blocked.env,
+      },
+    });
+  }
+
+  const spawnsOf = (kind: SpawnLogEntry['kind']): SpawnLogEntry[] =>
+    readJsonLines<SpawnLogEntry>(spawnLogOf(ws)).filter((entry) => entry.kind === kind);
+
+  test('with the example plugin enabled and the network blocked, the app makes no request', async () => {
+    // ADR-0048 clause 4. The network lockdown logs every request it blocks,
+    // from the main process and from the page, and the listener sees every
+    // request the page makes.
+    const root = path.join(ws.base, 'repos');
+    buildFixtureTree(root, ws.configDir);
+    // The file that the `when` rule of the example plugin's `repo.card` names.
+    writeFileSync(path.join(root, FIXTURE_REPOS.noRemote, '.flows.yaml'), '');
+    await writeExamplePluginSettings(ws.userDataDir, { roots: [root] });
+    const app = await launchWithSpawnLog(ws, blockNetwork(path.join(ws.base, 'home')));
+    const requested = watchNetworkUrls(app);
+    try {
+      const page = await app.firstWindow();
+      await waitForListing(page, Object.values(FIXTURE_REPOS));
+      const slot = page
+        .getByTestId('repo-card')
+        .filter({ has: page.getByTestId('repo-name').getByText(FIXTURE_REPOS.noRemote, { exact: true }) })
+        .getByTestId('plugin-card-slot');
+      // The badge and the first action of the example plugin's `card` view.
+      await expect(slot.getByText('Example', { exact: true })).toBeVisible({ timeout: 30_000 });
+      await expect(slot.getByRole('button', { name: 'Open detail', exact: true })).toBeVisible();
+
+      expect(requested.all.length).toBeGreaterThan(0);
+      expect(requested.network).toEqual([]);
+    } finally {
+      await app.close();
+    }
+    expect(readJsonLines(ws.netLog)).toEqual([]);
+    expect(requested.network).toEqual([]);
+
+    // The plugin and the login shell ran, so the case proves something, and the
+    // spawn log works, so the empty one in the next case means something.
+    const command = realpathSync(path.join(EXAMPLE_PLUGIN_DIR, 'plugin.mjs'));
+    expect(spawnsOf('plugin').length).toBeGreaterThan(0);
+    expect(new Set(spawnsOf('plugin').map((entry) => entry.path))).toEqual(new Set([command]));
+    expect(spawnsOf('shellEnv')).toHaveLength(1);
+  });
+
+  test('with default settings, no plugin or login shell process starts and no plugin slot or nav entry shows', async () => {
+    // ADR-0047 clause 16. The file the example plugin's `when` rule names sits
+    // in a repo, so only the missing plugin keeps the slot away.
+    const root = path.join(ws.base, 'repos');
+    buildFixtureTree(root, ws.configDir);
+    writeFileSync(path.join(root, FIXTURE_REPOS.noRemote, '.flows.yaml'), '');
+    writeFixtureSettings(ws.userDataDir, { roots: [root] });
+    const app = await launchWithSpawnLog(ws);
+    try {
+      const page = await app.firstWindow();
+      await waitForListing(page, Object.values(FIXTURE_REPOS));
+      await refresh(page);
+      await waitForListing(page, Object.values(FIXTURE_REPOS));
+      await expect(page.getByTestId('repo-card')).toHaveCount(Object.values(FIXTURE_REPOS).length);
+      await expect(page.getByTestId('plugin-card-slot')).toHaveCount(0);
+      await expect(page.getByTestId('plugin-card-slot-skeleton')).toHaveCount(0);
+      await expect(page.getByRole('navigation', { name: 'Plugin pages' })).toHaveCount(0);
+    } finally {
+      await app.close();
+    }
+    // Read after the app quits, so a process started at any point counts.
+    expect(spawnsOf('plugin')).toEqual([]);
+    expect(spawnsOf('shellEnv')).toEqual([]);
   });
 });
