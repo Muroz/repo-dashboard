@@ -6597,7 +6597,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-125
-    status: todo
+    status: done
     title: "jobStore: atomically written jobs.json with per-repo pruning, duplicate
       check and stale-key lookups"
     description: Creates src/main/persistence/jobStore.ts, the only writer of
