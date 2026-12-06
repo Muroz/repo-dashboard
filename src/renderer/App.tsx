@@ -19,6 +19,8 @@ import { useGroups } from './hooks/useGroups';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';
+import { PluginNavPage } from './plugins/PluginNavPage';
+import { createPluginStore, navPages, type NavPage, type PluginStore } from './store/pluginStore';
 import { createScanStore, selectListedEntries, type ScanStore } from './store/scanStore';
 import { createWorktreeRowsStore, worktreeListsFromScan } from './store/worktreeRowsStore';
 import { OrphanedNotesView } from './views/OrphanedNotes';
@@ -37,6 +39,7 @@ const styles = stylex.create({
   header: {
     alignItems: 'center',
     display: 'flex',
+    flexWrap: 'wrap',
     gap: 'var(--space-5)',
     justifyContent: 'space-between',
     marginBottom: 'var(--space-6)',
@@ -78,9 +81,31 @@ const styles = stylex.create({
     color: 'var(--color-text)',
     fontWeight: 'var(--font-weight-semibold)',
   },
+  // Its own full-width line under the title row.
+  pluginNav: {
+    alignItems: 'center',
+    display: 'flex',
+    flexBasis: '100%',
+    flexWrap: 'wrap',
+    gap: 'var(--space-2)',
+    minWidth: 0,
+  },
+  pluginNavButton: {
+    overflowWrap: 'anywhere',
+    textAlign: 'start',
+  },
 });
 
-type View = 'repos' | 'orphans' | 'settings';
+type View = 'repos' | 'orphans' | 'settings' | 'pluginPage';
+
+/** Which `nav.page` is open: the plugin's stored path and the page id (ADR-0049 clause 14). */
+interface OpenNavPage {
+  pluginPath: string;
+  pageId: string;
+}
+
+const isNavPage = (entry: NavPage, page: OpenNavPage | null): boolean =>
+  page !== null && entry.pluginPath === page.pluginPath && entry.id === page.pageId;
 
 /** The views with a text tab. Settings has a gear icon button instead (ADR-0034 clause 8). */
 const TEXT_VIEWS: readonly { id: View; label: string }[] = [
@@ -91,11 +116,16 @@ const TEXT_VIEWS: readonly { id: View; label: string }[] = [
 export interface AppProps {
   api: RepoDashboardApi;
   store?: ScanStore;
+  /** The enabled plugins' contributions. The header lists their `nav.page` entries. */
+  plugins?: PluginStore;
 }
 
-export function App({ api, store: givenStore }: AppProps) {
+export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps) {
   const store = useMemo(() => givenStore ?? createScanStore(), [givenStore]);
   const state = useSyncExternalStore(store.subscribe, store.getState);
+  const pluginStore = useMemo(() => givenPlugins ?? createPluginStore(), [givenPlugins]);
+  const pluginState = useSyncExternalStore(pluginStore.subscribe, pluginStore.getState);
+  const pageEntries = useMemo(() => navPages(pluginState), [pluginState]);
 
   // Main reconciles notes before it sends `scanFinished`, so notes reload then.
   const [scansFinished, setScansFinished] = useState(0);
@@ -140,7 +170,18 @@ export function App({ api, store: givenStore }: AppProps) {
   const listedEntries = useMemo(() => selectListedEntries(state), [state]);
   const rootErrors = useMemo(() => Object.values(state.rootErrors), [state.rootErrors]);
 
-  const [view, setView] = useState<View>('repos');
+  const [chosenView, setView] = useState<View>('repos');
+  const [openNavPage, setOpenNavPage] = useState<OpenNavPage | null>(null);
+  const navPage = chosenView === 'pluginPage' ? pageEntries.find((entry) => isNavPage(entry, openNavPage)) : undefined;
+  // A page the plugin store no longer lists, for example because its plugin
+  // is no longer enabled, stops rendering (ADR-0047 clause 16). The repo list
+  // shows instead.
+  const view: View = chosenView === 'pluginPage' && navPage === undefined ? 'repos' : chosenView;
+  // A `nav.page` takes no repo, so this never passes one (ADR-0049 clause 14).
+  const openNavPageView = useCallback(
+    (pluginPath: string, pageId: string) => api.plugins.openPage(pluginPath, pageId),
+    [api],
+  );
 
   // Settings reads the roots only on mount. Bump `rootsAdded` after a picker
   // add so it reads them again.
@@ -221,6 +262,33 @@ export function App({ api, store: givenStore }: AppProps) {
         </nav>
         <LegendDialog />
         <RefreshButton scanning={state.scanning} onRefresh={() => api.startScan()} />
+        {pageEntries.length > 0 && (
+          <nav aria-label="Plugin pages" {...stylex.props(styles.pluginNav)}>
+            {pageEntries.map((entry) => {
+              const current = view === 'pluginPage' && isNavPage(entry, openNavPage);
+              return (
+                <button
+                  // NUL can't appear in a path or a page id, so keys don't collide.
+                  key={`${entry.pluginPath}\0${entry.id}`}
+                  type="button"
+                  aria-current={current ? 'page' : undefined}
+                  onClick={() => {
+                    setOpenNavPage({ pluginPath: entry.pluginPath, pageId: entry.id });
+                    setView('pluginPage');
+                  }}
+                  {...stylex.props(
+                    styles.navButton,
+                    styles.pluginNavButton,
+                    controlStyles.focusRing,
+                    current && styles.navButtonCurrent,
+                  )}
+                >
+                  {entry.title ?? entry.id}
+                </button>
+              );
+            })}
+          </nav>
+        )}
       </header>
       {/* Both views stay mounted, so the search text survives a visit to Settings. */}
       <NoteLinksProvider value={api}>
@@ -271,6 +339,16 @@ export function App({ api, store: givenStore }: AppProps) {
           />
         </div>
       </NoteLinksProvider>
+      {navPage !== undefined && (
+        <PluginNavPage
+          // A new key for another page, so its first call and result start fresh.
+          key={`${navPage.pluginPath}\0${navPage.id}`}
+          openPage={openNavPageView}
+          pluginPath={navPage.pluginPath}
+          pageId={navPage.id}
+          title={navPage.title ?? navPage.id}
+        />
+      )}
       <div hidden={view !== 'settings'}>
         <SettingsView
           api={api}

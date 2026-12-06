@@ -214,6 +214,15 @@ describe('plugin store', () => {
     expect(hasCardSlot(store.getState())).toBe(true);
   });
 
+  it('gives each nav page the path of the plugin that declares it, in plugin order', () => {
+    const store = createPluginStore();
+    store.setContributions([pagesOnly, alpha]);
+    expect(navPages(store.getState())).toEqual([
+      { kind: 'nav.page', id: 'overview', view: 'overview', needsReview: false, pluginPath: BETA },
+      { kind: 'nav.page', id: 'overview', view: 'overview', needsReview: false, pluginPath: ALPHA },
+    ]);
+  });
+
   it('orders one repo’s card results by plugin', () => {
     const store = createPluginStore();
     store.setContributions([alpha, beta]);

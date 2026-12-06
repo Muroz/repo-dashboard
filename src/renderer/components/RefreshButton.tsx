@@ -40,9 +40,11 @@ const styles = stylex.create({
 export interface RefreshButtonProps {
   scanning: boolean;
   onRefresh(): void;
+  /** The spinner's accessible name while `scanning` is true. */
+  busyLabel?: string;
 }
 
-export function RefreshButton({ scanning, onRefresh }: RefreshButtonProps) {
+export function RefreshButton({ scanning, onRefresh, busyLabel = 'Scanning' }: RefreshButtonProps) {
   return (
     <button
       type="button"
@@ -56,7 +58,7 @@ export function RefreshButton({ scanning, onRefresh }: RefreshButtonProps) {
       }}
     >
       {scanning ? (
-        <span role="progressbar" aria-label="Scanning" data-testid="refresh-icon" {...stylex.props(styles.icon)}>
+        <span role="progressbar" aria-label={busyLabel} data-testid="refresh-icon" {...stylex.props(styles.icon)}>
           <svg viewBox="0 0 12 12" width="100%" height="100%" fill="none" stroke="currentColor" strokeWidth="2" {...stylex.props(styles.spinner)}>
             <path d="M6 1a5 5 0 1 1-5 5" />
           </svg>

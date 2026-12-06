@@ -8,6 +8,9 @@ import type {
   GroupList,
   HostCountsMessage,
   NoteRecord,
+  PluginRunResult,
+  PluginsApi,
+  PluginStatus,
   RepoDashboardApi,
   RepoGroup,
   ScanEvent,
@@ -16,6 +19,8 @@ import type {
 } from '../shared/types';
 import { App } from './App';
 import { chooseOption } from './components/selectTesting';
+import { PAGE_UNREACHABLE_MESSAGE } from './plugins/PluginNavPage';
+import { createPluginStore, type EnabledPlugin } from './store/pluginStore';
 
 afterEach(cleanup);
 
@@ -336,6 +341,171 @@ describe('App groups', () => {
 
     await chooseOption(screen.getByRole('combobox', { name: 'Group for app' }), 'Work');
     expect(screen.getByRole('button', { name: 'Work (1)' })).toBeTruthy();
+  });
+});
+
+describe('App plugin nav pages', () => {
+  const PLUGIN = '/plugins/lint';
+  const OTHER = '/plugins/size';
+  type PageResult = PluginRunResult<PluginStatus>;
+
+  const page = (text: string): PageResult => ({ ok: true, value: { protocolVersion: 0, primitives: [{ type: 'code', text }] } });
+
+  const lint: EnabledPlugin = {
+    path: PLUGIN,
+    contributions: [
+      { kind: 'repo.card', id: 'card', title: 'Lint', view: 'summary' },
+      { kind: 'nav.page', id: 'overview', title: '<b>Lint overview</b>', view: 'overview' },
+    ],
+  };
+
+  function renderApp(openPage: (...args: unknown[]) => Promise<PageResult>, enabled: readonly EnabledPlugin[] = [lint]) {
+    const plugins = createPluginStore();
+    plugins.setContributions(enabled);
+    const pluginsApi = { openPage } as unknown as PluginsApi;
+    const withPlugins = new Proxy(api, {
+      get: (target, name, receiver) => (name === 'plugins' ? pluginsApi : Reflect.get(target, name, receiver)),
+    });
+    render(<App api={withPlugins} plugins={plugins} />);
+    return plugins;
+  }
+
+  const pluginNav = () => screen.queryByRole('navigation', { name: 'Plugin pages' });
+  const pageToolbar = () => screen.queryByRole('toolbar', { name: 'Plugin page' });
+  const toolbar = () => within(screen.getByRole('toolbar', { name: 'Plugin page' }));
+  const open = (name: string) => act(async () => void fireEvent.click(within(pluginNav()!).getByRole('button', { name })));
+  const refresh = () => act(async () => void fireEvent.click(toolbar().getByRole('button', { name: 'Refresh' })));
+
+  it('render no nav row with no enabled plugin, or with enabled plugins that declare no nav.page', () => {
+    const openPage = vi.fn(async () => page('unused'));
+    renderApp(openPage, []);
+    expect(pluginNav()).toBeNull();
+    cleanup();
+
+    renderApp(openPage, [
+      { path: PLUGIN, contributions: [{ kind: 'repo.card', id: 'card', title: 'Lint', view: 'summary' }] },
+      { path: OTHER, contributions: [{ kind: 'settings.section', id: 'prefs', title: 'Size' }] },
+    ]);
+    expect(pluginNav()).toBeNull();
+    expect(pageToolbar()).toBeNull();
+    expect(openPage).not.toHaveBeenCalled();
+  });
+
+  it('list each nav.page title as text, and open the page with one openPage call and no repo', async () => {
+    const openPage = vi.fn(async () => page('no lint errors'));
+    renderApp(openPage);
+    const entry = within(pluginNav()!).getByRole('button', { name: '<b>Lint overview</b>' });
+    expect(entry.querySelector('b')).toBeNull();
+    expect(openPage).not.toHaveBeenCalled();
+
+    await open('<b>Lint overview</b>');
+    expect(openPage.mock.calls).toEqual([[PLUGIN, 'overview']]);
+    expect(entry.getAttribute('aria-current')).toBe('page');
+    expect(toolbar().getByRole('heading').textContent).toBe('<b>Lint overview</b>');
+    expect(screen.getByText('no lint errors')).toBeTruthy();
+    expect(screen.getByRole('region', { name: '<b>Lint overview</b>' })).toBeTruthy();
+    // The repo list hides while the page shows.
+    expect(screen.getByText('no lint errors').closest('[hidden]')).toBeNull();
+  });
+
+  it('call openPage once more, still with no repo, on each toolbar Refresh click', async () => {
+    const openPage = vi.fn(async () => page('ok'));
+    renderApp(openPage);
+    await open('<b>Lint overview</b>');
+    expect(openPage).toHaveBeenCalledTimes(1);
+    await refresh();
+    expect(openPage).toHaveBeenCalledTimes(2);
+    await refresh();
+    expect(openPage.mock.calls).toEqual([
+      [PLUGIN, 'overview'],
+      [PLUGIN, 'overview'],
+      [PLUGIN, 'overview'],
+    ]);
+  });
+
+  it('show a loading state and no old result while a Refresh runs', async () => {
+    let answer: (result: PageResult) => void = () => {};
+    const openPage = vi
+      .fn<(...args: unknown[]) => Promise<PageResult>>()
+      .mockResolvedValueOnce(page('first'))
+      .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    renderApp(openPage);
+    await open('<b>Lint overview</b>');
+    expect(screen.getByText('first')).toBeTruthy();
+
+    await refresh();
+    expect(screen.queryByText('first')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Loading…');
+    expect(toolbar().getByRole('button', { name: /Refresh/ }).hasAttribute('disabled')).toBe(true);
+
+    await act(async () => answer(page('second')));
+    expect(screen.getByText('second')).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it.each<[string, PageResult, string]>([
+    ['STALE', { ok: false, kind: 'STALE', message: 'The plugin is not stored or not enabled.', stderr: '' }, 'Plugin view is out of date'],
+    ['NEEDS_REVIEW', { ok: false, kind: 'NEEDS_REVIEW', message: 'The plugin changed.', stderr: '' }, 'Plugin changed — review it in Settings'],
+    ['an error', { ok: false, kind: 'EXIT', message: 'exit code 2', stderr: '<img src=x>' }, 'Plugin exited with an error'],
+  ])('render a %s result as a PluginErrorCard and draw no primitives', async (_name, result, title) => {
+    renderApp(vi.fn(async () => result));
+    await open('<b>Lint overview</b>');
+    const card = screen.getByRole('group', { name: title });
+    expect(card.textContent).toContain(result.ok ? '' : result.message);
+    // The page holds its toolbar and the card, and nothing else.
+    const region = screen.getByRole('region');
+    expect(region.children).toHaveLength(2);
+    expect(region.lastElementChild).toBe(card);
+    expect(region.querySelector('img')).toBeNull();
+  });
+
+  it('render a PluginErrorCard with fixed text when the openPage call rejects', async () => {
+    renderApp(vi.fn(async () => Promise.reject(new Error('<i>ipc down</i>'))));
+    await open('<b>Lint overview</b>');
+    const card = screen.getByRole('group', { name: 'Plugin could not start' });
+    expect(card.textContent).toContain(PAGE_UNREACHABLE_MESSAGE);
+    expect(card.textContent).not.toContain('ipc down');
+  });
+
+  it("drop a page's late answer once the user opened another page", async () => {
+    let answerFirst: (result: PageResult) => void = () => {};
+    const openPage = vi.fn((path: unknown) =>
+      path === PLUGIN ? new Promise<PageResult>((resolve) => (answerFirst = resolve)) : Promise.resolve(page('size page')),
+    );
+    renderApp(openPage, [lint, { path: OTHER, contributions: [{ kind: 'nav.page', id: 'sizes', view: 'sizes' }] }]);
+    await open('<b>Lint overview</b>');
+    // A contribution with no title shows its id.
+    await open('sizes');
+    await act(async () => answerFirst(page('lint page')));
+
+    expect(openPage.mock.calls).toEqual([
+      [PLUGIN, 'overview'],
+      [OTHER, 'sizes'],
+    ]);
+    expect(screen.getByText('size page')).toBeTruthy();
+    expect(screen.queryByText('lint page')).toBeNull();
+    expect(within(pluginNav()!).getByRole('button', { name: 'sizes' }).getAttribute('aria-current')).toBe('page');
+    expect(within(pluginNav()!).getByRole('button', { name: '<b>Lint overview</b>' }).getAttribute('aria-current')).toBeNull();
+  });
+
+  it('close the page and its nav row when its plugin is no longer enabled, and show the repo list', async () => {
+    const plugins = renderApp(vi.fn(async () => page('ok')));
+    await open('<b>Lint overview</b>');
+    const repos = within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name: 'Repos' });
+    expect(repos.getAttribute('aria-current')).toBeNull();
+
+    await act(async () => plugins.setContributions([]));
+    expect(pluginNav()).toBeNull();
+    expect(pageToolbar()).toBeNull();
+    expect(repos.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('close the page when the user picks another view', async () => {
+    renderApp(vi.fn(async () => page('ok')));
+    await open('<b>Lint overview</b>');
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name: 'Orphaned notes' }));
+    expect(pageToolbar()).toBeNull();
+    expect(within(pluginNav()!).getByRole('button', { name: '<b>Lint overview</b>' }).getAttribute('aria-current')).toBeNull();
   });
 });
 

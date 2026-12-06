@@ -154,9 +154,14 @@ export function hasCardSlot(state: PluginState): boolean {
 // A plugin awaiting review keeps only `repo.card` contributions, so the two
 // selectors below return enabled plugins' contributions only.
 
-/** The `nav.page` contributions of enabled plugins. */
-export function navPages(state: PluginState): HeldContribution[] {
-  return allContributions(state).filter((c) => c.kind === 'nav.page');
+/** A `nav.page` contribution with the path of the plugin that declares it. */
+export type NavPage = HeldContribution & { pluginPath: string };
+
+/** The `nav.page` contributions of enabled plugins, in plugin order. */
+export function navPages(state: PluginState): NavPage[] {
+  return [...state.contributions].flatMap(([pluginPath, contributions]) =>
+    contributions.filter((c) => c.kind === 'nav.page').map((c) => ({ ...c, pluginPath })),
+  );
 }
 
 /** The `settings.section` contributions of enabled plugins. */

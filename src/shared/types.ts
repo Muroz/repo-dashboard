@@ -456,6 +456,8 @@ export interface PluginDescribe {
   contributions: {
     kind: string;
     id: string;
+    /** The schema requires it. Main's checks don't read it, so test data may leave it out. */
+    title?: string;
     view?: string;
     /** `false` keeps the view out of launch and Refresh calls (ADR-0047 clause 14). */
     statusOnRefresh?: boolean;

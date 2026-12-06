@@ -5155,7 +5155,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-101
-    status: todo
+    status: done
     title: nav.page entries in the header and a page with a toolbar
     description: This task adds a nav row to the header that lists each enabled
       plugin's `nav.page` titles. It also adds
