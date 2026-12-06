@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import ts from 'typescript';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   classifyListingTime,
@@ -107,5 +110,46 @@ describe('classifyListingTime', () => {
     expect(r.verdict).toBe('fail');
     const message = r.verdict === 'fail' ? r.message : '';
     for (const part of ['4001', '4000']) expect(message).toContain(part);
+  });
+});
+
+/** Returns `line:column` for every numeric literal in `source` whose value is 2500. */
+function find2500(fileName: string, source: string): string[] {
+  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true);
+  const hits: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isNumericLiteral(node) && Number(node.text) === 2500) {
+      const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
+      hits.push(`${line + 1}:${character + 1}`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return hits;
+}
+
+function tsFilesUnder(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : tsFilesUnder(full);
+    return entry.isFile() && entry.name.endsWith('.ts') ? [full] : [];
+  });
+}
+
+// The benchmark's 2500 ms scan-end limit never becomes an e2e limit (ADR-0052 clause 8).
+describe('the 2500 ms benchmark limit stays out of e2e', () => {
+  it('reports const limit = 2500;', () => {
+    expect(find2500('sample.ts', 'const limit = 2500;')).toEqual(['1:15']);
+  });
+
+  it('reports 2500 written another way, and not 25000', () => {
+    expect(find2500('sample.ts', 'const a = 2_500;\nconst b = 25000;')).toEqual(['1:11']);
+  });
+
+  it('finds nothing in any .ts file under e2e/', () => {
+    const files = tsFilesUnder(path.resolve(__dirname, '../e2e'));
+    expect(files.length).toBeGreaterThan(0);
+    const hits = files.flatMap((file) => find2500(file, readFileSync(file, 'utf8')).map((at) => `${file}:${at}`));
+    expect(hits).toEqual([]);
   });
 });

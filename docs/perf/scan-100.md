@@ -1,13 +1,27 @@
 # Scanning 100 repos
 
-`pnpm run bench:scan` builds the 100-repo fixture from `e2e/fixtures/buildFixtures.ts` in a temporary folder, scans it with `runScan` and real git, and prints where each refresh spent its time (ADR-0051 clause 1). Each run reports:
+`pnpm run bench:scan` builds the 100-repo fixture from `e2e/fixtures/buildFixtures.ts` in a temporary folder, scans it with `runScan` and real git, and prints where each refresh spent its time (ADR-0051 clause 1). The scan uses the app's default settings from `src/main/persistence/defaultSettings.ts`: Fetch on refresh, host counts and plugins are all off (ADR-0052 clause 3). Every time runs from `scanStarted`, the first event a scan sends to the renderer. Each run reports:
 
-- **Last name (walk):** time from `scanStarted` to the last `repoFound`, that is, until every repo name has been sent. This is the time ADR-0051 clause 3 limits to 2000 ms.
+- **Repos found:** distinct repos among the `repoFound` events.
+- **First name:** time to the first `repoFound`.
+- **Last name (walk):** time to the last `repoFound`, that is, until the scanner has sent every repo's name and path to the renderer.
 - **Details end (git):** time to the last `repoDetails` or `repoError`.
+- **Scan end:** the later of the last `repoFound` and the last `repoDetails`, that is, until the renderer has every repo's name and every repo's git details.
+- **Total:** time to `scanFinished`.
 - **Name to details:** per repo, the wait from its `repoFound` to its details, as p50, p95 and max.
 - **Event-loop delay:** p99 and max of the main thread's event-loop delay from `scanStarted` to the last `repoFound`.
+- **Git calls per repo:** git processes `runGit` started during the run, divided by repos found.
+- **Pool size:** how many git detail jobs run at once, set with `--pool <n>` from 4 to 8. It defaults to `DEFAULT_CONCURRENCY` in `src/main/scan/pool.ts`.
 
-`--load <n>` keeps `n` busy-loop node processes running during every scan, to stand in for a busy machine. ADR-0051 clause 3 asks for the same background load as the failing e2e runs, and review judges whether a run's load was comparable.
+The summary prints the median and max of last name and of scan end over all runs.
+
+The script rejects a run that is not a valid measurement, prints why and exits non-zero (ADR-0052 clause 4). A run is invalid when it found fewer repos than `--count`, when any repo ended with a git error instead of details, or when any details arrived after `scanFinished`.
+
+## The scan-end limit
+
+The scanner upgrade, the work that ADR-0051 and ADR-0052 set out to speed up the scan, passes when the max scan end over the 5 runs of `pnpm run bench:scan -- --load 4` is at most 2500 ms (ADR-0052 clause 1).
+
+`--load <n>` keeps `n` busy-loop node processes running during every scan. `--load 4` is the fixed stand-in for the background load of the e2e runs whose 100-repo listing check failed (ADR-0050), so every Before and After figure uses it. A run with `--load 0` is idle and never counts toward the limit (ADR-0052 clause 2); its summary line says so.
 
 ## Baseline
 
@@ -147,4 +161,92 @@ run 5
   event-loop delay max     115.1 ms
 
 last name over 5 runs: median 2175.4 ms, max 2453.8 ms
+```
+
+## Before (scan end, --load 4)
+
+The current scanner, measured on 2026-12-05 on an Apple M2 with 8 cores. Its max scan end of 4606.0 ms is the figure the upgrade must bring to 2500 ms or less.
+
+`pnpm run bench:scan -- --load 4`:
+
+```text
+cpu        Apple M2
+cores      8
+platform   darwin 23.6.0, node v22.23.4
+options    --count 100 --runs 5 --load 4 --pool 8
+fixture    100 repos built in 10849.4 ms
+
+run 1
+  repos found              100
+  first name               2.3 ms
+  last name (walk)         1369.5 ms
+  details end (git)        3329.2 ms
+  scan end                 3329.2 ms
+  total                    3329.2 ms
+  name to details p50      1340.1 ms
+  name to details p95      2021.0 ms
+  name to details max      2065.3 ms
+  event-loop delay p99     66.9 ms
+  event-loop delay max     128.0 ms
+  git calls per repo       5.00
+  pool size                8
+run 2
+  repos found              100
+  first name               14.6 ms
+  last name (walk)         1306.8 ms
+  details end (git)        3527.6 ms
+  scan end                 3527.6 ms
+  total                    3527.6 ms
+  name to details p50      1214.9 ms
+  name to details p95      2132.9 ms
+  name to details max      2240.9 ms
+  event-loop delay p99     49.5 ms
+  event-loop delay max     98.7 ms
+  git calls per repo       5.00
+  pool size                8
+run 3
+  repos found              100
+  first name               2.3 ms
+  last name (walk)         2252.9 ms
+  details end (git)        4029.0 ms
+  scan end                 4029.0 ms
+  total                    4029.1 ms
+  name to details p50      1335.1 ms
+  name to details p95      1738.6 ms
+  name to details max      1788.6 ms
+  event-loop delay p99     86.1 ms
+  event-loop delay max     129.2 ms
+  git calls per repo       5.00
+  pool size                8
+run 4
+  repos found              100
+  first name               1.0 ms
+  last name (walk)         1568.0 ms
+  details end (git)        4379.3 ms
+  scan end                 4379.3 ms
+  total                    4379.3 ms
+  name to details p50      1787.3 ms
+  name to details p95      2778.0 ms
+  name to details max      2814.2 ms
+  event-loop delay p99     99.6 ms
+  event-loop delay max     115.3 ms
+  git calls per repo       5.00
+  pool size                8
+run 5
+  repos found              100
+  first name               1.2 ms
+  last name (walk)         1410.5 ms
+  details end (git)        4606.0 ms
+  scan end                 4606.0 ms
+  total                    4606.1 ms
+  name to details p50      1966.8 ms
+  name to details p95      3220.6 ms
+  name to details max      3310.6 ms
+  event-loop delay p99     86.2 ms
+  event-loop delay max     104.5 ms
+  git calls per repo       5.00
+  pool size                8
+
+last name over 5 runs: median 1410.5 ms, max 2252.9 ms
+scan end over 5 runs: median 4029.0 ms, max 4606.0 ms
 ```
