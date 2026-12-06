@@ -16,6 +16,7 @@ Accepted
 - Amended by [ADR-0040](0040-repo-groups-live-in-the-settings-file-keyed-by-rea.md) clauses 4, 5, 6
 - Related to [ADR-0042](0042-a-card-s-web-page-link-is-built-only-by-remoteurl-.md)
 - Related to [ADR-0047](0047-plugins-are-added-only-by-hand-start-disabled-run-.md)
+- Amended by [ADR-0056](0056-records-of-jobs-the-user-started-live-in-a-third-a.md) clause 1
 
 ## Context
 Roots, ignore patterns, sort and filter must persist across relaunch (R-8, R-11). Notes must never be stored inside a repo or affect its git status (R-26). Notes must survive rescans and relaunch (R-27), follow a moved repo (R-28), and be kept as orphans rather than deleted (R-29). The project avoids databases and native modules.

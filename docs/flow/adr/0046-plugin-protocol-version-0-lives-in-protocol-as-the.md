@@ -9,6 +9,7 @@ Accepted
 ## Relations
 - Related to [ADR-0047](0047-plugins-are-added-only-by-hand-start-disabled-run-.md)
 - Related to [ADR-0049](0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)
+- Amended by [ADR-0055](0055-protocol-version-1-lives-in-protocol-beside-an-unc.md) clauses 1, 2, 7, 9
 
 ## Context
 R-87 to R-90 and R-112 (feedback items 1, 2 and 11) add a public plugin protocol with its own version number. Plugin authors pin `protocol/plugin-check` in their own tests, so it must depend only on the schema files. Without a decision, a contributor could copy a schema into `src/`, or validate in the app with a library that reads a schema differently from plugin-check. A plugin could then pass `plugin-check` and still fail in the app, or the other way round. A breaking schema change could also ship without a protocol version bump.

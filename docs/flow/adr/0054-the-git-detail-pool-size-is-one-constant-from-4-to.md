@@ -4,13 +4,14 @@ Date: 2026-12-05
 Applies to: src/main/scan/**
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Related to [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md)
 - Related to [ADR-0047](0047-plugins-are-added-only-by-hand-start-disabled-run-.md)
 - Related to [ADR-0051](0051-the-scanner-upgrade-is-measured-first-by-a-committ.md)
 - Related to [ADR-0052](0052-the-scanner-upgrade-s-acceptance-target-is-scan-en.md)
+- Amended by [ADR-0057](0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clause 4
 
 ## Context
 R-120 and owner's answer 5 let the upgrade tune the git detail pool within ADR-0003 clause 6's 'about 8', and only from 4 to 8. The size is the one that gives the fastest `pnpm bench:scan --load` run. Under load, more concurrent git processes can be slower than fewer.

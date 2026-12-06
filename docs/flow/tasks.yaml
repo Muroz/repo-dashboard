@@ -6356,3 +6356,1442 @@ tasks:
       - Persisting describe data or contributions to disk.
       - Changes to the protocol schemas, the example plugin or plugin-check.
       - Reworking the orchestrator's plugin call order or pool usage.
+  - id: T-120
+    status: todo
+    title: Add 'Amended by' lines to ADR-0004, ADR-0046, ADR-0047 and ADR-0049 for
+      the version 1 decisions
+    description: Adds one line to each of four old ADRs, naming the new decision
+      that amends it. Protocol version 1 amends ADR-0046. The jobs file amends
+      ADR-0004 clause 1. Job calls and the timer exception amend ADR-0047 clauses
+      9, 13 and 16. The run target amends ADR-0049. The task assumes the new ADR
+      files already exist under docs/flow/adr/ with their assigned ids.
+    requirementIds:
+      - R-121
+      - R-126
+      - R-96
+      - R-99
+      - R-103
+    adrRefs:
+      - ADR-0055
+      - ADR-0056
+      - ADR-0057
+      - ADR-0058
+      - ADR-0004
+      - ADR-0046
+      - ADR-0047
+      - ADR-0049
+    dependsOn: []
+    acceptanceCriteria:
+      - The Relations list of
+        docs/flow/adr/0004-settings-and-notes-live-in-two-atomically-written-.md
+        gains exactly one new line, '- Amended by [ADR-NNNN](<file>)', linking the
+        ADR assigned to ADR-0056.
+      - The Relations list of
+        docs/flow/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md
+        gains exactly one 'Amended by' line, linking the ADR assigned to ADR-0055.
+      - The Relations list of
+        docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md
+        gains exactly one 'Amended by' line, linking the ADR assigned to ADR-0057.
+      - The Relations list of
+        docs/flow/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md
+        gains exactly one 'Amended by' line, linking the ADR assigned to ADR-0058.
+      - "`git diff` on these four files shows only the added Relations lines. No
+        line in Context, Decision, Consequences, Status or the title changes."
+      - Each link's target file exists under docs/flow/adr/.
+    outOfScope:
+      - Writing or changing the text of the new ADRs themselves.
+      - "README or protocol/SPEC.md changes: T-128 and T-129."
+    risk: low
+    estimate: S
+  - id: T-121
+    status: todo
+    title: Validate each plugin against the protocol version it was approved with,
+      and refuse unsupported or changed versions
+    description: Makes protocol/validate.mjs pick its schema set from an explicit
+      version, and makes version.json list versions 0 and 1. The plugin record
+      stores the version that the approved `describe` declared, and the runner and
+      registry validate with that version only. The task also checks that a v1
+      card's run target names a declared repo-scope action, and that enabling a
+      plugin runs no setup check. It trusts the schemas from T-128 and T-129.
+    requirementIds:
+      - R-122
+      - R-143
+      - R-103
+    adrRefs:
+      - ADR-0055
+      - ADR-0057
+      - ADR-0058
+      - ADR-0047
+    dependsOn:
+      - T-129
+    acceptanceCriteria:
+      - 'protocol/version.json holds `{ "supported": [0, 1] }`.
+        test/unit/protocolValidate.test.ts asserts this shape, and `pnpm run
+        typecheck` passes.'
+      - protocol/validate.mjs, with its types in protocol/validate.d.mts, exposes
+        validation that takes the protocol version as a required argument and uses
+        only that version's schema set. test/unit/protocolValidate.test.ts shows
+        that a call with version 2, or with no version, returns an error result
+        without validating.
+      - The plugin record in src/shared/types.ts and
+        src/main/persistence/settingsStore.ts gains `protocolVersion`, set on
+        approval from the confirmed `describe`. A stored record without the field
+        reads as 0, since only version 0 existed before this change
+        (src/main/persistence/settingsStore.test.ts).
+      - "test/unit/pluginRegistry.test.ts: adding a plugin whose `describe`
+        declares protocolVersion 2 is refused with a message and stores nothing. A
+        plugin that declares 0 or 1 reaches the review screen."
+      - "test/unit/pluginRunner.test.ts: the runner validates each output against
+        the stored record's version. A spy shows that the version passed to
+        validation is the record's, never a constant."
+      - "test/unit/pluginRunner.test.ts: for a record stored with version 0, a
+        `describe` that now declares 1 stores `enabled: false`, returns
+        `NEEDS_REVIEW` and spawns nothing more in that test."
+      - 'test/unit/pluginRegistry.test.ts: a v1 status with a `{ "run": "a" }`
+        target gives an error result when `a` is undeclared or has `scope: "none"`
+        in the latest describe. A v0 status with a run target fails v0
+        validation.'
+      - "test/unit/pluginRegistry.test.ts: enabling a plugin spawns no process
+        beyond the calls that existed before this task, so there is no setup or
+        health check."
+      - Every test in test/unit/pluginRunner.test.ts,
+        test/unit/pluginRegistry.test.ts and test/unit/pluginIpc.test.ts that
+        existed before this task passes unchanged.
+    outOfScope:
+      - "Job verb calls and refusing them for v0 plugins: T-130."
+      - "Changing how the runner kills a call: T-122."
+      - "Listing actions on the review screen: T-124."
+      - "Moving the example plugin to v1: T-139."
+    risk: high
+    estimate: M
+  - id: T-122
+    status: todo
+    title: Kill only the plugin call's own child, never a process group, and lint
+      that no src file calls process.kill
+    description: "ADR-0057 clause 4 says no file under src/ calls `process.kill`,
+      and only runner.ts calls `.kill(` on its own child. Today runner.ts and
+      shellEnv.ts kill a process group with `process.kill(-pid)`. This task
+      changes the runner to `child.kill('SIGKILL')`. shellEnv.ts instead kills
+      through spawn's `signal` option, with an AbortController and `killSignal:
+      'SIGKILL'`, so it has no `.kill(` call. A parsed-code rule then keeps it
+      that way. A process that a plugin or login shell put in a new session will
+      outlive a timeout, which is what ADR-0057 clause 4 intends."
+    requirementIds:
+      - R-96
+      - R-125
+    adrRefs:
+      - ADR-0057
+      - ADR-0047
+    dependsOn: []
+    acceptanceCriteria:
+      - src/main/plugins/runner.ts kills a call that hits PLUGIN_TIMEOUT_MS or
+        PLUGIN_OUTPUT_CAP_BYTES only with `child.kill('SIGKILL')` on the child it
+        spawned, and contains no `process.kill`.
+      - In test/unit/pluginRunner.test.ts, the timeout case and the output-cap
+        cases now assert that the spawned child's `kill` was called with 'SIGKILL'
+        and that `process.kill` was not called. These cases still assert TIMEOUT
+        and OUTPUT_CAP results, and no other case in the file changes.
+      - "src/main/plugins/shellEnv.ts spawns the login shell with an
+        AbortController `signal` and `killSignal: 'SIGKILL'`, and aborts that
+        controller on SHELL_ENV_TIMEOUT_MS or SHELL_ENV_OUTPUT_CAP_BYTES. It
+        contains no `process.kill` and no `.kill(` call."
+      - In test/unit/pluginShellEnv.test.ts, the timeout and output-cap cases now
+        assert that the controller's signal was aborted and that `process.kill`
+        was not called. They still resolve to the fallback environment, and the
+        other cases in the file are unchanged.
+      - scripts/check-plugin-boundaries.mts gains a parsed-code rule. In any
+        non-test file under src/, it reports every `process.kill` reference,
+        including through `globalThis.process`, a destructured `kill` from
+        `process` or `node:process`, and `process['kill']`. It also reports a
+        `.kill(` call in any file other than src/main/plugins/runner.ts.
+      - test/plugin-boundaries.test.ts has one case per form of the rule. It fails
+        on `process.kill(pid)` in a sample src/main/plugins/runner.ts text, on
+        `globalThis.process.kill(1)`, on `const { kill } = process`, and on
+        `child.kill()` in a sample src/main/plugins/shellEnv.ts text. A comment or
+        string that contains 'process.kill' is not reported.
+      - "`pnpm test` passes, including `pnpm run lint:plugins` on the repo."
+    outOfScope:
+      - "Job verb calls: T-130."
+      - "SPEC wording about kills: T-129."
+      - "The job pool, timer and example plugin rules: T-123."
+    risk: high
+    estimate: M
+  - id: T-123
+    status: todo
+    title: Plugin boundary rules for the job pool, plugin timers and the example
+      plugin's job state file
+    description: Adds the parsed-code rules from ADR-0057 clauses 2 and 8 to
+      scripts/check-plugin-boundaries.mts, ahead of the job features, so later
+      tasks are checked as they land. It also widens the example plugin rule to
+      allow one job-state file. The kill rule of clause 4 lives in T-122.
+    requirementIds:
+      - R-96
+      - R-99
+      - R-130
+      - R-141
+    adrRefs:
+      - ADR-0057
+      - ADR-0055
+      - ADR-0047
+      - ADR-0046
+    dependsOn: []
+    acceptanceCriteria:
+      - "`RUNNER_IMPORTERS` in scripts/check-plugin-boundaries.mts gains
+        src/main/plugins/jobPool.ts and test/unit/jobPool.test.ts."
+      - A new rule reports any import of the named export `runJobCall` from
+        src/main/plugins/runner.ts outside src/main/plugins/jobPool.ts,
+        test/unit/jobPool.test.ts and test/unit/pluginRunner.test.ts. It also
+        reports a namespace import or `require` of runner.ts in any other allowed
+        importer. test/plugin-boundaries.test.ts shows the rule failing on a
+        sample `import { runJobCall } from './runner'` given as the text of
+        src/main/plugins/pluginIpc.ts.
+      - A new rule reports `setTimeout` or `setInterval` in any non-test file
+        under src/main/plugins/ except jobPoller.ts, runner.ts and shellEnv.ts. It
+        catches direct calls, calls through `globalThis.` and imports from
+        `timers` or `node:timers`. A test case fails on a sample
+        src/main/plugins/pluginIpc.ts text, and a comment or string that contains
+        'setTimeout' is not reported.
+      - Under protocol/examples/, protocol/examples/example-plugin/jobState.mjs is
+        the only file that may also import `fs` and `os`, with or without `node:`.
+        The same imports in plugin.mjs are still reported, and `child_process` in
+        jobState.mjs is still reported. Each case has a test in
+        test/plugin-boundaries.test.ts.
+      - "`pnpm run lint:plugins` passes on the repo as it stands after this task."
+    outOfScope:
+      - "The process.kill and .kill( rule, and changing the runner's and
+        shellEnv's kills: T-122."
+      - "Creating jobPool.ts, jobPoller.ts or jobState.mjs: T-130, T-131 and
+        T-139."
+    risk: medium
+    estimate: M
+  - id: T-124
+    status: todo
+    title: Review screen lists a v1 plugin's actions and warns that it starts
+      background processes
+    description: Extends the Settings review screen for v1 plugins. It lists each
+      declared action with its label and scope, and states that the plugin starts
+      background processes that keep running after the app's call returns. The v0
+      review screen stays as it is. The task trusts the version that T-121 stores.
+    requirementIds:
+      - R-92
+    adrRefs:
+      - ADR-0057
+      - ADR-0047
+    dependsOn:
+      - T-121
+    acceptanceCriteria:
+      - "src/renderer/views/Settings.test.tsx: for a describe with protocolVersion
+        1 and two actions, the review screen in
+        src/renderer/views/settings/PluginsSection.tsx shows each action's label
+        as text, with 'One repo' or 'No repo' for its scope."
+      - For a v1 describe, the screen shows the sentence 'This plugin starts
+        background processes that keep running after the app's call returns.'
+      - For a v0 describe, the review screen shows neither the actions list nor
+        that sentence, and the existing review cases in Settings.test.tsx pass
+        unchanged.
+      - "src/renderer/views/Settings.test.tsx: an action label of `<b>x</b>` shows
+        as the literal text `<b>x</b>`, and no `b` element is rendered."
+    outOfScope:
+      - "Action buttons: T-126."
+      - "Registry or runner changes: T-121."
+    risk: low
+    estimate: S
+  - id: T-125
+    status: todo
+    title: "jobStore: atomically written jobs.json with per-repo pruning, duplicate
+      check and stale-key lookups"
+    description: Creates src/main/persistence/jobStore.ts, the only writer of
+      userData/jobs.json. It records jobs the user started, keyed by plugin path
+      plus job id, and prunes to every running, waiting or cancelling job plus the
+      last 20 finished (done, failed or cancelled) per repo and for no-repo jobs.
+      Inside the same write queue it refuses a second start of the same action
+      with the same input. Once a job's done event arrives, it saves that event's
+      outcome and summary on the record. It reuses the existing writeQueue.ts and
+      atomicJson.ts, and trusts callers to pass job ids and states only after the
+      v1 schema check.
+    requirementIds:
+      - R-126
+      - R-127
+      - R-139
+      - R-144
+    adrRefs:
+      - ADR-0056
+      - ADR-0057
+      - ADR-0004
+    dependsOn: []
+    acceptanceCriteria:
+      - The task creates src/main/persistence/jobStore.ts and
+        test/unit/jobStore.test.ts. jobs.json lives at userData/jobs.json, a path
+        built in src/main/persistence/paths.ts. jobStore.ts writes it only through
+        src/main/persistence/writeQueue.ts, using the temp-file-and-rename write
+        in src/main/persistence/atomicJson.ts. A test makes the rename fail and
+        asserts that the earlier jobs.json bytes are unchanged.
+      - test/unit/jobStore.test.ts asserts that each stored record has the keys
+        pluginPath, jobId, actionId, input, repo (a realpath or null), startedAt
+        and state, plus outcome and summary once the job is done, and no others. A
+        record with no done event has no outcome or summary key. Its state is one
+        of running, waiting, cancelling, done, failed or cancelled.
+      - "`setDone(key, state, outcome, summary)` runs inside the write queue and,
+        for the record with that pluginPath plus jobId, sets state to `done`,
+        `failed` or `cancelled` and saves the done event's outcome and summary.
+        Any other state is refused and writes nothing, and an unstored key returns
+        `STALE` and writes nothing (tests)."
+      - "`startJob({ pluginPath, actionId, repo, input }, spawnRun)` runs inside
+        the write queue. It first looks for a `running` or `waiting` record with
+        the same pluginPath, actionId and repo, and an input that is equal as JSON
+        with sorted keys. If one exists, it returns `{ kind: 'DUPLICATE', jobId }`
+        without calling spawnRun. Test: input `{a:1,b:2}` is found as a duplicate
+        of a stored `{b:2,a:1}`."
+      - Two `startJob` calls with the same arguments, started without awaiting the
+        first, call spawnRun exactly once. The second returns DUPLICATE (test).
+      - The same action and repo with a different input calls spawnRun and adds a
+        second record alongside the first (test).
+      - A record is written only when spawnRun returns a jobId that matches
+        `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. A spawnRun error, or a jobId such as
+        `../x`, writes nothing and returns an error result (tests).
+      - "`FINISHED_JOBS_KEPT = 20` is exported from jobStore.ts. Finished means a
+        state of `done`, `failed` or `cancelled`. Test: after a write with 25
+        finished, 2 running and 1 cancelling records on repo A, 3 finished on repo
+        B and 22 finished with repo null, jobs.json holds 23 records for A (the 2
+        running, the 1 cancelling and the 20 newest finished by startedAt), 3 for
+        B and 20 for null."
+      - "test/unit/jobStore.test.ts: a `cancelling` record whose startedAt is
+        older than all 25 finished records on its repo is still in jobs.json, with
+        its state unchanged, after a write that prunes that repo."
+      - "`setState(key, state)` updates only the record with that pluginPath plus
+        jobId. `getJob(key)` and `setState(key, state)` return `STALE` and write
+        nothing for a key that is not stored, including a key pruned since it was
+        listed. Two records with the same jobId and different pluginPaths are
+        separate (tests)."
+      - "test/unit/jobStore.test.ts: with a temp userData that has no jobs.json,
+        `listJobs()` returns `[]` and `fs.existsSync` on userData/jobs.json is
+        false afterwards."
+      - jobStore.ts exports no function that deletes or edits records by plugin.
+        test/unit/jobStore.test.ts asserts that jobs.json bytes are unchanged
+        after src/main/persistence/settingsStore.ts sets a stored plugin's
+        `enabled` to false.
+      - A record whose repo realpath is missing from the latest scan stays
+        unchanged after a write that prunes another repo. jobStore.ts imports
+        nothing from src/main/notes/ or src/main/scan/ (test).
+    outOfScope:
+      - "Spawning run and the job pool: T-130."
+      - "Updating state from polled events, and stopping polling on disable:
+        T-131."
+      - "IPC handlers that call startJob, getJob and listJobs: T-132."
+      - "Deriving the needs-review display: T-136."
+    risk: medium
+    estimate: M
+  - id: T-126
+    status: todo
+    title: "Action buttons: run target in the card slot, confirmation, input form
+      and DUPLICATE handling"
+    description: 'Lets a user start a v1 action from a `{ "run": id }` card action
+      or an action button. The confirmation text shows first, then the input form,
+      built from the same field components as plugin settings, and runAction is
+      called only after both are accepted. A DUPLICATE reply offers Open on the
+      existing job. A no-input action that already has a running or waiting job
+      shows Open in place of its button.'
+    requirementIds:
+      - R-124
+      - R-127
+      - R-103
+    adrRefs:
+      - ADR-0058
+      - ADR-0057
+      - ADR-0049
+    dependsOn:
+      - T-136
+    acceptanceCriteria:
+      - The task creates src/renderer/plugins/PluginActionButton.tsx and
+        test/unit/pluginActions.test.tsx.
+      - The input form uses the field components that
+        src/renderer/views/settings/PluginSettingsSections.tsx uses. If they move
+        into a file under src/renderer/plugins/ so both can share them, Settings
+        renders as before and the existing Settings tests pass.
+      - "Tests: with both `confirm` and `inputs` declared, pressing the button
+        shows the confirmation and then the form, and runAction is called once,
+        after submit, with the form values. Cancelling at either step calls
+        nothing."
+      - "Test: a DUPLICATE reply starts nothing and shows an Open control for the
+        returned jobId."
+      - "Test: an action with no inputs that has a running or waiting job on the
+        same repo (or with no repo) renders Open in place of its button."
+      - 'src/renderer/plugins/PluginCardSlot.tsx renders a `{ "run": id }` card
+        action through PluginActionButton. Page actions behave as before, and the
+        existing slot tests pass.'
+    outOfScope:
+      - "Job list pages, opening a thread and visible-job reporting: T-138."
+      - "Main-side checks: T-132."
+    risk: medium
+    estimate: M
+  - id: T-127
+    status: todo
+    title: Recover a waiting job's open decision from a v1 status result's
+      openDecisions, without calling events
+    description: "After a restart, the app knows about a waiting job only from its
+      jobs.json record, and R-129 forbids calling `events` for a waiting job. This
+      task takes the decision from the `openDecisions` of v1 `status` results,
+      which come from calls that are already allowed: card views at launch and on
+      Refresh, and pages the user opens. It sets the decision on the poller and
+      pushes a job update. Entries are hostile and are matched against stored
+      records before use."
+    requirementIds:
+      - R-129
+      - R-133
+      - R-134
+      - R-99
+    adrRefs:
+      - ADR-0057
+      - ADR-0056
+      - ADR-0047
+    dependsOn:
+      - T-132
+    acceptanceCriteria:
+      - "The task creates test/unit/jobDecisionRecovery.test.ts. Main receives
+        validated v1 status results in two places: the card path in
+        src/main/scan/orchestrator.ts and the page-open handler in
+        src/main/plugins/pluginIpc.ts. In both, each `openDecisions` entry is
+        applied through jobPoller.setOpenDecision."
+      - "An entry is applied only when all of these hold: jobs.json holds a record
+        with that plugin path and jobId, the record's state is `waiting`, and its
+        repo equals the call's `--repo` realpath (or is null when the call had no
+        `--repo`). Every other entry is dropped and changes nothing. There is one
+        test each for an entry for a running job, an unknown jobId, a job on
+        another repo and a job of another plugin."
+      - An applied entry pushes one `plugin:jobUpdate` carrying the open decision
+        for that key (test).
+      - No code path added by this task calls `events`. A test with a waiting
+        record and a status result that has no openDecisions asserts that jobPool
+        received no call and that the job's open decision stays empty.
+      - A v0 status result is never read for openDecisions (test).
+      - The existing cases in src/main/scan/__tests__/orchestrator.test.ts and
+        test/unit/pluginIpc.test.ts pass unchanged.
+    outOfScope:
+      - "The openDecisions schema: T-128."
+      - "Drawing a waiting job without a decision: T-138."
+      - "Persisting decisions: never done (ADR-0056 clause 3)."
+    risk: medium
+    estimate: S
+  - id: T-128
+    status: todo
+    title: Protocol v1 describe and status schemas with actions and the run target,
+      plus decision, progress and thread primitive schemas and fixtures
+    description: 'Creates the version 1 schemas under protocol/schemas/v1/:
+      `describe` with declared actions, `status` with the `{ "run": "<action id>"
+      }` card target, and the new `decision`, `progress` and `thread` primitives.
+      Each schema gets valid and invalid fixtures under protocol/fixtures/v1/ and
+      a section in SPEC.md. The task assumes the v1 schemas can `$ref` the v0
+      files by bare name. It changes no v0 file.'
+    requirementIds:
+      - R-121
+      - R-123
+      - R-103
+      - R-132
+      - R-135
+      - R-136
+      - R-137
+    adrRefs:
+      - ADR-0055
+      - ADR-0058
+      - ADR-0046
+      - ADR-0049
+    dependsOn: []
+    acceptanceCriteria:
+      - The task creates protocol/schemas/v1/describe.schema.json,
+        protocol/schemas/v1/status.schema.json,
+        protocol/schemas/v1/decision.schema.json,
+        protocol/schemas/v1/progress.schema.json and
+        protocol/schemas/v1/thread.schema.json.
+      - 'The v1 describe schema requires `protocolVersion: 1`. It accepts
+        everything the v0 describe schema accepts, plus an optional `actions`
+        array. Each action requires `id` (the contribution-id pattern), `label`
+        and `scope` (`"repo"` or `"none"`). An action may also have `inputs` (each
+        item is the v0 settings field definition, by `$ref`), `confirm` (string),
+        `cancellable` (boolean), `acceptsText` (boolean) and `sample` (boolean).
+        Action ids must be unique, checked the same way contribution ids are.'
+      - 'The v1 status schema requires `protocolVersion: 1`. A card action target
+        must be exactly `{ "page": <id> }` or `{ "run": <id> }`, and any other
+        target fails. A card allows at most two actions, as in v0. A status result
+        may hold an optional `openDecisions` array, where each entry is `{ jobId,
+        decision }`: jobId follows the run pattern and decision is the decision
+        primitive.'
+      - 'The decision schema requires `type: "decision"`, `id`, `title`, `summary`
+        (a string in the document Markdown subset) and `options` (at least one `{
+        id, label }` item). It also accepts these optional fields: `discards` and
+        `requiresNotes` (each an array of option ids), `detail` (the v0 document
+        primitive, by `$ref`) and `jobName` (string).'
+      - 'The progress schema requires `type: "progress"` and `phase` (string). It
+        also accepts two optional fields: `fraction` (a number from 0 to 1) and
+        `lines` (an array of strings).'
+      - 'The thread schema requires `type: "thread"`, `id`, `acceptsText`
+        (boolean) and `messages`. Each message has `id`, `from` (`"plugin"` or
+        `"user"`), `time` (an ISO 8601 string) and `body` (an array of v0 or v1
+        primitives other than `thread`).'
+      - protocol/fixtures/v1/valid/ holds at least describe.actions.json,
+        status.run-target.json, decision.full.json, progress.fraction.json and
+        thread.messages.json. Each fixture's file name starts with its schema's
+        name, as the v0 fixtures do.
+      - protocol/fixtures/v1/invalid/ holds at least describe.action-no-id.json,
+        describe.action-no-label.json, describe.action-no-scope.json,
+        status.target-url.json, decision.no-options.json,
+        progress.fraction-above-one.json and thread.nested-thread.json.
+      - "test/unit/protocolSchemas.test.ts loads the v1 set: the v0 schema files,
+        with each v1 file replacing the v0 file of the same name. It asserts three
+        things: every file under protocol/fixtures/v1/valid/ passes its schema,
+        every file under protocol/fixtures/v1/invalid/ fails its schema, and every
+        v1 schema file has at least one valid and one invalid fixture."
+      - src/main/plugins/protocolSchemas.ts exports `PROTOCOL_SCHEMAS_V1`, built
+        only from imports of the v1 schema files and the v0 files they reference,
+        with no inline schema. The existing test that matches its keys to the
+        folder listing also covers protocol/schemas/v1/. `pnpm run lint:plugins`
+        passes.
+      - test/unit/protocolSchemas.test.ts has a v0 case, existing or added by this
+        task, that loads the v0 schema set from protocol/schemas/ and
+        protocol/schemas/primitives/. The case lists the folders
+        protocol/fixtures/valid/ and protocol/fixtures/invalid/ and asserts that
+        each valid file passes and each invalid file fails. It passes under `pnpm
+        test`, and the assertions of the existing v0 cases are unchanged in the
+        diff.
+      - protocol/SPEC.md gains one section each for actions in describe, the run
+        target, decision, progress and thread.
+    outOfScope:
+      - "Job verb schemas (run, events, cancel, answer, message), the v0 rejection
+        fixtures and the changelog entry: T-129."
+      - "Making validate.mjs, the runner or the registry pick the schema set by
+        version, and checking that a run id is declared with repo scope: T-121."
+      - "Drawing the primitives: T-133, T-134 and T-137."
+    risk: medium
+    estimate: M
+  - id: T-129
+    status: todo
+    title: Protocol v1 job verb schemas run, events, cancel, answer and message, v0
+      rejection fixtures, and the SPEC changelog
+    description: Adds the schemas, fixtures and SPEC sections for the five job
+      verbs. It also adds v0 invalid fixtures showing that a run target and each
+      job verb's output fail v0, and records version 1 and the v0 compatibility
+      promise in the SPEC changelog. It uses T-128's primitive schemas for the
+      decision and message event payloads.
+    requirementIds:
+      - R-121
+      - R-125
+      - R-128
+      - R-131
+      - R-133
+      - R-137
+    adrRefs:
+      - ADR-0055
+      - ADR-0056
+      - ADR-0057
+    dependsOn:
+      - T-128
+    acceptanceCriteria:
+      - The task creates protocol/schemas/v1/run.schema.json, events.schema.json,
+        cancel.schema.json, answer.schema.json and message.schema.json.
+      - "run.schema.json requires `{ protocolVersion: 1, jobId }`, where `jobId`
+        matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. That pattern is defined only
+        in this file."
+      - "events.schema.json describes one line of `events` output: `seq` (an
+        integer of 1 or more), `time` (an ISO 8601 string), `jobId` (the run
+        pattern) and exactly one `kind`. The kinds and their payloads are:
+        `progress` (`phase`, optional `fraction` from 0 to 1); `log` (`line`, a
+        string with no newline); `decision` (a decision primitive); `message` (one
+        thread message as defined in thread.schema.json); and `done` (`outcome` of
+        `done`, `failed` or `cancelled`, and `summary`)."
+      - "cancel.schema.json requires `{ protocolVersion: 1, state }`, where
+        `state` is `cancelling` or `cancelled`. answer.schema.json and
+        message.schema.json each require `{ protocolVersion: 1 }` and allow no
+        other keys."
+      - protocol/fixtures/v1/valid/ and protocol/fixtures/v1/invalid/ each gain at
+        least one fixture per job verb schema. The invalid set includes
+        run.bad-job-id.json (a jobId containing '/'), events.two-kinds.json,
+        events.seq-zero.json and events.done-bad-outcome.json.
+      - "protocol/fixtures/invalid/ gains status.run-target.json (a v0 status with
+        a `{ \"run\": \"x\" }` target). It also gains one fixture per job verb,
+        named with the status prefix and holding that verb's valid v1 output.
+        test/unit/protocolSchemas.test.ts asserts that each of these fails the v0
+        status schema. It also asserts that every earlier v0 valid fixture still
+        passes and every earlier v0 invalid fixture still fails."
+      - protocol/SPEC.md gains one section per job verb. The sections give the
+        argv forms `run <action> [--repo <realpath>] [--input <json>]`, `events
+        --job <id> --after <seq>`, `cancel --job <id>`, `answer --job <id>
+        --decision <id> --choice <x> [--notes <text>]` and `message --thread <id>
+        --text <text>`.
+      - The job verb sections in protocol/SPEC.md state four rules. A job's thread
+        id equals its job id. A `run` or `answer` call must start its long-running
+        work in its own detached process and then return. When a call times out or
+        exceeds the output cap, the app kills only the call's own child process
+        and never a process group. The app never signals the plugin's detached
+        process. No sentence in SPEC.md says the app kills a process group.
+      - protocol/SPEC.md gains a changelog section that records protocol version
+        1, lists the added verbs, primitives and run target, and states that
+        version 0 plugins keep working unchanged.
+    outOfScope:
+      - "Version handling in the validator, runner and registry: T-121."
+      - "The runner's kill behaviour and the process.kill lint rule: T-122."
+      - "Calling these verbs from the app: T-130, T-131 and T-132."
+      - "Example plugin support for the verbs: T-139."
+    risk: medium
+    estimate: M
+  - id: T-130
+    status: todo
+    title: Runner job calls and a separate job pool capped by JOB_CALL_LIMIT
+    description: Adds `runJobCall` to the one plugin runner, so the five job verbs
+      spawn with argv arrays, the existing timeout and output cap, and v1
+      validation. It also adds src/main/plugins/jobPool.ts, the only route to
+      those calls, which runs them outside the git pool under its own small cap.
+      It relies on T-121's per-version validation, T-123's boundary rules and
+      T-122's own-child-only kill.
+    requirementIds:
+      - R-96
+      - R-125
+      - R-128
+      - R-130
+      - R-144
+    adrRefs:
+      - ADR-0057
+      - ADR-0055
+      - ADR-0047
+      - ADR-0054
+    dependsOn:
+      - T-121
+      - T-123
+      - T-122
+    acceptanceCriteria:
+      - "src/main/plugins/runner.ts exports `runJobCall(record, call)` for the
+        calls `run`, `events`, `cancel`, `answer` and `message`. Each call spawns
+        with `shell: false` and the argv form given in protocol/SPEC.md.
+        test/unit/pluginRunner.test.ts asserts the exact argv for each verb."
+      - Notes, reply text, input JSON (`JSON.stringify` of the form values) and
+        ids are each passed as one argv element. A test passes the text `a b; rm
+        -rf ~ "--repo" \n x` and shows it arriving as a single element.
+      - For a record whose stored protocolVersion is 0, each of the five verbs
+        returns an error result and spawns nothing (one test per verb).
+      - "`events` output is split into lines, and each non-empty line is validated
+        against the v1 events schema. One invalid line makes the whole call an
+        error result that returns no events. A `run` output whose jobId fails the
+        pattern is an error result."
+      - The existing hash check, timeout (PLUGIN_TIMEOUT_MS) and output cap
+        (PLUGIN_OUTPUT_CAP_BYTES) apply to job calls. A timed-out job call kills
+        only its own child through the child's `.kill(`, the path T-122 sets up.
+        Tests cover a hash mismatch giving NEEDS_REVIEW and a call that hits the
+        timeout.
+      - The task creates src/main/plugins/jobPool.ts and
+        test/unit/jobPool.test.ts. jobPool.ts defines `JOB_CALL_LIMIT = 3` and is
+        the only file that imports `runJobCall`, which the parsed-import rule from
+        T-123 in `pnpm run lint:plugins` checks. A test queues six calls and shows
+        that at most 3 child processes run at once.
+      - src/main/scan/__tests__/orchestrator.test.ts gains two cases. In the
+        first, a job pool call starts while every git pool slot is held. In the
+        second, git plus launch and Refresh plugin jobs never exceed the ADR-0054
+        pool constant while job calls run.
+      - "`pnpm run lint:plugins` passes."
+    outOfScope:
+      - "Deciding when to call events (timers, visibility): T-131."
+      - "IPC handlers and stale-id checks against jobs.json: T-132."
+      - "The process.kill lint rule and the runner's own-child kill: T-122."
+      - "Killing or tracking a plugin's detached job process: never done (ADR-0057
+        clause 4)."
+    risk: high
+    estimate: M
+  - id: T-131
+    status: todo
+    title: "jobPoller: timer-driven events polling of running user-started jobs
+      only, with seq tracking, stop states and disable handling"
+    description: "Creates src/main/plugins/jobPoller.ts, the only plugin caller
+      driven by a timer. It polls `events` only for jobs in jobs.json whose state
+      is running or cancelling and whose plugin is an enabled v1 plugin: every
+      second while the job is visible, every 15 seconds otherwise. It applies only
+      new events and records state changes through jobStore, along with a done
+      event's outcome and summary. It stops at waiting, done, failed or cancelled,
+      or when the plugin is disabled. It never calls `events` for a job that isn't
+      running or cancelling, keeps events only in memory, and spawns only through
+      jobPool."
+    requirementIds:
+      - R-129
+      - R-131
+      - R-136
+      - R-139
+      - R-99
+      - R-144
+    adrRefs:
+      - ADR-0057
+      - ADR-0056
+      - ADR-0047
+    dependsOn:
+      - T-125
+      - T-130
+    acceptanceCriteria:
+      - The task creates src/main/plugins/jobPoller.ts and
+        test/unit/jobPoller.test.ts. `VISIBLE_POLL_MS = 1000` and `HIDDEN_POLL_MS
+        = 15000` are constants in jobPoller.ts.
+      - "`setVisibleJobs(keys)` replaces the set of visible keys. Fake-timer tests
+        show that a running job in the set is polled every 1 s, and that a job
+        dropped from the set returns to 15 s. Keys that are not in jobs.json are
+        ignored."
+      - Each poll is `events --job <id> --after <n>` through jobPool, where n is
+        the highest seq applied for that job, or 0 when none has been applied.
+        Events with a seq at or below n, and events with another jobId, are
+        dropped (test).
+      - A `decision` event sets the record's state to `waiting` through jobStore
+        and stops polling that job. A `done` event sets the state to `done`,
+        `failed` or `cancelled` from its outcome, saves the event's outcome and
+        summary on the record through jobStore, and stops polling (tests).
+      - "`resume(key)` restarts polling of a job whose record is `running` or
+        `cancelling` and does nothing for any other state (test). Callers first
+        set the record through jobStore, to `running` after a successful answer or
+        to `cancelling` after a successful cancel, and then call `resume`. A test
+        shows that a waiting job set to `running` and then resumed is polled
+        again, and so is a waiting job set to `cancelling`."
+      - An events call that fails (timeout or an invalid line) changes no state,
+        emits the error result for that job, and polls again at the next interval
+        (test).
+      - When jobStore reports a polled key as `STALE`, polling of that key stops
+        (test).
+      - Disabling a plugin, by the user or by a hash change, stops polling all its
+        jobs before the next tick. No `cancel` is sent, and jobs.json bytes are
+        unchanged. Approving the plugin again resumes polling of its running and
+        cancelling jobs (tests).
+      - At launch, polling starts only for the running and cancelling jobs of
+        enabled v1 plugins. A test with one waiting, one done and one cancelled
+        record and fake timers advanced 60 s shows that no `events` call is made
+        for any of them.
+      - With no plugin enabled, or only v0 plugins enabled, starting the poller
+        creates no timer (`vi.getTimerCount()` is 0).
+      - In memory, the poller keeps every non-log event and the last 200 log
+        events of each job. Nothing beyond the jobStore state and a done event's
+        outcome and summary is written to disk.
+      - "src/main/scan/__tests__/orchestrator.test.ts: with fake timers advanced
+        60 s and only done, waiting or disabled-plugin jobs in jobs.json, no
+        plugin process spawns."
+      - Updates go out through one callback passed to the poller's constructor.
+        T-132 wires that callback to the IPC push.
+    outOfScope:
+      - "IPC channels, the preload API and startup wiring: T-132."
+      - "Recovering a waiting job's open decision after a restart, from a v1
+        status result and never from events: T-127."
+      - "Renderer state and reporting which jobs are visible: T-136."
+    risk: high
+    estimate: M
+  - id: T-132
+    status: todo
+    title: Plugin IPC for run, answer, cancel, message, open job, list jobs and job
+      visibility, with stale and duplicate checks
+    description: Connects the user's job actions in the renderer to main through
+      src/main/plugins/pluginIpc.ts and the preload API, and pushes job updates to
+      the renderer. Each request re-checks the plugin, action, repo, job and
+      decision ids before anything spawns. The poller starts when the app
+      launches. The handlers rely on jobStore for duplicates and job state,
+      jobPool for spawning, and jobPoller for the latest open decision, the job's
+      thread and in-memory events. After a successful answer a handler sets the
+      record back to running, and after a successful cancel it sets the record to
+      cancelling, before it resumes polling.
+    requirementIds:
+      - R-124
+      - R-126
+      - R-127
+      - R-129
+      - R-131
+      - R-133
+      - R-137
+      - R-99
+    adrRefs:
+      - ADR-0057
+      - ADR-0056
+      - ADR-0047
+    dependsOn:
+      - T-131
+    acceptanceCriteria:
+      - The task creates test/unit/pluginJobs.test.ts.
+        src/main/plugins/pluginIpc.ts registers handlers for runAction, answer,
+        cancel, message, openJob, listJobs and setVisibleJobs, plus a
+        `plugin:jobUpdate` push channel. src/preload/preload.ts exposes them, and
+        their request and reply types live in src/shared/types.ts.
+      - "runAction `{ pluginPath, actionId, repo, input }` returns NEEDS_REVIEW
+        for a plugin that is not stored, not enabled or not v1. It returns STALE
+        in four cases: the action is missing from the latest validated describe; a
+        repo is given for a `none`-scope action, or none is given for a repo-scope
+        action; the repo realpath is not in the latest scan; or the input keys or
+        types don't match the declared inputs. In every one of these cases nothing
+        spawns (tests)."
+      - runAction goes through jobStore.startJob. When a running or waiting job
+        with the same input exists, it returns `DUPLICATE` with that job's jobId
+        and spawns nothing. On success it returns the new jobId together with its
+        new record, and calls jobPoller.resume (tests).
+      - "answer `{ pluginPath, jobId, decisionId, choice, notes }` returns STALE
+        and sends nothing in three cases: the key is not in jobs.json, decisionId
+        is not the job's latest open decision, or choice is not one of that
+        decision's option ids. When the option requires notes and the trimmed
+        notes are empty, the answer is refused and nothing is sent. On success it
+        sets the record's state to `running` through jobStore, pushes the update
+        and then calls jobPoller.resume, and a test shows that the next poller
+        tick makes an `events` call for that job (tests)."
+      - cancel is refused, with nothing sent, for an action that is not declared
+        `cancellable`. Otherwise it sends `cancel --job <id>`. On success it sets
+        the record's state to `cancelling` through jobStore, pushes the update and
+        then calls jobPoller.resume, and a test shows that a cancel sent while the
+        job was waiting leads to an `events` call on the next poller tick (tests).
+      - "message is refused for empty text, and for a job whose thread primitive,
+        as last returned in validated plugin output that main holds, lacks
+        `acceptsText: true`. Message is refused when main holds no such thread.
+        The check never reads a flag on the action, and actions declare no
+        `acceptsText`. Otherwise it sends `message --thread <jobId> --text <text>`
+        and resumes polling (tests)."
+      - openJob returns the job's record, including any saved outcome and summary,
+        and the poller's in-memory events. It never spawns a plugin process. A
+        test covers waiting, done and cancelled jobs with no in-memory events and
+        shows no spawn. A running job gets its events from the poller's next tick.
+        An unknown key, for example one pruned since it was listed, returns STALE
+        (test).
+      - setVisibleJobs forwards the renderer's key list to
+        jobPoller.setVisibleJobs, and keys not in jobs.json are dropped (test).
+      - src/main/main.ts (or src/main/startup.ts) starts the poller at launch with
+        the enabled plugins. The existing disable path stops that plugin's jobs.
+      - test/unit/pluginIpc.test.ts still passes, with its existing cases
+        unchanged.
+    outOfScope:
+      - "Recovering a waiting job's open decision from a v1 status result: T-127."
+      - "The confirmation and input form UI: T-126."
+      - "Reporting which jobs are on screen: T-136, T-138 and T-135."
+      - "Rendering updates: T-136 to T-135."
+    risk: high
+    estimate: M
+  - id: T-133
+    status: todo
+    title: DecisionBlock component with main option, notes, discard confirmation and
+      one-shot answers
+    description: "Draws the decision primitive: the first option as the main button,
+      a notes field, a confirmation for options that discard work, and a block on
+      options that require notes. The buttons stay disabled from the click until
+      the job's next event, including across remounts. The summary and detail go
+      through the restricted Markdown parser, and everything else renders as
+      text."
+    requirementIds:
+      - R-132
+      - R-133
+    adrRefs:
+      - ADR-0058
+      - ADR-0049
+    dependsOn:
+      - T-136
+      - T-128
+    acceptanceCriteria:
+      - The task creates src/renderer/plugins/DecisionBlock.tsx and
+        test/unit/decisionBlock.test.tsx. Its styles live in a stylesheet under
+        src/renderer/plugins/ and use only semantic tokens. `pnpm run
+        lint:styles`, `lint:vars` and `lint:renderer` pass.
+      - The first option renders as the main button, the other options as
+        secondary buttons, and the block has one notes textarea (test).
+      - Pressing an option listed in `discards` opens a confirmation. The answer
+        is sent only on confirm, and cancelling the confirmation sends nothing
+        (test).
+      - An option listed in `requiresNotes` stays disabled while the trimmed notes
+        are empty (test with '   ').
+      - After a click, every option button is disabled. They stay disabled through
+        an unmount and remount, until the store receives the job's next event
+        (test).
+      - A decision that is not the job's latest open decision renders with no
+        enabled buttons. A STALE reply shows PluginErrorCard in place (test).
+      - The summary and detail are parsed only through
+        src/renderer/plugins/documentBlocks.ts. A title or option label containing
+        `<b>x</b>` renders as literal text (test).
+    outOfScope:
+      - "Placing decisions in a thread: T-137."
+      - "The card badge: T-135."
+    risk: medium
+    estimate: M
+  - id: T-134
+    status: todo
+    title: "ProgressBlock component: phase, fraction, fixed-height 200-line log box
+      and Cancel"
+    description: Draws the progress primitive and a job's log. The phase and
+      optional fraction sit above a log box whose height comes from a token. The
+      box keeps the last 200 lines and follows the newest line unless the user has
+      scrolled up, and its height never changes as lines arrive. Cancellable
+      actions get a Cancel button with confirmation, after which the job shows as
+      cancelling.
+    requirementIds:
+      - R-131
+      - R-135
+    adrRefs:
+      - ADR-0058
+      - ADR-0019
+    dependsOn:
+      - T-136
+      - T-128
+    acceptanceCriteria:
+      - The task creates src/renderer/plugins/ProgressBlock.tsx and
+        test/unit/progressBlock.test.tsx. `LOG_LINES_KEPT = 200` is a constant in
+        ProgressBlock.tsx.
+      - The log box height comes from a new token declared in the design tokens
+        file under src/renderer/styles/. `pnpm run lint:vars` and `lint:styles`
+        pass.
+      - Given 250 lines, exactly the last 200 render (test).
+      - When the box is scrolled to the bottom, it stays at the bottom after a new
+        line arrives. When the user has scrolled up, a new line leaves scrollTop
+        unchanged (test).
+      - The Cancel button renders only when the action is declared `cancellable`.
+        Pressing it asks for confirmation, and confirming calls the store's
+        cancel. The block then shows 'Cancelling…' until a done event or a stopped
+        state arrives (tests).
+      - The phase and log lines render as text children, so a line containing
+        `<script>` shows literally (test).
+    outOfScope:
+      - "The e2e height check: T-141."
+      - "The thread layout: T-137."
+    risk: low
+    estimate: M
+  - id: T-135
+    status: todo
+    title: A job waiting at a decision takes the repo.card slot as a warning badge
+      with Open, and the card reports its running jobs as visible
+    description: Makes the fixed-height repo.card slot show a job waiting at a
+      decision, from any enabled plugin, ahead of every status badge. The badge
+      reads '<job name> waits at <decision title>' and has an Open action to the
+      job's thread. The other plugins go behind +N, and the slot's height doesn't
+      change. A mounted card also reports its repo's running jobs through
+      useReportVisibleJob, so they poll once a second.
+    requirementIds:
+      - R-134
+      - R-102
+      - R-129
+    adrRefs:
+      - ADR-0058
+      - ADR-0057
+      - ADR-0019
+    dependsOn:
+      - T-138
+      - T-127
+    acceptanceCriteria:
+      - "src/renderer/components/repoCard/RepoCard.test.tsx: when a repo has a job
+        in state waiting with an open decision, the slot shows a warning badge
+        with the text '<jobName> waits at <title>'. jobName is the decision's
+        `jobName`, or the action label when the decision has none."
+      - The badge's Open action opens that job's JobThreadPage (test).
+      - When two plugins' status badges also apply, the waiting badge shows and
+        the +N control counts both of them (test).
+      - When two jobs on the same repo are waiting, the one with the newer
+        startedAt shows and the other counts in +N (test).
+      - A waiting job of a disabled plugin does not take the slot (test).
+      - While mounted, a card reports the keys of its repo's running jobs through
+        useReportVisibleJob, and drops them on unmount (test asserting the
+        setVisibleJobs calls).
+      - src/renderer/components/repoCard/pluginSlot.layout.test.tsx gains a case
+        asserting that the slot's measured height is the same with and without the
+        waiting badge.
+    outOfScope:
+      - "Recovering the open decision after a restart: T-127."
+      - "The e2e height check: T-141."
+    risk: low
+    estimate: S
+  - id: T-136
+    status: todo
+    title: Renderer jobs store, visible-job reporting and job list selector
+    description: Creates src/renderer/store/jobsStore.ts, which holds for the
+      session the job records and events that main pushes, plus sent answers,
+      cancelling flags and STALE errors. It adds a job's record when runAction
+      returns its jobId, and when a push carries a full record for a key it does
+      not yet hold. It also gathers the keys of jobs whose page or card is on
+      screen and sends them to main through setVisibleJobs, so the poller polls
+      those jobs every second. It also creates src/renderer/selectors/jobList.ts,
+      the one place that orders job lists. It relies on T-132's preload API
+      (listJobs, runAction's reply, the plugin:jobUpdate push and setVisibleJobs)
+      and gets needing-review from the plugin store's enabled flag.
+    requirementIds:
+      - R-129
+      - R-133
+      - R-134
+      - R-138
+      - R-139
+    adrRefs:
+      - ADR-0058
+      - ADR-0057
+      - ADR-0056
+    dependsOn:
+      - T-132
+    acceptanceCriteria:
+      - The task creates src/renderer/store/jobsStore.ts,
+        src/renderer/store/jobsStore.test.ts, src/renderer/selectors/jobList.ts
+        and src/renderer/selectors/jobList.test.ts.
+      - The store fills from listJobs at start and applies `plugin:jobUpdate`
+        pushes keyed by pluginPath plus jobId. When runAction returns a jobId, the
+        store inserts that job's record from the reply. A push that carries a full
+        record for a key the store does not hold adds that record. Only a push
+        without a full record for an unknown key is ignored (jobsStore.test.ts,
+        covering a job started this session whose later waiting push is applied).
+      - "`markAnswerSent(pluginPath, jobId, decisionId)` is held in the store, not
+        in component state. It is cleared only when the next event for that job
+        arrives, so it survives a component unmount and remount
+        (jobsStore.test.ts)."
+      - A STALE reply to an answer, cancel or message is stored as an error for
+        that key and clears no sent-answer or cancelling flag (jobsStore.test.ts).
+      - "The store exports a hook `useReportVisibleJob(pluginPath, jobId)`. While
+        one or more mounted components report a key, that key is in the visible
+        set. When the set changes, the store calls setVisibleJobs once with the
+        full set, and a remount that leaves the set unchanged makes no call
+        (jobsStore.test.ts, checking calls on a mocked preload API: mount adds the
+        key, unmounting the last reporter removes it)."
+      - jobList.ts puts running and waiting jobs first and finished jobs after,
+        newest startedAt first within each group. It gives the same order for a
+        repo's records and for null-repo records (jobList.test.ts).
+      - "A job whose plugin is not enabled in src/renderer/store/pluginStore.ts,
+        or no longer appears there, comes back from the selector with
+        `needsReview: true`. The flag is never sent to main (jobsStore.test.ts)."
+    outOfScope:
+      - "Components that report visibility: the job pages in T-138 and the card
+        slot in T-135."
+      - "Poll intervals and the setVisibleJobs handler in main: T-131 and T-132."
+      - "DecisionBlock, ProgressBlock and ThreadBlock: T-133, T-134 and T-137."
+    risk: low
+    estimate: M
+  - id: T-137
+    status: todo
+    title: ThreadBlock component, v1 primitives in PluginView, and a plugin page
+      that draws only what the plugin returns
+    description: Draws the thread primitive as a timeline of plugin and user
+      messages, with each decision in place and the user's answer under it. New
+      messages are added below without moving what is on screen. A reply box at
+      the bottom appears only when acceptsText is true. PluginView learns to draw
+      decision, progress and thread, and a test shows that a plugin page adds no
+      empty state of its own. It relies on the DecisionBlock and ProgressBlock
+      from T-133 and T-134.
+    requirementIds:
+      - R-136
+      - R-137
+      - R-142
+    adrRefs:
+      - ADR-0058
+    dependsOn:
+      - T-133
+      - T-134
+    acceptanceCriteria:
+      - The task creates src/renderer/plugins/ThreadBlock.tsx,
+        test/unit/threadBlock.test.tsx and test/unit/pluginPage.test.tsx.
+      - Each message shows its sender (plugin or user), its time and its body,
+        drawn through PluginView. A body primitive of type thread is not drawn
+        (threadBlock.test.tsx).
+      - When messages are appended while the user is scrolled above the bottom,
+        the first visible message keeps its offset (threadBlock.test.tsx).
+      - "With `acceptsText: true`, a reply box fixed at the bottom sends message
+        through jobsStore and is cleared after sending. Empty or whitespace-only
+        text can't be sent, and the reply text renders as plain text
+        (threadBlock.test.tsx)."
+      - "With `acceptsText: false`, no reply box renders, and the only interactive
+        controls are the open decision's buttons and notes field
+        (threadBlock.test.tsx)."
+      - src/renderer/plugins/PluginView.tsx renders decision, progress and thread
+        primitives through DecisionBlock, ProgressBlock and ThreadBlock
+        (test/unit/pluginPrimitives.test.tsx gains one case per primitive).
+      - "test/unit/pluginPage.test.tsx: PluginRepoPage and PluginNavPage given
+        `primitives: []` render no text other than the page chrome that existed
+        before this task, and no empty-state message."
+    outOfScope:
+      - "Building a job's thread from its events and opening it: T-138."
+      - "Decision and progress behaviour: T-133 and T-134."
+    risk: medium
+    estimate: M
+  - id: T-138
+    status: todo
+    title: Repo jobs page, no-repo Jobs nav page and the job thread page, reporting
+      visible jobs
+    description: "Adds app-owned pages that list a repo's jobs and the no-repo jobs
+      in jobList.ts order. Each listed job opens a thread built from the events
+      jobsStore holds: messages, each decision in place with the user's answer
+      under it, a progress block while the job runs, and the done summary. A job
+      finished in an earlier session opens to its record fields plus the outcome
+      and summary saved on its record. Jobs of a disabled plugin show as needing
+      review and stay reachable even when no plugin is enabled. The pages report
+      the jobs they show through useReportVisibleJob. The page makes no events
+      call of its own. For jobs that are not running, it relies on T-132's
+      openJob, the outcome and summary saved on the record, and T-127's recovered
+      open decision."
+    requirementIds:
+      - R-129
+      - R-136
+      - R-138
+      - R-139
+      - R-101
+      - R-144
+    adrRefs:
+      - ADR-0058
+      - ADR-0057
+      - ADR-0056
+    dependsOn:
+      - T-137
+      - T-126
+      - T-127
+    acceptanceCriteria:
+      - The task creates src/renderer/plugins/JobThreadPage.tsx,
+        src/renderer/plugins/JobListPage.tsx and test/unit/jobPages.test.tsx.
+      - A repo's job list page shows its jobs in jobList.ts order, each with
+        action label, state and start time. It is opened from a 'Jobs' control in
+        that repo's repo.card slot, which renders only when the repo has at least
+        one job record. The page also shows the repo-scope action buttons from
+        T-126 (jobPages.test.tsx).
+      - A header nav entry 'Jobs' renders when an enabled v1 plugin declares a
+        no-repo action or at least one no-repo record exists. Its page lists
+        no-repo jobs in jobList.ts order and shows the no-repo action buttons
+        (jobPages.test.tsx).
+      - Opening a job calls openJob and draws a ThreadBlock whose thread id is the
+        job id. Messages come from message events, each decision sits at its seq
+        with the user's chosen option and notes under it, a ProgressBlock shows
+        while the job is running, and the done summary comes last
+        (jobPages.test.tsx with a fixed event list).
+      - "A job with no events in jobsStore shows its record fields: action, input,
+        state and start time. A finished job from an earlier session also shows
+        the outcome and summary saved on its record. A waiting job also shows the
+        open decision recovered by T-127. Opening any of these makes no events
+        call (jobPages.test.tsx, asserting no events request on the mocked preload
+        API)."
+      - A STALE openJob reply shows PluginErrorCard in place (jobPages.test.tsx).
+      - A job whose plugin is disabled shows a 'Needs review' badge and renders
+        its thread with every control disabled. It sends no request
+        (jobPages.test.tsx).
+      - When no plugin is enabled but job records of a disabled plugin exist, the
+        Jobs nav entry (for no-repo records) and the repo's slot with its Jobs
+        control (for that repo's records) still render, and those jobs show as
+        needing review. When no job records exist and no plugin is enabled,
+        neither renders (jobPages.test.tsx).
+      - JobThreadPage reports its job through useReportVisibleJob while mounted,
+        and JobListPage reports each running job it lists. Leaving the page
+        removes them (jobPages.test.tsx, checking setVisibleJobs calls on the
+        mocked preload API).
+    outOfScope:
+      - "The waiting badge in the card slot and the card reporting its visible
+        jobs: T-135."
+      - "Recovering a waiting job's open decision in main: T-127."
+      - "Saving a done event's outcome and summary on the record: T-131."
+      - "The e2e job flow: T-141. The default-settings e2e case: T-142."
+    risk: medium
+    estimate: M
+  - id: T-139
+    status: todo
+    title: Example plugin declares protocol v1 and runs an offline sample job with
+      progress, logs, a decision and a thread
+    description: Moves the example plugin to protocol version 1 and keeps every v0
+      primitive and contribution point. It adds actions and an offline sample job
+      that advances with time. The job's state lives in files that jobState.mjs
+      writes. The e2e seed is updated to store version 1. The job needs no network
+      and no child process, so tests are deterministic.
+    requirementIds:
+      - R-141
+      - R-140
+    adrRefs:
+      - ADR-0055
+      - ADR-0056
+      - ADR-0046
+    dependsOn:
+      - T-129
+      - T-121
+      - T-123
+    acceptanceCriteria:
+      - "protocol/examples/example-plugin/plugin.mjs declares protocolVersion 1
+        and keeps every v0 contribution and view, with the existing card's two
+        page actions unchanged. It declares a repo-scope action `sample` (`sample:
+        true`, `cancellable: true`, a `confirm` text and one text input `label`)
+        and a no-repo action `sample-global`. The sample job's thread has
+        `acceptsText: true`."
+      - "It adds a second repo.card contribution `example-jobs-card` with `when: {
+        files: ['example-jobs.marker'] }`. Its view has a `{ \"run\": \"sample\"
+        }` action and a page action."
+      - The task creates protocol/examples/example-plugin/jobState.mjs, which
+        writes job state as JSON under `EXAMPLE_PLUGIN_STATE_DIR`, or under
+        `os.tmpdir()/repo-dashboard-example-plugin` when that is unset. File names
+        are built only from job ids that match the run schema pattern.
+      - "`run` prints a jobId and exits. Over about 2 s from start, `events` gives
+        progress events (phases 'prepare' and 'build', with fractions), at least 5
+        log lines and a message, then a decision `merge-gate` with options merge
+        (first), revise (in requiresNotes) and discard (in discards)."
+      - After `answer`, events continue with a message holding the choice and
+        notes, then a `done` event with outcome `done`, or `failed` for discard.
+        After `cancel`, the next events end with a `done` event with outcome
+        `cancelled`. `message` adds a plugin reply message that echoes the text.
+      - "`events` for an unknown job id exits non-zero."
+      - test/unit/examplePlugin.test.ts gains cases that drive run, events,
+        answer, cancel and message with EXAMPLE_PLUGIN_STATE_DIR set to a temp
+        folder, and validate each output against the v1 schemas.
+      - "e2e/fixtures/buildFixtures.ts seeds the example plugin with
+        `protocolVersion: 1` and sets its state folder inside the test's temp
+        folder. e2e/pluginCardSlot.spec.ts and e2e/readonly-offline.spec.ts pass
+        with no change to their files."
+      - "`pnpm run lint:plugins` passes."
+    outOfScope:
+      - "plugin-check for v1: T-140."
+      - "The e2e job spec: T-141."
+      - "Plugin boundary rules for the state file: T-123."
+    risk: medium
+    estimate: M
+  - id: T-140
+    status: todo
+    title: plugin-check follows a v1 plugin's sample job to a decision, answers it,
+      and validates every output
+    description: Extends protocol/plugin-check so that, for a v1 plugin, after the
+      ADR-0046 clause 7 checks it runs the action marked as the sample. It then
+      follows `events` until a decision or done, answers a decision with its first
+      option, and follows again to done, validating every output against the v1
+      schemas. It runs external programs, so it keeps today's code that uses only
+      Node built-ins.
+    requirementIds:
+      - R-140
+    adrRefs:
+      - ADR-0055
+      - ADR-0046
+    dependsOn:
+      - T-139
+    acceptanceCriteria:
+      - For a v0 plugin, plugin-check runs exactly the checks it runs today, and
+        the existing test/unit/pluginCheck.test.ts cases pass unchanged.
+      - For a v1 plugin, plugin-check runs `run <sample> [--repo <tmp>]`, polls
+        `events` every 200 ms after the last seq, answers the first decision with
+        its first option, and stops at `done`. It exits 0 for the example plugin
+        (test/unit/pluginCheck.test.ts with EXAMPLE_PLUGIN_STATE_DIR set to a temp
+        folder).
+      - plugin-check exits non-zero and names the mismatch for a stub plugin,
+        written to a temp folder by the test, that prints a file from
+        protocol/fixtures/v1/invalid/ as the output of the matching verb. The test
+        has one case per job verb.
+      - "A v1 plugin that declares actions but no action with `sample: true`, or
+        more than one, makes plugin-check exit non-zero with a message
+        (test/unit/pluginCheck.test.ts)."
+      - A job that reaches neither a decision nor done within 30 s makes
+        plugin-check exit non-zero (test/unit/pluginCheck.test.ts, using a
+        temp-folder stub plugin and a shorter limit set by an environment
+        variable).
+      - "`pnpm run lint:plugins` passes."
+    outOfScope:
+      - "App-side job handling: T-130 to T-132."
+      - "The v1 schemas and fixtures: T-128 and T-129."
+    risk: high
+    estimate: M
+  - id: T-141
+    status: todo
+    title: "e2e: drive the example sample job through a decision and through a
+      cancel, and check that the log box and card slot keep their height"
+    description: Creates e2e/pluginJobs.spec.ts. With networking blocked, it runs
+      the example plugin's sample job from the card through the confirmation and
+      the input form, then through the waiting badge, the thread and an answer. A
+      second case covers a cancel. e2e/layoutShift.spec.ts gains new cases for the
+      progress log box and the card slot, and its existing cases stay as they are.
+    requirementIds:
+      - R-141
+      - R-134
+      - R-135
+    adrRefs:
+      - ADR-0055
+      - ADR-0058
+      - ADR-0022
+    dependsOn:
+      - T-135
+      - T-139
+    acceptanceCriteria:
+      - The task creates e2e/pluginJobs.spec.ts. It uses e2e/blockNetwork.ts and
+        builds its own fixture repo with `example-jobs.marker` in its temp root,
+        without changing the repo counts in e2e/fixtures/buildFixtures.ts.
+      - "Decision case: pressing the card's run action shows the confirm text,
+        then the form. After the user submits label 'demo', the card slot shows a
+        badge containing 'waits at'. Open shows the thread with the decision. The
+        'revise' option is disabled while the notes are empty. Choosing 'merge'
+        disables the buttons, and the thread ends with the done summary."
+      - "Cancel case: after a run starts, Cancel with its confirmation shows
+        'Cancelling…', and the job ends as cancelled in the repo's job list."
+      - e2e/layoutShift.spec.ts gains two new cases. In one, the ProgressBlock log
+        box's bounding box height stays the same while the sample job writes log
+        lines. In the other, the card slot height doesn't change when the waiting
+        badge appears.
+      - No test uses flow-engine or dev-env. The diff leaves the existing cases in
+        e2e/readonly-offline.spec.ts and e2e/layoutShift.spec.ts unchanged.
+      - "`pnpm run test:e2e` passes."
+    outOfScope:
+      - "The default-settings e2e case for jobs.json and job UI: T-142."
+    risk: medium
+    estimate: M
+  - id: T-142
+    status: todo
+    title: "New default-settings e2e case: no jobs.json, no job UI and no job calls
+      without an enabled v1 plugin"
+    description: "Adds one test case with default settings to
+      e2e/readonly-offline.spec.ts. It checks that an app with no plugin enabled
+      behaves as it does today: after launch and a Refresh, userData holds no
+      jobs.json, no Jobs nav entry or slot Jobs control renders, and no plugin
+      process spawns. Existing test cases in this file and in
+      e2e/layoutShift.spec.ts stay untouched, as R-144 and ADR-0057 clause 15
+      require."
+    requirementIds:
+      - R-144
+      - R-101
+    adrRefs:
+      - ADR-0056
+      - ADR-0057
+      - ADR-0047
+      - ADR-0048
+    dependsOn:
+      - T-138
+    acceptanceCriteria:
+      - e2e/readonly-offline.spec.ts gains one new test case that launches with
+        default settings. After launch and one Refresh, it asserts that
+        `<userData>/jobs.json` does not exist.
+      - The same new case asserts that the header holds no element with the text
+        'Jobs' and that no slot Jobs control is rendered.
+      - The same new case asserts that no plugin process was spawned, using the
+        spawn record that the existing default-settings case already reads.
+      - "`git diff --numstat -- e2e/readonly-offline.spec.ts` for this task's
+        change shows 0 deleted lines."
+      - "`git diff --stat -- e2e/layoutShift.spec.ts` for this task's change is
+        empty."
+      - "`pnpm run test:e2e` passes."
+    outOfScope:
+      - "The check that no poller timer runs with only version 0 plugins: T-144."
+      - "Showing a disabled plugin's jobs as needing review: T-138 and T-135."
+      - "Renderer unit checks that no job UI renders: T-145."
+      - Any change to existing e2e cases.
+    risk: low
+    estimate: S
+  - id: T-143
+    status: todo
+    title: Enabling a plugin runs no setup check, and a v1 status fixture shows a
+      setup need as a warning badge and a fix list item
+    description: Pins down that approving a plugin, whether version 0 or version 1,
+      spawns no plugin call and runs no setup or health check. A plugin reports
+      what it needs set up only in its own `status` output (R-143, ADR-0057 clause
+      13). The task adds tests for the existing `approve` path in
+      `src/main/plugins/registry.ts`, which today spawns nothing and only starts
+      the shell environment read. It also adds a version 1 valid fixture and a
+      short SPEC.md paragraph that show the setup-needed pattern, and relies on
+      the version 1 schemas and fixture folders from T-128 and on the
+      version-aware registry from T-121.
+    requirementIds:
+      - R-143
+    adrRefs:
+      - ADR-0057
+      - ADR-0055
+      - ADR-0047
+    dependsOn:
+      - T-128
+      - T-121
+    acceptanceCriteria:
+      - "`test/unit/pluginRegistry.test.ts` has a case that approves a version 0
+        plugin with a mocked runner. It asserts that `approve` returns `{ ok: true
+        }` and that the runner was called zero times."
+      - "`test/unit/pluginRegistry.test.ts` has a case that approves a version 1
+        plugin whose reviewed `describe` declares one action, with a mocked runner
+        and a mocked job pool. It asserts that `approve` returns `{ ok: true }`
+        and that neither the runner nor the job pool was called."
+      - "`approve` in `src/main/plugins/registry.ts` calls neither the runner nor
+        the job pool, so it sends no `status`, `run` or other plugin verb. Adding
+        a runner call to `approve` makes the two tests above fail."
+      - A new fixture `protocol/fixtures/v1/valid/status-setup-needed.json` holds
+        a `status` output with a badge of tone `warning` and a list whose item
+        text names a fix, for example `Run gh auth login`.
+        `test/unit/protocolSchemas.test.ts` validates it against the version 1
+        `status` schema and expects it to pass.
+      - "`protocol/SPEC.md` gains a paragraph under the version 1 `status`
+        section. It says that a plugin that needs setup reports it in `status`
+        with a warning badge and a list item that names the fix, and that the app
+        runs no setup check when a plugin is enabled."
+      - "`pnpm test` passes."
+    outOfScope:
+      - "Changing any runtime behaviour of `approve`: it already spawns no plugin
+        call, and this task only pins that down with tests."
+      - "The example plugin's sample job and its version 1 declaration: T-139."
+      - "Version 1 schemas and the fixture test harness: T-128 and T-129."
+      - "Validating against the approved protocol version: T-121."
+      - "Any new UI for setup needs: the existing badge and list primitives draw
+        the plugin's own status."
+    risk: low
+    estimate: S
+  - id: T-144
+    status: todo
+    title: "Main-process test: with only version 0 plugins enabled, nothing touches
+      jobs.json, starts a poller timer or spawns a job call"
+    description: "Proves the main-process half of R-144 and ADR-0057 clause 15: with
+      no plugin enabled, or only version 0 plugins, the job poller starts no
+      timer, the job pool spawns nothing and `jobs.json` is never created or
+      written. The task adds one unit test file that wires the real jobStore, job
+      pool and poller from T-125, T-130 and T-131 behind the IPC of T-132, with a
+      mocked spawn. It changes production code only where the test shows a job
+      path running for a version 0 plugin."
+    requirementIds:
+      - R-144
+      - R-122
+    adrRefs:
+      - ADR-0057
+      - ADR-0055
+      - ADR-0056
+      - ADR-0047
+    dependsOn:
+      - T-132
+    acceptanceCriteria:
+      - A new file `test/unit/pluginV0Compat.test.ts` runs with fake timers, a
+        temporary userData folder and a mocked child-process spawn.
+      - "Case 'no plugin enabled' (no stored plugins): after main's plugin startup
+        and 60 seconds of fake time, `jobs.json` does not exist in the temp
+        userData folder, the spawn mock was called zero times, and no timer
+        started by `src/main/plugins/jobPoller.ts` is pending."
+      - "Case 'only a version 0 plugin enabled': a stored, enabled version 0
+        plugin with an approved `describe` goes through a launch status call and
+        60 seconds of fake time. Every recorded spawn has `describe` or `status`
+        as its verb, none has `run`, `events`, `cancel`, `answer` or `message`,
+        and `jobs.json` does not exist."
+      - "Case 'job IPC on a version 0 plugin': the T-132 run, answer, cancel and
+        message requests sent with that version 0 plugin's path each return
+        `NEEDS_REVIEW`, and the list-jobs request returns an empty list. None of
+        them spawns anything or creates `jobs.json`."
+      - "Case 'a v0 plugin with a leftover jobs.json': with a pre-written
+        `jobs.json` holding one `running` record for the version 0 plugin's path,
+        60 seconds of fake time spawn no `events` call, and the file's bytes are
+        unchanged."
+      - "`pnpm test` passes."
+    outOfScope:
+      - "Checking that the renderer shows no job UI: T-145."
+      - "The new default-settings e2e case: T-142."
+      - "Editing any existing case in `e2e/readonly-offline.spec.ts` or
+        `e2e/layoutShift.spec.ts`: they stay as they are."
+      - "The version-aware validation itself: T-121."
+    risk: low
+    estimate: S
+  - id: T-145
+    status: todo
+    title: "Renderer test: with no plugin or only version 0 plugins, no job UI
+      renders and the card slot looks as it does today"
+    description: "Proves the renderer half of R-144 and ADR-0057 clause 15: with no
+      plugin enabled, or only version 0 contributions and no job records, the app
+      renders no Jobs nav entry, repo jobs list, run action button or job badge,
+      and the `repo.card` slot shows what it showed before version 1. It relies on
+      the jobs store, job pages and card badge from T-136, T-138 and T-135. It
+      changes production code only where the test finds job UI for a version 0
+      plugin."
+    requirementIds:
+      - R-144
+      - R-122
+    adrRefs:
+      - ADR-0057
+      - ADR-0019
+      - ADR-0047
+    dependsOn:
+      - T-135
+    acceptanceCriteria:
+      - A new file `src/renderer/__tests__/pluginV0Compat.test.tsx` renders
+        `src/renderer/App.tsx` with a mocked preload API whose list-jobs method
+        returns an empty list.
+      - "Case 'no plugin enabled' (no stored plugins): the rendered output has no
+        element with the accessible name 'Jobs', no jobs list on a repo page and
+        no plugin slot. The mocked run, answer, cancel and message IPC methods
+        were called zero times."
+      - "Case 'only a version 0 plugin enabled': the mocked contributions hold one
+        version 0 plugin with a `repo.card` badge and one page action. The card
+        shows that badge and page action. No 'Jobs' nav entry, run action button,
+        decision badge or Open-job control renders, and the mocked run, answer,
+        cancel and message IPC methods were called zero times."
+      - "Case 'version 0 card with a page action': the `repo.card` slot element's
+        rendered markup is the same with an empty jobs store as with the jobs
+        store module mocked out entirely."
+      - "`pnpm test` passes, including `pnpm run lint:renderer`."
+    outOfScope:
+      - "Showing a disabled plugin's leftover jobs as needing review: T-138 and
+        T-135."
+      - "Checking that main makes no job calls and writes no jobs.json: T-144."
+      - "The new default-settings e2e case: T-142."
+      - "Layout-shift checks with a running sample job: T-141."
+      - Any change to existing cases in `e2e/readonly-offline.spec.ts` or
+        `e2e/layoutShift.spec.ts`.
+    risk: low
+    estimate: S

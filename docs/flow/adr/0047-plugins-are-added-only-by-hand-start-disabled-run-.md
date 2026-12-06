@@ -14,6 +14,7 @@ Accepted
 - Related to [ADR-0048](0048-the-network-and-read-only-lockdowns-bind-the-app-s.md)
 - Related to [ADR-0049](0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)
 - Related to [ADR-0054](0054-the-git-detail-pool-size-is-one-constant-from-4-to.md)
+- Amended by [ADR-0057](0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clauses 6, 9, 13, 14, 16
 
 ## Context
 R-91 to R-99 and R-101 (feedback items 3, 4 and 6, and owner answers 1 to 3) let the user run third-party executables with full user rights. Without a decision, the app could auto-load a `dashboard-plugin.json` that a hostile scanned repo ships, run `describe` from an unreviewed binary before the user agrees, keep running a plugin whose files changed after approval, or spawn plugins from a second code path without a timeout, an output cap or validation. It could also read the login shell for users who have no plugins. Any of these turns a scanned repo, or a swapped file, into code execution.

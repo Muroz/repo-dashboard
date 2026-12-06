@@ -14,6 +14,7 @@ Accepted
 - Related to [ADR-0042](0042-a-card-s-web-page-link-is-built-only-by-remoteurl-.md)
 - Related to [ADR-0046](0046-plugin-protocol-version-0-lives-in-protocol-as-the.md)
 - Related to [ADR-0047](0047-plugins-are-added-only-by-hand-start-disabled-run-.md)
+- Amended by [ADR-0058](0058-decision-progress-and-thread-render-as-fixed-app-c.md) clauses 1, 9, 11
 
 ## Context
 R-102 to R-111 (feedback items 7 to 10, and owner answers 4 to 6) let plugins appear on cards, pages, the nav and Settings. Plugin strings may echo hostile repo content such as commit messages. Without a decision, a contributor could render plugin HTML, use a full Markdown library, open a link straight from the renderer, fetch Mermaid or render HTML labels, or let a plugin's badge resize a card in breach of ADR-0019. Each of these turns plugin output into script injection, network access or layout shift.

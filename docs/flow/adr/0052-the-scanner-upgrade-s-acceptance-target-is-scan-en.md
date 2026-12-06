@@ -4,7 +4,7 @@ Date: 2026-12-05
 Applies to: src/main/scan/**, scripts/bench-scan.mts, docs/perf/**
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Amends [ADR-0051](0051-the-scanner-upgrade-is-measured-first-by-a-committ.md) clauses 1, 3, 4

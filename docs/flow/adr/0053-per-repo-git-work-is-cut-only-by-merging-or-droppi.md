@@ -4,7 +4,7 @@ Date: 2026-12-05
 Applies to: src/main/git/**, src/main/scan/**
 
 ## Status
-Proposed
+Accepted
 
 ## Relations
 - Related to [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md)
