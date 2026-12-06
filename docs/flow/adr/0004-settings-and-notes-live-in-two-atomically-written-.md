@@ -1,6 +1,7 @@
 # ADR-0004: Settings and notes live in two atomically written JSON files in userData, with notes keyed by realpath plus normalized origin URL
 
 Date: 2026-11-08
+Applies to: src/main/persistence/**, src/main/notes/**, src/main/ipc/notesHandlers.ts, src/main/ipc/settingsHandlers.ts
 
 ## Status
 Accepted

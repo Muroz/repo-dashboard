@@ -1,6 +1,7 @@
 # ADR-0028: When a repo's last linked worktree goes away, its worktree section and row state is forgotten
 
 Date: 2026-12-01
+Applies to: src/renderer/components/WorktreeSection.tsx, src/renderer/store/worktreeRowsStore.ts
 
 ## Status
 Accepted

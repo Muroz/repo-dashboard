@@ -1,6 +1,7 @@
 # ADR-0012: runGit sets GIT_NO_LAZY_FETCH, so a remote helper can't serve a promisor lazy fetch
 
 Date: 2026-11-30
+Applies to: src/main/git/runGit.ts
 
 ## Status
 Accepted

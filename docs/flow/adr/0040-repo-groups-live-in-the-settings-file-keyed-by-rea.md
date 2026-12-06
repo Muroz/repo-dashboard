@@ -1,6 +1,7 @@
 # ADR-0040: Repo groups live in the settings file, keyed by realpath plus normalized origin URL, and follow a moved repo the way notes do
 
 Date: 2026-12-02
+Applies to: src/main/persistence/settingsStore.ts, src/main/notes/**, src/renderer/selectors/**, src/renderer/components/repoCard/**
 
 ## Status
 Accepted

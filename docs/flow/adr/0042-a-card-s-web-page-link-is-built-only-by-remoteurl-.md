@@ -1,6 +1,7 @@
 # ADR-0042: A card's web page link is built only by remoteUrl.ts as a credential-free https URL and opened in the default browser by the main process
 
 Date: 2026-12-02
+Applies to: src/main/git/remoteUrl.ts, src/main/ipc/openExternal.ts, src/renderer/components/repoCard/**
 
 ## Status
 Accepted

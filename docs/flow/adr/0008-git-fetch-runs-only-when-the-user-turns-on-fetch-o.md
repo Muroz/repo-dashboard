@@ -1,6 +1,7 @@
 # ADR-0008: Git fetch runs only when the user turns on Fetch on refresh, with every program a repo names switched off
 
 Date: 2026-11-30
+Applies to: src/main/git/fetch.ts, src/main/git/repoFilters.ts, src/main/scan/**
 
 ## Status
 Accepted

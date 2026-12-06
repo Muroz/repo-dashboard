@@ -1,6 +1,7 @@
 # ADR-0017: Every style value comes from semantic tokens in one file, and the theme is picked by nativeTheme.themeSource from a stored Light, Dark or System setting
 
 Date: 2026-11-30
+Applies to: src/renderer/**
 
 ## Status
 Accepted

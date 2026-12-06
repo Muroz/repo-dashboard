@@ -1,6 +1,7 @@
 # ADR-0009: A branch that is only behind its upstream may be fast-forwarded on the user's click, behind an opt-in setting
 
 Date: 2026-11-30
+Applies to: src/main/ipc/fastForward.ts, src/main/git/**
 
 ## Status
 Accepted

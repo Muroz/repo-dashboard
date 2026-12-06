@@ -1,6 +1,7 @@
 # ADR-0019: Loading placeholders reserve the loaded size, and only a user's expand or collapse changes a card's height, inline with a token-timed transition
 
 Date: 2026-11-30
+Applies to: src/renderer/components/**, e2e/layoutShift.spec.ts
 
 ## Status
 Accepted

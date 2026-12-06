@@ -1,6 +1,7 @@
 # ADR-0018: Inter ships as local font files inside the app bundle, and the renderer may load fonts only from the app itself
 
 Date: 2026-11-30
+Applies to: src/renderer/assets/fonts/**, src/renderer/styles/**
 
 ## Status
 Accepted

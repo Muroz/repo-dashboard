@@ -1,6 +1,7 @@
 # ADR-0047: Plugins are added only by hand, start disabled, run only after a review pinned to file hashes, and are spawned only by one main-process runner
 
 Date: 2026-12-05
+Applies to: src/main/plugins/**, src/renderer/views/**, src/preload/**, scripts/check-plugin-boundaries.mts
 
 ## Status
 Accepted

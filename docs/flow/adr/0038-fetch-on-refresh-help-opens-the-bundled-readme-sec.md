@@ -1,6 +1,7 @@
 # ADR-0038: Fetch on refresh help opens the bundled README section in an in-app dialog, rendered offline from one shared link component
 
 Date: 2026-12-02
+Applies to: src/renderer/components/FetchHelp*.tsx, src/renderer/components/fetchHelpBlocks.ts, src/main/ipc/openExternal.ts, scripts/build.mts, scripts/fetchHelpSection.mts
 
 ## Status
 Accepted

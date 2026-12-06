@@ -1,6 +1,7 @@
 # ADR-0026: The git boundary check finds remote URL parsing outside remoteUrl.ts, and allows exemptions only for URL constructor calls
 
 Date: 2026-12-01
+Applies to: src/main/**, scripts/check-git-boundaries.mts
 
 ## Status
 Accepted

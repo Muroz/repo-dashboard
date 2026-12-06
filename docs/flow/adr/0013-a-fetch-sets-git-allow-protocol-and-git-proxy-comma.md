@@ -1,6 +1,7 @@
 # ADR-0013: A fetch sets GIT_ALLOW_PROTOCOL and GIT_PROXY_COMMAND and switches off core.alternateRefsCommand, because ADR-0008's options alone let a repo run a program
 
 Date: 2026-11-30
+Applies to: src/main/git/fetch.ts, test/integration/fetch.integration.test.ts
 
 ## Status
 Accepted

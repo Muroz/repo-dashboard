@@ -1,6 +1,7 @@
 # ADR-0045: Every dropdown in the renderer uses one shared Select component built on Radix Select, never a native select
 
 Date: 2026-12-03
+Applies to: src/renderer/**
 
 ## Status
 Accepted

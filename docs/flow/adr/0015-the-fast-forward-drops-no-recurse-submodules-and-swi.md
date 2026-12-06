@@ -1,6 +1,7 @@
 # ADR-0015: The fast-forward drops `--no-recurse-submodules`, which git merge lacks, and switches off signature checks, autostash and submodule recursion with `-c`
 
 Date: 2026-11-30
+Applies to: src/main/ipc/fastForward.ts
 
 ## Status
 Accepted

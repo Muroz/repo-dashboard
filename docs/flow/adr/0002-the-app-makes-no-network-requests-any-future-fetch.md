@@ -1,6 +1,7 @@
 # ADR-0002: The app makes no network requests; any future fetch is opt-in and off by default
 
 Date: 2026-11-08
+Applies to: src/**, scripts/check-network-boundaries.mts, e2e/readonly-offline.spec.ts
 
 ## Status
 Accepted

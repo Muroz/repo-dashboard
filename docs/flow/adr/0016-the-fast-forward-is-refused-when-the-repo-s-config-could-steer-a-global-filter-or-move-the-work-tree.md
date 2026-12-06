@@ -1,6 +1,7 @@
 # ADR-0016: The fast-forward is refused when the repo's config could steer a filter from the user's own config, or puts the work tree outside the scanned folder
 
 Date: 2026-11-30
+Applies to: src/main/ipc/fastForward.ts, src/main/git/repoFilters.ts
 
 ## Status
 Accepted

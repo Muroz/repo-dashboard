@@ -1,6 +1,7 @@
 # ADR-0039: Every fetch error on a card carries the Fetch on refresh help link, while only SSH publickey failures get their own message
 
 Date: 2026-12-02
+Applies to: src/main/git/fetch.ts, src/renderer/components/repoCard/**
 
 ## Status
 Accepted

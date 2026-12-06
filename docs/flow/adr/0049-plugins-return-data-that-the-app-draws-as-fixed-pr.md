@@ -1,6 +1,7 @@
 # ADR-0049: Plugins return data that the app draws as fixed primitives with its own components, as plain text except a restricted Markdown and strict Mermaid document
 
 Date: 2026-12-05
+Applies to: src/renderer/plugins/**, src/main/plugins/**, src/renderer/components/fetchHelpBlocks.ts
 
 ## Status
 Accepted

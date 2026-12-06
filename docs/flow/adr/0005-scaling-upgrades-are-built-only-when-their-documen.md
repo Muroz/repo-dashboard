@@ -1,6 +1,7 @@
 # ADR-0005: Scaling upgrades are built only when their documented trigger is hit, and the git cache never skips status
 
 Date: 2026-11-08
+Applies to: src/main/scan/**, src/main/git/**
 
 ## Status
 Accepted

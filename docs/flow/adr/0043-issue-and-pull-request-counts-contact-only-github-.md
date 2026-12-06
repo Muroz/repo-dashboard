@@ -1,6 +1,7 @@
 # ADR-0043: Issue and pull request counts contact only github.com and gitlab.com, from one main-process module, and only while the off-by-default counts setting is on
 
 Date: 2026-12-02
+Applies to: src/main/hosts/**, src/main/network.ts, scripts/check-network-boundaries.mts
 
 ## Status
 Accepted

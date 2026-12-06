@@ -1,6 +1,7 @@
 # ADR-0054: The git detail pool size is one constant from 4 to 8, chosen by the fastest loaded bench:scan run, and plugin launch and Refresh calls keep sharing it
 
 Date: 2026-12-05
+Applies to: src/main/scan/**
 
 ## Status
 Proposed

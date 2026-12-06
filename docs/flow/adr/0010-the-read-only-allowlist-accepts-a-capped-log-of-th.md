@@ -1,6 +1,7 @@
 # ADR-0010: The read-only allowlist accepts a capped log of the commits between HEAD and its upstream
 
 Date: 2026-11-30
+Applies to: src/main/git/allowlist.ts, src/main/git/commitsBetween.ts, src/main/git/runGit.ts
 
 ## Status
 Accepted

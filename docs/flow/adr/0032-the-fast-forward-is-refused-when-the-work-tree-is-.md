@@ -1,6 +1,7 @@
 # ADR-0032: The fast-forward is refused when the work tree is any folder other than the repo's own, including a subfolder of the scanned folder
 
 Date: 2026-12-01
+Applies to: src/main/ipc/fastForward.ts
 
 ## Status
 Accepted

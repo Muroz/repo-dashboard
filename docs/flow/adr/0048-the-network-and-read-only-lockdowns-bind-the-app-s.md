@@ -1,6 +1,7 @@
 # ADR-0048: The network and read-only lockdowns bind the app's own processes, and an enabled plugin is a separate program outside them
 
 Date: 2026-12-05
+Applies to: src/main/plugins/**, src/main/network.ts, src/main/sessionLockdown.ts, scripts/check-network-boundaries.mts, protocol/examples/**
 
 ## Status
 Accepted

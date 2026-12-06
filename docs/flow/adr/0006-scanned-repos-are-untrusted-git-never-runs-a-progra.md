@@ -1,6 +1,7 @@
 # ADR-0006: Scanned repos are untrusted, so git never runs a program that a repo's own config names
 
 Date: 2026-11-15
+Applies to: src/main/git/**, src/main/ipc/fastForward.ts
 
 ## Status
 Accepted

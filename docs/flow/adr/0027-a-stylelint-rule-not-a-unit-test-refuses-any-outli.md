@@ -1,6 +1,7 @@
 # ADR-0027: A stylelint rule, not a unit test, refuses any outline removal that has no matching :focus-visible ring
 
 Date: 2026-12-01
+Applies to: src/renderer/**, tools/stylelint/**
 
 ## Status
 Accepted

@@ -1,6 +1,7 @@
 # ADR-0052: The scanner upgrade's acceptance target is scan end of the 100-repo fixture within 2.5 seconds on a loaded bench:scan run with default settings, and the walk is left as it is
 
 Date: 2026-12-05
+Applies to: src/main/scan/**, scripts/bench-scan.mts, docs/perf/**
 
 ## Status
 Proposed

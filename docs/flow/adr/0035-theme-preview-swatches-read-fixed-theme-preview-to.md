@@ -1,6 +1,7 @@
 # ADR-0035: Theme preview swatches read fixed --theme-preview-* tokens that hold the same value in both themes
 
 Date: 2026-12-01
+Applies to: src/renderer/styles/tokens.css, src/renderer/views/Settings.tsx, src/renderer/theme/**
 
 ## Status
 Accepted

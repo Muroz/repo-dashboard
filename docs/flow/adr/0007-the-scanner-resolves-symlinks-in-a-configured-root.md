@@ -1,6 +1,7 @@
 # ADR-0007: The scanner resolves symlinks in a configured root path, and none below it
 
 Date: 2026-11-28
+Applies to: src/main/scan/**
 
 ## Status
 Accepted

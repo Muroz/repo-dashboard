@@ -1,6 +1,7 @@
 # ADR-0001: Read git state only through allowlisted read-only system git commands with GIT_OPTIONAL_LOCKS=0
 
 Date: 2026-11-08
+Applies to: src/main/git/**, src/main/scan/**, src/main/ipc/fastForward.ts, scripts/check-git-boundaries.mts
 
 ## Status
 Accepted

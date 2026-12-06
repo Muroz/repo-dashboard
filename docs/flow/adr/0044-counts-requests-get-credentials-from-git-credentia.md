@@ -1,6 +1,7 @@
 # ADR-0044: Counts requests get credentials from `git credential fill` run outside any repo with only the user's own helpers, and never prompt
 
 Date: 2026-12-02
+Applies to: src/main/hosts/**, src/main/git/credentialFill.ts
 
 ## Status
 Accepted

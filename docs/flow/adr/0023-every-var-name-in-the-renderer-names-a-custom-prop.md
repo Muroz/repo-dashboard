@@ -1,6 +1,7 @@
 # ADR-0023: Every var(--name) in the renderer names a custom property that some stylesheet declares
 
 Date: 2026-12-01
+Applies to: src/renderer/**, scripts/check-css-vars.mts
 
 ## Status
 Accepted

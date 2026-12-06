@@ -1,6 +1,7 @@
 # ADR-0051: The scanner upgrade is measured first by a committed benchmark, must list 100 repo names within 2 seconds, and stays inside ADR-0003's design unless a further ADR amends it
 
 Date: 2026-12-05
+Applies to: src/main/scan/**, scripts/bench-scan.mts
 
 ## Status
 Accepted

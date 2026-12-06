@@ -1,6 +1,7 @@
 # ADR-0024: @font-face rules live only in src/renderer/assets/fonts/, beside the bundled font files
 
 Date: 2026-12-01
+Applies to: src/renderer/**/*.css, src/renderer/assets/fonts/**, scripts/check-renderer-boundaries.mts
 
 ## Status
 Accepted

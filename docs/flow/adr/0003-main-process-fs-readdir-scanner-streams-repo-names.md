@@ -1,6 +1,7 @@
 # ADR-0003: Main-process fs.readdir scanner streams repo names first, then fills git details through a pool capped at about 8
 
 Date: 2026-11-08
+Applies to: src/main/scan/**
 
 ## Status
 Accepted

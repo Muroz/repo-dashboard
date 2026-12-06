@@ -1,6 +1,7 @@
 # ADR-0025: A lint check keeps theme detection out of the renderer
 
 Date: 2026-12-01
+Applies to: src/renderer/**, scripts/check-renderer-boundaries.mts
 
 ## Status
 Accepted

@@ -1,6 +1,7 @@
 # ADR-0037: Only an SSH publickey failure gets a friendly fetch message, matched on ssh's own line, with git's raw lines kept under a disclosure
 
 Date: 2026-12-01
+Applies to: src/main/git/fetch.ts, src/renderer/components/repoCard/**
 
 ## Status
 Accepted

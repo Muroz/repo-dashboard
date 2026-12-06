@@ -1,6 +1,7 @@
 # ADR-0011: runGit blocks every transport, so a promisor remote can't make a read-only command fetch
 
 Date: 2026-11-30
+Applies to: src/main/git/runGit.ts
 
 ## Status
 Accepted

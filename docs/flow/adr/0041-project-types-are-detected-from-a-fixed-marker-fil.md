@@ -1,6 +1,7 @@
 # ADR-0041: Project types are detected from a fixed marker-file table, and the type filter lists only detected types, updated when a scan ends
 
 Date: 2026-12-02
+Applies to: src/main/project/**, src/renderer/components/TypeFilter.tsx, src/renderer/selectors/**
 
 ## Status
 Accepted

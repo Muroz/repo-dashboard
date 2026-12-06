@@ -1,6 +1,7 @@
 # ADR-0034: Icon buttons use vendored inline SVG icons drawn in currentColor, with a required accessible label and the shared R-41 tooltip
 
 Date: 2026-12-01
+Applies to: src/renderer/**, scripts/check-renderer-boundaries.mts
 
 ## Status
 Accepted

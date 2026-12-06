@@ -1,6 +1,7 @@
 # ADR-0036: A fetch passes on the credential helpers, username and useHttpPath that the user's own config resolves for the remote's URL, and never a repo's
 
 Date: 2026-12-01
+Applies to: src/main/git/fetch.ts, src/main/git/repoFilters.ts
 
 ## Status
 Accepted

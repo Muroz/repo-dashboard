@@ -1,6 +1,7 @@
 # ADR-0021: The offline font check lives in the Playwright offline test, e2e/readonly-offline.spec.ts
 
 Date: 2026-11-30
+Applies to: e2e/readonly-offline.spec.ts
 
 ## Status
 Accepted

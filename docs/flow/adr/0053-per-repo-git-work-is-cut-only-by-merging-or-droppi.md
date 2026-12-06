@@ -1,6 +1,7 @@
 # ADR-0053: Per-repo git work is cut only by merging or dropping redundant allowlisted read-only calls, and every detail field is read fresh on every refresh
 
 Date: 2026-12-05
+Applies to: src/main/git/**, src/main/scan/**
 
 ## Status
 Proposed

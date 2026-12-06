@@ -1,6 +1,7 @@
 # ADR-0031: An unaccepted Xcode licence on the git shim is reported as missing git
 
 Date: 2026-12-01
+Applies to: src/main/git/runGit.ts
 
 ## Status
 Accepted

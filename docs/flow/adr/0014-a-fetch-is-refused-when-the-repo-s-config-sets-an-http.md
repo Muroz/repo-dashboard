@@ -1,6 +1,7 @@
 # ADR-0014: A fetch is refused when the repo's config sets an http or proxy key, so the repo can't reshape the connection that carries the user's credentials
 
 Date: 2026-11-30
+Applies to: src/main/git/fetch.ts, src/main/git/repoFilters.ts
 
 ## Status
 Accepted

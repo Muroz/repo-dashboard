@@ -1,6 +1,7 @@
 # ADR-0030: The settings list cap is checked inside the settings store's write queue
 
 Date: 2026-12-01
+Applies to: src/main/persistence/settingsStore.ts, src/main/persistence/writeQueue.ts, src/main/ipc/settingsHandlers.ts
 
 ## Status
 Accepted

@@ -1,6 +1,7 @@
 # ADR-0022: The layout-shift test lives in the Playwright specs, at e2e/layoutShift.spec.ts
 
 Date: 2026-11-30
+Applies to: e2e/layoutShift.spec.ts, e2e/layoutShift.ts
 
 ## Status
 Accepted

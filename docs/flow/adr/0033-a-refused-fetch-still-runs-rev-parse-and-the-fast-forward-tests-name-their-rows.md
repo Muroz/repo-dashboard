@@ -1,6 +1,7 @@
 # ADR-0033: A refused fetch still runs `rev-parse` first, and the fast-forward test names its filter, work-tree and subfolder rows
 
 Date: 2026-12-01
+Applies to: src/main/ipc/fastForward.ts, src/main/git/fetch.ts, test/integration/fastForward.integration.test.ts
 
 ## Status
 Accepted

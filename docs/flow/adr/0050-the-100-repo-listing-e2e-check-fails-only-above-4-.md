@@ -1,6 +1,7 @@
 # ADR-0050: The 100-repo listing e2e check fails only above 4 seconds and warns between 3 and 4, while 3 seconds stays the ADR-0005 trigger
 
 Date: 2026-12-05
+Applies to: e2e/clickAndTimeScan.ts, e2e/readonly-offline.spec.ts
 
 ## Status
 Accepted

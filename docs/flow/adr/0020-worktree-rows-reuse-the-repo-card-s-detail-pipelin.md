@@ -1,6 +1,7 @@
 # ADR-0020: Worktree rows reuse the repo card's detail pipeline and component, load details only on expand, and treat worktree paths from git as hostile data
 
 Date: 2026-11-30
+Applies to: src/renderer/components/WorktreeSection.tsx, src/renderer/components/repoCard/**, src/main/ipc/worktreeDetails.ts, src/main/git/worktrees.ts
 
 ## Status
 Accepted

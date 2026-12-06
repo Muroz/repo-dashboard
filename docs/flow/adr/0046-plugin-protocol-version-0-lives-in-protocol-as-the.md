@@ -1,6 +1,7 @@
 # ADR-0046: Plugin protocol version 0 lives in protocol/ as the only source of its schemas, and the app and plugin-check validate with the same files
 
 Date: 2026-12-05
+Applies to: protocol/**, src/main/plugins/**
 
 ## Status
 Accepted

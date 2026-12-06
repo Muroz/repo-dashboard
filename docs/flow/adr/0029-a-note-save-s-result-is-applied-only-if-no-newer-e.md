@@ -1,6 +1,7 @@
 # ADR-0029: A note save's result is applied only if no newer edit has been confirmed
 
 Date: 2026-12-01
+Applies to: src/main/ipc/notesHandlers.ts, src/main/persistence/writeQueue.ts, src/renderer/hooks/useNotes.ts, src/renderer/notes/**
 
 ## Status
 Accepted
