@@ -5796,7 +5796,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-115
-    status: todo
+    status: done
     title: Cut redundant read-only git calls per repo, still reading every detail
       field fresh on each refresh
     description: "This task cuts the git calls per repo in the details phase, which

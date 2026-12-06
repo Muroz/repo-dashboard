@@ -12,10 +12,13 @@ import type {
   ScanEvent,
 } from '../../../shared/types';
 import { FETCH_TIMEOUT_MESSAGE, GIT_NOT_FOUND_MESSAGE, runGit, type GitResult } from '../../git/runGit';
+import { parseWorktreePorcelain } from '../../git/parseWorktreePorcelain';
+import { defaultSettings } from '../../persistence/defaultSettings';
 import { getNotesStore } from '../../persistence/stores';
 import { createNotesStore } from '../../persistence/notesStore';
 import { registerScanIpc, type ScanEventTarget } from '../ipc';
 import {
+  readRepoDetails,
   refreshCardViews,
   runScan,
   toDisplayPath,
@@ -203,6 +206,141 @@ describe('runScan', () => {
       ['log', '-1', '--format=%s%x00%an%x00%aI'],
       ['log', '-1', '--format=%s%x00%an%x00%aI'],
     ]);
+  });
+
+  describe('git calls per repo under default settings (ADR-0053)', () => {
+    const STATUS = 'status --porcelain=v2 --branch';
+    const LOG = 'log -1 --format=%s%x00%an%x00%aI';
+    const REMOTE = 'remote -v';
+    const WORKTREE_LIST = 'worktree list --porcelain';
+    const GIT_DIRS = 'rev-parse --path-format=absolute --git-common-dir --git-dir';
+    /** A plain repo with commits: no allowlisted shape returns two of these fields together. */
+    const EXPECTED_PLAIN_CALLS = 4;
+    const EXPECTED_WORKTREE_FILE_CALLS = 5;
+
+    /** Scans with the settings a new install starts with, pointed at the fixture. */
+    const defaultScan = async (roots: string[]) => {
+      const { skipList, ignorePatterns, fetchOnRefresh } = defaultSettings('/nonexistent-home');
+      const events: ScanEvent[] = [];
+      await runScan({ roots, skipList, ignorePatterns, fetchOnRefresh }, (event) => events.push(event), {
+        homeDir: '/nonexistent-home',
+      });
+      return events;
+    };
+
+    /** Each command shape run in `repoPath`, with how many times it ran. */
+    const shapeCounts = (calls: readonly (readonly [string, readonly string[], ...unknown[]])[], repoPath: string) => {
+      const counts: Record<string, number> = {};
+      for (const [cwd, args] of calls) {
+        if (cwd !== repoPath) continue;
+        const shape = args.join(' ');
+        counts[shape] = (counts[shape] ?? 0) + 1;
+      }
+      return counts;
+    };
+    const callsIn = (repoPath: string) => runGitMock.mock.calls.filter(([cwd]) => cwd === repoPath);
+
+    it('runs only status, remote -v and worktree list for a branch with no commit, and reports no last commit', async () => {
+      const empty = await fx.repo('empty');
+      runGitMock.mockImplementation(fakeGit({ initial: new Set([empty]) }));
+
+      const events = await defaultScan([fx.base]);
+
+      expect(shapeCounts(runGitMock.mock.calls, empty)).toEqual({ [STATUS]: 1, [REMOTE]: 1, [WORKTREE_LIST]: 1 });
+      expect(callsIn(empty)).toHaveLength(3);
+      expect(eventsOfType(events, 'repoError')).toEqual([]);
+      const [details] = eventsOfType(events, 'repoDetails');
+      expect(details!.details).toMatchObject({ head: { kind: 'branch', name: 'main' }, lastCommit: null });
+    });
+
+    it(`runs exactly ${EXPECTED_PLAIN_CALLS} calls for a plain repo with commits, and no rev-parse`, async () => {
+      const app = await fx.repo('app');
+
+      await defaultScan([fx.base]);
+
+      expect(shapeCounts(runGitMock.mock.calls, app)).toEqual({ [STATUS]: 1, [LOG]: 1, [REMOTE]: 1, [WORKTREE_LIST]: 1 });
+      expect(callsIn(app)).toHaveLength(EXPECTED_PLAIN_CALLS);
+      expect(callsIn(app).some(([, args]) => args[0] === 'rev-parse')).toBe(false);
+    });
+
+    it(`reuses the grouping step's worktree list for a .git-file repo whose main repo is outside the roots`, async () => {
+      const main = await fx.repo('elsewhere/main');
+      const worktree = await fx.repo('root/wt', 'file');
+      runGitMock.mockImplementation(fakeGit({ linked: new Map([[worktree, main]]) }));
+
+      const events = await defaultScan([fx.abs('root')]);
+
+      expect(shapeCounts(runGitMock.mock.calls, worktree)).toEqual({
+        [GIT_DIRS]: 1,
+        [WORKTREE_LIST]: 1,
+        [STATUS]: 1,
+        [LOG]: 1,
+        [REMOTE]: 1,
+      });
+      expect(callsIn(worktree)).toHaveLength(EXPECTED_WORKTREE_FILE_CALLS);
+      const listIndex = runGitMock.mock.calls.findIndex(([cwd, args]) => cwd === worktree && args.join(' ') === WORKTREE_LIST);
+      const list = (await runGitMock.mock.results[listIndex]!.value) as GitResult;
+      if (!list.ok) throw new Error('worktree list failed');
+      const [details] = eventsOfType(events, 'repoDetails');
+      expect(details!.id).toBe(worktree);
+      expect(details!.details.worktrees.map(({ path, branch, prunable }) => ({ path, branch, prunable }))).toEqual(
+        parseWorktreePorcelain(list.stdout).map(({ path, branch, prunable }) => ({ path, branch, prunable })),
+      );
+      expect(details!.details.worktrees.map((entry) => entry.path)).toEqual([worktree]);
+      // The entry's own row reuses its status rather than running another.
+      const { head, changes, upstream } = details!.details;
+      expect(eventsOfType(events, 'worktreeSummary')).toEqual([
+        { type: 'worktreeSummary', repoId: worktree, index: 0, summary: { head, changes, upstream } },
+      ]);
+    });
+
+    it('runs every per-repo call again on a second scan, reusing no output from the first (ADR-0053 clause 7)', async () => {
+      const plain = await fx.repo('root/plain');
+      const empty = await fx.repo('root/empty');
+      const main = await fx.repo('elsewhere/main');
+      const worktree = await fx.repo('root/wt', 'file');
+      runGitMock.mockImplementation(fakeGit({ initial: new Set([empty]), linked: new Map([[worktree, main]]) }));
+
+      await defaultScan([fx.abs('root')]);
+      const first = [...runGitMock.mock.calls];
+      runGitMock.mockClear();
+      await defaultScan([fx.abs('root')]);
+      const second = [...runGitMock.mock.calls];
+
+      for (const repo of [plain, empty, worktree]) {
+        expect(shapeCounts(first, repo)).not.toEqual({});
+        expect(shapeCounts(second, repo)).toEqual(shapeCounts(first, repo));
+      }
+      expect(Object.values(shapeCounts(second, worktree)).reduce((a, b) => a + b)).toBe(EXPECTED_WORKTREE_FILE_CALLS);
+    });
+
+    it('lets readRepoDetails run its own worktree list', async () => {
+      const app = await fx.repo('app');
+
+      const details = await readRepoDetails(app, []);
+
+      expect(shapeCounts(runGitMock.mock.calls, app)).toEqual({ [STATUS]: 1, [LOG]: 1, [REMOTE]: 1, [WORKTREE_LIST]: 1 });
+      expect(details.worktrees).toEqual([]);
+    });
+
+    it('reads branch, upstream and ahead/behind only from status: no --abbrev-ref and no ranged log', async () => {
+      await fx.repo('app');
+      await fx.repo('empty');
+      runGitMock.mockImplementation(fakeGit({ upstream: { ahead: 1, behind: 2 }, initial: new Set([fx.abs('empty')]) }));
+
+      const events = await defaultScan([fx.base]);
+
+      const calls = runGitMock.mock.calls.map(([, args]) => args);
+      expect(calls.length).toBeGreaterThan(0);
+      for (const args of calls) {
+        expect(args.some((arg) => arg.includes('--abbrev-ref'))).toBe(false);
+        expect(args[0] === 'log' && args.includes('--no-show-signature')).toBe(false);
+      }
+      for (const event of eventsOfType(events, 'repoDetails')) {
+        expect(event.details.upstream).toEqual({ name: 'origin/main', ahead: 1, behind: 2 });
+        expect(event.details.head).toEqual({ kind: 'branch', name: 'main' });
+      }
+    });
   });
 
   describe('the filter check behind the Update button (ADR-0009 clause 5)', () => {

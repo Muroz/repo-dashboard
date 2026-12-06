@@ -1,12 +1,15 @@
 // Settings edits made through the IPC handlers reach the next scan, and only
 // the next scan. Drives the real settings store, the real settings handlers,
-// the real scan IPC and the real orchestrator; only the walk is a spy.
+// the real scan IPC and the real orchestrator; only the walk is a spy. A
+// separate case scans a real linked worktree with the real walk and real git.
 
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC_CHANNELS, type ScanEvent } from '../../shared/types';
+import { gitEnv } from '../git/runGit';
 import { registerSettingsHandlers, type FolderPickResult } from '../ipc/settingsHandlers';
 import { createSettingsStore, DEFAULT_SKIP_LIST, type SettingsStore } from '../persistence/settingsStore';
 import { registerScanIpc, type ScanEventTarget } from './ipc';
@@ -90,6 +93,39 @@ async function setup() {
     },
   };
 }
+
+describe('a real linked worktree whose main repo is outside the roots', () => {
+  it('shows its worktree list, branch, changes, last commit and remote', async () => {
+    const real = realpathSync(base);
+    const main = path.join(real, 'elsewhere', 'main');
+    const worktree = path.join(real, 'root', 'wt');
+    mkdirSync(main, { recursive: true });
+    mkdirSync(path.join(real, 'root'));
+    // The test builds these repos itself, so it may run git directly.
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: gitEnv(), encoding: 'utf8' });
+    git(main, 'init', '-q', '-b', 'main');
+    writeFileSync(path.join(main, 'a.txt'), 'a\n');
+    git(main, 'add', '.');
+    git(main, '-c', 'user.name=Tester', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'First commit');
+    git(main, 'remote', 'add', 'origin', 'https://example.com/team/app.git');
+    git(main, 'worktree', 'add', '-q', '-b', 'feature', worktree);
+    writeFileSync(path.join(worktree, 'b.txt'), 'b\n');
+
+    const events: ScanEvent[] = [];
+    await runScan({ roots: [path.join(real, 'root')], skipList: [], ignorePatterns: [] }, (event) => events.push(event));
+
+    expect(events.filter((event) => event.type === 'repoError')).toEqual([]);
+    const details = events.flatMap((event) => (event.type === 'repoDetails' ? [event] : []));
+    expect(details.map((event) => event.id)).toEqual([worktree]);
+    expect(details[0]!.details).toMatchObject({
+      head: { kind: 'branch', name: 'feature' },
+      changes: { staged: 0, modified: 0, untracked: 1 },
+      lastCommit: { subject: 'First commit', author: 'Tester' },
+      remoteUrl: 'https://example.com/team/app.git',
+      worktrees: [{ path: worktree, branch: 'feature', prunable: false, missing: false }],
+    });
+  });
+});
 
 describe('settings edits and the next scan', () => {
   it('passes the updated roots, ignore patterns and skip list to the orchestrator and walker', async () => {

@@ -87,18 +87,32 @@ export async function checkWorktreePath(
  * Lists a repo's linked worktrees, without the main one. It only reads: it
  * never runs `git worktree prune` or `repair` (ADR-0001 clause 4). A worktree
  * that fails `checkWorktreePath` is `missing`.
+ *
+ * `listOutput`, when not `null`, is `worktree list --porcelain` output the
+ * caller already read for the same repo in the same scan. Then this runs no
+ * git call and parses that output instead.
  */
-export async function getWorktrees(repoPath: string): Promise<WorktreesResult> {
-  const result = await runGit(repoPath, WORKTREE_LIST);
-  if (!result.ok) return result;
-  const entries = parseWorktreePorcelain(result.stdout);
+export async function getWorktrees(repoPath: string, listOutput: string | null = null): Promise<WorktreesResult> {
+  let stdout = listOutput;
+  if (stdout === null) {
+    const result = await runGit(repoPath, WORKTREE_LIST);
+    if (!result.ok) return result;
+    stdout = result.stdout;
+  }
+  const entries = parseWorktreePorcelain(stdout);
   const worktrees = await Promise.all(
     entries.map(async (entry) => ({ ...entry, missing: (await checkWorktreePath(entry.path)) === null })),
   );
   return { ok: true, worktrees };
 }
 
-function badOutput(args: readonly string[], message: string): LinkedWorktreeResult {
+type Failure = { ok: false; error: GitError };
+
+export type LinkedWorktreeListResult =
+  | (Extract<LinkedWorktreeResult, { ok: true }> & { worktreeList: string | null })
+  | Failure;
+
+function badOutput(args: readonly string[], message: string): Failure {
   return { ok: false, error: { kind: 'spawn', message, args, stderr: '', exitCode: null } };
 }
 
@@ -108,6 +122,19 @@ function badOutput(args: readonly string[], message: string): LinkedWorktreeResu
  * `.git` file, because ADR-0001 clause 6 keeps the app out of git's files.
  */
 export async function isLinkedWorktree(repoPath: string): Promise<LinkedWorktreeResult> {
+  const result = await findLinkedWorktree(repoPath);
+  if (!result.ok) return result;
+  const { ok, linked, mainRepoPath } = result;
+  return { ok, linked, mainRepoPath };
+}
+
+/**
+ * `isLinkedWorktree`, plus the raw `worktree list --porcelain` output it read
+ * for a linked worktree (`null` when it ran none). The scan passes that output
+ * to `getWorktrees` for the same repo in the same scan, which saves one git
+ * call.
+ */
+export async function findLinkedWorktree(repoPath: string): Promise<LinkedWorktreeListResult> {
   const dirs = await runGit(repoPath, GIT_DIRS);
   if (!dirs.ok) return dirs;
   // git before 2.31 does not know `--path-format`: it echoes the flag back and
@@ -117,7 +144,7 @@ export async function isLinkedWorktree(repoPath: string): Promise<LinkedWorktree
   if (lines.length !== 2 || !path.isAbsolute(commonDir!) || !path.isAbsolute(gitDir!)) {
     return badOutput(GIT_DIRS, 'rev-parse did not print two absolute git dirs');
   }
-  if (commonDir === gitDir) return { ok: true, linked: false, mainRepoPath: null };
+  if (commonDir === gitDir) return { ok: true, linked: false, mainRepoPath: null, worktreeList: null };
 
   // git lists the main worktree first, or the repo folder when it is bare.
   // This holds for every layout, such as a separate git dir or a bare repo
@@ -126,5 +153,5 @@ export async function isLinkedWorktree(repoPath: string): Promise<LinkedWorktree
   if (!list.ok) return list;
   const main = parseWorktreeList(list.stdout)[0];
   if (main === undefined) return badOutput(WORKTREE_LIST, 'worktree list printed no main worktree');
-  return { ok: true, linked: true, mainRepoPath: main.path };
+  return { ok: true, linked: true, mainRepoPath: main.path, worktreeList: list.stdout };
 }
