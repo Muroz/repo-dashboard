@@ -5,6 +5,7 @@ import {
   createScanStore,
   initialScanState,
   reduceScan,
+  reduceUpdatedDetails,
   rootForPath,
   selectListedEntries,
   type ScanState,
@@ -33,7 +34,9 @@ function apply(events: ScanEvent[], state: ScanState = initialScanState): ScanSt
   return events.reduce(reduceScan, state);
 }
 
-const started: ScanEvent = { type: 'scanStarted', roots: ['/code'] };
+/** The scan id `started` sends, which each `repoDetails` fixture carries. */
+const SCAN = 1;
+const started: ScanEvent = { type: 'scanStarted', roots: ['/code'], scanId: SCAN };
 const finished: ScanEvent = { type: 'scanFinished' };
 
 function dirError(path: string, code = 'EACCES', message = 'permission denied'): ScanEvent {
@@ -52,6 +55,7 @@ function groupsOf(state: ScanState): Record<string, string[]> {
 describe('lastFinishedScanRepos', () => {
   const typed = (id: string, projectTypes: RepoDetails['projectTypes']): ScanEvent => ({
     type: 'repoDetails',
+    scanId: SCAN,
     id,
     details: { ...DETAILS, projectTypes },
   });
@@ -121,8 +125,9 @@ describe('host counts (ADR-0043 clause 10)', () => {
   const REPO = '/code/app';
   const REMOTE = 'github.com/acme/app';
   const startedAs = (scanId: number): ScanEvent => ({ type: 'scanStarted', roots: ['/code'], scanId });
-  const detailsWith = (normalizedRemoteUrl: string | null): ScanEvent => ({
+  const detailsWith = (normalizedRemoteUrl: string | null, scanId = 1): ScanEvent => ({
     type: 'repoDetails',
+    scanId,
     id: REPO,
     details: { ...DETAILS, normalizedRemoteUrl },
   });
@@ -175,14 +180,14 @@ describe('host counts (ADR-0043 clause 10)', () => {
   });
 
   it('drops a result whose scanId is not the current scan', () => {
-    const { store, stored } = storeWith(startedAs(2), found(REPO), detailsWith(REMOTE));
+    const { store, stored } = storeWith(startedAs(2), found(REPO), detailsWith(REMOTE, 2));
     store.addHostCounts(counts({ scanId: 1 }));
     expect(stored()).toEqual([]);
   });
 
   it.each([
     ['with an id', startedAs(2)],
-    ['with no id', started],
+    ['with no id', { type: 'scanStarted', roots: ['/code'] } as ScanEvent],
   ])('clears every stored result when a scan starts %s, so no previous number shows', (_name, next) => {
     const { store, stored } = storeWith(...scanned);
     store.addHostCounts(counts());
@@ -230,7 +235,7 @@ describe('worktree summaries', () => {
     ],
   };
   const SUMMARY = { head: { kind: 'branch' as const, name: 'a' }, changes: { staged: 1, modified: 0, untracked: 0 }, upstream: null };
-  const details = (d: RepoDetails = withTrees): ScanEvent => ({ type: 'repoDetails', id: REPO, details: d });
+  const details = (d: RepoDetails = withTrees): ScanEvent => ({ type: 'repoDetails', scanId: SCAN, id: REPO, details: d });
   const summaryOf = (index: number): ScanEvent => ({ type: 'worktreeSummary', repoId: REPO, index, summary: SUMMARY });
   const summaries = (state: ScanState) => state.entries.get(REPO)?.worktreeSummaries;
 
@@ -321,7 +326,7 @@ describe('scanError', () => {
       gitMissing,
       found('/code/a'),
       found('/code/b'),
-      { type: 'repoDetails', id: '/code/b', details: DETAILS },
+      { type: 'repoDetails', scanId: SCAN, id:'/code/b', details: DETAILS },
       finished,
     ]);
     expect(state.scanError).toBe('git was not found.');
@@ -391,7 +396,7 @@ describe('reduceScan', () => {
   });
 
   it('replaces the placeholder with details on repoDetails', () => {
-    const state = apply([started, found('/code/a'), { type: 'repoDetails', id: '/code/a', details: DETAILS }]);
+    const state = apply([started, found('/code/a'), { type: 'repoDetails', scanId: SCAN, id:'/code/a', details: DETAILS }]);
     expect(state.entries.get('/code/a')).toMatchObject({ status: 'loaded', details: DETAILS });
     expect(state.entries.get('/code/a')?.error).toBeUndefined();
   });
@@ -403,7 +408,7 @@ describe('reduceScan', () => {
   });
 
   it('changes only the entry the event names', () => {
-    const state = apply([started, found('/code/a'), found('/code/b'), { type: 'repoDetails', id: '/code/b', details: DETAILS }]);
+    const state = apply([started, found('/code/a'), found('/code/b'), { type: 'repoDetails', scanId: SCAN, id:'/code/b', details: DETAILS }]);
     expect(state.entries.get('/code/a')?.status).toBe('loading');
     expect(state.entries.get('/code/b')?.status).toBe('loaded');
   });
@@ -423,7 +428,7 @@ describe('reduceScan', () => {
   });
 
   it.each<{ name: string; events: ScanEvent[]; status: string | undefined }>([
-    { name: 'repoDetails', events: [{ type: 'repoDetails', id: '/code/wt', details: DETAILS }], status: 'loaded' },
+    { name: 'repoDetails', events: [{ type: 'repoDetails', scanId: SCAN, id:'/code/wt', details: DETAILS }], status: 'loaded' },
     { name: 'repoError', events: [{ type: 'repoError', id: '/code/wt', message: 'git failed' }], status: 'error' },
     { name: 'no result before scanFinished', events: [], status: 'loading' },
     { name: 'repoGrouped', events: [{ type: 'repoGrouped', id: '/code/wt', mainId: '/code/main' }], status: undefined },
@@ -432,7 +437,7 @@ describe('reduceScan', () => {
       started,
       found('/code/main'),
       found('/code/wt', { maybeWorktree: true }),
-      { type: 'repoDetails', id: '/code/main', details: DETAILS },
+      { type: 'repoDetails', scanId: SCAN, id:'/code/main', details: DETAILS },
       ...events,
       finished,
     ]);
@@ -454,8 +459,8 @@ describe('reduceScan', () => {
       started,
       found('/code/a'),
       found('/code/b'),
-      { type: 'repoDetails', id: '/code/a', details: DETAILS },
-      { type: 'repoDetails', id: '/code/b', details: DETAILS },
+      { type: 'repoDetails', scanId: SCAN, id:'/code/a', details: DETAILS },
+      { type: 'repoDetails', scanId: SCAN, id:'/code/b', details: DETAILS },
       finished,
     ]);
     const during = apply(
@@ -472,7 +477,7 @@ describe('reduceScan', () => {
       details: DETAILS,
     });
 
-    const second = apply([{ type: 'repoDetails', id: '/code/c', details: DETAILS }, finished], during);
+    const second = apply([{ type: 'repoDetails', scanId: SCAN, id:'/code/c', details: DETAILS }, finished], during);
     expect([...second.entries.keys()].sort()).toEqual(['/code/b', '/code/c']);
   });
 
@@ -631,7 +636,7 @@ describe('reduceScan', () => {
 
   it('ignores results for repos it never saw', () => {
     const state = apply([started]);
-    expect(reduceScan(state, { type: 'repoDetails', id: '/nope', details: DETAILS })).toBe(state);
+    expect(reduceScan(state, { type: 'repoDetails', scanId: SCAN, id:'/nope', details: DETAILS })).toBe(state);
   });
 });
 
@@ -639,6 +644,7 @@ describe('listed entries and commit times (R-22)', () => {
   const discovered: ScanEvent = { type: 'discoveryFinished' };
   const details = (id: string, date: string | null = null): ScanEvent => ({
     type: 'repoDetails',
+    scanId: SCAN,
     id,
     details: { ...DETAILS, lastCommit: date === null ? null : { subject: 's', author: 'a', date } },
   });
@@ -730,11 +736,96 @@ describe('listed entries and commit times (R-22)', () => {
     expect([...ended.commitTimes]).toEqual([['/code/a', Date.parse('2026-01-01T00:00:00Z')]]);
 
     // A newer result mid-scan, as after an update, leaves the times alone.
-    const updated = apply([started, details('/code/b', '2026-06-01T00:00:00Z')], ended);
+    const updated = reduceUpdatedDetails(apply([started], ended), '/code/b', {
+      ...DETAILS,
+      lastCommit: { subject: 's', author: 'a', date: '2026-06-01T00:00:00Z' },
+    });
     expect(updated.commitTimes).toBe(ended.commitTimes);
     expect(reduceScan(apply([found('/code/b')], updated), finished).commitTimes.get('/code/b')).toBe(
       Date.parse('2026-06-01T00:00:00Z'),
     );
+  });
+});
+
+describe('results tagged with their scan (ADR-0053 clause 9)', () => {
+  const REPO = '/code/app';
+  const startedAs = (scanId: number): ScanEvent => ({ type: 'scanStarted', roots: ['/code'], scanId });
+  const detailsFrom = (scanId: number, details: RepoDetails = DETAILS): ScanEvent => ({
+    type: 'repoDetails',
+    scanId,
+    id: REPO,
+    details,
+  });
+  const OLD: RepoDetails = {
+    ...DETAILS,
+    upstream: { name: 'origin/main', ahead: 0, behind: 2 },
+    definesFilters: false,
+    fetchError: 'git fetch failed: offline',
+  };
+  // Leaves out `definesFilters` and `fetchError`, which OLD has.
+  const NEW: RepoDetails = { ...DETAILS, head: { kind: 'branch', name: 'next' } };
+  const firstScan = apply([startedAs(1), found(REPO), detailsFrom(1, OLD), finished]);
+
+  it.each([0, 2])("drops repoDetails from scan %s while scan 1 runs, though it found the repo", (scanId) => {
+    const before = apply([startedAs(1), found(REPO)]);
+    const after = reduceScan(before, detailsFrom(scanId));
+    expect(after).toBe(before);
+    expect(after).toEqual(apply([startedAs(1), found(REPO)]));
+  });
+
+  it.each([
+    { scanId: 0, shown: false },
+    { scanId: 2, shown: false },
+    { scanId: 1, shown: true },
+    { scanId: undefined, shown: true },
+  ])('while scan 1 runs, shows repoError with scanId $scanId: $shown', ({ scanId, shown }) => {
+    const before = apply([startedAs(1), found(REPO)]);
+    const event: ScanEvent = { type: 'repoError', id: REPO, message: 'boom', ...(scanId === undefined ? {} : { scanId }) };
+    const after = reduceScan(before, event);
+    if (shown) expect(after.entries.get(REPO)).toMatchObject({ status: 'error', error: 'boom' });
+    else expect(after).toBe(before);
+  });
+
+  it.each<[string, ScanEvent]>([
+    ['repoDetails', detailsFrom(2, NEW)],
+    ['repoError', { type: 'repoError', id: REPO, message: 'boom' }],
+    ['repoError with this scan id', { type: 'repoError', scanId: 2, id: REPO, message: 'boom' }],
+  ])('drops %s for a listed realpath this scan has not found', (_name, event) => {
+    const before = apply([startedAs(2)], firstScan);
+    expect(before.entries.has(REPO)).toBe(true);
+    const after = reduceScan(before, event);
+    expect(after).toBe(before);
+    expect(after.entries.get(REPO)).toMatchObject({ status: 'loaded', details: OLD });
+  });
+
+  it('keeps the last details when this scan finds the entry again, then shows its own details whole', () => {
+    const refound = apply([startedAs(2), found(REPO)], firstScan);
+    expect(refound.entries.get(REPO)).toMatchObject({ status: 'loaded', details: OLD });
+    expect(refound.entries.get(REPO)!.details).toBe(OLD);
+
+    const settled = reduceScan(refound, detailsFrom(2, NEW)).entries.get(REPO)!;
+    expect(settled.status).toBe('loaded');
+    expect(settled.details).toEqual(NEW);
+    expect(settled.details).not.toHaveProperty('definesFilters');
+    expect(settled.details).not.toHaveProperty('fetchError');
+  });
+
+  it('keeps the last details when this scan finds the entry again, then shows its error instead', () => {
+    const refound = apply([startedAs(2), found(REPO)], firstScan);
+    expect(refound.entries.get(REPO)!.details).toBe(OLD);
+
+    const failed = reduceScan(refound, { type: 'repoError', id: REPO, message: 'git status failed' }).entries.get(REPO)!;
+    expect(failed).toMatchObject({ status: 'error', error: 'git status failed' });
+    expect(failed.details).toBeUndefined();
+  });
+
+  it('shows details after an update for a listed entry this scan has not found yet', () => {
+    const store = createScanStore(apply([startedAs(2)], firstScan));
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.applyUpdatedDetails(REPO, NEW);
+    expect(store.getState().entries.get(REPO)).toMatchObject({ status: 'loaded', details: NEW });
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -752,7 +843,7 @@ describe('createScanStore', () => {
   });
 
   it.each<ScanEvent>([
-    { type: 'repoDetails', id: '/nope', details: DETAILS },
+    { type: 'repoDetails', scanId: SCAN, id:'/nope', details: DETAILS },
     { type: 'repoError', id: '/nope', message: 'git failed' },
   ])('does not notify subscribers when $type changes nothing', (event) => {
     const store = createScanStore();

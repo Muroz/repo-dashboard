@@ -7,6 +7,7 @@ import {
   type AllowlistEntry,
   findCredentialFillImportViolations,
   findGitBoundaryViolations,
+  findGitFileReadViolations,
   findRemoteUrlViolations,
   findWorkerThreadsImportViolations,
   parseAllowlist,
@@ -312,6 +313,185 @@ describe('findWorkerThreadsImportViolations (ADR-0051 clause 6)', () => {
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain('src/main/scan/walker.ts:1: imports node:worker_threads');
       expect(result.stderr).not.toContain('src/main/git/pool.ts');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('findGitFileReadViolations (ADR-0053 clause 5)', () => {
+  const check = (file: string, text: string) => findGitFileReadViolations([{ file, text }]);
+  const GIT_FILE = 'src/main/git/x.ts';
+  const READ_FILE_IMPORT = "import { readFile } from 'node:fs/promises';";
+
+  it.each([
+    ['a named import', READ_FILE_IMPORT, 'readFile'],
+    ['an aliased named import', "import { readFile as rf } from 'fs/promises';\nawait rf(p);", 'readFile'],
+    ['a namespace access', "import * as fs from 'node:fs';\nfs.readFileSync(p);", 'readFileSync'],
+    ['a default-import access', "import fs from 'fs';\nfs.promises.readFile(p);", 'readFile'],
+    ['a dynamic import', "const fsp = await import('node:fs/promises');\nawait fsp.readFile(p);", 'readFile'],
+  ])('reports %s once, with file and line', (_, text, name) => {
+    const problems = check(GIT_FILE, `// first\n${text}\n`);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(
+      new RegExp(`^src/main/git/x\\.ts:\\d+: fs read API '${name}' not allowed in src/main/git or src/main/scan`),
+    );
+  });
+
+  it('gives the line of the use, not of the import', () => {
+    expect(check(GIT_FILE, "import * as fs from 'node:fs';\n\n\nfs.readFileSync(p);\n")[0]).toMatch(/^src\/main\/git\/x\.ts:4: /);
+  });
+
+  it.each([
+    ['readFileSync', "import { readFileSync } from 'node:fs';"],
+    ['createReadStream', "import { createReadStream } from 'fs';"],
+    ['open', "import { open } from 'node:fs/promises';"],
+    ['openSync', "import { openSync } from 'node:fs';"],
+    ['read', "import { read } from 'fs';"],
+    ['readSync', "import { readSync } from 'node:fs';"],
+    ['readv', "import { readv } from 'fs';"],
+    ['readvSync', "import { readvSync } from 'node:fs';"],
+    ['openAsBlob', "import { openAsBlob } from 'node:fs';"],
+  ])('reports a named import of %s', (name, text) => {
+    expect(check(GIT_FILE, text)).toEqual([
+      `${GIT_FILE}:1: fs read API '${name}' not allowed in src/main/git or src/main/scan (ADR-0053 clause 5)`,
+    ]);
+  });
+
+  it.each([
+    [
+      'an inline dynamic import',
+      "export async function f(p: string) {\n  return (await import('node:fs/promises')).readFile(p);\n}",
+    ],
+    ['a require binding', "const fs = require('fs');\nfs.readFileSync(p);"],
+    ['an inline require', "require('node:fs').readFileSync(p);"],
+    ['an import = require', "import fs = require('fs');\nfs.readFileSync(p);"],
+    ['a promises named import', "import { promises as fsp } from 'node:fs';\nfsp.readFile(p);"],
+    ['a promises binding', "import fs from 'fs';\nconst fsp = fs.promises;\nfsp.readFile(p);"],
+    ['an element access', "import * as fs from 'node:fs';\nfs['readFileSync'](p);"],
+    ['a destructured require', "const { readFileSync } = require('fs');"],
+    ['a destructured dynamic import', "const { readFile: rf } = await import('node:fs/promises');"],
+    ['a destructure through promises', "const { promises: { readFile } } = require('fs');"],
+    ['a re-export', "export { readFile } from 'node:fs/promises';"],
+    ['a namespace openAsBlob access', "import * as fs from 'node:fs';\nawait fs.openAsBlob(p);"],
+    ['an element access to promises', "import * as fs from 'node:fs';\nfs['promises'].readFile(p);"],
+    ['an access through as', "import fs from 'fs';\n(fs as typeof fs).readFileSync(p);"],
+    ['an access through satisfies', "import fs from 'fs';\n(fs satisfies object).readFileSync(p);"],
+    ['an access through a non-null assertion', "import fs from 'fs';\nfs!.readFileSync(p);"],
+    // Routes through the module's `default` object.
+    ['an inline dynamic import through default', "(await import('fs')).default.readFileSync(p);"],
+    ['an element access to default', "(await import('fs'))['default'].readFileSync(p);"],
+    ['a destructured default', "const { default: fs } = await import('node:fs');\nfs.readFileSync(p);"],
+    ['a default named import', "import { default as fs } from 'fs';\nfs.readFileSync(p);"],
+    ['a destructure through default', "const { default: { readFileSync } } = await import('fs');"],
+    // Re-exports of a whole fs module or of its `promises` or `default` object.
+    ['a default re-export', "export { default } from 'fs';"],
+    ['an aliased default re-export', "export { default as fs } from 'node:fs';"],
+    ['a promises re-export', "export { promises } from 'fs';"],
+    ['an export star', "export * from 'node:fs/promises';"],
+    ['an export star as', "export * as fs from 'fs';"],
+    // Other loaders: any call whose first argument names an fs module.
+    ['process.getBuiltinModule', "process.getBuiltinModule('node:fs').readFileSync(p);"],
+    ['module.require', "const fs = module.require('fs');\nfs.readFileSync(p);"],
+    ['a createRequire result', "const req = createRequire(import.meta.url);\nreq('fs').readFileSync(p);"],
+    // Destructuring outside a variable declaration.
+    ['a parameter default', "function f({ readFile } = fsp) {}\nimport * as fsp from 'node:fs/promises';"],
+    ['a nested parameter default', "import fs from 'fs';\nfunction f({ promises: { readFile } } = fs) {}"],
+    ['an assignment pattern', "import fs from 'fs';\nlet readFileSync;\n({ readFileSync } = fs);"],
+    ['an aliased assignment pattern', "import fs from 'fs';\nlet rf;\n({ readFileSync: rf = null } = fs);"],
+    ['a nested assignment pattern', "import fs from 'fs';\nlet rf;\n({ promises: { readFile: rf } } = fs);"],
+    ['a binding from an assignment pattern', "import fs from 'fs';\nlet p;\n({ promises: p } = fs);\np.readFile(x);"],
+  ])('reports %s', (_, text) => {
+    expect(check(GIT_FILE, text)).toHaveLength(1);
+  });
+
+  it('reports a read in a .tsx file that uses JSX', () => {
+    const text = "import fs from 'fs';\nexport const v = <div>{fs.readFileSync(p, 'utf8')}</div>;";
+    expect(check('src/main/git/x.tsx', text)).toEqual([
+      "src/main/git/x.tsx:2: fs read API 'readFileSync' not allowed in src/main/git or src/main/scan (ADR-0053 clause 5)",
+    ]);
+  });
+
+  it('names the re-exported object and module', () => {
+    expect(check(GIT_FILE, "export * from 'node:fs';")).toEqual([
+      `${GIT_FILE}:1: re-export of '*' from 'node:fs' not allowed in src/main/git or src/main/scan (ADR-0053 clause 5)`,
+    ]);
+  });
+
+  it.each([
+    ['src/main/git/repoFilters.ts'],
+    ['src/main/git/foo.test.ts'],
+    ['src/main/git/foo.spec.ts'],
+    ['src/main/git/foo.test.tsx'],
+    ['src/main/scan/foo.spec.mts'],
+    ['src/main/scan/__tests__/a.ts'],
+    ['src/main/git/__fixtures__/a.ts'],
+  ])('does not report a readFile import in %s', (file) => {
+    expect(check(file, READ_FILE_IMPORT)).toEqual([]);
+  });
+
+  it('reports a file whose name only contains repoFilters', () => {
+    expect(check('src/main/git/repoFiltersHelper.ts', READ_FILE_IMPORT)).toHaveLength(1);
+  });
+
+  it('reports a file under src/main/scan/', () => {
+    expect(check('src/main/scan/orchestrator.ts', READ_FILE_IMPORT)).toHaveLength(1);
+  });
+
+  it('reports a path written with backslashes', () => {
+    expect(check('src\\main\\git\\x.ts', READ_FILE_IMPORT)).toHaveLength(1);
+  });
+
+  it.each(['src/main/scan/walker.ts', 'src/main/git/worktrees.ts'])(
+    'does not report lstat, stat, readdir, realpath or existsSync in %s',
+    (file) => {
+      const text = [
+        "import { lstat, stat, readdir, realpath } from 'node:fs/promises';",
+        "import { lstat as l, stat as s, readdir as r, realpath as rp, existsSync } from 'node:fs';",
+        "import * as fs from 'node:fs';",
+        'fs.lstatSync(p); fs.statSync(p); fs.readdirSync(p); fs.realpathSync(p); fs.existsSync(p);',
+      ].join('\n');
+      expect(check(file, text)).toEqual([]);
+    },
+  );
+
+  it('does not report a readFile import under src/main/plugins/', () => {
+    expect(check('src/main/plugins/x.ts', READ_FILE_IMPORT)).toEqual([]);
+  });
+
+  it.each([
+    ['a readFile from another module', "import { readFile } from './files';\nreadFile(p);"],
+    ['a method on an unrelated object', 'stream.read(); handle.readFile(p);'],
+    ['the name in a comment', "// import { readFile } from 'node:fs/promises';"],
+    ['the name in a string', "const s = 'fs.readFileSync';"],
+    ['a writeFile import', "import { writeFile } from 'node:fs/promises';"],
+    ['a call naming another module', "load('./fs').readFile(p); require('fs-extra').readFileSync(p);"],
+    ['default on an unrelated object', "import other from './other';\nother.default.readFileSync(p);"],
+    ['a re-export from another module', "export * from './fs';\nexport { default } from './files';"],
+    ['a named export of writeFile', "export { writeFile } from 'node:fs/promises';"],
+    ['a parameter default from another object', 'function f({ readFile } = helpers) {}'],
+    ['an assignment pattern from another object', 'let readFile;\n({ readFile } = helpers);'],
+    ['an assignment pattern taking stat from fs', "import fs from 'fs';\nlet stat;\n({ stat } = fs);"],
+  ])('ignores %s', (_, text) => {
+    expect(check(GIT_FILE, text)).toEqual([]);
+  });
+
+  it('fails the script on a temporary tree with a read under src/main/scan/', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-git-read-boundary-'));
+    try {
+      const files = {
+        'package.json': '{}',
+        'src/main/scan/heads.ts': "import { readFile } from 'node:fs/promises';\n",
+        'src/main/git/repoFilters.ts': "import { readFile } from 'node:fs/promises';\n",
+      };
+      for (const [file, text] of Object.entries(files)) {
+        mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+        writeFileSync(path.join(dir, file), text);
+      }
+      const result = spawnSync(process.execPath, ['--import', 'tsx', SCRIPT, '--root', dir], { cwd: root, encoding: 'utf8' });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("src/main/scan/heads.ts:1: fs read API 'readFile'");
+      expect(result.stderr).not.toContain('src/main/git/repoFilters.ts');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

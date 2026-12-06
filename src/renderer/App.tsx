@@ -189,7 +189,7 @@ export function App({ api, store: givenStore }: AppProps) {
       enabled: allowFastForward,
       onUpdated: (id: string, details: RepoDetails) => {
         updatedSinceScanStart.current.add(id);
-        store.dispatch({ type: 'repoDetails', id, details });
+        store.applyUpdatedDetails(id, details);
       },
     }),
     [api, allowFastForward, store],

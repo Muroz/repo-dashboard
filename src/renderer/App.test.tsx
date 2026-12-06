@@ -108,10 +108,11 @@ describe('App worktree rows', () => {
     const repo = '/code/app';
     const tree = '/code/app-feature';
     const scan = () => {
-      send({ type: 'scanStarted', roots: ['/code'] });
+      send({ type: 'scanStarted', roots: ['/code'], scanId: 1 });
       send({ type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false });
       send({
         type: 'repoDetails',
+        scanId: 1,
         id: repo,
         details: {
           head: { kind: 'branch', name: 'main' },
@@ -164,10 +165,11 @@ describe('App web page link', () => {
     const repo = '/code/app';
     render(<App api={withScan} />);
     await act(async () => {
-      send({ type: 'scanStarted', roots: ['/code'] });
+      send({ type: 'scanStarted', roots: ['/code'], scanId: 1 });
       send({ type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false });
       send({
         type: 'repoDetails',
+        scanId: 1,
         id: repo,
         details: {
           head: { kind: 'branch', name: 'main' },
@@ -223,6 +225,7 @@ describe('App issue and pull request counts', () => {
         send({ type: 'repoFound', id: REPO, name: 'app', path: REPO, realpath: REPO, displayPath: REPO, maybeWorktree: false });
         send({
           type: 'repoDetails',
+          scanId,
           id: REPO,
           details: {
             head: { kind: 'branch', name: 'main' },

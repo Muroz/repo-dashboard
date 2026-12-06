@@ -71,6 +71,7 @@ function scanWith(remotes: Record<string, string | null>): ScanEvent[] {
       { type: 'repoFound', id: realpath, name: 'app', path: realpath, realpath, displayPath: realpath, maybeWorktree: false },
       {
         type: 'repoDetails',
+        scanId: 1,
         id: realpath,
         details: {
           head: { kind: 'branch', name: 'main' },

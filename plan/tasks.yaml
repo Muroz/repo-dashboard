@@ -5983,7 +5983,7 @@ tasks:
       - Making the transitive walk cover anything beyond renderer and preload
         starting files, or package imports.
   - id: T-116
-    status: todo
+    status: done
     title: bench:scan measures scan end on a loaded run, rejects invalid runs, and
       prints git calls per repo and the pool size
     description: This task changes `scripts/bench-scan.mts` so it measures what
@@ -6075,7 +6075,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-117
-    status: todo
+    status: done
     title: "Git boundary check: no file content reads from a repo's .git folder in
       src/main/git or src/main/scan, except repoFilters.ts"
     description: This task adds the parsed-code rule that ADR-0053 clause 5 requires
@@ -6131,7 +6131,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-118
-    status: todo
+    status: done
     title: Tag each repoDetails event with its scan id, and drop details from
       another scan or for a repo the scan doesn't hold
     description: ADR-0053 clause 9 requires every detail result to be tagged with
