@@ -13,7 +13,10 @@ export type FetchHelpBlock =
   | { kind: 'numberedList'; items: FetchHelpBlock[][] }
   | { kind: 'code'; text: string };
 
-const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+// The line readers below are exported for `src/renderer/plugins/documentBlocks.ts`,
+// which parses plugin documents with the same block rules plus a few more.
+
+export const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 const FENCE = /^( *)(`{3,}|~{3,})/;
 const BULLET = /^( *)([-*+])( +)(?=\S)/;
 const NUMBERED = /^( *)(\d{1,9}[.)])( +)(?=\S)/;
@@ -25,7 +28,7 @@ function indentOf(line: string): number {
   return /^ */.exec(line)![0].length;
 }
 
-function isBlank(line: string): boolean {
+export function isBlank(line: string): boolean {
   return line.trim() === '';
 }
 
@@ -88,8 +91,89 @@ function dedent(line: string, count: number): string {
   return line.slice(Math.min(count, indentOf(line)));
 }
 
-function startsBlock(line: string): boolean {
+/** True when `line` starts a heading, a fence or a list item. */
+export function startsBlock(line: string): boolean {
   return HEADING.test(line) || FENCE.test(line) || listMarker(line) !== null;
+}
+
+export interface Fence {
+  /** The text after the opening marker, trimmed, such as `sh` or `mermaid`. */
+  info: string;
+  body: string;
+  /** The index of the first line after the fence. */
+  next: number;
+}
+
+/** The fenced code block that opens at `lines[start]`, or null. An unclosed fence runs to the end. */
+export function readFence(lines: readonly string[], start: number): Fence | null {
+  const fence = FENCE.exec(lines[start]!);
+  if (!fence) return null;
+  const indent = fence[1]!.length;
+  const marker = fence[2]!;
+  const body: string[] = [];
+  let i = start + 1;
+  while (i < lines.length) {
+    const close = FENCE.exec(lines[i]!);
+    if (close && close[2]![0] === marker[0] && close[2]!.length >= marker.length && lines[i]!.trim() === close[2]) {
+      i++;
+      break;
+    }
+    body.push(dedent(lines[i]!, indent));
+    i++;
+  }
+  return { info: lines[start]!.slice(fence[0].length).trim(), body: body.join('\n'), next: i };
+}
+
+export interface ListLines {
+  numbered: boolean;
+  /** Each item's lines, dedented to the item's text, for the caller to parse as blocks. */
+  items: string[][];
+  /** The index of the first line after the list. */
+  next: number;
+}
+
+/**
+ * The list that opens at `lines[start]`, or null. `startsBlock` tells a lazy
+ * continuation line from a line that starts a new block.
+ */
+export function readList(
+  lines: readonly string[],
+  start: number,
+  startsBlock: (line: string) => boolean,
+): ListLines | null {
+  const first = listMarker(lines[start]!);
+  if (!first) return null;
+  const items: string[][] = [];
+  let i = start;
+  while (i < lines.length) {
+    const marker = listMarker(lines[i]!);
+    if (!marker || marker.numbered !== first.numbered || marker.indent !== first.indent) break;
+    const itemLines = [lines[i]!.slice(marker.contentIndent)];
+    i++;
+    // The item runs on through blank lines and lines indented to its text.
+    while (i < lines.length) {
+      const next = lines[i]!;
+      if (isBlank(next)) {
+        itemLines.push('');
+        i++;
+        continue;
+      }
+      if (indentOf(next) >= marker.contentIndent) {
+        itemLines.push(dedent(next, marker.contentIndent));
+        i++;
+        continue;
+      }
+      // A lazy continuation line of the item's first paragraph.
+      if (!isBlank(itemLines[itemLines.length - 1]!) && !startsBlock(next)) {
+        itemLines.push(next.trimStart());
+        i++;
+        continue;
+      }
+      break;
+    }
+    items.push(itemLines);
+  }
+  return { numbered: first.numbered, items, next: i };
 }
 
 function parseBlocks(lines: readonly string[]): FetchHelpBlock[] {
@@ -102,22 +186,10 @@ function parseBlocks(lines: readonly string[]): FetchHelpBlock[] {
       continue;
     }
 
-    const fence = FENCE.exec(line);
+    const fence = readFence(lines, i);
     if (fence) {
-      const indent = fence[1]!.length;
-      const marker = fence[2]!;
-      const body: string[] = [];
-      i++;
-      while (i < lines.length) {
-        const close = FENCE.exec(lines[i]!);
-        if (close && close[2]![0] === marker[0] && close[2]!.length >= marker.length && lines[i]!.trim() === close[2]) {
-          i++;
-          break;
-        }
-        body.push(dedent(lines[i]!, indent));
-        i++;
-      }
-      blocks.push({ kind: 'code', text: body.join('\n') });
+      blocks.push({ kind: 'code', text: fence.body });
+      i = fence.next;
       continue;
     }
 
@@ -129,38 +201,10 @@ function parseBlocks(lines: readonly string[]): FetchHelpBlock[] {
       continue;
     }
 
-    const first = listMarker(line);
-    if (first) {
-      const items: FetchHelpBlock[][] = [];
-      while (i < lines.length) {
-        const marker = listMarker(lines[i]!);
-        if (!marker || marker.numbered !== first.numbered || marker.indent !== first.indent) break;
-        const itemLines = [lines[i]!.slice(marker.contentIndent)];
-        i++;
-        // The item runs on through blank lines and lines indented to its text.
-        while (i < lines.length) {
-          const next = lines[i]!;
-          if (isBlank(next)) {
-            itemLines.push('');
-            i++;
-            continue;
-          }
-          if (indentOf(next) >= marker.contentIndent) {
-            itemLines.push(dedent(next, marker.contentIndent));
-            i++;
-            continue;
-          }
-          // A lazy continuation line of the item's first paragraph.
-          if (!isBlank(itemLines[itemLines.length - 1]!) && !startsBlock(next)) {
-            itemLines.push(next.trimStart());
-            i++;
-            continue;
-          }
-          break;
-        }
-        items.push(parseBlocks(itemLines));
-      }
-      blocks.push({ kind: first.numbered ? 'numberedList' : 'bulletList', items });
+    const list = readList(lines, i, startsBlock);
+    if (list) {
+      blocks.push({ kind: list.numbered ? 'numberedList' : 'bulletList', items: list.items.map(parseBlocks) });
+      i = list.next;
       continue;
     }
 

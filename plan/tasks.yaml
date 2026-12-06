@@ -5503,7 +5503,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-109
-    status: todo
+    status: done
     title: Restricted Markdown parser for documents, and the DocumentView primitive
     description: Adds src/renderer/plugins/documentBlocks.ts, built on
       src/renderer/components/fetchHelpBlocks.ts, which supports headings,
