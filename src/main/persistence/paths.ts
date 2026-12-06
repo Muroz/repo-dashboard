@@ -1,7 +1,7 @@
-// The only two files the app writes (ADR-0004 clauses 1 and 3). The caller
-// passes the folders in, so this module never imports Electron and tests can
-// point it at temp folders. `main.ts` passes `app.getPath('userData')` and
-// `os.homedir()`.
+// The only three files the app writes: settings and notes (ADR-0004 clauses 1
+// and 3), and job records (ADR-0056 clause 1). The caller passes the folders
+// in, so this module never imports Electron and tests can point it at temp
+// folders. `main.ts` passes `app.getPath('userData')` and `os.homedir()`.
 
 import path from 'node:path';
 
@@ -28,9 +28,14 @@ export function resolveStorePaths({ userDataDir }: Pick<StoreDirs, 'userDataDir'
   };
 }
 
+/** `jobs.json` in `userDataDir`. Throws, as `resolveStorePaths` does, for a relative folder. */
+export function jobsJsonPath(userDataDir: string): string {
+  return path.join(resolveStorePaths({ userDataDir }).userDataDir, 'jobs.json');
+}
+
 /**
- * Throws unless `target` resolves to a path inside `userDataDir`. Both stores
- * call it before every write, so a bug that builds a path from repo data
+ * Throws unless `target` resolves to a path inside `userDataDir`. Every store
+ * calls it before every write, so a bug that builds a path from repo data
  * fails loudly instead of writing into a repo.
  */
 export function assertInsideUserData(target: string, userDataDir: string): void {

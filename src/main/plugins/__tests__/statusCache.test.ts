@@ -7,6 +7,7 @@ import { collectImports } from '../../../../scripts/check-plugin-boundaries.mts'
 import type { PluginResult, PluginRunResult, PluginStatus, Settings } from '../../../shared/types';
 import * as atomicJson from '../../persistence/atomicJson';
 import * as defaultSettings from '../../persistence/defaultSettings';
+import * as jobStore from '../../persistence/jobStore';
 import * as notesStore from '../../persistence/notesStore';
 import * as paths from '../../persistence/paths';
 import * as settingsIpc from '../../persistence/settingsIpc';
@@ -32,6 +33,7 @@ const { spyOnFunctions } = vi.hoisted(() => ({
 // Every persistence module, with spies on its functions.
 vi.mock('../../persistence/atomicJson', async (importOriginal) => spyOnFunctions(await importOriginal()));
 vi.mock('../../persistence/defaultSettings', async (importOriginal) => spyOnFunctions(await importOriginal()));
+vi.mock('../../persistence/jobStore', async (importOriginal) => spyOnFunctions(await importOriginal()));
 vi.mock('../../persistence/notesStore', async (importOriginal) => spyOnFunctions(await importOriginal()));
 vi.mock('../../persistence/paths', async (importOriginal) => spyOnFunctions(await importOriginal()));
 vi.mock('../../persistence/settingsIpc', async (importOriginal) => spyOnFunctions(await importOriginal()));
@@ -59,7 +61,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
-const PERSISTENCE_MODULES ={ atomicJson, defaultSettings, notesStore, paths, settingsIpc, settingsStore, stores, writeQueue };
+const PERSISTENCE_MODULES ={ atomicJson, defaultSettings, jobStore, notesStore, paths, settingsIpc, settingsStore, stores, writeQueue };
 
 const OK: PluginRunResult<PluginStatus> = { ok: true, value: { protocolVersion: 0, primitives: [] } };
 const ERROR: PluginRunResult<PluginStatus> = { ok: false, kind: 'TIMEOUT', message: 'slow', stderr: '' };
