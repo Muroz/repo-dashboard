@@ -78,10 +78,6 @@ describe('DocumentView', () => {
       '```sh',
       'echo hi',
       '```',
-      '',
-      '```mermaid',
-      'graph TD',
-      '```',
     ].join('\n');
     const { container } = render(<DocumentView markdown={markdown} openLink={opened()} />);
 
@@ -96,10 +92,9 @@ describe('DocumentView', () => {
     expect([...container.querySelectorAll('th')].map((th) => th.textContent)).toEqual(['A', 'B']);
     expect(container.querySelector('td a')!.getAttribute('href')).toBe('https://example.com/');
     const codes = [...container.querySelectorAll('pre code')].map((element) => element.textContent);
-    // Until the app draws diagrams, a mermaid fence shows its source as code.
-    expect(codes).toEqual(['echo hi', 'graph TD']);
+    // test/unit/mermaidBlock.test.tsx covers mermaid fences.
+    expect(codes).toEqual(['echo hi']);
     expect(screen.getByText('sh')).toBeTruthy();
-    expect(screen.getByText('mermaid')).toBeTruthy();
   });
 
   it('renders raw HTML as text and loads no image', () => {

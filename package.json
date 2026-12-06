@@ -65,6 +65,7 @@
     "@tiptap/pm": "^3.35.1",
     "@tiptap/react": "^3.35.1",
     "@tiptap/starter-kit": "^3.35.1",
+    "mermaid": "^12.4.1",
     "picomatch": "^4.0.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

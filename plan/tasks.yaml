@@ -5545,7 +5545,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-110
-    status: todo
+    status: done
     title: "MermaidBlock: bundled Mermaid, strict, no HTML labels, token colours"
     description: "Adds `mermaid` as a dependency and
       src/renderer/plugins/MermaidBlock.tsx, which renders a document's mermaid
