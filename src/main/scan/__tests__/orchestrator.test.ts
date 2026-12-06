@@ -26,7 +26,7 @@ import {
   type ScanPlugins,
   type ScanRequest,
 } from '../orchestrator';
-import { createPool } from '../pool';
+import { createPool, DEFAULT_CONCURRENCY } from '../pool';
 import { eventsOfType, fakeGit, poolProbe } from './fakeGit';
 
 // The real locateGit would make these tests depend on the machine's git.
@@ -392,14 +392,14 @@ describe('runScan', () => {
     });
   });
 
-  it('never has more than 8 git detail jobs in flight', async () => {
+  it(`never has more than ${DEFAULT_CONCURRENCY} git detail jobs in flight`, async () => {
     for (let i = 0; i < 30; i++) await fx.repo(`r${i}`);
-    const probe = poolProbe(8, fakeGit());
+    const probe = poolProbe(DEFAULT_CONCURRENCY, fakeGit());
     runGitMock.mockImplementation(probe.run);
 
     const { events } = await scan([fx.base]);
 
-    expect(probe.peak()).toBe(8);
+    expect(probe.peak()).toBe(DEFAULT_CONCURRENCY);
     expect(eventsOfType(events, 'repoDetails')).toHaveLength(30);
   });
 
@@ -743,16 +743,16 @@ describe('runScan', () => {
       for (const event of eventsOfType(events, 'repoDetails')) expect(event.details).not.toHaveProperty('fetchError');
     });
 
-    it('fetches each repo with a remote once, before its status, never more than 8 at a time', async () => {
+    it(`fetches each repo with a remote once, before its status, never more than ${DEFAULT_CONCURRENCY} at a time`, async () => {
       const repos: string[] = [];
       for (let i = 0; i < 20; i++) repos.push(await fx.repo(`r${i}`));
       const local = await fx.repo('local-only');
-      const probe = poolProbe(8, fakeGit({ noRemote: new Set([local]) }));
+      const probe = poolProbe(DEFAULT_CONCURRENCY, fakeGit({ noRemote: new Set([local]) }));
       runGitMock.mockImplementation(probe.run);
 
       const { events } = await fetchScan(true);
 
-      expect(probe.peak()).toBe(8);
+      expect(probe.peak()).toBe(DEFAULT_CONCURRENCY);
       for (const repo of repos) {
         expect(callsFor(repo)).toEqual([
           'remote -v',
@@ -1159,6 +1159,14 @@ describe('poolProbe', () => {
   });
 });
 
+describe('DEFAULT_CONCURRENCY', () => {
+  it('is an integer from 4 to 8 inclusive (ADR-0054 clause 2)', () => {
+    expect(Number.isInteger(DEFAULT_CONCURRENCY)).toBe(true);
+    expect(DEFAULT_CONCURRENCY).toBeGreaterThanOrEqual(4);
+    expect(DEFAULT_CONCURRENCY).toBeLessThanOrEqual(8);
+  });
+});
+
 describe('createPool', () => {
   it('starts queued jobs as slots free up and reports each outcome on its own', async () => {
     const pool = createPool(2);
@@ -1398,6 +1406,34 @@ describe('plugin card views at launch and on Refresh (ADR-0047 clauses 13 and 14
     // Both kinds ran at once, so the limit held across them, not per kind.
     expect(overlapped).toBe(true);
     expect(peak).toBeLessThanOrEqual(limit);
+  });
+
+  it(`fills but never passes the default limit of ${DEFAULT_CONCURRENCY} with git and plugin jobs together (ADR-0054 clause 4)`, async () => {
+    for (let i = 0; i < 20; i++) await fx.repo(`r${i}`);
+    const git = fakeGit({ delayMs: 2 });
+    // Plugin calls go through the same probe under a marker argument, so the
+    // probe counts git and plugin jobs in one total. Each plugin call lasts
+    // long enough that, outside the pool, all 20 would be in flight at once.
+    const PLUGIN_JOB = '<plugin>';
+    const probe = poolProbe(DEFAULT_CONCURRENCY, async (repoPath, args) => {
+      if (args[0] !== PLUGIN_JOB) return git(repoPath, args);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return { ok: true, stdout: '' };
+    });
+    runGitMock.mockImplementation(probe.run);
+    const t = app({
+      describes: { [PLUGIN]: { contributions: [{ kind: 'repo.card', id: 'card', view: 'summary' }] } },
+      runPlugin: async (req) => {
+        await probe.run(req.pluginPath, [PLUGIN_JOB, req.verb]);
+        return req.verb === 'describe' ? { ok: true, value: DESCRIBE } : STATUS;
+      },
+    });
+
+    await t.scan();
+
+    expect(t.statusCalls()).toHaveLength(20);
+    expect(eventsOfType(t.events, 'repoDetails')).toHaveLength(20);
+    expect(probe.peak()).toBe(DEFAULT_CONCURRENCY);
   });
 
   it('never calls a statusOnRefresh: false view, at launch or on Refresh', async () => {

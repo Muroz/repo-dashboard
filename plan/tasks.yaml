@@ -6184,7 +6184,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-119
-    status: todo
+    status: done
     title: Choose the git detail pool size from 4 to 8 by loaded bench:scan runs,
       and record the After run within 2500 ms
     description: After the call cuts in T-115, this task runs `pnpm run bench:scan

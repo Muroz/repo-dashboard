@@ -2,7 +2,11 @@
 // detail jobs at about 8, so a scan of many repos never starts hundreds of git
 // processes at once.
 
-export const DEFAULT_CONCURRENCY = 8;
+// ADR-0054 clauses 2 and 3: an integer from 4 to 8, set to the size with the
+// lowest max scan end in the loaded pool-size runs in `docs/perf/scan-100.md`.
+// Git detail, fetch, worktree status and plugin launch and Refresh jobs all
+// share this one limit.
+export const DEFAULT_CONCURRENCY = 7;
 
 export interface Pool {
   /**
