@@ -41,6 +41,8 @@ const keywordRows: { keyword: string; schema: unknown; valid: unknown; invalid: 
   { keyword: 'maxItems', schema: { maxItems: 2 }, valid: [1, 2], invalid: [1, 2, 3] },
   { keyword: 'minLength', schema: { minLength: 2 }, valid: 'ab', invalid: 'a' },
   { keyword: 'maxLength', schema: { maxLength: 2 }, valid: 'ab', invalid: 'abc' },
+  { keyword: 'minimum', schema: { minimum: 0 }, valid: 0, invalid: -0.5 },
+  { keyword: 'maximum', schema: { maximum: 1 }, valid: 1, invalid: 1.5 },
   {
     keyword: 'oneOf',
     schema: { oneOf: [{ type: 'string' }, { type: 'number' }] },
@@ -63,8 +65,8 @@ describe('createValidator keywords', () => {
   }
 
   it('throws on a keyword outside the supported set, naming it', () => {
-    expect(() => createValidator({ 'n.schema.json': { minimum: 0 } })).toThrow(
-      'n.schema.json#: unsupported keyword "minimum"',
+    expect(() => createValidator({ 'n.schema.json': { exclusiveMinimum: 0 } })).toThrow(
+      'n.schema.json#: unsupported keyword "exclusiveMinimum"',
     );
   });
 
@@ -103,6 +105,11 @@ describe('createValidator schema checks', () => {
     { name: 'a fractional maxItems', schema: { maxItems: 1.5 }, message: '"maxItems"' },
     { name: 'a string minLength', schema: { minLength: '1' }, message: '"minLength"' },
     { name: 'a negative maxLength', schema: { maxLength: -1 }, message: '"maxLength"' },
+    { name: 'a string minimum', schema: { minimum: '0' }, message: '"minimum" must be a number' },
+    { name: 'a null maximum', schema: { maximum: null }, message: '"maximum" must be a number' },
+    { name: 'a $ref pointer to a missing key', schema: { $ref: 'n.schema.json#/properties/gone' }, message: 'names no loaded schema' },
+    { name: 'a $ref pointer without a leading slash', schema: { $ref: 'n.schema.json#properties' }, message: 'names no loaded schema' },
+    { name: 'a $ref pointer to a value that is not an object', schema: { $ref: 'n.schema.json#/$ref' }, message: 'names no loaded schema' },
     { name: 'an empty oneOf', schema: { oneOf: [] }, message: '"oneOf"' },
     { name: 'a oneOf that is not an array', schema: { oneOf: {} }, message: '"oneOf"' },
     { name: 'a $ref to a missing file', schema: { $ref: 'gone.schema.json' }, message: 'gone.schema.json' },
@@ -119,8 +126,8 @@ describe('createValidator schema checks', () => {
 
   it('names the place in the schema where a nested problem is', () => {
     expect(() =>
-      createValidator({ 'n.schema.json': { properties: { 'a/b': { oneOf: [{ minimum: 1 }] } } } }),
-    ).toThrow('n.schema.json#/properties/a~1b/oneOf/0: unsupported keyword "minimum"');
+      createValidator({ 'n.schema.json': { properties: { 'a/b': { oneOf: [{ exclusiveMinimum: 1 }] } } } }),
+    ).toThrow('n.schema.json#/properties/a~1b/oneOf/0: unsupported keyword "exclusiveMinimum"');
   });
 
   it('throws on a $ref cycle that never reads into the value', () => {
@@ -156,6 +163,72 @@ describe('createValidator schema checks', () => {
       'c.schema.json': { type: 'string' },
     });
     expect(validate('a.schema.json', 'x')).toEqual([]);
+  });
+
+  it('throws on a $ref cycle through a pointer', () => {
+    expect(() =>
+      createValidator({
+        'a.schema.json': { properties: { x: { oneOf: [{ $ref: 'a.schema.json#/properties/x' }] } } },
+      }),
+    ).toThrow('$ref cycle: a.schema.json#/properties/x -> a.schema.json#/properties/x');
+  });
+
+  it('checks the schema a pointer lands on, even where the walk from its root never goes', () => {
+    expect(() =>
+      createValidator({
+        'a.schema.json': { properties: { x: { type: 'string' } } },
+        'b.schema.json': { $ref: 'a.schema.json#/properties' },
+      }),
+    ).toThrow('a.schema.json#/properties: unsupported keyword "x"');
+  });
+
+  it('checks a pointer target that holds another pointer, and stops at one it has already checked', () => {
+    const tree = {
+      properties: {
+        node: { type: 'object', properties: { children: { items: { $ref: 'tree.schema.json#/properties/node' } } } },
+      },
+    };
+    const validate = createValidator({ 'tree.schema.json': tree, 'root.schema.json': { $ref: 'tree.schema.json#/properties/node' } });
+    expect(validate('root.schema.json', { children: [{ children: [] }] })).toEqual([]);
+    expect(validate('root.schema.json', { children: [{ children: [1] }] })).toEqual([
+      { path: '/children/0/children/0', message: 'expected object, got number' },
+    ]);
+    const pair = createValidator({
+      'a.schema.json': { properties: { x: { items: { $ref: 'b.schema.json#/properties/y' } } } },
+      'b.schema.json': { properties: { y: { items: { $ref: 'a.schema.json#/properties/x' } } } },
+    });
+    expect(pair('a.schema.json', { x: [[[]]] })).toEqual([]);
+  });
+
+  it('reads ~0 and ~1 in a pointer as ~ and /, and an empty pointer as the whole file', () => {
+    const validate = createValidator({
+      'a.schema.json': { properties: { 'p/q~r': { type: 'string' } } },
+      'b.schema.json': { $ref: 'a.schema.json#/properties/p~1q~0r' },
+      'c.schema.json': { $ref: 'a.schema.json#' },
+    });
+    expect(validate('b.schema.json', 1)).toEqual([{ path: '', message: 'expected string, got number' }]);
+    expect(validate('c.schema.json', { 'p/q~r': 1 })).toEqual([{ path: '/p~1q~0r', message: 'expected string, got number' }]);
+  });
+
+  it('steps through an array in a pointer by index, and refuses any other array step', () => {
+    const a = { oneOf: [{ type: 'string' }, { type: 'object', properties: { n: { type: 'number' } } }] };
+    const withRef = (ref: string) => createValidator({ 'a.schema.json': a, 'b.schema.json': { $ref: ref } });
+    expect(withRef('a.schema.json#/oneOf/0')('b.schema.json', 'x')).toEqual([]);
+    expect(withRef('a.schema.json#/oneOf/0')('b.schema.json', 1)).toEqual([
+      { path: '', message: 'expected string, got number' },
+    ]);
+    expect(withRef('a.schema.json#/oneOf/1/properties/n')('b.schema.json', 'x')).toEqual([
+      { path: '', message: 'expected number, got string' },
+    ]);
+    for (const step of ['2', '-1', '01', '+0', '0x0', '', 'type']) {
+      expect(() => withRef(`a.schema.json#/oneOf/${step}`)).toThrow('names no loaded schema');
+    }
+  });
+
+  it('applies minimum and maximum only to numbers', () => {
+    expect(errorsFor({ minimum: 1, maximum: 2 }, '0')).toEqual([]);
+    expect(errorsFor({ minimum: 1, maximum: 2 }, 0)).toEqual([{ path: '', message: 'must be at least 1' }]);
+    expect(errorsFor({ minimum: 1, maximum: 2 }, 3)).toEqual([{ path: '', message: 'must be at most 2' }]);
   });
 
   it('throws when validate names a schema it was not given', () => {

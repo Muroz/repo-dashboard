@@ -1,0 +1,36 @@
+{
+  "type": "thread",
+  "id": "job-2026.12.06_1",
+  "acceptsText": true,
+  "messages": [
+    {
+      "id": "m1",
+      "from": "plugin",
+      "time": "2026-12-06T10:00:00Z",
+      "body": [
+        { "type": "progress", "phase": "build", "fraction": 1 },
+        { "type": "document", "markdown": "Build finished." }
+      ]
+    },
+    {
+      "id": "m2",
+      "from": "user",
+      "time": "2026-12-06T10:01:30.250+01:00",
+      "body": [{ "type": "document", "markdown": "Looks good." }]
+    },
+    {
+      "id": "m3",
+      "from": "plugin",
+      "time": "2026-12-06T10:02:00Z",
+      "body": [
+        {
+          "type": "decision",
+          "id": "merge-gate",
+          "title": "Merge the branch?",
+          "summary": "Ready to merge.",
+          "options": [{ "id": "merge", "label": "Merge" }]
+        }
+      ]
+    }
+  ]
+}

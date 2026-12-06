@@ -1,0 +1,29 @@
+{
+  "id": "flows",
+  "name": "Flows",
+  "version": "2.0.0",
+  "protocolVersion": 1,
+  "contributions": [
+    { "kind": "repo.card", "id": "flow-badge", "title": "Flow", "view": "summary" },
+    { "kind": "repo.page", "id": "flow-detail", "title": "Flow detail", "view": "detail" },
+    { "kind": "nav.page", "id": "flow-jobs", "title": "Flow jobs", "view": "jobs" }
+  ],
+  "settingsFields": [],
+  "capabilities": { "writesFiles": true, "usesNetwork": false, "runsCommandsInRepos": true },
+  "actions": [
+    {
+      "id": "build",
+      "label": "Build",
+      "scope": "repo",
+      "inputs": [
+        { "id": "target", "label": "Target", "type": "select", "options": ["debug", "release"] },
+        { "id": "clean", "label": "Clean first", "type": "boolean", "description": "Delete build output before building." }
+      ],
+      "confirm": "Build this repo?",
+      "cancellable": true,
+      "acceptsText": true,
+      "sample": true
+    },
+    { "id": "sync-all", "label": "Sync all", "scope": "none" }
+  ]
+}

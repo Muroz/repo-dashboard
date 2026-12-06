@@ -1,0 +1,5 @@
+{
+  "protocolVersion": 1,
+  "primitives": [],
+  "actions": [{ "label": "Open", "target": { "url": "https://example.com" } }]
+}

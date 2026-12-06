@@ -1,0 +1,16 @@
+{
+  "protocolVersion": 1,
+  "primitives": [],
+  "openDecisions": [
+    {
+      "jobId": "../x",
+      "decision": {
+        "type": "decision",
+        "id": "merge-gate",
+        "title": "Merge the branch?",
+        "summary": "Ready.",
+        "options": [{ "id": "merge", "label": "Merge" }]
+      }
+    }
+  ]
+}

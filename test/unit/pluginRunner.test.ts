@@ -20,7 +20,7 @@ import { loadSchemas } from '../../protocol/validate.mjs';
 import { hashPluginFiles, MANIFEST_FILE, MANIFEST_MAX_BYTES } from '../../src/main/plugins/pluginHash';
 import { openPage, type OpenPageDeps } from '../../src/main/plugins/pluginIpc';
 import * as statusCache from '../../src/main/plugins/statusCache';
-import { PROTOCOL_SCHEMAS } from '../../src/main/plugins/protocolSchemas';
+import { PROTOCOL_SCHEMAS, PROTOCOL_SCHEMAS_V1 } from '../../src/main/plugins/protocolSchemas';
 import {
   createPluginRunner,
   describeForReview,
@@ -212,6 +212,17 @@ describe('protocolSchemas', () => {
     ];
     expect(Object.keys(PROTOCOL_SCHEMAS).sort()).toEqual(listing.sort());
     expect(PROTOCOL_SCHEMAS).toEqual(loadSchemas(schemasDir));
+  });
+
+  it('holds the version 1 set: the version 0 files with each file in protocol/schemas/v1/ in place of its namesake', () => {
+    const v1Dir = path.join(schemasDir, 'v1');
+    const v1Listing = readdirSync(v1Dir).filter((name) => name.endsWith('.json'));
+    expect(v1Listing.sort()).toEqual(
+      ['decision', 'describe', 'progress', 'status', 'thread'].map((name) => `${name}.schema.json`),
+    );
+    const listing = new Set([...Object.keys(loadSchemas(schemasDir)), ...v1Listing]);
+    expect(Object.keys(PROTOCOL_SCHEMAS_V1).sort()).toEqual([...listing].sort());
+    expect(PROTOCOL_SCHEMAS_V1).toEqual({ ...loadSchemas(schemasDir), ...loadSchemas(v1Dir) });
   });
 });
 

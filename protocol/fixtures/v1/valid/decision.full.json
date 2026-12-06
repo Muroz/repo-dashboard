@@ -1,0 +1,15 @@
+{
+  "type": "decision",
+  "id": "merge-gate",
+  "title": "Merge the branch?",
+  "summary": "The build passed. Review the diff, then pick one:\n\n- **Merge** lands it.\n- **Revise** sends your notes back.",
+  "options": [
+    { "id": "merge", "label": "Merge" },
+    { "id": "revise", "label": "Revise" },
+    { "id": "discard", "label": "Discard" }
+  ],
+  "discards": ["discard"],
+  "requiresNotes": ["revise"],
+  "detail": { "type": "document", "title": "Change summary", "markdown": "## Files\n\n- `src/app.ts`" },
+  "jobName": "Build main"
+}

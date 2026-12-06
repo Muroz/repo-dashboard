@@ -1,0 +1,13 @@
+{
+  "type": "thread",
+  "id": "job-1",
+  "acceptsText": false,
+  "messages": [
+    {
+      "id": "m1",
+      "from": "plugin",
+      "time": "2026-12-06T10:00:00Z",
+      "body": [{ "type": "thread", "id": "job-2", "acceptsText": false, "messages": [] }]
+    }
+  ]
+}

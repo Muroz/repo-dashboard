@@ -80,12 +80,13 @@ const expectedErrorPaths: Record<string, string[]> = {
 };
 
 describe('protocol schema files', () => {
-  it('holds describe, status and manifest, and the seven primitives under primitives/', () => {
+  it('holds describe, status and manifest, the seven primitives under primitives/ and the v1/ folder', () => {
     expect(readdirSync(new URL('schemas/', protocolDir)).sort()).toEqual([
       'describe.schema.json',
       'manifest.schema.json',
       'primitives',
       'status.schema.json',
+      'v1',
     ]);
     expect(readdirSync(new URL('schemas/primitives/', protocolDir)).sort()).toEqual(
       ['badge', 'code', 'diff', 'document', 'list', 'stats', 'table'].map((name) => `${name}${SCHEMA_SUFFIX}`),
@@ -466,5 +467,407 @@ describe('schema rules', () => {
     expect(validate('status.schema.json', { protocolVersion: 0, primitives: [], actions })).toEqual([
       { path: '/actions/0/target/url', message: 'is not allowed' },
     ]);
+  });
+});
+
+// Protocol version 1 (ADR-0055): the version 0 files, with each file in
+// schemas/v1/ taking the place of the version 0 file of the same name.
+const v1SchemaDir = new URL('schemas/v1/', protocolDir);
+const v1Schemas = { ...schemas, ...loadSchemas(fileURLToPath(v1SchemaDir)) };
+const validateV1 = createValidator(v1Schemas);
+const v1SchemaNames = readdirSync(v1SchemaDir)
+  .filter((file) => file.endsWith(SCHEMA_SUFFIX))
+  .map((file) => file.slice(0, -SCHEMA_SUFFIX.length))
+  .sort();
+
+function v1FixtureFiles(kind: 'valid' | 'invalid'): string[] {
+  return readdirSync(new URL(`fixtures/v1/${kind}/`, protocolDir)).sort();
+}
+
+function readV1Fixture(kind: 'valid' | 'invalid', file: string): unknown {
+  return JSON.parse(readFileSync(new URL(`fixtures/v1/${kind}/${file}`, protocolDir), 'utf8'));
+}
+
+const expectedV1ErrorPaths: Record<string, string[]> = {
+  'decision.no-options.json': ['/options'],
+  'describe.action-no-id.json': ['/actions/0/id'],
+  'describe.action-no-label.json': ['/actions/0/label'],
+  'describe.action-no-scope.json': ['/actions/0/scope'],
+  'describe.duplicate-action-id.json': ['/actions/1/id'],
+  'describe.input-secret.json': ['/actions/0/inputs/0/type', '/actions/0/inputs/0'],
+  'describe.protocol-version.json': ['/protocolVersion'],
+  'progress.fraction-above-one.json': ['/fraction'],
+  'status.bad-job-id.json': ['/openDecisions/0/jobId'],
+  'status.page-and-run.json': ['/actions/0/target'],
+  'status.target-url.json': ['/actions/0/target/url', '/actions/0/target'],
+  'thread.nested-thread.json': ['/messages/0/body/0'],
+};
+
+describe('protocol version 1 schema files', () => {
+  it('holds describe and status for version 1 and the decision, progress and thread primitives', () => {
+    expect(v1SchemaNames).toEqual(['decision', 'describe', 'progress', 'status', 'thread']);
+  });
+
+  it('keeps every version 0 file in the version 1 set and adds the three primitives', () => {
+    expect(Object.keys(v1Schemas).sort()).toEqual(
+      [...new Set([...Object.keys(schemas), ...v1SchemaNames.map((name) => `${name}${SCHEMA_SUFFIX}`)])].sort(),
+    );
+    expect(v1Schemas['badge.schema.json']).toBe(schemas['badge.schema.json']);
+    expect(v1Schemas['describe.schema.json']).not.toBe(schemas['describe.schema.json']);
+  });
+});
+
+describe('protocol version 1 fixtures', () => {
+  for (const file of v1FixtureFiles('valid')) {
+    it(`v1/valid/${file} passes ${schemaOf(file)}${SCHEMA_SUFFIX}`, () => {
+      expect(validateV1(`${schemaOf(file)}${SCHEMA_SUFFIX}`, readV1Fixture('valid', file))).toEqual([]);
+    });
+  }
+
+  for (const file of v1FixtureFiles('invalid')) {
+    it(`v1/invalid/${file} fails ${schemaOf(file)}${SCHEMA_SUFFIX} at the expected paths`, () => {
+      const errors = validateV1(`${schemaOf(file)}${SCHEMA_SUFFIX}`, readV1Fixture('invalid', file));
+      expect(errors).not.toEqual([]);
+      expect(errors.map((error) => error.path)).toEqual(expectedV1ErrorPaths[file]);
+    });
+  }
+
+  it('lists expected error paths for exactly the invalid fixtures on disk', () => {
+    expect(Object.keys(expectedV1ErrorPaths).sort()).toEqual(v1FixtureFiles('invalid'));
+  });
+
+  it('gives every version 1 schema a valid and an invalid fixture, and every fixture a version 1 schema', () => {
+    expect(coverageProblems(v1SchemaNames, v1FixtureFiles('valid'), v1FixtureFiles('invalid'))).toEqual([]);
+  });
+
+  it('holds the fixtures ADR-0055 clause 4 names: an action missing each required key, a nested thread and a url target', () => {
+    for (const [file, key] of [
+      ['describe.action-no-id.json', 'id'],
+      ['describe.action-no-label.json', 'label'],
+      ['describe.action-no-scope.json', 'scope'],
+    ] as const) {
+      const { actions } = readV1Fixture('invalid', file) as { actions: Record<string, unknown>[] };
+      expect(actions).toHaveLength(1);
+      expect(Object.keys(actions[0] ?? {})).not.toContain(key);
+    }
+    expect(readV1Fixture('invalid', 'thread.nested-thread.json')).toMatchObject({
+      messages: [{ body: [{ type: 'thread' }] }],
+    });
+    expect(readV1Fixture('invalid', 'status.target-url.json')).toMatchObject({
+      actions: [{ target: { url: 'https://example.com' } }],
+    });
+  });
+});
+
+describe('protocol version 1 schema rules', () => {
+  const describeBase = { ...(readFixture('valid', 'describe.minimal.json') as Record<string, unknown>), protocolVersion: 1 };
+  const action = { id: 'build', label: 'Build', scope: 'repo' };
+  const withActions = (...actions: unknown[]) => ({ ...describeBase, actions });
+  const statusBase = { protocolVersion: 1, primitives: [] };
+  const decision = readV1Fixture('valid', 'decision.full.json') as Record<string, unknown>;
+  const message = { id: 'm1', from: 'plugin', time: '2026-12-06T10:00:00Z', body: [] };
+  const thread = (...messages: unknown[]) => ({ type: 'thread', id: 'job-1', acceptsText: false, messages });
+  const idPattern = 'must match ^[a-z0-9][a-z0-9-]*$';
+  const oneOfNone = (path: string) => ({ path, message: 'must match exactly one oneOf schema, matched 0' });
+
+  // The version 1 set loads schemas/v1/describe.schema.json under the version 0
+  // name, so a bare-name $ref can't reach the version 0 describe. The v1 file
+  // repeats its fields instead, and action inputs point at the repeated
+  // settings field. These checks keep each copy equal to the version 0 rule.
+  it('copies every version 0 describe rule unchanged, including the settings field that action inputs use', () => {
+    type Schema = { properties: Record<string, unknown>; required: string[] };
+    const v0 = schemas['describe.schema.json'] as Schema;
+    const v1 = v1Schemas['describe.schema.json'] as Schema;
+    const v0Keys = Object.keys(v0.properties);
+    expect(v0Keys.length).toBeGreaterThan(0);
+    for (const key of v0Keys.filter((name) => name !== 'protocolVersion')) {
+      expect(v1.properties[key], key).toEqual(v0.properties[key]);
+    }
+    expect((v1.properties.settingsFields as { items: unknown }).items).toEqual(
+      (v0.properties.settingsFields as { items: unknown }).items,
+    );
+    expect(v1.required).toEqual(v0.required);
+  });
+
+  it('accepts every version 0 valid describe fixture once it declares version 1', () => {
+    for (const file of fixtureFiles('valid').filter((name) => schemaOf(name) === 'describe')) {
+      const value = { ...(readFixture('valid', file) as Record<string, unknown>), protocolVersion: 1 };
+      expect(validateV1('describe.schema.json', value)).toEqual([]);
+    }
+  });
+
+  it('rejects every version 0 invalid describe fixture at the same paths once it declares version 1', () => {
+    const files = fixtureFiles('invalid').filter(
+      (name) => schemaOf(name) === 'describe' && name !== 'describe.protocol-version.json',
+    );
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const value = { ...(readFixture('invalid', file) as Record<string, unknown>), protocolVersion: 1 };
+      expect(validateV1('describe.schema.json', value)).toEqual(validate('describe.schema.json', readFixture('invalid', file)));
+    }
+  });
+
+  it('requires protocolVersion 1 in describe and status', () => {
+    expect(validateV1('describe.schema.json', { ...describeBase, protocolVersion: 0 })).toEqual([
+      { path: '/protocolVersion', message: 'must equal 1' },
+    ]);
+    expect(validateV1('status.schema.json', { protocolVersion: 0, primitives: [] })).toEqual([
+      { path: '/protocolVersion', message: 'must equal 1' },
+    ]);
+  });
+
+  it('validates a folder manifest against the version 1 describe', () => {
+    const manifest = { ...(readFixture('valid', 'manifest.folder.json') as Record<string, unknown>), protocolVersion: 1 };
+    expect(validateV1('manifest.schema.json', { ...manifest, actions: [action] })).toEqual([]);
+    expect(validateV1('manifest.schema.json', { ...manifest, actions: [{ id: 'build' }] })).toEqual([
+      { path: '/actions/0/label', message: 'is required' },
+      { path: '/actions/0/scope', message: 'is required' },
+    ]);
+  });
+
+  it('accepts an action with only its required keys, and each scope', () => {
+    expect(validateV1('describe.schema.json', withActions(action, { ...action, id: 'sync', scope: 'none' }))).toEqual([]);
+  });
+
+  it('rejects a bad value for each action key', () => {
+    const rows: [Record<string, unknown>, { path: string; message: string }][] = [
+      [{ id: 'Build' }, { path: '/actions/0/id', message: idPattern }],
+      [{ id: 'a'.repeat(65) }, { path: '/actions/0/id', message: 'must have at most 64 characters' }],
+      [{ label: '' }, { path: '/actions/0/label', message: 'must have at least 1 characters' }],
+      [{ scope: 'global' }, { path: '/actions/0/scope', message: 'must be one of ["repo","none"]' }],
+      [{ confirm: true }, { path: '/actions/0/confirm', message: 'expected string, got boolean' }],
+      [{ cancellable: 'yes' }, { path: '/actions/0/cancellable', message: 'expected boolean, got string' }],
+      [{ acceptsText: 1 }, { path: '/actions/0/acceptsText', message: 'expected boolean, got number' }],
+      [{ sample: null }, { path: '/actions/0/sample', message: 'expected boolean, got null' }],
+      [{ inputs: {} }, { path: '/actions/0/inputs', message: 'expected array, got object' }],
+      [{ command: 'ls' }, { path: '/actions/0/command', message: 'is not allowed' }],
+    ];
+    for (const [change, error] of rows) {
+      expect(validateV1('describe.schema.json', withActions({ ...action, ...change }))).toEqual([error]);
+    }
+  });
+
+  it('checks action inputs with the settings field rules', () => {
+    const inputErrors = (...inputs: unknown[]) => validateV1('describe.schema.json', withActions({ ...action, inputs }));
+    for (const type of ['text', 'boolean', 'number']) {
+      expect(inputErrors({ id: 'f', label: 'F', type })).toEqual([]);
+    }
+    expect(inputErrors({ id: 'f', label: 'F', type: 'select', options: ['a'] })).toEqual([]);
+    expect(inputErrors({ id: 'f', label: 'F', type: 'select' })).toEqual([oneOfNone('/actions/0/inputs/0')]);
+    expect(inputErrors({ id: 'f', label: 'F', type: 'text', options: ['a'] })).toEqual([oneOfNone('/actions/0/inputs/0')]);
+    expect(inputErrors({ id: 'f', label: 'F', type: 'text' }, { id: 'f', label: 'G', type: 'text' })).toEqual([
+      { path: '/actions/0/inputs/1/id', message: 'must be unique, but item 0 has the same value' },
+    ]);
+  });
+
+  it('allows an action id that a contribution also uses', () => {
+    const value = { ...withActions(action), contributions: [{ kind: 'repo.page', id: 'build', title: 'Build' }] };
+    expect(validateV1('describe.schema.json', value)).toEqual([]);
+  });
+
+  it('accepts a page or a run target, and zero to two actions', () => {
+    const targets = [{ page: 'detail' }, { run: 'build' }];
+    for (const target of targets) {
+      expect(validateV1('status.schema.json', { ...statusBase, actions: [{ label: 'Go', target }] })).toEqual([]);
+    }
+    for (const count of [0, 1, 2]) {
+      const actions = Array.from({ length: count }, (_, index) => ({ label: 'Go', target: targets[index % 2] }));
+      expect(validateV1('status.schema.json', { ...statusBase, actions })).toEqual([]);
+    }
+  });
+
+  it('rejects a third action, an empty target, a command target and a bad run id', () => {
+    const go = (target: unknown) => ({ label: 'Go', target });
+    expect(validateV1('status.schema.json', { ...statusBase, actions: [go({ run: 'a' }), go({ run: 'b' }), go({ run: 'c' })] })).toEqual([
+      { path: '/actions', message: 'must have at most 2 items' },
+    ]);
+    expect(validateV1('status.schema.json', { ...statusBase, actions: [go({})] })).toEqual([oneOfNone('/actions/0/target')]);
+    expect(validateV1('status.schema.json', { ...statusBase, actions: [go({ command: 'ls' })] })).toEqual([
+      { path: '/actions/0/target/command', message: 'is not allowed' },
+      oneOfNone('/actions/0/target'),
+    ]);
+    for (const run of ['', '-x', 'Build', 'a/b']) {
+      expect(validateV1('status.schema.json', { ...statusBase, actions: [go({ run })] })).toEqual([
+        { path: '/actions/0/target/run', message: idPattern },
+      ]);
+    }
+  });
+
+  it('checks the job id pattern and the decision in each open decision', () => {
+    const open = (jobId: unknown, entryDecision: unknown = decision) => ({
+      ...statusBase,
+      openDecisions: [{ jobId, decision: entryDecision }],
+    });
+    const jobIdPattern = 'must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$';
+    for (const jobId of ['a', 'Job_1.2-x', 'a'.repeat(64)]) {
+      expect(validateV1('status.schema.json', open(jobId))).toEqual([]);
+    }
+    for (const jobId of ['', '.x', '-x', 'a/b', '../x', 'a b', 'a'.repeat(65)]) {
+      expect(validateV1('status.schema.json', open(jobId))).toEqual([{ path: '/openDecisions/0/jobId', message: jobIdPattern }]);
+    }
+    expect(validateV1('status.schema.json', open('a', { ...decision, type: 'badge' }))).toEqual([
+      { path: '/openDecisions/0/decision/type', message: 'must equal "decision"' },
+    ]);
+    expect(validateV1('status.schema.json', { ...statusBase, openDecisions: [{ jobId: 'a' }] })).toEqual([
+      { path: '/openDecisions/0/decision', message: 'is required' },
+    ]);
+    expect(validateV1('status.schema.json', { ...statusBase, openDecisions: [{ jobId: 'a', decision, repo: '/x' }] })).toEqual([
+      { path: '/openDecisions/0/repo', message: 'is not allowed' },
+    ]);
+  });
+
+  it('requires each decision field', () => {
+    for (const key of ['type', 'id', 'title', 'summary', 'options']) {
+      const value = { ...decision };
+      delete value[key];
+      expect(validateV1('decision.schema.json', value)).toEqual([{ path: `/${key}`, message: 'is required' }]);
+    }
+  });
+
+  it('rejects a bad value for each decision key', () => {
+    const rows: [Record<string, unknown>, { path: string; message: string }[]][] = [
+      [{ id: 'Merge Gate' }, [{ path: '/id', message: idPattern }]],
+      [{ title: '' }, [{ path: '/title', message: 'must have at least 1 characters' }]],
+      [{ summary: ['x'] }, [{ path: '/summary', message: 'expected string, got array' }]],
+      [{ options: [{ id: 'merge' }] }, [{ path: '/options/0/label', message: 'is required' }]],
+      [{ options: [{ label: 'Merge' }] }, [{ path: '/options/0/id', message: 'is required' }]],
+      [
+        { options: [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }] },
+        [{ path: '/options/1/id', message: 'must be unique, but item 0 has the same value' }],
+      ],
+      [{ options: [{ id: 'a', label: 'A', tone: 'error' }] }, [{ path: '/options/0/tone', message: 'is not allowed' }]],
+      [{ discards: 'discard' }, [{ path: '/discards', message: 'expected array, got string' }]],
+      [{ requiresNotes: ['Revise'] }, [{ path: '/requiresNotes/0', message: idPattern }]],
+      [
+        { detail: { type: 'badge', label: 'x' } },
+        [
+          { path: '/detail/markdown', message: 'is required' },
+          { path: '/detail/type', message: 'must equal "document"' },
+          { path: '/detail/label', message: 'is not allowed' },
+        ],
+      ],
+      [{ jobName: 1 }, [{ path: '/jobName', message: 'expected string, got number' }]],
+      [{ html: '<b>' }, [{ path: '/html', message: 'is not allowed' }]],
+    ];
+    for (const [change, errors] of rows) {
+      expect(validateV1('decision.schema.json', { ...decision, ...change })).toEqual(errors);
+    }
+  });
+
+  it('accepts a decision with only its required fields', () => {
+    const { type, id, title, summary } = decision;
+    expect(validateV1('decision.schema.json', { type, id, title, summary, options: [{ id: 'ok', label: 'OK' }] })).toEqual([]);
+  });
+
+  it('accepts a progress fraction from 0 to 1 and rejects one outside', () => {
+    const progress = (fraction: unknown) => ({ type: 'progress', phase: 'build', fraction });
+    for (const fraction of [0, 0.5, 1]) {
+      expect(validateV1('progress.schema.json', progress(fraction))).toEqual([]);
+    }
+    expect(validateV1('progress.schema.json', progress(-0.1))).toEqual([{ path: '/fraction', message: 'must be at least 0' }]);
+    expect(validateV1('progress.schema.json', progress(1.01))).toEqual([{ path: '/fraction', message: 'must be at most 1' }]);
+    expect(validateV1('progress.schema.json', progress('50%'))).toEqual([
+      { path: '/fraction', message: 'expected number, got string' },
+    ]);
+  });
+
+  it('requires a progress phase and string lines, and allows no other key', () => {
+    expect(validateV1('progress.schema.json', { type: 'progress', phase: '' })).toEqual([]);
+    expect(validateV1('progress.schema.json', { type: 'progress' })).toEqual([{ path: '/phase', message: 'is required' }]);
+    expect(validateV1('progress.schema.json', { type: 'progress', phase: 'x', lines: ['a', 2] })).toEqual([
+      { path: '/lines/1', message: 'expected string, got number' },
+    ]);
+    expect(validateV1('progress.schema.json', { type: 'progress', phase: 'x', percent: 5 })).toEqual([
+      { path: '/percent', message: 'is not allowed' },
+    ]);
+  });
+
+  it('accepts every version 0 primitive, a decision and a progress in a thread message body', () => {
+    const primitives = [
+      ...fixtureFiles('valid')
+        .filter((file) => !['describe', 'manifest', 'status'].includes(schemaOf(file)))
+        .map((file) => readFixture('valid', file)),
+      readV1Fixture('valid', 'decision.full.json'),
+      readV1Fixture('valid', 'progress.fraction.json'),
+    ];
+    expect(primitives).toHaveLength(9);
+    expect(validateV1('thread.schema.json', thread({ ...message, body: primitives }))).toEqual([]);
+  });
+
+  it('requires each thread and message field', () => {
+    for (const key of ['type', 'id', 'acceptsText', 'messages']) {
+      const value: Record<string, unknown> = thread();
+      delete value[key];
+      expect(validateV1('thread.schema.json', value)).toEqual([{ path: `/${key}`, message: 'is required' }]);
+    }
+    for (const key of ['id', 'from', 'time', 'body']) {
+      const value: Record<string, unknown> = { ...message };
+      delete value[key];
+      expect(validateV1('thread.schema.json', thread(value))).toEqual([{ path: `/messages/0/${key}`, message: 'is required' }]);
+    }
+  });
+
+  it('rejects a bad thread or message value', () => {
+    expect(validateV1('thread.schema.json', { ...thread(), acceptsText: 'yes' })).toEqual([
+      { path: '/acceptsText', message: 'expected boolean, got string' },
+    ]);
+    expect(validateV1('thread.schema.json', thread({ ...message, from: 'app' }))).toEqual([
+      { path: '/messages/0/from', message: 'must be one of ["plugin","user"]' },
+    ]);
+    expect(validateV1('thread.schema.json', thread({ ...message, html: '<b>' }))).toEqual([
+      { path: '/messages/0/html', message: 'is not allowed' },
+    ]);
+    expect(validateV1('thread.schema.json', thread({ ...message, body: [{ type: 'chart' }] }))).toEqual([
+      oneOfNone('/messages/0/body/0'),
+    ]);
+  });
+
+  it('accepts ISO 8601 date-times with a zone, at the edge of each range', () => {
+    for (const time of [
+      '2026-12-06T10:00:00Z',
+      '2026-12-06T10:00:00.123Z',
+      '2026-12-06T10:00:00+05:30',
+      '2026-01-01T00:00:00Z',
+      '2026-12-31T23:59:59Z',
+      '2026-01-31T00:00:00Z',
+      '2026-02-28T00:00:00Z',
+      '2028-02-29T00:00:00Z',
+      '2026-04-30T00:00:00Z',
+      '2026-07-31T00:00:00Z',
+      '2026-08-31T00:00:00Z',
+      '2026-10-31T00:00:00Z',
+      '2026-12-06T10:00:00-23:59',
+      '2026-12-06T10:00:00+00:00',
+    ]) {
+      expect(validateV1('thread.schema.json', thread({ ...message, time }))).toEqual([]);
+    }
+  });
+
+  it('rejects time text that is not an ISO 8601 date-time, or names a date or time that cannot exist', () => {
+    for (const time of [
+      '2026-12-06',
+      '2026-12-06 10:00:00Z',
+      '2026-12-06T10:00:00',
+      'yesterday',
+      '2026-12-06T10:00:00Zjunk',
+      '2026-00-06T10:00:00Z',
+      '2026-13-06T10:00:00Z',
+      '2026-12-00T10:00:00Z',
+      '2026-12-32T10:00:00Z',
+      '2026-02-30T10:00:00Z',
+      '2026-04-31T10:00:00Z',
+      '2026-06-31T10:00:00Z',
+      '2026-09-31T10:00:00Z',
+      '2026-11-31T10:00:00Z',
+      '2026-12-06T24:00:00Z',
+      '2026-12-06T10:60:00Z',
+      '2026-12-06T10:00:60Z',
+      '2026-12-06T10:00:00+24:00',
+      '2026-12-06T10:00:00+05:60',
+    ]) {
+      expect(validateV1('thread.schema.json', thread({ ...message, time })).map((error) => error.path)).toEqual([
+        '/messages/0/time',
+      ]);
+    }
   });
 });

@@ -1,0 +1,7 @@
+{
+  "type": "decision",
+  "id": "merge-gate",
+  "title": "Merge the branch?",
+  "summary": "Ready.",
+  "options": []
+}

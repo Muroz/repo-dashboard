@@ -16,6 +16,8 @@ The JSON Schemas in `schemas/` are the contract. Where this prose and a schema d
 | `schemas/manifest.schema.json` | The `dashboard-plugin.json` file of a folder plugin. |
 | `schemas/primitives/*.schema.json` | One schema per view primitive. |
 | `fixtures/valid/`, `fixtures/invalid/` | Example outputs that must pass or fail their schema. |
+| `schemas/v1/*.schema.json` | The version 1 files. See [Version 1](#version-1). |
+| `fixtures/v1/valid/`, `fixtures/v1/invalid/` | Example version 1 outputs that must pass or fail their schema. |
 | `validate.mjs` | The validator. It imports only Node built-ins. |
 
 A fixture file is named `<schema>.<case>.json`. For example, `fixtures/invalid/badge.tone.json` is a badge with a tone the schema doesn't allow. `test/unit/protocolSchemas.test.ts` checks that every schema has at least one valid and one invalid fixture, that each valid fixture passes and that each invalid fixture fails.
@@ -195,6 +197,87 @@ When you approve a plugin, the app stores a SHA-256 hash of two files only: the 
 The app starts the plugin by its path. The plugin loads any other file it needs, such as a script or library beside the command, by its own path. The hashes don't cover those files.
 
 The hashes catch a file that changed between one review and the next. They don't catch a program on your machine that swaps a file between the app's check and the spawn. The app doesn't sandbox a plugin: the plugin runs with your full rights ([ADR-0048](../docs/flow/adr/0048-the-network-and-read-only-lockdowns-bind-the-app-s.md) clause 5).
+
+## Version 1
+
+Version 1 adds actions, which start long-running jobs, and three primitives that show a job: `decision`, `progress` and `thread`. Version 0 stays as it is, and the version 0 files keep their paths ([ADR-0055](../docs/flow/adr/0055-protocol-version-1-lives-in-protocol-beside-an-unc.md)).
+
+The version 1 schema set is every version 0 file, with each file in `schemas/v1/` taking the place of the version 0 file of the same name. So in version 1, `describe.schema.json` and `status.schema.json` are the files in `schemas/v1/`, the seven version 0 primitives are unchanged, and `manifest.schema.json` checks a manifest against the version 1 describe. Fixture names follow the version 0 rule, under `fixtures/v1/`.
+
+### Actions in describe
+
+A version 1 `describe` holds every version 0 field, with `protocolVersion` exactly `1`, plus an optional `actions` array. An action is a job that the user can start. Each action has these fields, and no others:
+
+- **`id`** (required): unique among the plugin's actions, matching `^[a-z0-9][a-z0-9-]*$`, at most 64 characters. An action may share an id with a contribution.
+- **`label`** (required): the text of the action's button. Not empty.
+- **`scope`** (required): `repo` for an action that runs on one repo, or `none` for one that runs without a repo.
+- **`inputs`**: form fields the user fills in before the job starts. Each follows the [settings field](#settings-fields) rules, and ids are unique within the action.
+- **`confirm`**: text the app shows for confirmation before it starts the job.
+- **`cancellable`**: `true` when the app may offer Cancel for a running job.
+- **`acceptsText`**: `true` when the job takes typed replies. The reply box itself follows the `acceptsText` of the job's [thread](#thread).
+- **`sample`**: `true` on the action that `plugin-check` runs to test the plugin's jobs ([ADR-0055](../docs/flow/adr/0055-protocol-version-1-lives-in-protocol-beside-an-unc.md) clause 8).
+
+`fixtures/v1/valid/describe.actions.json` shows every field.
+
+### The run target
+
+In version 1, a `status` action's `target` holds exactly one key: `page`, as in version 0, or `run`. `{ "run": "<action id>" }` starts the action with that id. Both ids match `^[a-z0-9][a-z0-9-]*$`. A target with both keys, with neither or with any other key fails the schema, such as `{ "url": "https://example.com" }`. A card still shows at most two actions.
+
+The schema checks only the shape. A `run` id must also name an action with `repo` scope in the same plugin's `describe` ([ADR-0058](../docs/flow/adr/0058-decision-progress-and-thread-render-as-fixed-app-c.md) clause 3), which the schema can't check.
+
+### Status in version 1
+
+Besides the run target, a version 1 `status` allows `protocolVersion` of exactly `1` and an optional `openDecisions` array. Each entry is an object with two required keys, and no others:
+
+- **`jobId`**: the id of a job waiting for an answer, matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+- **`decision`**: the [decision](#decision) the job waits on.
+
+### Decision
+
+A question that a job asks the user, answered by picking one option.
+
+| Field | Required | Rule |
+| --- | --- | --- |
+| `type` | yes | Exactly `decision`. |
+| `id` | yes | Matches `^[a-z0-9][a-z0-9-]*$`, at most 64 characters. |
+| `title` | yes | Not empty. Plain text. |
+| `summary` | yes | Markdown in the same subset as `document`. |
+| `options` | yes | At least one `{ "id", "label" }` object, with unique ids in the `id` pattern and a non-empty label. The first option is the main choice. |
+| `discards` | no | Option ids that throw work away, so the user confirms one before the app sends it. |
+| `requiresNotes` | no | Option ids that need the user's notes before they can be sent. |
+| `detail` | no | A `document` primitive with more detail. |
+| `jobName` | no | The name of the job that asks. |
+
+The schema doesn't check that `discards` and `requiresNotes` name ids from `options`. [ADR-0058](../docs/flow/adr/0058-decision-progress-and-thread-render-as-fixed-app-c.md) clause 6 sets how the app draws the options.
+
+### Progress
+
+How far a job has got.
+
+| Field | Required | Rule |
+| --- | --- | --- |
+| `type` | yes | Exactly `progress`. |
+| `phase` | yes | A label for the current step. |
+| `fraction` | no | A number from 0 to 1, both included. |
+| `lines` | no | Log lines, as strings. |
+
+### Thread
+
+A job's conversation between the plugin and the user.
+
+| Field | Required | Rule |
+| --- | --- | --- |
+| `type` | yes | Exactly `thread`. |
+| `id` | yes | A non-empty string. |
+| `acceptsText` | yes | `true` when the app shows a reply box. |
+| `messages` | yes | The messages, oldest first. May be empty. |
+
+Each message has four required fields, and no others:
+
+- **`id`**: a non-empty string.
+- **`from`**: `plugin` or `user`.
+- **`time`**: an ISO 8601 date and time with seconds and a zone, such as `2026-12-06T10:00:00Z` or `2026-12-06T10:00:00.250+01:00`. The schema refuses a month, day, hour, minute, second or zone offset out of range, and a day past the end of its month. It doesn't check leap years, so it accepts 29 February in any year.
+- **`body`**: a list of primitives. Each is one of the seven version 0 primitives, a `decision` or a `progress`. A body never holds another `thread` ([ADR-0058](../docs/flow/adr/0058-decision-progress-and-thread-render-as-fixed-app-c.md) clause 10).
 
 ## Changing the protocol
 

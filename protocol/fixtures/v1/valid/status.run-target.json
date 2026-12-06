@@ -1,0 +1,23 @@
+{
+  "protocolVersion": 1,
+  "primitives": [{ "type": "badge", "label": "Ready to build", "tone": "accent" }],
+  "actions": [
+    { "label": "Build", "target": { "run": "build" } },
+    { "label": "Open flow", "target": { "page": "flow-detail" } }
+  ],
+  "openDecisions": [
+    {
+      "jobId": "job-2026.12.06_1",
+      "decision": {
+        "type": "decision",
+        "id": "merge-gate",
+        "title": "Merge the branch?",
+        "summary": "All checks **passed**.",
+        "options": [
+          { "id": "merge", "label": "Merge" },
+          { "id": "revise", "label": "Revise" }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "id": "flows",
+  "name": "Flows",
+  "version": "2.0.0",
+  "protocolVersion": 0,
+  "contributions": [],
+  "settingsFields": [],
+  "capabilities": { "writesFiles": false, "usesNetwork": false, "runsCommandsInRepos": false },
+  "actions": [{ "id": "build", "label": "Build", "scope": "repo" }]
+}

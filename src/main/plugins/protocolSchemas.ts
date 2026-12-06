@@ -2,8 +2,8 @@
 // esbuild bundles them into the main process. `protocol/` stays their only
 // source (ADR-0046 clause 6). Keys are bare file names, as `loadSchemas` in
 // `protocol/validate.mjs` gives them, because a `$ref` names a schema that way.
-// A test checks that the keys match the folder listing, so add an import here
-// when you add a schema file.
+// Tests check that the keys of each set match the folder listing, so add an
+// import here when you add a schema file.
 
 import type { Schemas } from '../../../protocol/validate.mjs';
 import describe from '../../../protocol/schemas/describe.schema.json';
@@ -16,6 +16,11 @@ import document from '../../../protocol/schemas/primitives/document.schema.json'
 import list from '../../../protocol/schemas/primitives/list.schema.json';
 import stats from '../../../protocol/schemas/primitives/stats.schema.json';
 import table from '../../../protocol/schemas/primitives/table.schema.json';
+import decisionV1 from '../../../protocol/schemas/v1/decision.schema.json';
+import describeV1 from '../../../protocol/schemas/v1/describe.schema.json';
+import progressV1 from '../../../protocol/schemas/v1/progress.schema.json';
+import statusV1 from '../../../protocol/schemas/v1/status.schema.json';
+import threadV1 from '../../../protocol/schemas/v1/thread.schema.json';
 
 export const PROTOCOL_SCHEMAS: Schemas = {
   'describe.schema.json': describe,
@@ -28,4 +33,16 @@ export const PROTOCOL_SCHEMAS: Schemas = {
   'list.schema.json': list,
   'stats.schema.json': stats,
   'table.schema.json': table,
+};
+
+// Protocol version 1 (ADR-0055): the version 0 files, with each file in
+// `protocol/schemas/v1/` taking the place of the version 0 file of the same
+// name. The version 0 manifest schema stays and `$ref`s the version 1 describe.
+export const PROTOCOL_SCHEMAS_V1: Schemas = {
+  ...PROTOCOL_SCHEMAS,
+  'describe.schema.json': describeV1,
+  'status.schema.json': statusV1,
+  'decision.schema.json': decisionV1,
+  'progress.schema.json': progressV1,
+  'thread.schema.json': threadV1,
 };

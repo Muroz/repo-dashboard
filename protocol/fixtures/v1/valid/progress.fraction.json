@@ -1,0 +1,6 @@
+{
+  "type": "progress",
+  "phase": "build",
+  "fraction": 0.4,
+  "lines": ["Compiling 12 files", "Linking"]
+}
