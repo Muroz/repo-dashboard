@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { RepoDashboardApi, RepoDetails } from '../shared/types';
+import type { PluginRunResult, PluginStatus, RepoDashboardApi, RepoDetails } from '../shared/types';
 import { CommitsProvider } from './components/CommitListDisclosure';
 import { controlStyles } from './components/controlStyles';
 import { NotesProvider } from './components/EntryNote';
@@ -21,7 +21,15 @@ import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';
 import { PluginCardProvider } from './plugins/PluginCardSlot';
 import { PluginNavPage } from './plugins/PluginNavPage';
-import { createPluginStore, navPages, type NavPage, type PluginStore } from './store/pluginStore';
+import { PluginRepoPage } from './plugins/PluginRepoPage';
+import {
+  createPluginStore,
+  navPages,
+  type HeldContribution,
+  type NavPage,
+  type PluginState,
+  type PluginStore,
+} from './store/pluginStore';
 import { createScanStore, selectListedEntries, type ScanStore } from './store/scanStore';
 import { createWorktreeRowsStore, worktreeListsFromScan } from './store/worktreeRowsStore';
 import { OrphanedNotesView } from './views/OrphanedNotes';
@@ -97,7 +105,7 @@ const styles = stylex.create({
   },
 });
 
-type View = 'repos' | 'orphans' | 'settings' | 'pluginPage';
+type View = 'repos' | 'orphans' | 'settings' | 'pluginPage' | 'repoPage';
 
 /** Which `nav.page` is open: the plugin's stored path and the page id (ADR-0049 clause 14). */
 interface OpenNavPage {
@@ -105,8 +113,29 @@ interface OpenNavPage {
   pageId: string;
 }
 
+/** Which `repo.page` is open: the plugin's stored path, the page id and the realpath of the repo whose card opened it. */
+interface OpenRepoPage extends OpenNavPage {
+  repoRealpath: string;
+  /** True when the plugin declared no such page at the click. The page then shows a `STALE` card and App never calls main. */
+  missing: boolean;
+}
+
+const MISSING_PAGE: PluginRunResult<PluginStatus> = {
+  ok: false,
+  kind: 'STALE',
+  message: "The plugin's latest describe declares no such page.",
+  stderr: '',
+};
+const answerMissingPage = () => Promise.resolve(MISSING_PAGE);
+
 const isNavPage = (entry: NavPage, page: OpenNavPage | null): boolean =>
   page !== null && entry.pluginPath === page.pluginPath && entry.id === page.pageId;
+
+/** The `repo.page` contribution that `page` names, if its plugin is enabled and still declares it. */
+function findRepoPage(state: PluginState, page: OpenNavPage | null): HeldContribution | undefined {
+  if (page === null) return undefined;
+  return state.contributions.get(page.pluginPath)?.find((c) => c.kind === 'repo.page' && c.id === page.pageId);
+}
 
 /** The views with a text tab. Settings has a gear icon button instead (ADR-0034 clause 8). */
 const TEXT_VIEWS: readonly { id: View; label: string }[] = [
@@ -176,31 +205,59 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
 
   const [chosenView, setView] = useState<View>('repos');
   const [openNavPage, setOpenNavPage] = useState<OpenNavPage | null>(null);
+  const [openRepoPage, setOpenRepoPage] = useState<OpenRepoPage | null>(null);
   const navPage = chosenView === 'pluginPage' ? pageEntries.find((entry) => isNavPage(entry, openNavPage)) : undefined;
+  const repoPage = chosenView === 'repoPage' ? findRepoPage(pluginState, openRepoPage) : undefined;
+  // A missing page keeps its `STALE` card until Back, or until its plugin is
+  // no longer enabled.
+  const repoPageShown =
+    chosenView === 'repoPage' &&
+    openRepoPage !== null &&
+    (openRepoPage.missing ? pluginState.contributions.has(openRepoPage.pluginPath) : repoPage !== undefined);
   // A page the plugin store no longer lists, for example because its plugin
   // is no longer enabled, stops rendering (ADR-0047 clause 16). The repo list
   // shows instead, and the effect below forgets the page, so listing it again
   // doesn't reopen it.
-  const pageGone = chosenView === 'pluginPage' && navPage === undefined;
+  const pageGone = (chosenView === 'pluginPage' && navPage === undefined) || (chosenView === 'repoPage' && !repoPageShown);
   const view: View = pageGone ? 'repos' : chosenView;
   useEffect(() => {
     if (!pageGone) return;
     setView('repos');
     setOpenNavPage(null);
+    setOpenRepoPage(null);
   }, [pageGone]);
   // A `nav.page` takes no repo, so this never passes one (ADR-0049 clause 14).
   const openNavPageView = useCallback(
     (pluginPath: string, pageId: string) => api.plugins.openPage(pluginPath, pageId),
     [api],
   );
+  const openRepoPageView = useCallback(
+    (pluginPath: string, pageId: string, repoRealpath: string) => api.plugins.openPage(pluginPath, pageId, repoRealpath),
+    [api],
+  );
+  const backToRepos = useCallback(() => {
+    setView('repos');
+    setOpenRepoPage(null);
+  }, []);
 
+  // A card action may name a `nav.page` of the same plugin (ADR-0049 clause
+  // 11). Main answers `STALE` to a `nav.page` opened with a repo, so that
+  // target opens the plugin's nav page with no repo instead.
   const pluginCards = useMemo(
     () => ({
       state: pluginState,
-      openPage: (pluginPath: string, pageId: string, repoRealpath: string) =>
-        api.plugins.openPage(pluginPath, pageId, repoRealpath),
+      openPage: (pluginPath: string, pageId: string, repoRealpath: string) => {
+        if (pageEntries.some((entry) => isNavPage(entry, { pluginPath, pageId }))) {
+          setOpenNavPage({ pluginPath, pageId });
+          setView('pluginPage');
+          return;
+        }
+        const missing = findRepoPage(pluginState, { pluginPath, pageId }) === undefined;
+        setOpenRepoPage({ pluginPath, pageId, repoRealpath, missing });
+        setView('repoPage');
+      },
     }),
-    [api, pluginState],
+    [pluginState, pageEntries],
   );
 
   // Settings reads the roots only on mount. Bump `rootsAdded` after a picker
@@ -369,6 +426,19 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
           pluginPath={navPage.pluginPath}
           pageId={navPage.id}
           title={navPage.title ?? navPage.id}
+        />
+      )}
+      {repoPageShown && openRepoPage !== null && (
+        <PluginRepoPage
+          // A new key for another page or repo, so its call and result start fresh.
+          key={`${openRepoPage.pluginPath}\0${openRepoPage.pageId}\0${openRepoPage.repoRealpath}`}
+          openPage={openRepoPage.missing ? answerMissingPage : openRepoPageView}
+          pluginPath={openRepoPage.pluginPath}
+          pageId={openRepoPage.pageId}
+          repoRealpath={openRepoPage.repoRealpath}
+          title={repoPage?.title ?? openRepoPage.pageId}
+          repoName={state.entries.get(openRepoPage.repoRealpath)?.name ?? openRepoPage.repoRealpath}
+          onBack={backToRepos}
         />
       )}
       <div hidden={view !== 'settings'}>

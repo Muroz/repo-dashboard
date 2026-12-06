@@ -71,12 +71,12 @@ export function pluginStoreWith(plugins: readonly EnabledPlugin[], results: read
   return store;
 }
 
-const neverOpens: PluginCardContextValue['openPage'] = () => new Promise(() => {});
+const opensNothing: PluginCardContextValue['openPage'] = () => {};
 
 /** Gives the cards below it the store's live state, as `App` does. */
 export function PluginStoreProvider({
   store,
-  openPage = neverOpens,
+  openPage = opensNothing,
   children,
 }: {
   store: PluginStore;

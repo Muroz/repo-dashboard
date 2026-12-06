@@ -1,16 +1,17 @@
 // A card's `repo.card` slot (ADR-0049 clauses 9 and 10). It shows the first
 // plugin that applies to the repo, in settings order: its badge, at most two
 // actions that open that plugin's pages, and a +N button that lists the other
-// plugins in a dialog. The slot's height comes from `--plugin-card-slot-height`
-// in every state, and the dialog is an overlay, so nothing in the slot changes
-// the card's height. Every plugin string renders as a React text child or a
-// `title` attribute, never as markup (ADR-0049 clauses 2, 3 and 16).
+// plugins in a dialog. The slot's height comes from
+// `--plugin-card-slot-height` in every state, and the dialog is an overlay, so
+// nothing in the slot changes the card's height. Every plugin string renders
+// as a React text child or a `title` attribute, never as markup (ADR-0049
+// clauses 2, 3 and 16).
 
 import * as Dialog from '@radix-ui/react-dialog';
 import * as stylex from '@stylexjs/stylex';
-import { createContext, useContext, useRef, useState } from 'react';
+import { createContext, useContext } from 'react';
 import type { BadgePrimitive } from '../../shared/pluginViews';
-import type { PluginRunResult, PluginStatus } from '../../shared/types';
+import type { PluginStatus } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
 import { dialogStyles } from '../components/dialogStyles';
 import { formatRelative } from '../components/repoCard/format';
@@ -19,16 +20,17 @@ import { PluginCardSlotSkeleton } from '../components/skeletons/PluginCardSlotSk
 import { hasCardSlot, resultKey, type IncomingCardResult, type PluginState } from '../store/pluginStore';
 import { Badge } from './Badge';
 import { PLUGIN_ERROR_TITLES, PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
-import { PAGE_UNREACHABLE_MESSAGE } from './PluginNavPage';
 import { PLUGIN_TONE_COLORS } from './tones';
 
-type PageResult = PluginRunResult<PluginStatus>;
-
-/** What every card's slot reads: the plugin store's state and the bridge call that opens a plugin page. */
+/** What every card's slot reads: the plugin store's state and the handler that opens a plugin page. */
 export interface PluginCardContextValue {
   state: PluginState;
-  /** `PluginsApi.openPage`. A card action always passes the card's repo realpath (ADR-0049 clause 14). */
-  openPage(pluginPath: string, pageId: string, repoRealpath: string): Promise<PageResult>;
+  /**
+   * Opens the page `pageId` of the plugin at `pluginPath`. App opens a
+   * `repo.page` for `repoRealpath`, and a `nav.page` with no repo. The slot
+   * only names the page; App shows it and calls main.
+   */
+  openPage(pluginPath: string, pageId: string, repoRealpath: string): void;
 }
 
 const PluginCardContext = createContext<PluginCardContextValue | null>(null);
@@ -45,8 +47,6 @@ export const NEEDS_REVIEW_RESULT: FailedPluginRunResult = {
   message: 'A plugin file changed or went missing since you approved it, so the app turned the plugin off.',
   stderr: '',
 };
-
-const unreachable: FailedPluginRunResult = { ok: false, kind: 'SPAWN', message: PAGE_UNREACHABLE_MESSAGE, stderr: '' };
 
 /**
  * A plugin the slot can show for one repo. `result` is `null` for a plugin
@@ -173,19 +173,24 @@ export function PluginCardSlot(props: PluginCardSlotProps) {
 function SlotContent({ repoRealpath, loading, now, context }: PluginCardSlotProps & { context: PluginCardContextValue }) {
   const plugins = applicablePlugins(context.state, repoRealpath);
   const [first, ...others] = plugins;
-  const { error: openError, open } = useOpenError(context, repoRealpath, first);
 
   let content;
   if (first === undefined) {
     content = loading ? <PluginCardSlotSkeleton /> : null;
-  } else if (openError !== null) {
-    content = <PluginErrorCard oneLine result={openError} />;
   } else if (first.result === null) {
     content = <PluginErrorCard oneLine result={NEEDS_REVIEW_RESULT} />;
   } else if (!first.result.result.ok) {
     content = <PluginErrorCard oneLine result={first.result.result} />;
   } else {
-    content = <SlotRow result={first.result} status={first.result.result.value} now={now} onOpen={open} />;
+    const { pluginPath } = first;
+    content = (
+      <SlotRow
+        result={first.result}
+        status={first.result.result.value}
+        now={now}
+        onOpen={(pageId) => context.openPage(pluginPath, pageId, repoRealpath)}
+      />
+    );
   }
 
   return (
@@ -194,28 +199,6 @@ function SlotContent({ repoRealpath, loading, now, context }: PluginCardSlotProp
       {others.length > 0 && <MorePlugins plugins={others} />}
     </div>
   );
-}
-
-/**
- * The failed result of the last action click, or `null`. A click's error shows
- * only while the slot still shows the result it was made from, and only for
- * the newest click.
- */
-function useOpenError(context: PluginCardContextValue, repoRealpath: string, first: SlotPlugin | undefined) {
-  const [error, setError] = useState<{ from: IncomingCardResult; result: FailedPluginRunResult } | null>(null);
-  const latest = useRef(0);
-  const shown = first?.result ?? null;
-  const open = (pageId: string) => {
-    if (first === undefined || shown === null) return;
-    const request = ++latest.current;
-    const settle = (result: PageResult) => {
-      if (request !== latest.current) return;
-      setError(result.ok ? null : { from: shown, result });
-    };
-    setError(null);
-    context.openPage(first.pluginPath, pageId, repoRealpath).then(settle, () => settle(unreachable));
-  };
-  return { error: error !== null && error.from === shown ? error.result : null, open };
 }
 
 function SlotRow({

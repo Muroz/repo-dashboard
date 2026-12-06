@@ -981,7 +981,7 @@ describe('RepoCard plugin slot (ADR-0049 clauses 9 and 10)', () => {
   });
 
   it('renders only the first two actions, and a click calls openPage with the plugin path, page id and realpath', async () => {
-    const openPage = vi.fn(async (): Promise<PageResult> => okStatus('page'));
+    const openPage = vi.fn<PluginCardContextValue['openPage']>();
     const store = pluginStoreWith(
       [enabled(PLUGIN_A), enabled(PLUGIN_B)],
       [cardResult(PLUGIN_A, repo, okStatus('Alpha', actions)), cardResult(PLUGIN_B, repo, okStatus('Bravo', actions))],
@@ -1051,43 +1051,6 @@ describe('RepoCard plugin slot (ADR-0049 clauses 9 and 10)', () => {
   it('shows no age for a fresh result', () => {
     const store = pluginStoreWith([enabled(PLUGIN_A)], [cardResult(PLUGIN_A, repo, okStatus('Alpha'))]);
     expect(within(renderSlot(store)!).queryByTestId('plugin-card-age')).toBeNull();
-  });
-
-  it.each<[string, () => Promise<PageResult>, string]>([
-    ['a STALE result', async () => failed('STALE', 'The repo is not in the latest scan.'), 'STALE'],
-    ['a rejected call', () => Promise.reject(new Error('<b>bridge gone</b>')), 'SPAWN'],
-  ])('shows a PluginErrorCard in the slot after %s from openPage', async (_name, reply, kind) => {
-    const store = pluginStoreWith([enabled(PLUGIN_A)], [cardResult(PLUGIN_A, repo, okStatus('Alpha', actions))]);
-    const slot = renderSlot(store, { openPage: vi.fn(reply) })!;
-    await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: 'Open detail' })));
-    expect(errorCard(slot)?.getAttribute('data-kind')).toBe(kind);
-    expect(within(slot).queryByText('Alpha')).toBeNull();
-    expect(slot.textContent).not.toContain('bridge gone');
-  });
-
-  it('drops an action error when the slot shows a new result', async () => {
-    const store = pluginStoreWith([enabled(PLUGIN_A)], [cardResult(PLUGIN_A, repo, okStatus('Alpha', actions))]);
-    const slot = renderSlot(store, { openPage: async () => failed('STALE', 'old') })!;
-    await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: 'Open detail' })));
-    expect(errorCard(slot)?.getAttribute('data-kind')).toBe('STALE');
-
-    await act(async () => store.applyResult(cardResult(PLUGIN_A, repo, okStatus('Alpha again', actions))));
-    expect(errorCard(slot)).toBeNull();
-    expect(within(slot).getByText('Alpha again')).toBeTruthy();
-  });
-
-  it('ignores the reply to an older click once a newer click has answered', async () => {
-    let answerFirst: (result: PageResult) => void = () => {};
-    const openPage = vi
-      .fn<PluginCardContextValue['openPage']>()
-      .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
-      .mockImplementationOnce(async () => okStatus('page'));
-    const store = pluginStoreWith([enabled(PLUGIN_A)], [cardResult(PLUGIN_A, repo, okStatus('Alpha', actions))]);
-    const slot = renderSlot(store, { openPage })!;
-    await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: 'Open detail' })));
-    await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: 'Overview' })));
-    await act(async () => answerFirst(failed('STALE', 'late')));
-    expect(errorCard(slot)).toBeNull();
   });
 
   it('shows an error result from the scan as a one-line PluginErrorCard with the message in title', () => {

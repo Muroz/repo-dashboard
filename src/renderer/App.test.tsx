@@ -2,7 +2,7 @@
 
 import './notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   GroupList,
@@ -595,69 +595,285 @@ describe('App header', () => {
   });
 });
 
-describe('App plugin card slot', () => {
-  it("shows the store's card result on the repo's card and opens an action through the preload bridge", async () => {
-    const plugin = '/plugins/lint';
-    const repo = '/code/app';
-    let send: (event: ScanEvent) => void = () => {};
-    const openPage = vi.fn(async (): Promise<PluginRunResult<PluginStatus>> => ({ ok: false, kind: 'STALE', message: 'gone', stderr: '' }));
-    const withScan = new Proxy(api, {
-      get: (target, name, receiver) => {
-        if (name === 'onScanEvent') {
-          return (listener: (event: ScanEvent) => void) => {
-            send = listener;
-            return () => {};
-          };
-        }
-        if (name === 'plugins') return { openPage } as unknown as PluginsApi;
-        // The list waits for the first group load before it shows entries.
-        if (name === 'listGroups') return async () => ({ groups: [], members: [] });
-        return Reflect.get(target, name, receiver);
-      },
-    });
-    const plugins = createPluginStore();
-    plugins.setContributions([{ path: plugin, contributions: [{ kind: 'repo.card', id: 'card', title: 'Lint', view: 'card' }] }]);
-    render(<App api={withScan} plugins={plugins} />);
-    await act(async () => {
-      send({ type: 'scanStarted', roots: ['/code'], scanId: 1 });
-      send({ type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false });
-      send({
-        type: 'repoDetails',
-        scanId: 1,
-        id: repo,
-        details: {
-          head: { kind: 'branch', name: 'main' },
-          changes: { staged: 0, modified: 0, untracked: 0 },
-          upstream: null,
-          lastCommit: null,
-          remoteUrl: null,
-          webPageUrl: null,
-          normalizedRemoteUrl: null,
-          worktrees: [],
-          projectTypes: [],
-        },
-      });
-      send({ type: 'scanFinished' });
-      plugins.applyResult({
-        scanId: 1,
-        pluginPath: plugin,
-        viewId: 'card',
-        repoRealpath: repo,
-        result: {
-          ok: true,
-          value: {
-            protocolVersion: 0,
-            primitives: [{ type: 'badge', label: 'Lint clean', tone: 'success' }],
-            actions: [{ label: 'Open lint', target: { page: 'detail' } }],
-          },
-        },
-      });
-    });
+describe('App plugin repo pages', () => {
+  const PLUGIN = '/plugins/lint';
+  const REPO = '/code/app';
+  type PageResult = PluginRunResult<PluginStatus>;
 
-    const slot = within(screen.getByTestId('plugin-card-slot'));
-    expect(slot.getByText('Lint clean')).toBeTruthy();
-    await act(async () => void fireEvent.click(slot.getByRole('button', { name: 'Open lint' })));
-    expect(openPage.mock.calls).toEqual([[plugin, 'detail', repo]]);
-    expect(screen.getByTestId('plugin-card-slot').querySelector('[data-kind]')?.getAttribute('data-kind')).toBe('STALE');
+  const page = (text: string): PageResult => ({ ok: true, value: { protocolVersion: 0, primitives: [{ type: 'code', text }] } });
+
+  const lint: EnabledPlugin = {
+    path: PLUGIN,
+    contributions: [
+      { kind: 'repo.card', id: 'card', title: 'Lint', view: 'card' },
+      { kind: 'repo.page', id: 'detail', title: '<b>Lint detail</b>', view: 'detail' },
+      { kind: 'nav.page', id: 'overview', title: 'Lint overview', view: 'overview' },
+    ],
+  };
+
+  const defaultActions = [
+    { label: 'Open lint', target: { page: 'detail' } },
+    { label: 'Overview', target: { page: 'overview' } },
+  ];
+
+  function renderApp(
+    openPage: (...args: unknown[]) => Promise<PageResult>,
+    { strict = false, plugin = lint, actions = defaultActions } = {},
+  ) {
+    let send: (event: ScanEvent) => void = () => {};
+    const answers: Partial<RepoDashboardApi> = {
+      onScanEvent: (listener) => {
+        send = listener;
+        return () => {};
+      },
+      plugins: { openPage } as unknown as PluginsApi,
+      // The list waits for the first group load before it shows entries.
+      listGroups: async () => ({ groups: [], members: [] }),
+      getListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
+      updateListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
+    };
+    const withScan = new Proxy(api, { get: (target, name) => Reflect.get(answers, name) ?? Reflect.get(target, name) });
+    const plugins = createPluginStore();
+    plugins.setContributions([plugin]);
+    const app = () => <App api={withScan} plugins={plugins} />;
+    const { rerender } = render(strict ? <StrictMode>{app()}</StrictMode> : app());
+    const scan = () =>
+      act(async () => {
+        send({ type: 'scanStarted', roots: ['/code'], scanId: 1 });
+        send({ type: 'repoFound', id: REPO, name: 'app', path: REPO, realpath: REPO, displayPath: REPO, maybeWorktree: false });
+        send({
+          type: 'repoDetails',
+          scanId: 1,
+          id: REPO,
+          details: {
+            head: { kind: 'branch', name: 'main' },
+            // A change, so the repo stays listed under Has changes.
+            changes: { staged: 0, modified: 1, untracked: 0 },
+            upstream: null,
+            lastCommit: null,
+            remoteUrl: null,
+            webPageUrl: null,
+            normalizedRemoteUrl: null,
+            worktrees: [],
+            projectTypes: [],
+          },
+        });
+        send({ type: 'scanFinished' });
+        plugins.applyResult({
+          scanId: 1,
+          pluginPath: PLUGIN,
+          viewId: 'card',
+          repoRealpath: REPO,
+          result: {
+            ok: true,
+            value: {
+              protocolVersion: 0,
+              primitives: [{ type: 'badge', label: 'Lint clean', tone: 'success' }],
+              actions,
+            },
+          },
+        });
+      });
+    return { plugins, scan, send: (event: ScanEvent) => act(async () => send(event)), rerender: () => rerender(strict ? <StrictMode>{app()}</StrictMode> : app()) };
+  }
+
+  const slot = () => within(screen.getByTestId('plugin-card-slot'));
+  const openFromAction = () => act(async () => void fireEvent.click(slot().getByRole('button', { name: 'Open lint' })));
+  const pageRegion = () => screen.queryByRole('region', { name: '<b>Lint detail</b>' });
+  const back = () => act(async () => void fireEvent.click(within(pageRegion()!).getByRole('button', { name: 'Back' })));
+  const repoSearch = () => screen.getByLabelText<HTMLInputElement>('Search repos');
+  const hasChanges = () => screen.getByRole<HTMLInputElement>('checkbox', { name: 'Has changes' });
+  const listHidden = () => repoSearch().closest('[hidden]') !== null;
+
+  it('open the page from a card action with one openPage call, and render its primitives in place of the list', async () => {
+    const openPage = vi.fn(async () => page('no lint errors'));
+    const { scan } = renderApp(openPage);
+    await scan();
+    expect(openPage).not.toHaveBeenCalled();
+
+    await openFromAction();
+    expect(openPage.mock.calls).toEqual([[PLUGIN, 'detail', REPO]]);
+    const region = within(pageRegion()!);
+    // The title came from the plugin, so it shows as text.
+    expect(region.getByRole('heading').textContent).toBe('<b>Lint detail</b>');
+    expect(pageRegion()!.querySelector('b')).toBeNull();
+    expect(region.getByText('app').getAttribute('title')).toBe(REPO);
+    expect(region.getByText('no lint errors')).toBeTruthy();
+    expect(listHidden()).toBe(true);
+  });
+
+  it.each<[string, string, unknown[][], string | null]>([
+    ['a declared repo.page', 'detail', [[PLUGIN, 'detail', REPO]], null],
+    ['a declared nav.page', 'overview', [[PLUGIN, 'overview']], null],
+    ['a page id the plugin does not declare', 'gone', [], 'gone'],
+    ['the id of a repo.card, which is not a page', 'card', [], 'card'],
+  ])('open a card action that names %s, and show STALE without calling main for a missing page', async (_name, target, calls, staleHeading) => {
+    const openPage = vi.fn(async () => page('opened'));
+    const { scan } = renderApp(openPage, { actions: [{ label: 'Go', target: { page: target } }] });
+    await scan();
+    await act(async () => void fireEvent.click(slot().getByRole('button', { name: 'Go' })));
+    expect(openPage.mock.calls).toEqual(calls);
+    if (staleHeading === null) {
+      expect(screen.getByText('opened')).toBeTruthy();
+      return;
+    }
+    const region = screen.getByRole('region', { name: staleHeading });
+    expect(within(region).getByRole('group', { name: 'Plugin view is out of date' })).toBeTruthy();
+    expect(listHidden()).toBe(true);
+    await act(async () => void fireEvent.click(within(region).getByRole('button', { name: 'Back' })));
+    expect(screen.queryByRole('region', { name: staleHeading })).toBeNull();
+    expect(listHidden()).toBe(false);
+  });
+
+  it('close a missing page when its plugin is no longer enabled', async () => {
+    const { plugins, scan } = renderApp(vi.fn(async () => page('opened')), {
+      actions: [{ label: 'Go', target: { page: 'gone' } }],
+    });
+    await scan();
+    await act(async () => void fireEvent.click(slot().getByRole('button', { name: 'Go' })));
+    expect(screen.getByRole('region', { name: 'gone' })).toBeTruthy();
+    await act(async () => plugins.setContributions([]));
+    expect(screen.queryByRole('region', { name: 'gone' })).toBeNull();
+    expect(listHidden()).toBe(false);
+  });
+
+  it('title an untitled repo.page with its id', async () => {
+    const untitled: EnabledPlugin = {
+      path: PLUGIN,
+      contributions: [lint.contributions[0]!, { kind: 'repo.page', id: 'raw', view: 'raw' }],
+    };
+    const { scan } = renderApp(vi.fn(async () => page('raw output')), {
+      plugin: untitled,
+      actions: [{ label: 'Raw', target: { page: 'raw' } }],
+    });
+    await scan();
+    await act(async () => void fireEvent.click(slot().getByRole('button', { name: 'Raw' })));
+    const region = screen.getByRole('region', { name: 'raw' });
+    expect(within(region).getByRole('heading').textContent).toBe('raw');
+    expect(within(region).getByText('raw output')).toBeTruthy();
+  });
+
+  it('show the realpath as the repo name once the scan has no entry for the repo', async () => {
+    const { scan, send } = renderApp(vi.fn(async () => page('ok')));
+    await scan();
+    await openFromAction();
+    expect(within(pageRegion()!).getByTitle(REPO).textContent).toBe('app');
+    // A later scan finds no repo, so the entry goes while the page stays open.
+    await send({ type: 'scanStarted', roots: ['/code'], scanId: 2 });
+    await send({ type: 'scanFinished' });
+    expect(within(pageRegion()!).getByTitle(REPO).textContent).toBe(REPO);
+  });
+
+  it('show a loading state until openPage answers', async () => {
+    let answer: (result: PageResult) => void = () => {};
+    const { scan } = renderApp(() => new Promise((resolve) => (answer = resolve)));
+    await scan();
+    await openFromAction();
+    expect(within(pageRegion()!).getByRole('status').textContent).toBe('Loading…');
+    await act(async () => answer(page('done')));
+    expect(within(pageRegion()!).queryByRole('status')).toBeNull();
+    expect(within(pageRegion()!).getByText('done')).toBeTruthy();
+  });
+
+  it('return to the list on Back with the search text and filter unchanged', async () => {
+    const openPage = vi.fn(async () => page('ok'));
+    const { scan } = renderApp(openPage);
+    await scan();
+    fireEvent.change(repoSearch(), { target: { value: 'app' } });
+    fireEvent.click(hasChanges());
+    expect(hasChanges().checked).toBe(true);
+
+    await openFromAction();
+    expect(listHidden()).toBe(true);
+    await back();
+
+    expect(pageRegion()).toBeNull();
+    expect(listHidden()).toBe(false);
+    expect(repoSearch().value).toBe('app');
+    expect(hasChanges().checked).toBe(true);
+    expect(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name: 'Repos' }).getAttribute('aria-current')).toBe('page');
+    expect(openPage).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, PageResult, string]>([
+    ['a STALE', { ok: false, kind: 'STALE', message: 'The repo is not in the latest scan.', stderr: '' }, 'Plugin view is out of date'],
+    ['a NEEDS_REVIEW', { ok: false, kind: 'NEEDS_REVIEW', message: 'The plugin changed.', stderr: '' }, 'Plugin changed — review it in Settings'],
+    ['an error', { ok: false, kind: 'EXIT', message: 'exit code 2', stderr: '<img src=x>' }, 'Plugin exited with an error'],
+  ])('render %s result as a PluginErrorCard and draw no primitives', async (_name, result, title) => {
+    const { scan } = renderApp(vi.fn(async () => result));
+    await scan();
+    await openFromAction();
+    const region = pageRegion()!;
+    const card = within(region).getByRole('group', { name: title });
+    expect(card.textContent).toContain(result.ok ? '' : result.message);
+    // The page holds its header and the card, and nothing else.
+    expect(region.children).toHaveLength(2);
+    expect(region.lastElementChild).toBe(card);
+    expect(region.querySelector('pre code, img, table, ul')).toBeNull();
+  });
+
+  it('render a PluginErrorCard with fixed text when the openPage call rejects', async () => {
+    const { scan } = renderApp(vi.fn(async () => Promise.reject(new Error('<i>ipc down</i>'))));
+    await scan();
+    await openFromAction();
+    const card = within(pageRegion()!).getByRole('group', { name: 'Plugin could not start' });
+    expect(card.textContent).toContain(PAGE_UNREACHABLE_MESSAGE);
+    expect(card.textContent).not.toContain('ipc down');
+  });
+
+  it.each([false, true])('make no further openPage call on a re-render, with StrictMode %s', async (strict) => {
+    const openPage = vi.fn(async () => page('once'));
+    const { scan, rerender } = renderApp(openPage, { strict });
+    await scan();
+    await openFromAction();
+    rerender();
+    await act(async () => {});
+    rerender();
+    await act(async () => {});
+    expect(openPage).toHaveBeenCalledTimes(1);
+    expect(within(pageRegion()!).getByText('once')).toBeTruthy();
+  });
+
+  it('call openPage again only when the user opens the page again after Back, and drop the late first answer', async () => {
+    let answerFirst: (result: PageResult) => void = () => {};
+    const openPage = vi
+      .fn<(...args: unknown[]) => Promise<PageResult>>()
+      .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
+      .mockResolvedValueOnce(page('second'));
+    const { scan } = renderApp(openPage);
+    await scan();
+    await openFromAction();
+    await back();
+    await openFromAction();
+    await act(async () => answerFirst(page('first')));
+
+    expect(openPage).toHaveBeenCalledTimes(2);
+    expect(within(pageRegion()!).getByText('second')).toBeTruthy();
+    expect(within(pageRegion()!).queryByText('first')).toBeNull();
+  });
+
+  it('open a card action that names a nav.page as that nav page, with no repo', async () => {
+    const openPage = vi.fn(async () => page('overview'));
+    const { scan } = renderApp(openPage);
+    await scan();
+    await act(async () => void fireEvent.click(slot().getByRole('button', { name: 'Overview' })));
+    expect(openPage.mock.calls).toEqual([[PLUGIN, 'overview']]);
+    expect(screen.getByRole('toolbar', { name: 'Plugin page' })).toBeTruthy();
+    expect(pageRegion()).toBeNull();
+  });
+
+  it('close the page and show the list when its plugin no longer declares it', async () => {
+    const openPage = vi.fn(async () => page('ok'));
+    const { plugins, scan } = renderApp(openPage);
+    await scan();
+    await openFromAction();
+    await act(async () => plugins.setContributions([{ path: PLUGIN, contributions: [lint.contributions[0]!] }]));
+    expect(pageRegion()).toBeNull();
+    expect(listHidden()).toBe(false);
+
+    // Listing the page again doesn't reopen it.
+    await act(async () => plugins.setContributions([lint]));
+    expect(pageRegion()).toBeNull();
+    expect(openPage).toHaveBeenCalledTimes(1);
   });
 });

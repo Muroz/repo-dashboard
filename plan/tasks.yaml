@@ -5124,7 +5124,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-100
-    status: todo
+    status: done
     title: repo.page view opened from a card
     description: This task adds src/renderer/plugins/PluginRepoPage.tsx, which
       App.tsx shows in place of the repo list, with a Back control. When it opens,
