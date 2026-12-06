@@ -10,6 +10,7 @@ import {
   FETCH_TIMEOUT_MESSAGE,
   FETCH_TIMEOUT_MS,
   GIT_NOT_FOUND_MESSAGE,
+  gitCallCount,
   gitEnv,
   locateGit,
   runGit,
@@ -602,6 +603,24 @@ describe('runGit with a disallowed command', () => {
   });
 });
 
+describe('gitCallCount', () => {
+  it('rises by 1 for an allowlisted call that spawns git once', async () => {
+    const spawner = fakeSpawner(null, '/repo\n');
+    const before = gitCallCount();
+    await runGit(repoPath, ['rev-parse', '--show-toplevel'], spawner, locate);
+    expect(spawner).toHaveBeenCalledTimes(1);
+    expect(gitCallCount()).toBe(before + 1);
+  });
+
+  it('stays the same for a call the allowlist refuses', async () => {
+    const spawner = fakeSpawner();
+    const before = gitCallCount();
+    const result = await runGit(repoPath, ['commit', '-m', 'x'], spawner, locate);
+    expect(result.ok || result.error.kind).toBe('rejected');
+    expect(gitCallCount()).toBe(before);
+  });
+});
+
 describe('runGit errors', () => {
   it('returns not_found when git is missing', async () => {
     const spawner = fakeSpawner({ code: 'ENOENT', message: 'spawn git ENOENT' });
@@ -897,6 +916,13 @@ describe.skipIf(!hasGit())('runGit against a real repo', () => {
 
   afterAll(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('counts one git process for a rev-parse in a real repo', async () => {
+    const before = gitCallCount();
+    const result = await runGit(dir, ['rev-parse', '--show-toplevel']);
+    expect(result.ok).toBe(true);
+    expect(gitCallCount()).toBe(before + 1);
   });
 
   it('reads status and the last commit', async () => {

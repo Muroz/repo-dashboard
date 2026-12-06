@@ -5983,7 +5983,7 @@ tasks:
       - Making the transitive walk cover anything beyond renderer and preload
         starting files, or package imports.
   - id: T-116
-    status: todo
+    status: done
     title: bench:scan measures scan end on a loaded run, rejects invalid runs, and
       prints git calls per repo and the pool size
     description: This task changes `scripts/bench-scan.mts` so it measures what
