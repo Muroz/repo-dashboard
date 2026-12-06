@@ -1,9 +1,10 @@
 // Records the boxes of every list entry and the Refresh control from the first
 // entry render through a scan, then through a Refresh. Fails if any of those
 // boxes changes by more than 0.5px (ADR-0019 clause 8), first with no groups,
-// then with group section headers. Another case checks each card's height with
-// one group. Two more record a card whose fetch fails (ADR-0039 clause 5) and
-// one whose issue and pull request counts fail (ADR-0043 clause 8). The last two
+// then with group section headers. Two cases check each card's height, one with
+// one group and one with the example plugin enabled (ADR-0049 clause 9). Two
+// more record a card whose fetch fails (ADR-0039 clause 5) and one whose issue
+// and pull request counts fail (ADR-0043 clause 8). The last two
 // cover the type filter: its toggles stay put through a Refresh (ADR-0041
 // clause 6), and their first appearance at a scan end doesn't move the list.
 // `layoutShift.ts` holds the recorders and the rules.
@@ -24,6 +25,7 @@ import {
   buildLayoutFixture,
   buildTypedRepos,
   buildUnfetchableRepo,
+  writeExamplePluginSettings,
 } from './fixtures/buildFixtures';
 import {
   findLayoutShifts,
@@ -73,17 +75,27 @@ test.describe('layout shift', () => {
 
   /**
    * Scans the layout fixture, reloads with the recorder, then clicks Refresh.
-   * `groups` builds extra `settings.json` fields from the fixture root.
+   * `groups` builds extra `settings.json` fields from the fixture root. With
+   * `examplePlugin`, the settings also hold the example plugin, approved and
+   * enabled, and each repo has the `.flows.yaml` its `repo.card` `when` rule names.
    * Returns every sample after checking the recorder saw a scan and a Refresh.
    */
-  async function recordScanAndRefresh(groups: (root: string) => object = () => ({})): Promise<LayoutSample[]> {
+  async function recordScanAndRefresh(
+    groups: (root: string) => object = () => ({}),
+    { examplePlugin = false } = {},
+  ): Promise<LayoutSample[]> {
     const root = path.join(base, 'repos');
     const configDir = path.join(base, 'config');
     const userDataDir = path.join(base, 'userData');
     mkdirSync(configDir);
     mkdirSync(userDataDir);
     buildLayoutFixture(root, path.join(base, 'worktrees'), configDir);
-    writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ roots: [root], ...groups(root) }));
+    if (examplePlugin) {
+      for (const name of LAYOUT_REPOS) writeFileSync(path.join(root, name, '.flows.yaml'), '');
+      await writeExamplePluginSettings(userDataDir, { roots: [root], ...groups(root) });
+    } else {
+      writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ roots: [root], ...groups(root) }));
+    }
 
     const app = await _electron.launch({
       args: [APP_DIR, `--user-data-dir=${userDataDir}`],
@@ -173,6 +185,21 @@ test.describe('layout shift', () => {
     expect([...heights.keys()].sort()).toEqual([...LAYOUT_REPOS]);
     const changed = [...heights].filter(([, seen]) => seen.some((height) => Math.abs(height - seen[0]!) > 0.5));
     expect(changed).toEqual([]);
+  });
+
+  // ADR-0049 clause 9: the example plugin declares a `repo.card` whose `when`
+  // rule matches every repo here, and no card's height changes during the scan.
+  test('no card changes height during a scan with the example plugin enabled', async () => {
+    const samples = await recordScanAndRefresh(undefined, { examplePlugin: true });
+    const scan = samples.filter((sample) => sample.phase === 'scan');
+    const heights = new Map<string, number[]>();
+    for (const { name, box } of scan.flatMap((sample) => sample.entries)) {
+      heights.set(name, [...(heights.get(name) ?? []), box.height]);
+    }
+    expect([...heights.keys()].sort()).toEqual([...LAYOUT_REPOS]);
+    const changed = [...heights].filter(([, seen]) => seen.some((height) => Math.abs(height - seen[0]!) > 0.5));
+    expect(changed).toEqual([]);
+    expect(findLayoutShifts(samples)).toEqual([]);
   });
 
   // ADR-0039 clause 5: the error and its help link fit the space the card reserves.

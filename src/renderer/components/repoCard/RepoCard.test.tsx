@@ -15,6 +15,9 @@ import type {
   RepoPageApi,
 } from '../../../shared/types';
 import { useGroups } from '../../hooks/useGroups';
+import type { PluginCardContextValue } from '../../plugins/PluginCardSlot';
+import { PLUGIN_ERROR_TITLES } from '../../plugins/PluginErrorCard';
+import type { PluginStore } from '../../store/pluginStore';
 import type { NotesState } from '../../hooks/useNotes';
 import { UPSTREAM_COLORS } from '../../repo/upstreamColors';
 import { UNGROUPED_ID } from '../../selectors/repoList';
@@ -25,6 +28,19 @@ import { OpenersProvider } from '../OpenActions';
 import { chooseOpenOption, chooseOption, openSelect } from '../selectTesting';
 import { FastForwardProvider } from '../UpdateButton';
 import * as fx from './fixtures';
+import {
+  CACHED_CARD,
+  PLUGIN_A,
+  PLUGIN_B,
+  PLUGIN_C,
+  PluginStoreProvider,
+  cardResult,
+  enabled,
+  failed,
+  okStatus,
+  pluginStoreWith,
+  type PageResult,
+} from './pluginSlotFixtures';
 import { HostCountsProvider, RepoCard, RepoPageProvider } from './RepoCard';
 
 const bridgeGetter = vi.fn(() => {
@@ -888,5 +904,232 @@ describe('RepoCard', () => {
     expect(within(card).queryByTestId('git-details')).toBeNull();
     expect(within(card).queryByTestId('upstream-pill')).toBeNull();
     expect(card.hasAttribute('data-upstream-state')).toBe(false);
+  });
+});
+
+describe('RepoCard plugin slot (ADR-0049 clauses 9 and 10)', () => {
+  const repo = fx.cleanWithUpstream.id;
+  const otherRepo = fx.dirty.id;
+  const actions = [
+    { label: 'Open detail', target: { page: 'detail' } },
+    { label: 'Overview', target: { page: 'overview' } },
+    { label: 'Third', target: { page: 'third' } },
+  ];
+
+  function renderSlot(
+    store: PluginStore,
+    { entry = fx.cleanWithUpstream, openPage }: { entry?: RepoEntry; openPage?: PluginCardContextValue['openPage'] } = {},
+  ) {
+    renderWithOpeners(
+      <PluginStoreProvider store={store} openPage={openPage}>
+        <RepoCard entry={entry} now={fx.NOW} />
+      </PluginStoreProvider>,
+    );
+    return screen.queryByTestId('plugin-card-slot');
+  }
+
+  const errorCard = (slot: HTMLElement) => slot.querySelector('[data-kind]');
+
+  it('renders no slot when no enabled plugin declares repo.card and none awaits review', () => {
+    expect(renderSlot(pluginStoreWith([]))).toBeNull();
+    cleanup();
+    const navOnly = enabled(PLUGIN_A, [{ kind: 'nav.page', id: 'overview', title: 'Overview', view: 'overview' }]);
+    expect(renderSlot(pluginStoreWith([navOnly]))).toBeNull();
+    cleanup();
+    // A card with no provider, as in tests and stories, has no slot either.
+    renderCard(fx.cleanWithUpstream);
+    expect(screen.queryByTestId('plugin-card-slot')).toBeNull();
+    cleanup();
+    // The same plugin with a repo.card contribution gets a slot, even before any result.
+    expect(renderSlot(pluginStoreWith([enabled(PLUGIN_A)]))).not.toBeNull();
+  });
+
+  it('keeps the slot with a NEEDS_REVIEW error card when the only repo.card plugin awaits review', () => {
+    const store = pluginStoreWith(
+      [enabled(PLUGIN_A)],
+      [cardResult(PLUGIN_A, otherRepo, failed('NEEDS_REVIEW', 'The command file changed.'))],
+    );
+    // Main lists the plugin as disabled now; the store keeps its card until the next launch.
+    store.setContributions([]);
+    expect(store.getState().needsReview.has(PLUGIN_A)).toBe(true);
+
+    const slot = renderSlot(store)!;
+    expect(slot).not.toBeNull();
+    expect(errorCard(slot)?.getAttribute('data-kind')).toBe('NEEDS_REVIEW');
+    expect(within(slot).getByRole('group', { name: PLUGIN_ERROR_TITLES.NEEDS_REVIEW })).toBeTruthy();
+  });
+
+  it('shows the first applicable plugin in settings order, not in result order', () => {
+    const store = pluginStoreWith(
+      [enabled(PLUGIN_A), enabled(PLUGIN_B)],
+      [cardResult(PLUGIN_B, repo, okStatus('Bravo')), cardResult(PLUGIN_A, repo, okStatus('Alpha'))],
+    );
+    const slot = renderSlot(store)!;
+    expect(within(slot).getByTitle('Alpha').textContent).toBe('Alpha');
+    expect(within(slot).queryByText('Bravo')).toBeNull();
+  });
+
+  it("skips a plugin with no result for this repo, since main ran it only where its when rule matched", () => {
+    const store = pluginStoreWith(
+      [enabled(PLUGIN_A), enabled(PLUGIN_B)],
+      [cardResult(PLUGIN_A, otherRepo, okStatus('Alpha')), cardResult(PLUGIN_B, repo, okStatus('Bravo'))],
+    );
+    const slot = renderSlot(store)!;
+    expect(within(slot).getByText('Bravo')).toBeTruthy();
+    expect(within(slot).queryByText('Alpha')).toBeNull();
+    expect(within(slot).queryByRole('button', { name: /^\+/ })).toBeNull();
+  });
+
+  it('renders only the first two actions, and a click calls openPage with the plugin path, page id and realpath', async () => {
+    const openPage = vi.fn(async (): Promise<PageResult> => okStatus('page'));
+    const store = pluginStoreWith(
+      [enabled(PLUGIN_A), enabled(PLUGIN_B)],
+      [cardResult(PLUGIN_A, repo, okStatus('Alpha', actions)), cardResult(PLUGIN_B, repo, okStatus('Bravo', actions))],
+    );
+    const slot = renderSlot(store, { openPage })!;
+    const buttons = within(slot)
+      .getAllByRole('button')
+      .filter((button) => !button.textContent!.startsWith('+'));
+    expect(buttons.map((button) => button.textContent)).toEqual(['Open detail', 'Overview']);
+    expect(buttons.map((button) => button.title)).toEqual(['Open detail', 'Overview']);
+
+    await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: 'Overview' })));
+    expect(openPage.mock.calls).toEqual([[PLUGIN_A, 'overview', repo]]);
+    expect(errorCard(slot)).toBeNull();
+  });
+
+  it('shows a +2 button with three applicable plugins, which opens a dialog listing the other two badges', async () => {
+    const store = pluginStoreWith(
+      [enabled(PLUGIN_A), enabled(PLUGIN_B), enabled(PLUGIN_C)],
+      [
+        cardResult(PLUGIN_A, repo, okStatus('Alpha')),
+        cardResult(PLUGIN_B, repo, okStatus('Bravo')),
+        cardResult(PLUGIN_C, repo, okStatus('Charlie')),
+      ],
+    );
+    const slot = renderSlot(store)!;
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: '+2' })));
+
+    const dialog = screen.getByRole('dialog', { name: 'More plugins' });
+    expect(slot.contains(dialog)).toBe(false);
+    const items = within(dialog).getAllByTestId('more-plugin');
+    expect(items.map((item) => item.querySelector('[data-tone]')?.textContent)).toEqual(['Bravo', 'Charlie']);
+    expect(items.map((item) => item.lastElementChild?.textContent)).toEqual([PLUGIN_B, PLUGIN_C]);
+    expect(within(dialog).queryByText('Alpha')).toBeNull();
+  });
+
+  it('lists an error title or "No badge" in the dialog for a plugin with no badge to show', async () => {
+    const noBadge: PageResult = { ok: true, value: { protocolVersion: 0, primitives: [] } };
+    const store = pluginStoreWith(
+      [enabled(PLUGIN_A), enabled(PLUGIN_B), enabled(PLUGIN_C)],
+      [
+        cardResult(PLUGIN_A, repo, okStatus('Alpha')),
+        cardResult(PLUGIN_B, repo, failed('TIMEOUT', 'too slow')),
+        cardResult(PLUGIN_C, repo, noBadge),
+      ],
+    );
+    const slot = renderSlot(store)!;
+    await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: '+2' })));
+    const items = within(screen.getByRole('dialog')).getAllByTestId('more-plugin');
+    expect(items.map((item) => item.firstElementChild?.textContent)).toEqual([PLUGIN_ERROR_TITLES.TIMEOUT, 'No badge']);
+  });
+
+  it("shows a cached result's age next to its badge", () => {
+    const threeHoursAgo = fx.NOW.getTime() - 3 * 60 * 60 * 1000;
+    const store = pluginStoreWith(
+      [enabled(PLUGIN_A, [CACHED_CARD])],
+      [cardResult(PLUGIN_A, repo, okStatus('Alpha'), { viewId: 'cached', cachedAt: threeHoursAgo })],
+    );
+    const slot = renderSlot(store)!;
+    const age = within(slot).getByTestId('plugin-card-age');
+    expect(age.textContent).toBe('Cached 3 hours ago');
+    expect(age.previousElementSibling?.textContent).toBe('Alpha');
+    expect(age.previousElementSibling?.getAttribute('data-tone')).toBe('success');
+  });
+
+  it('shows no age for a fresh result', () => {
+    const store = pluginStoreWith([enabled(PLUGIN_A)], [cardResult(PLUGIN_A, repo, okStatus('Alpha'))]);
+    expect(within(renderSlot(store)!).queryByTestId('plugin-card-age')).toBeNull();
+  });
+
+  it.each<[string, () => Promise<PageResult>, string]>([
+    ['a STALE result', async () => failed('STALE', 'The repo is not in the latest scan.'), 'STALE'],
+    ['a rejected call', () => Promise.reject(new Error('<b>bridge gone</b>')), 'SPAWN'],
+  ])('shows a PluginErrorCard in the slot after %s from openPage', async (_name, reply, kind) => {
+    const store = pluginStoreWith([enabled(PLUGIN_A)], [cardResult(PLUGIN_A, repo, okStatus('Alpha', actions))]);
+    const slot = renderSlot(store, { openPage: vi.fn(reply) })!;
+    await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: 'Open detail' })));
+    expect(errorCard(slot)?.getAttribute('data-kind')).toBe(kind);
+    expect(within(slot).queryByText('Alpha')).toBeNull();
+    expect(slot.textContent).not.toContain('bridge gone');
+  });
+
+  it('drops an action error when the slot shows a new result', async () => {
+    const store = pluginStoreWith([enabled(PLUGIN_A)], [cardResult(PLUGIN_A, repo, okStatus('Alpha', actions))]);
+    const slot = renderSlot(store, { openPage: async () => failed('STALE', 'old') })!;
+    await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: 'Open detail' })));
+    expect(errorCard(slot)?.getAttribute('data-kind')).toBe('STALE');
+
+    await act(async () => store.applyResult(cardResult(PLUGIN_A, repo, okStatus('Alpha again', actions))));
+    expect(errorCard(slot)).toBeNull();
+    expect(within(slot).getByText('Alpha again')).toBeTruthy();
+  });
+
+  it('ignores the reply to an older click once a newer click has answered', async () => {
+    let answerFirst: (result: PageResult) => void = () => {};
+    const openPage = vi
+      .fn<PluginCardContextValue['openPage']>()
+      .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
+      .mockImplementationOnce(async () => okStatus('page'));
+    const store = pluginStoreWith([enabled(PLUGIN_A)], [cardResult(PLUGIN_A, repo, okStatus('Alpha', actions))]);
+    const slot = renderSlot(store, { openPage })!;
+    await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: 'Open detail' })));
+    await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: 'Overview' })));
+    await act(async () => answerFirst(failed('STALE', 'late')));
+    expect(errorCard(slot)).toBeNull();
+  });
+
+  it('shows an error result from the scan as a one-line PluginErrorCard with the message in title', () => {
+    const message = `<img src=x>${' exit 1'.repeat(40)}`;
+    const store = pluginStoreWith([enabled(PLUGIN_A)], [cardResult(PLUGIN_A, repo, { ...failed('EXIT', message), stderr: 'trace' })]);
+    const slot = renderSlot(store)!;
+    expect(errorCard(slot)?.getAttribute('data-kind')).toBe('EXIT');
+    expect(within(slot).getByTitle(message).textContent).toBe(message);
+    // The stderr disclosure would need more height than the slot has.
+    expect(within(slot).queryByRole('button', { name: 'Plugin stderr' })).toBeNull();
+    expect(slot.querySelector('img')).toBeNull();
+  });
+
+  it('shows a skeleton while the repo is loading and nothing once it loaded without a result', () => {
+    const store = pluginStoreWith([enabled(PLUGIN_A)]);
+    const loadingSlot = renderSlot(store, { entry: fx.loading })!;
+    expect(within(loadingSlot).getByRole('status', { name: 'Loading plugin' })).toBeTruthy();
+    cleanup();
+    const loadedSlot = renderSlot(store)!;
+    expect(loadedSlot.textContent).toBe('');
+    expect(within(loadedSlot).queryByRole('status')).toBeNull();
+  });
+
+  it('renders plugin strings as text and skips a badge whose tone is not one of the five', () => {
+    const hostile = '<script>alert(1)</script>';
+    const status: PageResult = {
+      ok: true,
+      value: {
+        protocolVersion: 0,
+        primitives: [
+          { type: 'badge', label: 'bad tone', tone: 'toString' },
+          { type: 'badge', label: hostile, tone: 'warning' },
+        ],
+        actions: [{ label: hostile, target: { page: 'detail' } }],
+      },
+    };
+    const slot = renderSlot(pluginStoreWith([enabled(PLUGIN_A)], [cardResult(PLUGIN_A, repo, status)]))!;
+    expect(within(slot).queryByText('bad tone')).toBeNull();
+    const badge = slot.querySelector('[data-tone]')!;
+    expect(badge.getAttribute('data-tone')).toBe('warning');
+    expect([...badge.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+    expect(within(slot).getByRole('button', { name: hostile }).textContent).toBe(hostile);
+    expect(slot.querySelector('script')).toBeNull();
   });
 });

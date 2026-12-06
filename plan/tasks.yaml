@@ -5067,7 +5067,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-099
-    status: todo
+    status: done
     title: Fixed-height repo.card slot with a badge, up to two page actions and a +N
       control
     description: This task adds src/renderer/plugins/PluginCardSlot.tsx to RepoCard

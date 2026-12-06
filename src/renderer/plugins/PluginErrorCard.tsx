@@ -1,6 +1,7 @@
 // Shows a failed plugin run in place of the plugin's content. `message` and
 // `stderr` may echo hostile repo content (ADR-0047 clause 18), so both render
-// only as React text children (ADR-0049 clauses 2 and 3).
+// only as React text children, and `message` also as a `title` attribute in
+// the one-line form (ADR-0049 clauses 2 and 3).
 
 import * as stylex from '@stylexjs/stylex';
 import type { PluginRunErrorKind, PluginRunResult } from '../../shared/types';
@@ -47,6 +48,20 @@ const styles = stylex.create({
     margin: 0,
     overflowWrap: 'anywhere',
   },
+  oneLineCard: {
+    boxSizing: 'border-box',
+    gap: 0,
+    height: '100%',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    paddingBlock: 'var(--space-1)',
+  },
+  oneLine: {
+    overflow: 'hidden',
+    overflowWrap: 'normal',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
   trigger: {
     alignSelf: 'flex-start',
     backgroundColor: {
@@ -72,16 +87,33 @@ const styles = stylex.create({
 
 export interface PluginErrorCardProps {
   result: FailedPluginRunResult;
+  /**
+   * Fits the card to a fixed-height box: the title and the message each take
+   * one line, cut with an ellipsis, the full message goes in the message's
+   * `title`, and the stderr disclosure is left out, since opening it would
+   * need more height.
+   */
+  oneLine?: boolean;
 }
 
 /** The title for the error kind, the message, and the stderr behind a disclosure when there is any. */
-export function PluginErrorCard({ result }: PluginErrorCardProps) {
+export function PluginErrorCard({ result, oneLine = false }: PluginErrorCardProps) {
   const title = PLUGIN_ERROR_TITLES[result.kind];
   return (
-    <div role="group" aria-label={title} data-kind={result.kind} {...stylex.props(styles.card)}>
-      <p {...stylex.props(styles.title)}>{title}</p>
-      <p {...stylex.props(styles.message)}>{result.message}</p>
-      {result.stderr !== '' && (
+    <div
+      role="group"
+      aria-label={title}
+      data-kind={result.kind}
+      {...stylex.props(styles.card, oneLine && styles.oneLineCard)}
+    >
+      <p {...stylex.props(styles.title, oneLine && styles.oneLine)}>{title}</p>
+      <p
+        title={oneLine ? result.message : undefined}
+        {...stylex.props(styles.message, oneLine && styles.oneLine)}
+      >
+        {result.message}
+      </p>
+      {!oneLine && result.stderr !== '' && (
         <Disclosure label="Plugin stderr" triggerStyle={styles.trigger}>
           <pre {...stylex.props(styles.stderr)}>{result.stderr}</pre>
         </Disclosure>

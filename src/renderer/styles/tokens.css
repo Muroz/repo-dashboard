@@ -257,6 +257,11 @@
   --size-icon-sm: 12px;
   /* A card's issue and pull request counts, or the empty space for them (ADR-0043 clause 8). */
   --size-host-counts: 24px;
+  /*
+   * A card's `repo.card` plugin slot in every state (ADR-0049 clause 9): two
+   * rows, so a one-line error card's title and message fit, with a little air.
+   */
+  --plugin-card-slot-height: calc(var(--row-height-sm) * 2 + var(--space-2));
   /* One card in the Settings theme picker. */
   --size-theme-card: 160px;
   /* The most space a dropdown's open list takes; a longer list scrolls. */

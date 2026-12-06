@@ -594,3 +594,70 @@ describe('App header', () => {
     }
   });
 });
+
+describe('App plugin card slot', () => {
+  it("shows the store's card result on the repo's card and opens an action through the preload bridge", async () => {
+    const plugin = '/plugins/lint';
+    const repo = '/code/app';
+    let send: (event: ScanEvent) => void = () => {};
+    const openPage = vi.fn(async (): Promise<PluginRunResult<PluginStatus>> => ({ ok: false, kind: 'STALE', message: 'gone', stderr: '' }));
+    const withScan = new Proxy(api, {
+      get: (target, name, receiver) => {
+        if (name === 'onScanEvent') {
+          return (listener: (event: ScanEvent) => void) => {
+            send = listener;
+            return () => {};
+          };
+        }
+        if (name === 'plugins') return { openPage } as unknown as PluginsApi;
+        // The list waits for the first group load before it shows entries.
+        if (name === 'listGroups') return async () => ({ groups: [], members: [] });
+        return Reflect.get(target, name, receiver);
+      },
+    });
+    const plugins = createPluginStore();
+    plugins.setContributions([{ path: plugin, contributions: [{ kind: 'repo.card', id: 'card', title: 'Lint', view: 'card' }] }]);
+    render(<App api={withScan} plugins={plugins} />);
+    await act(async () => {
+      send({ type: 'scanStarted', roots: ['/code'], scanId: 1 });
+      send({ type: 'repoFound', id: repo, name: 'app', path: repo, realpath: repo, displayPath: repo, maybeWorktree: false });
+      send({
+        type: 'repoDetails',
+        scanId: 1,
+        id: repo,
+        details: {
+          head: { kind: 'branch', name: 'main' },
+          changes: { staged: 0, modified: 0, untracked: 0 },
+          upstream: null,
+          lastCommit: null,
+          remoteUrl: null,
+          webPageUrl: null,
+          normalizedRemoteUrl: null,
+          worktrees: [],
+          projectTypes: [],
+        },
+      });
+      send({ type: 'scanFinished' });
+      plugins.applyResult({
+        scanId: 1,
+        pluginPath: plugin,
+        viewId: 'card',
+        repoRealpath: repo,
+        result: {
+          ok: true,
+          value: {
+            protocolVersion: 0,
+            primitives: [{ type: 'badge', label: 'Lint clean', tone: 'success' }],
+            actions: [{ label: 'Open lint', target: { page: 'detail' } }],
+          },
+        },
+      });
+    });
+
+    const slot = within(screen.getByTestId('plugin-card-slot'));
+    expect(slot.getByText('Lint clean')).toBeTruthy();
+    await act(async () => void fireEvent.click(slot.getByRole('button', { name: 'Open lint' })));
+    expect(openPage.mock.calls).toEqual([[plugin, 'detail', repo]]);
+    expect(screen.getByTestId('plugin-card-slot').querySelector('[data-kind]')?.getAttribute('data-kind')).toBe('STALE');
+  });
+});

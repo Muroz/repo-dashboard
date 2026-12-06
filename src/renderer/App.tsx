@@ -19,6 +19,7 @@ import { useGroups } from './hooks/useGroups';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';
+import { PluginCardProvider } from './plugins/PluginCardSlot';
 import { PluginNavPage } from './plugins/PluginNavPage';
 import { createPluginStore, navPages, type NavPage, type PluginStore } from './store/pluginStore';
 import { createScanStore, selectListedEntries, type ScanStore } from './store/scanStore';
@@ -116,7 +117,10 @@ const TEXT_VIEWS: readonly { id: View; label: string }[] = [
 export interface AppProps {
   api: RepoDashboardApi;
   store?: ScanStore;
-  /** The enabled plugins' contributions. The header lists their `nav.page` entries. */
+  /**
+   * The enabled plugins' contributions and card results. The header lists their
+   * `nav.page` entries, and each card's slot shows their `repo.card` results.
+   */
   plugins?: PluginStore;
 }
 
@@ -188,6 +192,15 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
   const openNavPageView = useCallback(
     (pluginPath: string, pageId: string) => api.plugins.openPage(pluginPath, pageId),
     [api],
+  );
+
+  const pluginCards = useMemo(
+    () => ({
+      state: pluginState,
+      openPage: (pluginPath: string, pageId: string, repoRealpath: string) =>
+        api.plugins.openPage(pluginPath, pageId, repoRealpath),
+    }),
+    [api, pluginState],
   );
 
   // Settings reads the roots only on mount. Bump `rootsAdded` after a picker
@@ -308,25 +321,27 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
                     <RepoPageProvider value={api}>
                       <HostCountsProvider value={showHostCounts === true ? state.hostCounts : null}>
                         <GroupsProvider value={groups}>
-                          <RepoList
-                            entries={listedEntries}
-                            foundEntries={entries}
-                            commitTimes={state.commitTimes}
-                            lastFinishedScanRepos={state.lastFinishedScanRepos}
-                            finding={(state.discovering && state.listed.size === 0) || showHostCounts === null}
-                            groups={groups.groups}
-                            members={groups.members}
-                            groupsLoaded={groups.loaded}
-                            scanning={state.scanning}
-                            rootErrors={rootErrors}
-                            folderErrors={state.folderErrors}
-                            finishedRoots={state.finishedRoots}
-                            scanError={state.scanError}
-                            prefs={listPrefs}
-                            onPrefsChange={updateListPrefs}
-                            onAddRoot={addRoot}
-                            onOpenSettings={openSettings}
-                          />
+                          <PluginCardProvider value={pluginCards}>
+                            <RepoList
+                              entries={listedEntries}
+                              foundEntries={entries}
+                              commitTimes={state.commitTimes}
+                              lastFinishedScanRepos={state.lastFinishedScanRepos}
+                              finding={(state.discovering && state.listed.size === 0) || showHostCounts === null}
+                              groups={groups.groups}
+                              members={groups.members}
+                              groupsLoaded={groups.loaded}
+                              scanning={state.scanning}
+                              rootErrors={rootErrors}
+                              folderErrors={state.folderErrors}
+                              finishedRoots={state.finishedRoots}
+                              scanError={state.scanError}
+                              prefs={listPrefs}
+                              onPrefsChange={updateListPrefs}
+                              onAddRoot={addRoot}
+                              onOpenSettings={openSettings}
+                            />
+                          </PluginCardProvider>
                         </GroupsProvider>
                       </HostCountsProvider>
                     </RepoPageProvider>

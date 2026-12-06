@@ -9,6 +9,7 @@ import {
   type RepoEntry,
   type RepoPageApi,
 } from '../../../shared/types';
+import { PluginCardSlot } from '../../plugins/PluginCardSlot';
 import { upstreamEdgeStyle, upstreamPillStyle, upstreamTone } from '../../repo/upstreamColors';
 import { upstreamLabel, upstreamState } from '../../repo/upstreamState';
 import { typeColorStyle } from '../../theme/projectTypeColors';
@@ -115,7 +116,9 @@ export interface RepoCardProps {
  * saves through `NotesProvider`. Its Update button calls the one from
  * `FastForwardProvider`, only after a confirmation. Its web page link and count
  * buttons call the ones from `RepoPageProvider`, only when clicked. Its Group
- * select moves the repo through `GroupsProvider`. A worktree row reads its
+ * select moves the repo through `GroupsProvider`. Its plugin slot reads the
+ * plugin store and opens plugin pages through `PluginCardProvider`, only when
+ * an action is clicked. A worktree row reads its
  * details through `WorktreeRowsProvider`, only when expanded. The card shows the
  * remote URL as received: the main process strips credentials (ADR-0004 clause 7).
  *
@@ -192,6 +195,7 @@ export function RepoCard({ entry, now }: RepoCardProps) {
       {hostCounts !== null && (
         <HostCounts result={hostCounts.get(entry.id)?.result} onOpen={pages.openHostList} />
       )}
+      <PluginCardSlot repoRealpath={entry.id} loading={entry.status === 'loading'} now={now ?? new Date()} />
       <EntryNote realpath={entry.id} label={entry.name} />
     </article>
   );
