@@ -52,6 +52,9 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     ...(deps.runScan === undefined ? {} : { runScan: deps.runScan }),
   });
   registerSettingsIpc({ ipcMain, getStore: deps.getSettingsStore, applyTheme });
+  // `registerScanAndNotesIpc` calls `createPlugins` before it returns.
+  const plugins = shared.plugins;
+  if (plugins === undefined) throw new Error('The scan wiring built no plugin runner.');
   registerSettingsHandlers({
     ipcMain,
     getStore: deps.getSettingsStore,
@@ -59,6 +62,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     // Electron passes an invoke event whose `sender` is the asking window.
     startScan: (event) => scan.startScan((event as { sender: ScanEventTarget }).sender),
     scannedRepos: scan.scannedRepos,
+    latestDescribe: (pluginPath) => plugins.runner.latestDescribe(pluginPath),
   });
   registerOpenIpc({
     ipcMain,
@@ -77,14 +81,12 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     getSettings: () => deps.getSettingsStore().get(),
   });
   registerWorktreeDetailsIpc({ ipcMain, scannedRepos: scan.scannedRepos });
-  // `registerScanAndNotesIpc` calls `createPlugins` before it returns.
-  if (shared.plugins === undefined) throw new Error('The scan wiring built no plugin runner.');
   registerPluginIpc({
     ipcMain,
     showOpenDialog: deps.showOpenDialog,
     registry: createPluginRegistry({ getStore: deps.getSettingsStore }),
     listPlugins: () => deps.getSettingsStore().get().plugins,
-    runner: shared.plugins.runner,
+    runner: plugins.runner,
     scannedRepos: scan.scannedRepos,
   });
   return scan;

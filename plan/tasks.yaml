@@ -5189,7 +5189,7 @@ tasks:
     risk: high
     estimate: S
   - id: T-102
-    status: todo
+    status: done
     title: settings.section fields drawn in Settings and stored in the settings file
     description: This task makes Settings.tsx draw each enabled plugin's
       `settings.section` fields with the app's controls and stores the values

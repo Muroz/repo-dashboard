@@ -100,6 +100,8 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
     moveRepoToGroup: vi.fn(async (_realpath: string, _groupId: string | null) => ({ ok: true as const })),
     openRepoWebPage: vi.fn(async () => ({ ok: true as const })),
     openRepoHostList: vi.fn(async () => ({ ok: true as const })),
+    getPluginSettingsSections: vi.fn(async () => []),
+    setPluginSettingValue: vi.fn(async () => ({ ok: false as const, error: 'STALE' as const })),
     plugins: {
       list: vi.fn(async () => []),
       pick: vi.fn(async () => ({ canceled: true as const })),

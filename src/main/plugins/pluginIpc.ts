@@ -160,7 +160,9 @@ export function registerPluginIpc(deps: PluginIpcDeps): void {
   });
   const staleChange: PluginChangeResult = { ok: false, error: 'STALE', message: STALE_MESSAGE };
 
-  ipcMain.handle(IPC_CHANNELS.pluginsList, () => deps.listPlugins());
+  // Settings values go to the renderer only through `settings:getPluginSections`,
+  // which leaves out the ones the plugin no longer declares.
+  ipcMain.handle(IPC_CHANNELS.pluginsList, () => deps.listPlugins().map(({ settings: _settings, ...record }) => record));
 
   ipcMain.handle(IPC_CHANNELS.pluginsPick, async (event): Promise<PluginPickResult> => {
     const picked = await deps.showOpenDialog(event, PLUGIN_PICKER_OPTIONS);

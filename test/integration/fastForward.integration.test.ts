@@ -32,7 +32,9 @@ it.runIf(Boolean(process.env.CI))('finds every tool the fast-forward integration
   expect(MISSING, `missing: ${MISSING.join(', ')}`).toEqual([]);
 });
 
-describe.skipIf(MISSING.length > 0)('the fast-forward on real repos', () => {
+// Each test spawns dozens of git processes. Alone the file takes about 17 s,
+// and under a full parallel `pnpm test` one test can pass the 5 s default.
+describe.skipIf(MISSING.length > 0)('the fast-forward on real repos', { timeout: 30_000 }, () => {
   let root = '';
   let home = '';
   let markers = '';

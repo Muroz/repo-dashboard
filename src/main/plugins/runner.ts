@@ -22,6 +22,7 @@ import {
 } from '../../shared/types';
 import type { SettingsStore } from '../persistence/settingsStore';
 import type { ScannedRepos } from '../scannedRepos';
+import { declaredSettingFields, declaredSettingValues } from '../../shared/pluginSettings';
 import { hashesMatch, hashPluginFiles } from './pluginHash';
 import { PROTOCOL_SCHEMAS } from './protocolSchemas';
 import { getLoadedShellEnv } from './shellEnv';
@@ -80,8 +81,14 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
   // hashes runs describe again.
   const describes = new Map<string, { key: string; value: PluginDescribe }>();
 
+  const cachedDescribe = (record: PluginRecord): PluginDescribe | null => {
+    const cached = describes.get(record.path);
+    return cached !== undefined && cached.key === hashKey(record) ? cached.value : null;
+  };
+
   const runDescribe = async (record: PluginRecord, commandPath: string): Promise<PluginRunResult<PluginDescribe>> => {
-    const result = await spawnAndValidate<PluginDescribe>(commandPath, ['describe'], 'describe.schema.json');
+    const env = pluginSettingsEnv(cachedDescribe(record), record);
+    const result = await spawnAndValidate<PluginDescribe>(commandPath, ['describe'], 'describe.schema.json', env);
     if (result.ok) describes.set(record.path, { key: hashKey(record), value: result.value });
     return result;
   };
@@ -89,8 +96,7 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
   return {
     latestDescribe(pluginPath) {
       const record = deps.getStore().get().plugins.find((plugin) => plugin.path === pluginPath);
-      const cached = describes.get(pluginPath);
-      return record !== undefined && cached !== undefined && cached.key === hashKey(record) ? cached.value : null;
+      return record === undefined ? null : cachedDescribe(record);
     },
 
     async runPlugin(request) {
@@ -121,10 +127,10 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
         return fail('STALE', 'The repo is not in the latest scan.');
       }
 
-      const cached = describes.get(record.path);
+      const cached = cachedDescribe(record);
       let describe: PluginDescribe;
-      if (cached !== undefined && cached.key === hashKey(record)) {
-        describe = cached.value;
+      if (cached !== null) {
+        describe = cached;
       } else {
         const result = await runDescribe(record, commandPath);
         if (!result.ok) return result;
@@ -137,7 +143,8 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
       // `--repo` and the realpath stay two argv elements, so no part of the
       // path can be read as another option.
       const args = ['status', '--view', viewId, ...(repoRealpath === undefined ? [] : ['--repo', repoRealpath])];
-      const result = await spawnAndValidate<PluginStatus>(commandPath, args, 'status.schema.json');
+      const env = pluginSettingsEnv(describe, record);
+      const result = await spawnAndValidate<PluginStatus>(commandPath, args, 'status.schema.json', env);
       if (!result.ok) return result;
 
       const pages = new Set(
@@ -162,11 +169,34 @@ export function describeForReview(absPath: string): Promise<PluginRunResult<Plug
   if (typeof absPath !== 'string' || !path.isAbsolute(absPath)) {
     return Promise.resolve(fail('SPAWN', 'The plugin path is not absolute.'));
   }
-  return spawnAndValidate<PluginDescribe>(absPath, ['describe'], 'describe.schema.json');
+  return spawnAndValidate<PluginDescribe>(absPath, ['describe'], 'describe.schema.json', EMPTY_SETTINGS_ENV);
 }
 
-async function spawnAndValidate<T>(commandPath: string, args: string[], schemaName: string): Promise<PluginRunResult<T>> {
-  const run = await spawnPlugin(commandPath, args);
+/** The variable that carries a plugin's settings values, documented in `protocol/SPEC.md`. */
+export const PLUGIN_SETTINGS_ENV = 'DASHBOARD_PLUGIN_SETTINGS';
+
+type SettingsEnv = Record<typeof PLUGIN_SETTINGS_ENV, string>;
+
+const EMPTY_SETTINGS_ENV: SettingsEnv = { [PLUGIN_SETTINGS_ENV]: '{}' };
+
+/**
+ * The stored values of the fields `describe` declares in its
+ * `settings.section`, as JSON. With no `describe`, or no such section, it is
+ * `{}`. A stored id the `describe` doesn't declare stays out, as does a value
+ * that no longer fits its field.
+ */
+export function pluginSettingsEnv(describe: PluginDescribe | null, record: PluginRecord): SettingsEnv {
+  const values = declaredSettingValues(declaredSettingFields(describe), record.settings);
+  return { [PLUGIN_SETTINGS_ENV]: JSON.stringify(values) };
+}
+
+async function spawnAndValidate<T>(
+  commandPath: string,
+  args: string[],
+  schemaName: string,
+  settingsEnv: SettingsEnv,
+): Promise<PluginRunResult<T>> {
+  const run = await spawnPlugin(commandPath, args, settingsEnv);
   if (!run.ok) return run;
   let value: unknown;
   try {
@@ -180,7 +210,11 @@ async function spawnAndValidate<T>(commandPath: string, args: string[], schemaNa
 }
 
 /** Starts the plugin and collects its output, or returns why the run failed. */
-function spawnPlugin(commandPath: string, args: string[]): Promise<{ ok: true; stdout: string; stderr: string } | Failure> {
+function spawnPlugin(
+  commandPath: string,
+  args: string[],
+  settingsEnv: SettingsEnv,
+): Promise<{ ok: true; stdout: string; stderr: string } | Failure> {
   return new Promise((resolve) => {
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
@@ -200,7 +234,8 @@ function spawnPlugin(commandPath: string, args: string[]): Promise<{ ok: true; s
     try {
       child = spawn(commandPath, args, {
         shell: false,
-        env: { ...(getLoadedShellEnv() ?? process.env) },
+        // Set last, so an inherited variable of the same name never reaches the plugin.
+        env: { ...(getLoadedShellEnv() ?? process.env), ...settingsEnv },
         stdio: ['ignore', 'pipe', 'pipe'],
         // Its own process group, so the kill below also reaches any process
         // the plugin started that still holds its stdout open.

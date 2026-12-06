@@ -159,6 +159,12 @@ const api: RepoDashboardApi = {
   openRepoHostList(realpath, kind) {
     return ipcRenderer.invoke(IPC_CHANNELS.repoOpenHostList, { realpath, kind });
   },
+  getPluginSettingsSections() {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsGetPluginSections);
+  },
+  setPluginSettingValue(pluginPath, fieldId, value) {
+    return ipcRenderer.invoke(IPC_CHANNELS.settingsSetPluginValue, pluginPath, fieldId, value);
+  },
   plugins: {
     list() {
       return ipcRenderer.invoke(IPC_CHANNELS.pluginsList);

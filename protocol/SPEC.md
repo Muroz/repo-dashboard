@@ -108,7 +108,24 @@ Each settings field has these fields, and no others:
 - **`description`**: help text under the input.
 - **`options`**: the choices for a `select` field, at least one string. Required on a `select` field and not allowed on any other type.
 
+The app draws the fields only for a plugin whose `contributions` include a `settings.section`. Without one, the plugin declares no settings, whatever `settingsFields` holds.
+
 Version 0 has no secret field type. The app stores field values in its plain settings file, so a plugin that needs a credential must keep it itself ([ADR-0049](../docs/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clause 12).
+
+### Reading settings values
+
+A plugin receives its declared settings values as JSON in the `DASHBOARD_PLUGIN_SETTINGS` environment variable. The app sets it on every run, for both verbs.
+
+- **Shape.** One JSON object keyed by field id. A `text` or `select` value is a string, a `boolean` value is `true` or `false` and a `number` value is a number.
+- **Only declared fields.** The object holds only ids that the plugin's latest valid `describe` declares in its `settingsFields`, alongside a `settings.section` contribution. When your plugin drops a field, the app keeps the user's stored value but leaves it out of the variable. It also leaves out a value that no longer fits its field, such as a string after a field changes to `boolean`, or a select value that is no longer an option.
+- **Empty when there are none.** The variable is `{}` when the plugin declares no fields, the user has saved no values, or the app has no `describe` from the plugin yet in this session. The `describe` run that the review screen starts always gets `{}`.
+- **No secrets.** Version 0 has no secret field type. Every value comes from the app's plain settings file, so don't ask users to enter a credential in a settings field.
+
+If the environment the app starts plugins with already has `DASHBOARD_PLUGIN_SETTINGS`, the app replaces it, so the plugin sees only the value the app set. Read it like this:
+
+```js
+const settings = JSON.parse(process.env.DASHBOARD_PLUGIN_SETTINGS ?? '{}');
+```
 
 ### Capabilities
 

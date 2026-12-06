@@ -85,6 +85,8 @@ function settingsApi(): SettingsApi {
     addSkipEntry: vi.fn(async () => ({ ok: true as const, list: [] })),
     removeSkipEntry: vi.fn(async () => []),
     resetSkipList: vi.fn(async () => []),
+    getPluginSettingsSections: vi.fn(async () => []),
+    setPluginSettingValue: vi.fn(async () => ({ ok: false as const, error: 'STALE' as const })),
     plugins: {
       list: vi.fn(async () => [
         { path: '/p/on', kind: 'executable' as const, enabled: true, approvedHashes: { command: 'a' } },

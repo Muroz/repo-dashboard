@@ -396,7 +396,61 @@ export interface PluginRecord {
   kind: PluginKind;
   enabled: boolean;
   approvedHashes: PluginApprovedHashes | null;
+  /**
+   * The values the user saved in the plugin's `settings.section`, keyed by
+   * field id. It may hold ids the plugin's latest `describe` no longer
+   * declares; main keeps them stored but never shows or sends them (ADR-0049
+   * clause 12). Absent until the first value is saved.
+   */
+  settings?: PluginSettingValues;
 }
+
+/** A value of one plugin settings field. Phase 1 has no secret type (ADR-0049 clause 12). */
+export type PluginSettingValue = string | number | boolean;
+
+/** Plugin settings values keyed by field id. */
+export type PluginSettingValues = Record<string, PluginSettingValue>;
+
+/** The field types of `settingsFields` in `protocol/schemas/describe.schema.json`. */
+export const PLUGIN_SETTING_FIELD_TYPES = ['text', 'boolean', 'number', 'select'] as const;
+
+export type PluginSettingFieldType = (typeof PLUGIN_SETTING_FIELD_TYPES)[number];
+
+/** One entry of a valid `describe`'s `settingsFields`. Treat `label`, `description` and `options` as hostile text. */
+export interface PluginSettingField {
+  id: string;
+  label: string;
+  type: PluginSettingFieldType;
+  description?: string;
+  /** Present on a `select` field only. */
+  options?: string[];
+}
+
+/**
+ * One plugin's section in Settings: an enabled plugin whose latest `describe`
+ * this session has a `settings.section` contribution. `values` holds only the
+ * stored values of the fields in `fields` that fit the field's type. Every
+ * string here came from the plugin or the user, so show it only as text.
+ */
+export interface PluginSettingsSection {
+  pluginPath: string;
+  /** The `title` of the plugin's first `settings.section` contribution. */
+  title: string;
+  fields: PluginSettingField[];
+  values: PluginSettingValues;
+}
+
+/**
+ * The result of saving one plugin settings value. Main saves nothing when `ok`
+ * is `false`:
+ * - `STALE`: the path is not a stored, enabled plugin, or its latest
+ *   `describe` this session declares no such field in a `settings.section`.
+ * - `invalid-value`: the value does not fit the field's type, or is not one of
+ *   a `select` field's options.
+ */
+export type PluginSettingResult =
+  | { ok: true; value: PluginSettingValue }
+  | { ok: false; error: 'STALE' | 'invalid-value' };
 
 /** The most characters of a plugin's stderr that a `PluginRunResult` holds. */
 export const PLUGIN_STDERR_CAP_CHARS = 4096;
@@ -460,7 +514,10 @@ export interface PluginDescribe {
     /** `false` keeps the view out of launch and Refresh calls (ADR-0047 clause 14). */
     statusOnRefresh?: boolean;
     when?: { files: string[] };
+    title?: string;
   }[];
+  /** The schema requires it; test fixtures that never read it may leave it out. */
+  settingsFields?: PluginSettingField[];
   [key: string]: unknown;
 }
 
@@ -753,6 +810,13 @@ export const IPC_CHANNELS = {
   settingsSetAllowFastForward: 'settings:setAllowFastForward',
   /** Renderer to main, invoke. Takes a boolean; resolves to the saved `showHostCounts`. */
   settingsSetShowHostCounts: 'settings:setShowHostCounts',
+  /** Renderer to main, invoke. Resolves to the `PluginSettingsSection`s of the enabled plugins. */
+  settingsGetPluginSections: 'settings:getPluginSections',
+  /**
+   * Renderer to main, invoke. Takes a plugin path, a field id and a value;
+   * resolves to a `PluginSettingResult`.
+   */
+  settingsSetPluginValue: 'settings:setPluginValue',
   /** Renderer to main, invoke. Opens a scanned repo or worktree path in VS Code; resolves to an `OpenResult`. */
   openVSCode: 'open:vscode',
   /** Renderer to main, invoke. Shows a scanned path in Finder; resolves to an `OpenResult`. */
@@ -1048,6 +1112,10 @@ export interface RepoDashboardApi {
   openRepoWebPage(realpath: string): Promise<OpenRepoPageResult>;
   /** Opens a github.com or gitlab.com repo's issue or pull request list in the default browser. */
   openRepoHostList(realpath: string, kind: HostListKind): Promise<OpenRepoPageResult>;
+  /** The settings sections of the enabled plugins, with their stored values. */
+  getPluginSettingsSections(): Promise<PluginSettingsSection[]>;
+  /** Saves one plugin settings value under that plugin's record in `settings.json`. */
+  setPluginSettingValue(pluginPath: string, fieldId: string, value: PluginSettingValue): Promise<PluginSettingResult>;
   plugins: PluginsApi;
 }
 
@@ -1103,5 +1171,7 @@ export type SettingsApi = Pick<
   | 'setShowHostCounts'
   | 'getTheme'
   | 'setTheme'
+  | 'getPluginSettingsSections'
+  | 'setPluginSettingValue'
   | 'plugins'
 >;

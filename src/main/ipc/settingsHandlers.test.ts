@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IPC_CHANNELS } from '../../shared/types';
+import { IPC_CHANNELS, type PluginDescribe, type PluginRecord, type PluginSettingResult } from '../../shared/types';
 import {
   createSettingsStore,
   DEFAULT_SKIP_LIST,
@@ -31,7 +31,7 @@ type Handler = (event: unknown, ...args: unknown[]) => unknown;
 
 const HOME_CODING = () => path.join(homeDir, 'Coding');
 
-async function setup() {
+async function setup(describes = new Map<string, PluginDescribe>()) {
   const store: SettingsStore = createSettingsStore({ userDataDir, homeDir });
   await store.load();
   const handlers = new Map<string, Handler>();
@@ -52,6 +52,7 @@ async function setup() {
     showOpenDialog,
     startScan,
     scannedRepos: { get: (realpath) => (typeof realpath === 'string' ? repos.get(realpath) : undefined) },
+    latestDescribe: (pluginPath) => describes.get(pluginPath) ?? null,
   });
   const event = { sender: 'window-1' };
   const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!(event, ...args) as Promise<unknown>;
@@ -76,6 +77,8 @@ describe('settings handlers', () => {
       'settings:setFetchOnRefresh',
       'settings:setAllowFastForward',
       'settings:setShowHostCounts',
+      'settings:getPluginSections',
+      'settings:setPluginValue',
       'groups:list',
       'groups:create',
       'groups:rename',
@@ -471,6 +474,160 @@ describe('group handlers (ADR-0040)', () => {
       groups: [{ id, name: 'Work' }],
       members: [{ realpath: '/r/a', groupId: id }],
     });
+  });
+});
+
+describe('plugin settings channels', () => {
+  const ON = '/p/on';
+  const OFF = '/p/off';
+  const FIELDS = [
+    { id: 'name', label: 'Name', type: 'text' },
+    { id: 'verbose', label: 'Verbose', type: 'boolean' },
+    { id: 'limit', label: 'Limit', type: 'number' },
+    { id: 'mode', label: 'Mode', type: 'select', options: ['fast', 'slow'] },
+  ] as const;
+  const withSection = (fields: readonly object[] = FIELDS): PluginDescribe =>
+    ({
+      contributions: [{ kind: 'settings.section', id: 'prefs', title: 'Lint settings' }],
+      settingsFields: fields,
+    }) as unknown as PluginDescribe;
+
+  async function pluginSetup(
+    describes: Map<string, PluginDescribe> = new Map([
+      [ON, withSection()],
+      [OFF, withSection()],
+    ]),
+  ) {
+    const plugins: PluginRecord[] = [
+      { path: ON, kind: 'executable', enabled: true, approvedHashes: { command: 'c' }, settings: { name: 'a', gone: 'kept' } },
+      { path: OFF, kind: 'executable', enabled: false, approvedHashes: { command: 'c' }, settings: { name: 'b' } },
+    ];
+    mkdirSync(userDataDir, { recursive: true });
+    writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ plugins }));
+    return setup(describes);
+  }
+
+  it('lists only enabled plugins whose describe has a settings.section, with declared values only', async () => {
+    const { invoke } = await pluginSetup();
+    expect(await invoke(IPC_CHANNELS.settingsGetPluginSections)).toEqual([
+      { pluginPath: ON, title: 'Lint settings', fields: FIELDS, values: { name: 'a' } },
+    ]);
+  });
+
+  it('lists no section for a plugin with no describe or no settings.section contribution', async () => {
+    const noSection = { contributions: [{ kind: 'repo.card', id: 'c' }], settingsFields: FIELDS } as unknown as PluginDescribe;
+    const { invoke } = await pluginSetup(new Map([[ON, noSection]]));
+    expect(await invoke(IPC_CHANNELS.settingsGetPluginSections)).toEqual([]);
+    const { invoke: invokeNone } = await pluginSetup(new Map());
+    expect(await invokeNone(IPC_CHANNELS.settingsGetPluginSections)).toEqual([]);
+  });
+
+  it.each([
+    { fieldId: 'name', value: 'new' },
+    { fieldId: 'verbose', value: true },
+    { fieldId: 'limit', value: 3 },
+    { fieldId: 'mode', value: 'slow' },
+  ])('saves a $fieldId value through the store, keeping undeclared keys', async ({ fieldId, value }) => {
+    const { invoke, store } = await pluginSetup();
+    const save = vi.spyOn(store, 'setPluginSettingValue');
+    await expect(invoke(IPC_CHANNELS.settingsSetPluginValue, ON, fieldId, value)).resolves.toEqual({ ok: true, value });
+    expect(save).toHaveBeenCalledWith(ON, fieldId, value, expect.any(Function));
+    expect(onDisk().plugins[0].settings).toEqual({ name: 'a', gone: 'kept', [fieldId]: value });
+  });
+
+  it.each([
+    { name: 'a text field', fieldId: 'name', value: 1 },
+    { name: 'a boolean field', fieldId: 'verbose', value: 'true' },
+    { name: 'a number field', fieldId: 'limit', value: '3' },
+    { name: 'a number field, not finite', fieldId: 'limit', value: Number.POSITIVE_INFINITY },
+    { name: 'a select field, not an option', fieldId: 'mode', value: 'medium' },
+    { name: 'a text field, an object', fieldId: 'name', value: { toString: 'x' } },
+  ])('refuses a value that does not fit $name and writes nothing', async ({ fieldId, value }) => {
+    const { invoke, store } = await pluginSetup();
+    const save = vi.spyOn(store, 'setPluginSettingValue');
+    const before = readFileSync(path.join(userDataDir, 'settings.json'), 'utf8');
+    await expect(invoke(IPC_CHANNELS.settingsSetPluginValue, ON, fieldId, value)).resolves.toEqual({
+      ok: false,
+      error: 'invalid-value',
+    });
+    expect(save).not.toHaveBeenCalled();
+    expect(readFileSync(path.join(userDataDir, 'settings.json'), 'utf8')).toBe(before);
+  });
+
+  it.each([
+    { name: 'an undeclared field', args: [ON, 'gone', 'x'] },
+    { name: 'a disabled plugin', args: [OFF, 'name', 'x'] },
+    { name: 'a path that is not stored', args: ['/p/missing', 'name', 'x'] },
+    { name: 'a path that is not a string', args: [{ path: ON }, 'name', 'x'] },
+    { name: 'a prototype key as field id', args: [ON, '__proto__', 'x'] },
+  ])('returns STALE for $name and writes nothing', async ({ args }) => {
+    const { invoke, store } = await pluginSetup();
+    const save = vi.spyOn(store, 'setPluginSettingValue');
+    await expect(invoke(IPC_CHANNELS.settingsSetPluginValue, ...args)).resolves.toEqual({ ok: false, error: 'STALE' });
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('returns STALE when the describe has no settings.section, even though it lists the field', async () => {
+    const noSection = { contributions: [], settingsFields: FIELDS } as unknown as PluginDescribe;
+    const { invoke, store } = await pluginSetup(new Map([[ON, noSection]]));
+    const save = vi.spyOn(store, 'setPluginSettingValue');
+    await expect(invoke(IPC_CHANNELS.settingsSetPluginValue, ON, 'name', 'x')).resolves.toEqual({ ok: false, error: 'STALE' });
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('returns STALE when the plugin is removed before the queued write runs', async () => {
+    const { invoke, store } = await pluginSetup();
+    const removed = store.removePlugin(ON);
+    const saved = invoke(IPC_CHANNELS.settingsSetPluginValue, ON, 'name', 'x');
+    await removed;
+    await expect(saved).resolves.toEqual({ ok: false, error: 'STALE' });
+    expect(onDisk().plugins.map((plugin: PluginRecord) => plugin.path)).toEqual([OFF]);
+  });
+
+  // Each row changes the state after the handler's own checks pass but before
+  // its queued write runs. `queued` goes into the queue ahead of the save;
+  // `after` swaps the describe once the save is queued.
+  type Late = {
+    name: string;
+    queued?: (store: SettingsStore) => Promise<unknown>;
+    after?: (describes: Map<string, PluginDescribe>) => void;
+    expected: PluginSettingResult;
+  };
+  it.each<Late>([
+    {
+      name: 'the plugin is disabled',
+      queued: (store) => store.updatePlugin(ON, { enabled: false }),
+      expected: { ok: false, error: 'STALE' },
+    },
+    {
+      name: 'the describe drops the field',
+      after: (describes) => describes.set(ON, withSection(FIELDS.filter((field) => field.id !== 'name'))),
+      expected: { ok: false, error: 'STALE' },
+    },
+    {
+      name: 'the describe changes the field so the value no longer fits',
+      after: (describes) => describes.set(ON, withSection([{ id: 'name', label: 'Name', type: 'boolean' }])),
+      expected: { ok: false, error: 'STALE' },
+    },
+    {
+      name: 'the describe drops its settings.section',
+      after: (describes) => describes.set(ON, { contributions: [], settingsFields: FIELDS } as unknown as PluginDescribe),
+      expected: { ok: false, error: 'STALE' },
+    },
+    {
+      name: 'an unrelated setting changes',
+      queued: (store) => store.setFetchOnRefresh(true),
+      expected: { ok: true, value: 'x' },
+    },
+  ])('checks again inside the queued write when $name before it runs', async ({ queued, after, expected }) => {
+    const describes = new Map([[ON, withSection()]]);
+    const { invoke, store } = await pluginSetup(describes);
+    const first = queued?.(store);
+    const saved = invoke(IPC_CHANNELS.settingsSetPluginValue, ON, 'name', 'x');
+    after?.(describes);
+    await first;
+    await expect(saved).resolves.toEqual(expected);
+    expect(onDisk().plugins[0].settings.name).toBe(expected.ok ? 'x' : 'a');
   });
 });
 

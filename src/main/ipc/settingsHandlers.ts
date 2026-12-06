@@ -4,7 +4,17 @@
 // root show up without a Refresh. It takes its Electron objects as arguments so a test can drive it
 // without Electron.
 
-import { IPC_CHANNELS, type GroupList, type GroupResult, type ListEditResult } from '../../shared/types';
+import { declaredSettingFields, declaredSettingValues, fitsSettingField } from '../../shared/pluginSettings';
+import {
+  IPC_CHANNELS,
+  type GroupList,
+  type GroupResult,
+  type ListEditResult,
+  type PluginDescribe,
+  type PluginRecord,
+  type PluginSettingResult,
+  type PluginSettingsSection,
+} from '../../shared/types';
 import { stripCredentials } from '../git/remoteUrl';
 import { SETTINGS_LIST_CAP, SettingsListCapError, type SettingsStore } from '../persistence/settingsStore';
 import { MAX_ITEM_LENGTH, checkIgnorePattern } from '../scan/ignorePatterns';
@@ -57,6 +67,38 @@ export interface SettingsHandlersDeps {
   startScan(event: unknown): void;
   /** The current and last scan's repos. `groups:move` stores only a repo found here. */
   scannedRepos: Pick<ScannedRepos, 'get'>;
+  /** The plugin runner's `latestDescribe`, which names the settings fields each plugin declares. */
+  latestDescribe(pluginPath: string): PluginDescribe | null;
+}
+
+const STALE_SETTING: PluginSettingResult = { ok: false, error: 'STALE' };
+
+/**
+ * The Settings sections of the stored, enabled plugins, in stored order. A
+ * plugin gets one only when its latest `describe` this session has a
+ * `settings.section` contribution. Each section's `values` leaves out every
+ * stored id that `describe` doesn't declare.
+ */
+export function pluginSettingsSections(
+  plugins: readonly PluginRecord[],
+  latestDescribe: SettingsHandlersDeps['latestDescribe'],
+): PluginSettingsSection[] {
+  return plugins.flatMap((plugin) => {
+    if (!plugin.enabled) return [];
+    const describe = latestDescribe(plugin.path);
+    if (describe === null) return [];
+    const section = describe.contributions.find((contribution) => contribution.kind === 'settings.section');
+    if (section === undefined) return [];
+    const fields = declaredSettingFields(describe);
+    return [
+      {
+        pluginPath: plugin.path,
+        title: section.title ?? '',
+        fields: structuredClone(fields),
+        values: declaredSettingValues(fields, plugin.settings),
+      },
+    ];
+  });
 }
 
 type SkipCheck = { ok: true; entry: string } | { ok: false; error: string };
@@ -142,6 +184,36 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
   // Likewise, a stray payload can't turn on host counts requests (ADR-0043 clause 1).
   ipcMain.handle(IPC_CHANNELS.settingsSetShowHostCounts, async (_event, on) =>
     typeof on === 'boolean' ? (await store().setShowHostCounts(on)).showHostCounts : store().get().showHostCounts,
+  );
+
+  ipcMain.handle(IPC_CHANNELS.settingsGetPluginSections, (): PluginSettingsSection[] =>
+    pluginSettingsSections(store().get().plugins, deps.latestDescribe),
+  );
+
+  // The renderer is untrusted, so this saves only a value of a field that an
+  // enabled plugin's latest describe declares, and only when it fits the
+  // field. The checks here pick the error to return; `stillDeclared` runs
+  // them again inside the store's queue, so a disable or a new describe that
+  // lands before the write makes it return STALE. This handler never writes
+  // the file.
+  ipcMain.handle(
+    IPC_CHANNELS.settingsSetPluginValue,
+    async (_event, pluginPath, fieldId, value): Promise<PluginSettingResult> => {
+      const declaredField = (record: PluginRecord) =>
+        record.enabled
+          ? declaredSettingFields(deps.latestDescribe(record.path)).find((entry) => entry.id === fieldId)
+          : undefined;
+      const record = store().get().plugins.find((plugin) => plugin.path === pluginPath);
+      const field = record === undefined ? undefined : declaredField(record);
+      if (record === undefined || field === undefined) return STALE_SETTING;
+      if (!fitsSettingField(field, value)) return { ok: false, error: 'invalid-value' };
+      const stillDeclared = (current: PluginRecord) => {
+        const now = declaredField(current);
+        return now !== undefined && fitsSettingField(now, value);
+      };
+      const saved = await store().setPluginSettingValue(record.path, field.id, value, stillDeclared);
+      return saved.ok ? { ok: true, value } : STALE_SETTING;
+    },
   );
 
   ipcMain.handle(IPC_CHANNELS.groupsList, (): GroupList => {

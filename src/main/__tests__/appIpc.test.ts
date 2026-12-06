@@ -205,7 +205,7 @@ describe('plugin card views during a scan', () => {
   const STATUS = { protocolVersion: 0, primitives: [{ type: 'badge', label: 'ok', tone: 'success' }] };
 
   /** An executable plugin that logs each argv to a file next to it. */
-  function writePlugin(): { file: string; calls(): string[][] } {
+  function writePlugin(describe: object = DESCRIBE): { file: string; calls(): string[][] } {
     const file = path.join(base, 'plugin');
     const log = `${file}.log`;
     writeFileSync(
@@ -213,7 +213,7 @@ describe('plugin card views during a scan', () => {
       `#!/usr/bin/env node
 const args = process.argv.slice(2);
 require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
-process.stdout.write(args[0] === 'describe' ? ${JSON.stringify(JSON.stringify(DESCRIBE))} : ${JSON.stringify(JSON.stringify(STATUS))});
+process.stdout.write(args[0] === 'describe' ? ${JSON.stringify(JSON.stringify(describe))} : ${JSON.stringify(JSON.stringify(STATUS))});
 `,
       { mode: 0o755 },
     );
@@ -227,10 +227,10 @@ process.stdout.write(args[0] === 'describe' ? ${JSON.stringify(JSON.stringify(DE
     return { file, calls };
   }
 
-  async function launchWithPlugin(enabled: boolean) {
+  async function launchWithPlugin(enabled: boolean, describe: object = DESCRIBE) {
     const repo = path.join(homeDir, 'Coding', 'app');
     mkdirSync(path.join(repo, '.git'), { recursive: true });
-    const plugin = writePlugin();
+    const plugin = writePlugin(describe);
     vi.mocked(getHostCounts).mockResolvedValue({ kind: 'OFF' });
     const app = await launch((request, emit, deps) => {
       runGitMock.mockImplementation(fakeGit());
@@ -273,6 +273,32 @@ process.stdout.write(args[0] === 'describe' ? ${JSON.stringify(JSON.stringify(DE
       ['status', '--view', 'summary', '--repo', repo],
       ['status', '--view', 'detail-view', '--repo', repo],
     ]);
+  });
+
+  it("lists the settings section from the describe the scan's runner got, and saves a value against it", async () => {
+    const field = { id: 'label', label: 'Label', type: 'text' };
+    const describe = {
+      ...DESCRIBE,
+      contributions: [...DESCRIBE.contributions, { kind: 'settings.section', id: 'prefs', title: 'Stub settings' }],
+      settingsFields: [field],
+    };
+    const { app, plugin } = await launchWithPlugin(true, describe);
+    const invoke = async (channel: string, ...args: unknown[]) => app.handlers.get(channel)!({}, ...args);
+
+    // Before any scan, the runner has no describe, so there is no section.
+    await expect(invoke(IPC_CHANNELS.settingsGetPluginSections)).resolves.toEqual([]);
+    await expect(invoke(IPC_CHANNELS.settingsSetPluginValue, plugin.file, 'label', 'x')).resolves.toEqual({
+      ok: false,
+      error: 'STALE',
+    });
+
+    app.startScan();
+    await app.scan.idle();
+    await expect(invoke(IPC_CHANNELS.settingsGetPluginSections)).resolves.toEqual([
+      { pluginPath: plugin.file, title: 'Stub settings', fields: [field], values: {} },
+    ]);
+    await expect(invoke(IPC_CHANNELS.settingsSetPluginValue, plugin.file, 'label', 'x')).resolves.toEqual({ ok: true, value: 'x' });
+    expect(app.settings.getPluginSettingValues(plugin.file)).toEqual({ label: 'x' });
   });
 
   it('spawns nothing and sends no card result when the stored plugin is disabled', async () => {
