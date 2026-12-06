@@ -47,6 +47,8 @@ export interface ScanIpc {
   start(sender: ScanEventTarget): void;
   /** Resolves when the running scan, if any, ends, including its `onScanResult` step. */
   idle(): Promise<ScanResult | null>;
+  /** The running scan, as `idle` returns it, or `null` when no scan runs. */
+  running(): Promise<ScanResult | null> | null;
 }
 
 /**
@@ -122,5 +124,5 @@ export function registerScanIpc(deps: ScanIpcDeps): ScanIpc {
 
   deps.ipcMain.on(IPC_CHANNELS.scanStart, ({ sender }) => start(sender));
 
-  return { start, idle: () => inFlight ?? Promise.resolve(null) };
+  return { start, idle: () => inFlight ?? Promise.resolve(null), running: () => inFlight };
 }

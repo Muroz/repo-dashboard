@@ -627,6 +627,25 @@ export interface PluginsApi {
    * `stderr` as hostile plain text (ADR-0047 clause 18).
    */
   openPage(path: string, pageId: string, repoRealpath?: string): Promise<PluginRunResult<PluginStatus>>;
+  /**
+   * The contributions of each enabled, approved plugin, in stored order, from
+   * a `describe` main validated. Main runs no plugin for this call. If main
+   * has no `describe` for a plugin while a scan runs, the answer waits for
+   * that scan's `describe` of it or for the scan to end. A plugin with no
+   * `describe`, or whose `describe` failed, is left out.
+   */
+  contributions(): Promise<PluginContributions[]>;
+  /**
+   * Calls `listener` with each `repo.card` result a scan sends. Returns a
+   * function that removes the listener.
+   */
+  onCardResult(listener: (result: PluginCardResult) => void): () => void;
+}
+
+/** One enabled plugin's contributions, as `plugins:contributions` returns them. Treat every value as hostile text (ADR-0049 clause 16). */
+export interface PluginContributions {
+  path: string;
+  contributions: PluginDescribe['contributions'];
 }
 
 /** The settings the repo list toolbar reads and changes over IPC. */
@@ -922,6 +941,8 @@ export const IPC_CHANNELS = {
    * `repo.page`, a repo realpath; resolves to a `PluginRunResult<PluginStatus>`.
    */
   pluginsOpenPage: 'plugins:openPage',
+  /** Renderer to main, invoke. Takes nothing; resolves to a `PluginContributions[]`. */
+  pluginsContributions: 'plugins:contributions',
   /** Main to renderer. Carries one `PluginCardResult`. */
   pluginCardResult: 'plugins:cardResult',
 } as const;

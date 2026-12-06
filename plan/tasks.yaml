@@ -6256,3 +6256,103 @@ tasks:
         `src/main/scan/__tests__/orchestrator.bench.test.ts`.
     risk: high
     estimate: S
+  - id: A-813
+    status: done
+    title: Fill the renderer plugin store from main's contributions and card results
+    description: Add a `plugins:contributions` IPC call that returns each enabled
+      plugin's contributions from main's validated describe data, and a preload
+      listener for `plugins:cardResult`, both exposed through PluginsApi. App then
+      fills its plugin store at launch, after every enable, disable or re-approve
+      in Settings, and from streamed card results, using the store's existing
+      scanId and stale-entry functions (T-098). Today App.tsx:159 creates the
+      store and never fills it, so no plugin slot shows in the running app. The
+      renderer still reaches no spawn, and only main-validated data crosses IPC
+      (ADR-0047 clauses 9 and 18).
+    requirementIds: []
+    adrRefs: []
+    dependsOn: []
+    acceptanceCriteria:
+      - "src/shared/types.ts adds `pluginsContributions: 'plugins:contributions'`
+        to IPC_CHANNELS, a shared `PluginContributions` type `{ path: string;
+        contributions: PluginDescribe['contributions'] }`, and two PluginsApi
+        members: `contributions(): Promise<PluginContributions[]>` and
+        `onCardResult(listener: (result: PluginCardResult) => void): () => void`."
+      - "src/main/plugins/pluginIpc.ts registers a `plugins:contributions`
+        handler. It returns one entry per stored record with `enabled: true` and
+        non-null `approvedHashes`, in stored order. The entry holds the
+        contributions of `runner.latestDescribe(path)`, or, when that is null, the
+        contributions the user approved at the same hashes. A plugin with neither
+        is left out. test/unit/pluginIpc.test.ts covers: a disabled plugin left
+        out, a plugin whose stored hashes no longer match its approved describe
+        left out, a latestDescribe used when present, and the handler causing zero
+        `runPlugin` calls in every row."
+      - src/main/plugins/registry.ts keeps the reviewed describe on a successful
+        `approve` (the folder manifest or the executable's confirmWarning result)
+        in memory, keyed by path and approved hashes, and drops it on `disable`
+        and `remove`. It never writes it to disk and spawns nothing for it.
+        test/unit/pluginRegistry.test.ts asserts that after approve the
+        contributions handler returns the reviewed contributions with no spawn,
+        and after disable returns none for that path.
+      - "At launch, for an enabled plugin with no describe yet, the
+        `plugins:contributions` handler awaits the describe the running scan
+        started for it and never starts one itself. A failed describe gives that
+        plugin no entry. test/unit/pluginIpc.test.ts drives this with a fake
+        runner: it resolves after the fake describe settles, returns no entry when
+        the describe fails, and the call never adds a `runPlugin` invocation."
+      - src/preload/preload.ts adds `plugins.contributions()`, which invokes
+        `plugins:contributions`, and `plugins.onCardResult(listener)`. That method
+        subscribes to `plugins:cardResult`, passes only the message (never the
+        IpcRendererEvent), and returns a function that removes exactly that
+        handler. test/preload.test.ts covers both, including that unsubscribe
+        removes the handler.
+      - src/renderer/App.tsx calls `pluginStore.setContributions` with the result
+        of `api.plugins.contributions()` at mount, and again each time Settings
+        reports a plugin enable or disable through a new callback prop that
+        src/renderer/views/Settings.tsx forwards from PluginsSection's
+        `onPluginsChanged`. src/renderer/App.test.tsx asserts both calls, and
+        asserts that a disabled plugin's slot is gone after the disable callback
+        fires.
+      - "src/renderer/App.tsx subscribes to `api.plugins.onCardResult` and
+        `api.onScanEvent` before `api.startScan()`. It calls
+        `pluginStore.applyResult` for each card result,
+        `pluginStore.scanStarted(scanId)` for a `scanStarted` event that has a
+        scanId, and `pluginStore.scanFinished(scanId, realpaths of the scan
+        store's entries)` on `scanFinished`. It unsubscribes on unmount.
+        src/renderer/App.test.tsx covers these rows: a result from an older scanId
+        is not shown; a result for a repo missing from the finished scan is
+        dropped; a NEEDS_REVIEW result keeps that plugin's slot showing the error
+        card after a later setContributions that omits the plugin."
+      - While `api.plugins.list()` reports at least one enabled plugin, App
+        renders no repo cards until the first `contributions()` answer arrives, so
+        every card has its `plugin-card-slot` on first paint. When contributions()
+        rejects, App logs the error, stores no contributions and renders the list.
+        With no enabled plugin, App does not wait. src/renderer/App.test.tsx
+        covers all three cases.
+      - With every plugin disabled (default settings), App renders no element with
+        data-testid="plugin-card-slot" and no plugin nav entry
+        (src/renderer/App.test.tsx).
+      - A new Playwright spec, e2e/pluginCardSlot.spec.ts (created by this task),
+        builds a root with one repo that contains `.flows.yaml`. It writes
+        settings with `writeExamplePluginSettings` from
+        e2e/fixtures/buildFixtures.ts and launches the built app. After the scan
+        it asserts that the repo's card holds `[data-testid="plugin-card-slot"]`
+        with the text 'Example' from the example plugin's badge.
+      - No file under src/renderer or src/preload imports anything under
+        src/main/plugins/, and src/main/plugins/runner.ts gains no importer
+        besides the three that ADR-0047 clause 9 lists (checked by `pnpm test`
+        through lint:plugins).
+      - Every fake RepoDashboardApi in the test suite implements the new
+        PluginsApi members, and `pnpm run typecheck` passes.
+      - "`pnpm test`, `pnpm run build` and `pnpm run test:e2e` pass. In the e2e
+        run, e2e/layoutShift.spec.ts, which already launches with the example
+        plugin enabled, reports no movement now that the slot renders."
+    risk: medium
+    outOfScope:
+      - Running describe or any plugin call on enable, disable or re-approve, or
+        starting a scan automatically after one (ADR-0047 clause 13).
+      - Changes to pluginStore.ts reducer behaviour beyond what App needs to call
+        it.
+      - Changes to PluginCardSlot, plugin primitives, page views or nav rendering.
+      - Persisting describe data or contributions to disk.
+      - Changes to the protocol schemas, the example plugin or plugin-check.
+      - Reworking the orchestrator's plugin call order or pool usage.

@@ -11,6 +11,7 @@
 import {
   IPC_CHANNELS,
   type PluginChangeResult,
+  type PluginContributions,
   type PluginOpenLinkResult,
   type PluginPickResult,
   type PluginRecord,
@@ -141,8 +142,54 @@ export interface PluginIpcDeps {
   /** The plugins stored in `settings.json`. */
   listPlugins(): PluginRecord[];
   /** The runner `createScanPlugins` made, which holds the latest `describe` of each plugin. */
-  runner: OpenPageDeps['runner'];
+  runner: OpenPageDeps['runner'] & Pick<PluginRunner, 'nextDescribe'>;
   scannedRepos: OpenPageDeps['scannedRepos'];
+  /** The running scan, which settles when it ends, or `null` when no scan runs. */
+  runningScan(): Promise<unknown> | null;
+}
+
+export interface ContributionsDeps {
+  listPlugins(): readonly PluginRecord[];
+  runner: Pick<PluginRunner, 'latestDescribe' | 'nextDescribe'>;
+  registry: Pick<PluginRegistry, 'reviewedDescribe'>;
+  runningScan(): Promise<unknown> | null;
+}
+
+/**
+ * The contributions of each stored plugin that is enabled and approved, in
+ * stored order, from a `describe` main validated (ADR-0047 clause 18). For each
+ * plugin it takes the runner's latest `describe`, else the one the user
+ * approved at the same hashes. Failing both, while a scan runs, it waits for
+ * a valid `describe` of that plugin, for every running one to fail, or for the
+ * scan to end, because
+ * at launch the scan runs `describe` only once it finds a repo. It never
+ * starts a `describe` or any other plugin call (ADR-0047 clause 13). A plugin
+ * with no `describe`, or whose `describe` failed, is left out.
+ */
+export async function pluginContributions(deps: ContributionsDeps): Promise<PluginContributions[]> {
+  const plugins = deps.listPlugins().flatMap((record) =>
+    record.enabled && record.approvedHashes !== null ? [{ path: record.path, hashes: record.approvedHashes }] : [],
+  );
+  const found = await Promise.all(
+    plugins.map(async ({ path: pluginPath, hashes }): Promise<PluginContributions | null> => {
+      const known = deps.runner.latestDescribe(pluginPath) ?? deps.registry.reviewedDescribe(pluginPath, hashes);
+      if (known !== null) return { path: pluginPath, contributions: known.contributions };
+      const scan = deps.runningScan();
+      if (scan === null) return null;
+      const wait = deps.runner.nextDescribe(pluginPath);
+      const scanEnded = scan.then(
+        () => deps.runner.latestDescribe(pluginPath),
+        () => deps.runner.latestDescribe(pluginPath),
+      );
+      try {
+        const describe = await Promise.race([wait.settled, scanEnded]);
+        return describe === null ? null : { path: pluginPath, contributions: describe.contributions };
+      } finally {
+        wait.cancel();
+      }
+    }),
+  );
+  return found.filter((entry): entry is PluginContributions => entry !== null);
 }
 
 export function registerPluginIpc(deps: PluginIpcDeps): void {
@@ -208,6 +255,10 @@ export function registerPluginIpc(deps: PluginIpcDeps): void {
     const pluginPath = storedPath(value);
     return pluginPath === null ? staleChange : registry.remove(pluginPath);
   });
+
+  ipcMain.handle(IPC_CHANNELS.pluginsContributions, (): Promise<PluginContributions[]> =>
+    pluginContributions({ listPlugins: deps.listPlugins, runner: deps.runner, registry, runningScan: deps.runningScan }),
+  );
 
   ipcMain.handle(IPC_CHANNELS.pluginsOpenLink, (_event, url): Promise<PluginOpenLinkResult> => openPluginLink(url));
 

@@ -8,6 +8,9 @@ import type {
   GroupList,
   HostCountsMessage,
   NoteRecord,
+  PluginCardResult,
+  PluginContributions,
+  PluginRecord,
   PluginRunResult,
   PluginsApi,
   PluginStatus,
@@ -46,6 +49,24 @@ describe('App help dialog', () => {
   });
 });
 
+const pending = () => new Promise<never>(() => {});
+
+// No plugin is enabled, so the list never waits for `contributions()`, which
+// stays pending.
+const basePlugins: PluginsApi = {
+  list: async () => [],
+  pick: pending,
+  review: pending,
+  confirmWarning: pending,
+  approve: pending,
+  disable: pending,
+  remove: pending,
+  openLink: pending,
+  openPage: pending,
+  contributions: pending,
+  onCardResult: () => () => {},
+};
+
 // Every async call stays pending, so the test sees only the first render. The
 // counts setting answers, because the list waits for it.
 const api = new Proxy({} as RepoDashboardApi, {
@@ -53,7 +74,8 @@ const api = new Proxy({} as RepoDashboardApi, {
     if (name === 'onScanEvent' || name === 'onHostCounts') return () => () => {};
     if (name === 'startScan') return () => {};
     if (name === 'getShowHostCounts') return async () => false;
-    return () => new Promise(() => {});
+    if (name === 'plugins') return basePlugins;
+    return pending;
   },
 });
 
@@ -365,7 +387,7 @@ describe('App plugin nav pages', () => {
   function renderApp(openPage: (...args: unknown[]) => Promise<PageResult>, enabled: readonly EnabledPlugin[] = [lint]) {
     const plugins = createPluginStore();
     plugins.setContributions(enabled);
-    const pluginsApi = { openPage } as unknown as PluginsApi;
+    const pluginsApi = { ...basePlugins, openPage } as PluginsApi;
     const withPlugins = new Proxy(api, {
       get: (target, name, receiver) => (name === 'plugins' ? pluginsApi : Reflect.get(target, name, receiver)),
     });
@@ -555,6 +577,326 @@ describe('App plugin nav pages', () => {
   });
 });
 
+describe('App plugin store wiring', () => {
+  const PLUGIN = '/plugins/lint';
+  const SIZE = '/plugins/size';
+  const REPO = '/code/app';
+  const OTHER_REPO = '/code/other';
+
+  const lint: PluginContributions = {
+    path: PLUGIN,
+    contributions: [
+      { kind: 'repo.card', id: 'card', title: 'Lint', view: 'card' },
+      { kind: 'nav.page', id: 'overview', title: 'Lint overview', view: 'overview' },
+    ],
+  };
+  const lintOn: PluginRecord = { path: PLUGIN, kind: 'folder', enabled: true, approvedHashes: { command: 'c1', manifest: 'm1' } };
+  const sizeOff: PluginRecord = { path: SIZE, kind: 'executable', enabled: false, approvedHashes: null };
+
+  const badge = (label: string): PluginRunResult<PluginStatus> => ({
+    ok: true,
+    value: { protocolVersion: 0, primitives: [{ type: 'badge', label, tone: 'success' }] },
+  });
+
+  function renderWired({
+    records = [lintOn],
+    contributions = vi.fn(async (): Promise<PluginContributions[]> => [lint]),
+    list = async () => records,
+  }: {
+    records?: PluginRecord[];
+    contributions?: () => Promise<PluginContributions[]>;
+    list?: () => Promise<PluginRecord[]>;
+  } = {}) {
+    const order: string[] = [];
+    let send: (event: ScanEvent) => void = () => {};
+    let sendCard: (result: PluginCardResult) => void = () => {};
+    const unsubscribeScan = vi.fn();
+    const unsubscribeCards = vi.fn();
+    const pluginsApi: PluginsApi = {
+      ...basePlugins,
+      list,
+      contributions: () => {
+        order.push('contributions');
+        return contributions();
+      },
+      onCardResult: (listener) => {
+        order.push('onCardResult');
+        sendCard = listener;
+        return unsubscribeCards;
+      },
+      review: async (path) => ({
+        stage: 'review',
+        path,
+        kind: 'executable',
+        commandPath: path,
+        result: { ok: true, value: { name: 'Size', contributions: [] } },
+        hashes: { command: 'c2' },
+      }),
+      approve: vi.fn(async () => ({ ok: true as const })),
+      disable: vi.fn(async () => ({ ok: true as const })),
+    };
+    const answers: Partial<RepoDashboardApi> = {
+      onScanEvent: (listener) => {
+        order.push('onScanEvent');
+        send = listener;
+        return unsubscribeScan;
+      },
+      startScan: () => void order.push('startScan'),
+      plugins: pluginsApi,
+      listGroups: async () => ({ groups: [], members: [] }),
+      getScanSettings: async () => ({ roots: ['/code'], ignorePatterns: [], skipList: [] }),
+      getFetchOnRefresh: async () => false,
+      getAllowFastForward: async () => false,
+      getShowHostCounts: async () => false,
+      getTheme: async () => 'system',
+      getPluginSettingsSections: async () => [],
+      getListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
+      updateListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
+    };
+    const store = createPluginStore();
+    const spies = {
+      setContributions: vi.spyOn(store, 'setContributions'),
+      scanStarted: vi.spyOn(store, 'scanStarted'),
+      scanFinished: vi.spyOn(store, 'scanFinished'),
+    };
+    const { unmount } = render(
+      <App api={new Proxy(api, { get: (target, name) => Reflect.get(answers, name) ?? Reflect.get(target, name) })} plugins={store} />,
+    );
+    const found = (repo: string): ScanEvent => ({
+      type: 'repoFound',
+      id: repo,
+      name: repo.slice(repo.lastIndexOf('/') + 1),
+      path: repo,
+      realpath: repo,
+      displayPath: repo,
+      maybeWorktree: false,
+    });
+    return {
+      store,
+      spies,
+      order,
+      unmount,
+      unsubscribeScan,
+      unsubscribeCards,
+      pluginsApi,
+      startScan: (scanId: number | undefined, repos: string[] = [REPO]) =>
+        act(async () => {
+          send({ type: 'scanStarted', roots: ['/code'], ...(scanId === undefined ? {} : { scanId }) });
+          for (const repo of repos) {
+            send(found(repo));
+            send({
+              type: 'repoDetails',
+              scanId: scanId ?? 0,
+              id: repo,
+              details: {
+                head: { kind: 'branch', name: 'main' },
+                changes: { staged: 0, modified: 0, untracked: 0 },
+                upstream: null,
+                lastCommit: null,
+                remoteUrl: null,
+                webPageUrl: null,
+                normalizedRemoteUrl: null,
+                worktrees: [],
+                projectTypes: [],
+              },
+            });
+          }
+          send({ type: 'discoveryFinished' });
+        }),
+      finishScan: () => act(async () => send({ type: 'scanFinished' })),
+      card: (scanId: number, repoRealpath: string, result: PluginRunResult<PluginStatus>) =>
+        act(async () => sendCard({ scanId, pluginPath: PLUGIN, viewId: 'card', repoRealpath, result })),
+    };
+  }
+
+  const slots = () => screen.queryAllByTestId('plugin-card-slot');
+  const cards = () => screen.queryAllByTestId('repo-card');
+  const openSettings = () =>
+    act(async () => void fireEvent.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name: 'Settings' })));
+  const click = async (name: string) => {
+    const button = await screen.findByRole('button', { name });
+    await act(async () => void fireEvent.click(button));
+  };
+
+  it('subscribes to scan events and card results before it starts the scan, asks for contributions after, and unsubscribes on unmount', async () => {
+    const { order, unmount, unsubscribeScan, unsubscribeCards } = renderWired();
+    await act(async () => {});
+    expect(order).toEqual(['onScanEvent', 'onCardResult', 'startScan', 'contributions']);
+    unmount();
+    expect(unsubscribeScan).toHaveBeenCalledTimes(1);
+    expect(unsubscribeCards).toHaveBeenCalledTimes(1);
+  });
+
+  it('fills the store with the contributions main returns at mount, and shows the slot and nav entry', async () => {
+    const { spies, startScan } = renderWired();
+    await startScan(1);
+    expect(spies.setContributions.mock.calls).toEqual([[[lint]]]);
+    expect(within(cards()[0]!).getByTestId('plugin-card-slot')).toBeTruthy();
+    expect(within(screen.getByRole('navigation', { name: 'Plugin pages' })).getByRole('button', { name: 'Lint overview' })).toBeTruthy();
+  });
+
+  it('asks again after an enable and after a disable in Settings, and drops the disabled plugin\'s slot', async () => {
+    const contributions = vi
+      .fn<() => Promise<PluginContributions[]>>()
+      .mockResolvedValueOnce([lint])
+      .mockResolvedValueOnce([lint, { path: SIZE, contributions: [] }])
+      .mockResolvedValueOnce([]);
+    const { spies, startScan, pluginsApi } = renderWired({ records: [lintOn, sizeOff], contributions });
+    await startScan(1);
+    expect(slots()).toHaveLength(1);
+
+    await openSettings();
+    await click('Review');
+    await click('Enable');
+    expect(pluginsApi.approve).toHaveBeenCalledTimes(1);
+    expect(spies.setContributions.mock.calls).toEqual([[[lint]], [[lint, { path: SIZE, contributions: [] }]]]);
+
+    await click('Disable');
+    expect(pluginsApi.disable).toHaveBeenCalledWith(PLUGIN);
+    expect(spies.setContributions.mock.calls).toHaveLength(3);
+    expect(spies.setContributions.mock.calls[2]).toEqual([[]]);
+    expect(slots()).toHaveLength(0);
+  });
+
+  it('applies only the newest contributions answer when an older one resolves late', async () => {
+    let answerFirst: (value: PluginContributions[]) => void = () => {};
+    const contributions = vi
+      .fn<() => Promise<PluginContributions[]>>()
+      .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
+      .mockResolvedValueOnce([]);
+    const { spies } = renderWired({ records: [lintOn], contributions });
+    await openSettings();
+    await click('Disable');
+    await act(async () => answerFirst([lint]));
+    expect(spies.setContributions.mock.calls).toEqual([[[]]]);
+  });
+
+  it.each([
+    ['the retry answers', 1, [[[]]]],
+    ['the retry fails too', 2, []],
+  ])('asks once more when the newest contributions call fails and %s, and still drops the older answer', async (_case, failures, applied) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let answerFirst: (value: PluginContributions[]) => void = () => {};
+    const contributions = vi
+      .fn<() => Promise<PluginContributions[]>>()
+      .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)));
+    for (let i = 0; i < failures; i += 1) contributions.mockRejectedValueOnce(new Error('ipc down'));
+    contributions.mockResolvedValueOnce([]);
+    const { spies } = renderWired({ records: [lintOn], contributions });
+    await openSettings();
+    await click('Disable');
+    await act(async () => answerFirst([lint]));
+    expect(contributions).toHaveBeenCalledTimes(3);
+    expect(error.mock.calls.filter(([message]) => message === 'Could not read plugin contributions')).toHaveLength(failures);
+    expect(spies.setContributions.mock.calls).toEqual(applied);
+    error.mockRestore();
+  });
+
+  it('asks again when a scan finishes, so a plugin the first answer left out gets its slot', async () => {
+    const contributions = vi.fn<() => Promise<PluginContributions[]>>().mockResolvedValueOnce([]).mockResolvedValueOnce([lint]);
+    const { spies, startScan, finishScan } = renderWired({ records: [lintOn], contributions });
+    await startScan(1);
+    expect(cards()).toHaveLength(1);
+    expect(slots()).toHaveLength(0);
+    await finishScan();
+    expect(contributions).toHaveBeenCalledTimes(2);
+    expect(spies.setContributions.mock.calls).toEqual([[[]], [[lint]]]);
+    expect(within(cards()[0]!).getByTestId('plugin-card-slot')).toBeTruthy();
+  });
+
+  it('logs a failed plugins.list() and shows the cards while contributions are still pending', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { startScan } = renderWired({ list: async () => Promise.reject(new Error('ipc down')), contributions: pending });
+    await startScan(1);
+    expect(error).toHaveBeenCalledWith('Could not list plugins', expect.any(Error));
+    expect(cards()).toHaveLength(1);
+    error.mockRestore();
+  });
+
+  it('shows a card result from the current scan and ignores one from an older scan', async () => {
+    const { store, startScan, card } = renderWired();
+    await startScan(1);
+    await startScan(2);
+    await card(1, REPO, badge('Old result'));
+    expect(store.getState().results.size).toBe(0);
+    expect(screen.queryByText('Old result')).toBeNull();
+
+    await card(2, REPO, badge('New result'));
+    expect(within(slots()[0]!).getByText('New result')).toBeTruthy();
+  });
+
+  it('drops a result for a repo the finished scan did not find', async () => {
+    const { store, spies, startScan, finishScan, card } = renderWired();
+    await startScan(1, [REPO]);
+    await finishScan();
+    await startScan(2, [OTHER_REPO]);
+    await card(2, REPO, badge('Gone repo'));
+    await card(2, OTHER_REPO, badge('Found repo'));
+    expect(store.getState().results.size).toBe(2);
+
+    await finishScan();
+    expect(spies.scanFinished).toHaveBeenLastCalledWith(2, expect.anything());
+    expect([...store.getState().results.values()].map((result) => result.repoRealpath)).toEqual([OTHER_REPO]);
+    expect(screen.queryByText('Gone repo')).toBeNull();
+    expect(screen.getByText('Found repo')).toBeTruthy();
+  });
+
+  it('passes no scan id to the store for a scanStarted that has none', async () => {
+    const { spies, startScan, finishScan } = renderWired();
+    await startScan(undefined);
+    await finishScan();
+    expect(spies.scanStarted).not.toHaveBeenCalled();
+    expect(spies.scanFinished).not.toHaveBeenCalled();
+  });
+
+  it('keeps the error card of a NEEDS_REVIEW result after a later answer leaves the plugin out', async () => {
+    const contributions = vi.fn<() => Promise<PluginContributions[]>>().mockResolvedValueOnce([lint]).mockResolvedValueOnce([]);
+    const { startScan, card } = renderWired({ records: [lintOn], contributions });
+    await startScan(1);
+    await card(1, REPO, { ok: false, kind: 'NEEDS_REVIEW', message: 'The plugin changed.', stderr: '' });
+    await openSettings();
+    await click('Disable');
+    expect(contributions).toHaveBeenCalledTimes(2);
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name: 'Repos' }));
+    expect(within(slots()[0]!).getByRole('group', { name: 'Plugin changed — review it in Settings' })).toBeTruthy();
+  });
+
+  it('shows no card while an enabled plugin waits for its first contributions answer, then shows each card with its slot', async () => {
+    let answer: (value: PluginContributions[]) => void = () => {};
+    const { startScan } = renderWired({ contributions: () => new Promise((resolve) => (answer = resolve)) });
+    await startScan(1, [REPO, OTHER_REPO]);
+    expect(cards()).toHaveLength(0);
+    await act(async () => answer([lint]));
+    expect(cards()).toHaveLength(2);
+    for (const shown of cards()) expect(within(shown).getByTestId('plugin-card-slot')).toBeTruthy();
+  });
+
+  it('logs a failed contributions call, stores nothing and shows the list', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { spies, startScan } = renderWired({ contributions: async () => Promise.reject(new Error('ipc down')) });
+    await startScan(1);
+    expect(error).toHaveBeenCalledWith('Could not read plugin contributions', expect.any(Error));
+    expect(spies.setContributions).not.toHaveBeenCalled();
+    expect(cards()).toHaveLength(1);
+    expect(slots()).toHaveLength(0);
+    error.mockRestore();
+  });
+
+  it('does not wait for contributions when no plugin is enabled', async () => {
+    const { startScan } = renderWired({ records: [sizeOff], contributions: pending });
+    await startScan(1);
+    expect(cards()).toHaveLength(1);
+  });
+
+  it('renders no plugin slot and no plugin nav entry with default settings', async () => {
+    const { startScan } = renderWired({ records: [], contributions: async () => [] });
+    await startScan(1);
+    expect(cards()).toHaveLength(1);
+    expect(slots()).toHaveLength(0);
+    expect(screen.queryByRole('navigation', { name: 'Plugin pages' })).toBeNull();
+  });
+});
+
 describe('App header', () => {
   it('opens the Settings view from the gear button', () => {
     render(<App api={api} />);
@@ -626,7 +968,7 @@ describe('App plugin repo pages', () => {
         send = listener;
         return () => {};
       },
-      plugins: { openPage } as unknown as PluginsApi,
+      plugins: { ...basePlugins, openPage } as PluginsApi,
       // The list waits for the first group load before it shows entries.
       listGroups: async () => ({ groups: [], members: [] }),
       getListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),

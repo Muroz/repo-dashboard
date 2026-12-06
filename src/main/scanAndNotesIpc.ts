@@ -32,6 +32,7 @@ export function registerScanAndNotesIpc(deps: ScanAndNotesIpcDeps): {
   scannedRepos: ScannedRepos;
   startScan(sender: ScanEventTarget): void;
   idle(): Promise<ScanResult | null>;
+  running(): Promise<ScanResult | null> | null;
 } {
   const { knownPaths, scannedRepos, onScanEvent } = createScanIndexes();
   const notes = registerNotesHandlers({ ipcMain: deps.ipcMain, getStore: deps.getNotesStore, scannedRepos });
@@ -56,5 +57,5 @@ export function registerScanAndNotesIpc(deps: ScanAndNotesIpcDeps): {
     ...(deps.getHostCounts === undefined ? {} : { getHostCounts: deps.getHostCounts }),
     ...(deps.createPlugins === undefined ? {} : { plugins: deps.createPlugins(scannedRepos) }),
   });
-  return { knownPaths, scannedRepos, startScan: scan.start, idle: scan.idle };
+  return { knownPaths, scannedRepos, startScan: scan.start, idle: scan.idle, running: scan.running };
 }

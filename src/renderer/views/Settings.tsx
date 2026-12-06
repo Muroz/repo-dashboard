@@ -212,6 +212,8 @@ export interface SettingsViewProps {
   onAllowFastForwardChange?(on: boolean): void;
   /** Called with the value main saved, so the repo cards can show or hide the count slot. */
   onShowHostCountsChange?(on: boolean): void;
+  /** Called after each plugin enable or disable returns, whatever its result, so the plugin slots can follow. */
+  onPluginsChanged?(): void;
 }
 
 interface SettingSwitchProps {
@@ -333,6 +335,7 @@ export function SettingsView({
   reloadKey = 0,
   onAllowFastForwardChange,
   onShowHostCountsChange,
+  onPluginsChanged,
 }: SettingsViewProps) {
   const [settings, setSettings] = useState<ScanSettings | null>(null);
   const [fetchOnRefresh, setFetchOnRefresh] = useState(false);
@@ -551,7 +554,13 @@ export function SettingsView({
 
       <ThemeSetting theme={theme} save={(next) => api.setTheme(next)} onSaved={setTheme} />
 
-      <PluginsSection api={api.plugins} onPluginsChanged={() => setPluginChanges((count) => count + 1)} />
+      <PluginsSection
+        api={api.plugins}
+        onPluginsChanged={() => {
+          setPluginChanges((count) => count + 1);
+          onPluginsChanged?.();
+        }}
+      />
 
       <PluginSettingsSections api={api} reloadKey={`${reloadKey}:${pluginChanges}`} />
     </div>

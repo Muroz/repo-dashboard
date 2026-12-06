@@ -3,6 +3,7 @@ import {
   IPC_CHANNELS,
   type HostCountsMessage,
   type OpenTarget,
+  type PluginCardResult,
   type RepoDashboardApi,
   type ScanEvent,
   type Settings,
@@ -196,6 +197,16 @@ const api: RepoDashboardApi = {
     },
     openPage(path, pageId, repoRealpath) {
       return ipcRenderer.invoke(IPC_CHANNELS.pluginsOpenPage, path, pageId, repoRealpath);
+    },
+    contributions() {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginsContributions);
+    },
+    onCardResult(listener) {
+      const handler = (_event: IpcRendererEvent, message: PluginCardResult) => listener(message);
+      ipcRenderer.on(IPC_CHANNELS.pluginCardResult, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.pluginCardResult, handler);
+      };
     },
   },
 };

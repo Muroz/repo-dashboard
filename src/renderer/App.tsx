@@ -169,9 +169,43 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
 
   const worktreeRows = useMemo(() => createWorktreeRowsStore(api), [api]);
 
+  // False until the cards may paint: a `contributions()` answer is in the
+  // store, the newest call failed, or main reports no enabled plugin. Every
+  // card then has its plugin slot from first paint (ADR-0049 clause 9).
+  const [pluginsReady, setPluginsReady] = useState(false);
+
+  // Only the newest `contributions()` answer is applied, so an older call
+  // that resolves late can't bring back a plugin the user just disabled.
+  // Because a newer call drops the older answer, a failed newest call asks
+  // once more before it gives up, so the store doesn't keep an answer older
+  // than both.
+  const contributionsCall = useRef(0);
+  const loadContributions = useCallback(async () => {
+    const call = ++contributionsCall.current;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        const enabled = await api.plugins.contributions();
+        if (call !== contributionsCall.current) return;
+        pluginStore.setContributions(enabled);
+        setPluginsReady(true);
+        return;
+      } catch (error) {
+        console.error('Could not read plugin contributions', error);
+        if (call !== contributionsCall.current) return;
+      }
+    }
+    setPluginsReady(true);
+  }, [api, pluginStore]);
+
   useEffect(() => {
+    // The id of the newest `scanStarted`, as `scanFinished` carries none.
+    let scanId: number | null = null;
     const unsubscribe = api.onScanEvent((event) => {
-      if (event.type === 'scanStarted') updatedSinceScanStart.current.clear();
+      if (event.type === 'scanStarted') {
+        updatedSinceScanStart.current.clear();
+        scanId = event.scanId ?? null;
+        if (scanId !== null) pluginStore.scanStarted(scanId);
+      }
       if ((event.type === 'repoDetails' || event.type === 'repoError') && updatedSinceScanStart.current.has(event.id)) {
         return;
       }
@@ -180,17 +214,36 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
         // Only a finished scan's lists are whole; one repo's mid-scan result
         // must not close sections (ADR-0019 clause 5, ADR-0028).
         worktreeRows.reconcile(worktreeListsFromScan(store.getState().entries.values()));
+        // Entries are keyed by realpath.
+        if (scanId !== null) pluginStore.scanFinished(scanId, store.getState().entries.keys());
+        // The scan may have run a plugin's first `describe`, which an earlier
+        // answer had to leave out. Main runs no plugin to answer.
+        void loadContributions();
         setScansFinished((count) => count + 1);
       }
     });
     const unsubscribeCounts = api.onHostCounts((message) => store.addHostCounts(message));
+    const unsubscribeCards = api.plugins.onCardResult((result) => pluginStore.applyResult(result));
     // Subscribe first so no event from the launch scan is missed.
     api.startScan();
+    // Asked after `startScan`, so main already runs the launch scan whose
+    // `describe` calls the answer waits for.
+    void loadContributions();
+    api.plugins.list().then(
+      (records) => {
+        if (!records.some((record) => record.enabled)) setPluginsReady(true);
+      },
+      (error: unknown) => {
+        console.error('Could not list plugins', error);
+        setPluginsReady(true);
+      },
+    );
     return () => {
       unsubscribe();
       unsubscribeCounts();
+      unsubscribeCards();
     };
-  }, [api, store, worktreeRows]);
+  }, [api, store, worktreeRows, pluginStore, loadContributions]);
 
   // A reattach changes which entry a note shows on, so notes reload then too.
   const [notesChanged, setNotesChanged] = useState(0);
@@ -384,7 +437,9 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
                               foundEntries={entries}
                               commitTimes={state.commitTimes}
                               lastFinishedScanRepos={state.lastFinishedScanRepos}
-                              finding={(state.discovering && state.listed.size === 0) || showHostCounts === null}
+                              finding={
+                                (state.discovering && state.listed.size === 0) || showHostCounts === null || !pluginsReady
+                              }
                               groups={groups.groups}
                               members={groups.members}
                               groupsLoaded={groups.loaded}
@@ -448,6 +503,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
           reloadKey={rootsAdded}
           onAllowFastForwardChange={setAllowFastForward}
           onShowHostCountsChange={setShowHostCounts}
+          onPluginsChanged={loadContributions}
         />
       </div>
     </main>
