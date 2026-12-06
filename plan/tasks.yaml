@@ -6131,7 +6131,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-118
-    status: todo
+    status: done
     title: Tag each repoDetails event with its scan id, and drop details from
       another scan or for a repo the scan doesn't hold
     description: ADR-0053 clause 9 requires every detail result to be tagged with

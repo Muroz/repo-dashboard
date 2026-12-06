@@ -276,7 +276,7 @@ export async function runScan(
 
   const reportFailure = (id: string, error: unknown): void => {
     if (error instanceof GitNotFoundError) reportGitMissing();
-    else emit({ type: 'repoError', id, message: errorMessage(error) });
+    else emit({ type: 'repoError', scanId, id, message: errorMessage(error) });
   };
 
   // Each worktree summary job, so `scanFinished` waits for them too.
@@ -378,7 +378,7 @@ export async function runScan(
       const details = await runJob(() => readDetails(repoPath, fetch && fetchOnRefresh, projectTypes));
       const entry = entries.get(id);
       if (entry) entry.remoteUrl = details.remoteUrl;
-      emit({ type: 'repoDetails', id, details });
+      emit({ type: 'repoDetails', scanId, id, details });
       void requestCounts(id, details);
       // Queued only now, after the repo's own job, because its worktree list
       // comes from that job. A prunable or missing worktree runs no git.

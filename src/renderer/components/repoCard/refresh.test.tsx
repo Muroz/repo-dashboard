@@ -88,22 +88,22 @@ describe('a Refresh of a card that is already shown', () => {
     const { api, emit } = fakeApi();
     await renderApp(api);
     emit(
-      { type: 'scanStarted', roots: ['/code'] },
+      { type: 'scanStarted', roots: ['/code'], scanId: 1 },
       found(REPO),
-      { type: 'repoDetails', id: REPO, details: details('main', 'Old subject') },
+      { type: 'repoDetails', scanId: 1, id: REPO, details: details('main', 'Old subject') },
       { type: 'scanFinished' },
     );
     const slots = within(card('app')).getByTestId('git-details');
     const branch = within(card('app')).getByTestId('branch');
 
-    emit({ type: 'scanStarted', roots: ['/code'] }, found(REPO), found(OTHER));
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 }, found(REPO), found(OTHER));
     expect(skeletons('app')).toEqual([]);
     expect(within(card('app')).getByTestId('branch').textContent).toBe('main');
     expect(within(card('app')).getByTestId('commit-subject').textContent).toBe('Old subject');
     // A repo the Refresh finds joins the list only when the scan ends (R-22).
     expect(screen.getAllByTestId('repo-card')).toHaveLength(1);
 
-    emit({ type: 'repoDetails', id: REPO, details: details('next', 'New subject') });
+    emit({ type: 'repoDetails', scanId: 1, id: REPO, details: details('next', 'New subject') });
     expect(skeletons('app')).toEqual([]);
     expect(within(card('app')).getByTestId('git-details')).toBe(slots);
     expect(within(card('app')).getByTestId('branch')).toBe(branch);
@@ -120,13 +120,13 @@ describe('a Refresh of a card that is already shown', () => {
     const { api, emit } = fakeApi();
     await renderApp(api);
     emit(
-      { type: 'scanStarted', roots: ['/code'] },
+      { type: 'scanStarted', roots: ['/code'], scanId: 1 },
       found(REPO),
-      { type: 'repoDetails', id: REPO, details: details('main', 'Old subject') },
+      { type: 'repoDetails', scanId: 1, id: REPO, details: details('main', 'Old subject') },
       { type: 'scanFinished' },
     );
 
-    emit({ type: 'scanStarted', roots: ['/code'] }, found(REPO));
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 }, found(REPO));
     emit({ type: 'repoError', id: REPO, message: 'git status failed: exit 128' });
     expect(within(card('app')).getByTestId('git-details-error').textContent).toBe('git status failed: exit 128');
     expect(within(card('app')).queryByTestId('git-details')).toBeNull();
@@ -147,9 +147,9 @@ describe('a Refresh of a card that is already shown', () => {
     });
     const scan = (branch: string) =>
       emit(
-        { type: 'scanStarted', roots: ['/code'] },
+        { type: 'scanStarted', roots: ['/code'], scanId: 1 },
         found(REPO),
-        { type: 'repoDetails', id: REPO, details: details(branch, 'Subject') },
+        { type: 'repoDetails', scanId: 1, id: REPO, details: details(branch, 'Subject') },
         summary(1),
         { type: 'scanFinished' },
       );
@@ -194,9 +194,9 @@ describe('a Refresh of a card that is already shown', () => {
       summary: { head: { kind: 'branch', name: 'feature' }, changes: { staged: 0, modified: 0, untracked }, upstream: null },
     });
     emit(
-      { type: 'scanStarted', roots: ['/code'] },
+      { type: 'scanStarted', roots: ['/code'], scanId: 1 },
       found(REPO),
-      { type: 'repoDetails', id: REPO, details: details('main', 'Subject') },
+      { type: 'repoDetails', scanId: 1, id: REPO, details: details('main', 'Subject') },
       { type: 'discoveryFinished' },
     );
     fireEvent.click(within(card('app')).getByTestId('worktrees-toggle'));
@@ -206,8 +206,9 @@ describe('a Refresh of a card that is already shown', () => {
     const changes = () => within(card('app')).getByTestId('worktree-changes').textContent;
     expect(changes()).toBe('0 staged0 modified2 untracked');
 
-    emit({ type: 'scanStarted', roots: ['/code'] }, found(REPO), {
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 }, found(REPO), {
       type: 'repoDetails',
+      scanId: 1,
       id: REPO,
       details: details('main', 'Subject'),
     });
@@ -235,9 +236,9 @@ describe('a Refresh that finds no linked worktrees (ADR-0028)', () => {
     await renderApp(api);
     const scan = (trees: boolean, ...more: ScanEvent[]) =>
       emit(
-        { type: 'scanStarted', roots: ['/code'] },
+        { type: 'scanStarted', roots: ['/code'], scanId: 1 },
         found(REPO),
-        { type: 'repoDetails', id: REPO, details: withTrees(trees) },
+        { type: 'repoDetails', scanId: 1, id: REPO, details: withTrees(trees) },
         ...more,
       );
     scan(true, summary, { type: 'scanFinished' });

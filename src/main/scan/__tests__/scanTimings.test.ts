@@ -130,7 +130,7 @@ describe('toTimedScanEvent', () => {
       at: 4,
       realpath: '/real/a',
     });
-    const repoDetails = { type: 'repoDetails', id: '/real/a', details: {} } as unknown as ScanEvent;
+    const repoDetails = { type: 'repoDetails', scanId: 1, id: '/real/a', details: {} } as unknown as ScanEvent;
     expect(toTimedScanEvent(repoDetails, 5)).toEqual({ type: 'repoDetails', at: 5, realpath: '/real/a' });
   });
 
