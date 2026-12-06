@@ -24,6 +24,7 @@ function knownPaths() {
     { type: 'repoFound', id: REPO, name: 'app', path: REPO, realpath: REPO, displayPath: REPO, maybeWorktree: false },
     {
       type: 'repoDetails',
+      scanId: 1,
       id: REPO,
       details: {
         head: { kind: 'branch', name: 'main' },

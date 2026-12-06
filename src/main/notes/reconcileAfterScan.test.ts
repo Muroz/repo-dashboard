@@ -221,6 +221,7 @@ describe('the scan and notes wiring', () => {
         emit({ type: 'repoFound', ...other, displayPath: other.path, maybeWorktree: false });
         emit({
           type: 'repoDetails',
+          scanId: 1,
           id: other.id,
           details: {
             head: { kind: 'branch', name: 'main' },

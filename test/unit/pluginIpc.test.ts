@@ -231,6 +231,18 @@ describe('plugins:list', () => {
     const { invoke } = setup(records);
     expect(await invoke(IPC_CHANNELS.pluginsList)).toEqual(records);
   });
+
+  it('sends no settings values, declared or not, and leaves every other field as stored', async () => {
+    const lint: PluginRecord = { path: '/p/lint', kind: 'folder', enabled: true, approvedHashes: { command: 'c1', manifest: 'm1' } };
+    const size: PluginRecord = { path: '/p/size', kind: 'executable', enabled: false, approvedHashes: null };
+    const { invoke } = setup([
+      { ...lint, settings: { declared: 'a', undeclared: 'b' } },
+      { ...size, settings: { declared: true } },
+    ]);
+    const listed = (await invoke(IPC_CHANNELS.pluginsList)) as PluginRecord[];
+    expect(listed.some((record) => Object.hasOwn(record, 'settings'))).toBe(false);
+    expect(listed).toEqual([lint, size]);
+  });
 });
 
 describe('adding an executable', () => {

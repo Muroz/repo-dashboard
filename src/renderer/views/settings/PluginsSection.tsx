@@ -279,9 +279,11 @@ function ReviewScreen({ review, busy, onEnable, onCancel }: ReviewScreenProps) {
 
 export interface PluginsSectionProps {
   api: PluginsApi;
+  /** Runs after an enable or disable call returns, whatever its result, once the list is read again. */
+  onPluginsChanged?: () => void;
 }
 
-export function PluginsSection({ api }: PluginsSectionProps) {
+export function PluginsSection({ api, onPluginsChanged }: PluginsSectionProps) {
   const [records, setRecords] = useState<PluginRecord[] | null>(null);
   const [screen, setScreen] = useState<Screen>({ name: 'list' });
   const [listError, setListError] = useState<string | null>(null);
@@ -359,6 +361,7 @@ export function PluginsSection({ api }: PluginsSectionProps) {
     run(review.path, async () => {
       const result = await api.approve(review.path, review.hashes);
       await reload();
+      onPluginsChanged?.();
       if (result.ok) setScreen({ name: 'list' });
       else
         setScreen({
@@ -373,6 +376,7 @@ export function PluginsSection({ api }: PluginsSectionProps) {
       const result = await api.disable(path);
       // Reload first, so a successful reload doesn't clear the refusal message.
       await reload();
+      onPluginsChanged?.();
       if (!result.ok) setListError(result.message);
     });
 

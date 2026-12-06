@@ -94,6 +94,7 @@ describe('runScan', () => {
     expect(eventsOfType(events, 'repoDetails')).toEqual([
       {
         type: 'repoDetails',
+        scanId: expect.any(Number),
         id: fx.abs('app'),
         details: {
           head: { kind: 'branch', name: 'main' },
@@ -275,7 +276,10 @@ describe('runScan', () => {
     const { events } = await scan([fx.base]);
 
     const errors = eventsOfType(events, 'repoError');
-    expect(errors).toEqual([{ type: 'repoError', id: bad, message: 'git status failed: git exited with code 128' }]);
+    const { scanId } = eventsOfType(events, 'scanStarted')[0]!;
+    expect(errors).toEqual([
+      { type: 'repoError', scanId, id: bad, message: 'git status failed: git exited with code 128' },
+    ]);
     const details = eventsOfType(events, 'repoDetails');
     expect(details.map((event) => event.id).sort()).toEqual([0, 1, 2, 3, 4].map((i) => fx.abs(`good${i}`)));
     // Every good repo reported before the slow failing one finished.
@@ -313,6 +317,21 @@ describe('runScan', () => {
     expect(events.at(-1)).toEqual({ type: 'scanFinished' });
     expect(eventsOfType(events, 'scanStarted')).toHaveLength(1);
     expect(eventsOfType(events, 'scanFinished')).toHaveLength(1);
+  });
+
+  it("tags every repoDetails with its scan's id, and a later scan with a larger one (ADR-0053 clause 9)", async () => {
+    await fx.repo('a');
+    await fx.repo('b');
+
+    const scanIds: number[] = [];
+    for (const { events } of [await scan([fx.base]), await scan([fx.base])]) {
+      const [started] = eventsOfType(events, 'scanStarted');
+      const details = eventsOfType(events, 'repoDetails');
+      expect(details).toHaveLength(2);
+      for (const event of details) expect(event.scanId).toBe(started!.scanId);
+      scanIds.push(started!.scanId!);
+    }
+    expect(scanIds[1]).toBeGreaterThan(scanIds[0]!);
   });
 
   it('finishes an empty roots list at once', async () => {
@@ -437,7 +456,8 @@ describe('runScan', () => {
 
     const { events } = await scan([fx.base]);
 
-    expect(eventsOfType(events, 'repoError')).toEqual([{ type: 'repoError', id: worktree, message }]);
+    const { scanId } = eventsOfType(events, 'scanStarted')[0]!;
+    expect(eventsOfType(events, 'repoError')).toEqual([{ type: 'repoError', scanId, id: worktree, message }]);
     expect(eventsOfType(events, 'repoGrouped')).toEqual([]);
     expect(eventsOfType(events, 'repoDetails').map((event) => event.id).sort()).toEqual([main, other]);
     expect(events.at(-1)).toEqual({ type: 'scanFinished' });
@@ -736,7 +756,7 @@ describe('runScan', () => {
       const { events } = await fetchScan(true);
 
       expect(eventsOfType(events, 'repoError')).toEqual([
-        { type: 'repoError', id: repo, message: 'git remote failed: git exited with code 128' },
+        { type: 'repoError', scanId: eventsOfType(events, 'scanStarted')[0]!.scanId, id: repo, message: 'git remote failed: git exited with code 128' },
       ]);
       expect(fetchCalls()).toEqual([]);
     });

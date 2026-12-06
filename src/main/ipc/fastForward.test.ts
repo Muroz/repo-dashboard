@@ -64,7 +64,7 @@ function setup({ allow = true, status = ONLY_BEHIND, answers = {}, scanned = rep
     { type: 'repoFound', id: scanned, name: 'app', path: scanned, realpath: scanned, displayPath: scanned, maybeWorktree: false },
     ...(projectTypes === undefined
       ? []
-      : [{ type: 'repoDetails' as const, id: scanned, details: { ...FRESH, projectTypes } }]),
+      : [{ type: 'repoDetails' as const, scanId: 1, id: scanned, details: { ...FRESH, projectTypes } }]),
     { type: 'scanFinished' },
   ];
   for (const event of events) scannedRepos.observe(event);

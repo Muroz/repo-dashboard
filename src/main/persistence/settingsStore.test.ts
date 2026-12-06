@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wr
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import type { PluginRecord } from '../../shared/types';
+import type { PluginDescribe, PluginRecord } from '../../shared/types';
+import { pluginSettingsSections } from '../ipc/settingsHandlers';
 import type { ReconcileScan } from '../notes/reconcile';
 import { defaultJsonFs, type JsonFs } from './atomicJson';
 import { defaultSettings } from './defaultSettings';
@@ -652,6 +653,141 @@ describe('plugin records (ADR-0047 clause 1)', () => {
       ]);
       expect(queue).toHaveBeenCalledTimes(2);
       expect(onDisk().plugins).toEqual([]);
+    });
+  });
+
+  describe('plugin settings values (ADR-0049 clause 12)', () => {
+    it('writes a saved value under the plugin record, inside the write queue, by temp file and rename', async () => {
+      writeFile({ plugins: [size, lint] });
+      const opened: string[] = [];
+      const renamed: Array<[string, string]> = [];
+      const spyFs: JsonFs = {
+        ...defaultJsonFs,
+        open: (async (file: string, ...rest: unknown[]) => {
+          opened.push(file);
+          return (defaultJsonFs.open as (...args: unknown[]) => unknown)(file, ...rest);
+        }) as JsonFs['open'],
+        rename: async (from, to) => {
+          renamed.push([String(from), String(to)]);
+          return defaultJsonFs.rename(from, to);
+        },
+      };
+      const store = await loadedStore(spyFs);
+      const queue = queueOf();
+      queue.mockClear();
+
+      const saving = store.setPluginSettingValue(lint.path, 'mode', 'fast');
+      // The queue holds the write before any file opens.
+      expect(queue).toHaveBeenCalledTimes(1);
+      expect(opened).toEqual([]);
+      await expect(saving).resolves.toEqual({ ok: true });
+
+      expect(onDisk().plugins).toEqual([size, { ...lint, settings: { mode: 'fast' } }]);
+      expect(opened).toHaveLength(1);
+      expect(path.basename(opened[0]!)).toMatch(/^settings\.json\.tmp-/);
+      expect(renamed).toEqual([[opened[0], settingsFile()]]);
+      expect(store.getPluginSettingValues(lint.path)).toEqual({ mode: 'fast' });
+    });
+
+    it('merges into the values as the last queued write left them, so two saves that arrive together both land', async () => {
+      const store = await storeWith([lint]);
+      await Promise.all([
+        store.setPluginSettingValue(lint.path, 'mode', 'fast'),
+        store.setPluginSettingValue(lint.path, 'limit', 3),
+        store.setPluginSettingValue(lint.path, 'verbose', true),
+      ]);
+      expect(onDisk().plugins[0].settings).toEqual({ mode: 'fast', limit: 3, verbose: true });
+    });
+
+    it('keeps a stored value for a field the plugin no longer declares in the file after another write', async () => {
+      writeFile({ plugins: [{ ...lint, settings: { dropped: 'old', mode: 'slow' } }] });
+      const store = await loadedStore();
+      await store.setPluginSettingValue(lint.path, 'mode', 'fast');
+      await store.updatePlugin(lint.path, { enabled: false });
+      expect(onDisk().plugins[0].settings).toEqual({ dropped: 'old', mode: 'fast' });
+
+      // A new instance reads the undeclared value back too.
+      const reloaded = await loadedStore();
+      expect(reloaded.getPluginSettingValues(lint.path)).toEqual({ dropped: 'old', mode: 'fast' });
+    });
+
+    it('leaves an undeclared stored value out of what the Settings view gets', async () => {
+      writeFile({ plugins: [{ ...lint, settings: { dropped: 'old', mode: 'slow' } }] });
+      const store = await loadedStore();
+      const describe = {
+        contributions: [{ kind: 'settings.section', id: 'prefs', title: 'Prefs' }],
+        settingsFields: [{ id: 'mode', label: 'Mode', type: 'text' }],
+      } as unknown as PluginDescribe;
+      const sections = pluginSettingsSections(store.get().plugins, () => describe);
+      expect(sections.map((section) => section.values)).toEqual([{ mode: 'slow' }]);
+      expect(onDisk().plugins[0].settings).toEqual({ dropped: 'old', mode: 'slow' });
+    });
+
+    it('stores a field id such as __proto__ as an own key, leaving the prototype alone', async () => {
+      const store = await storeWith([lint]);
+      await store.setPluginSettingValue(lint.path, '__proto__', 'x');
+      const values = store.getPluginSettingValues(lint.path);
+      expect(Object.getPrototypeOf(values)).toBe(Object.prototype);
+      expect(Object.hasOwn(values, '__proto__')).toBe(true);
+    });
+
+    it('returns unknown-plugin for a path not stored and leaves the file unchanged', async () => {
+      const store = await storeWith([lint]);
+      const before = readFileSync(settingsFile(), 'utf8');
+      await expect(store.setPluginSettingValue('/plugins/gone', 'mode', 'x')).resolves.toEqual({
+        ok: false,
+        error: 'unknown-plugin',
+      });
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+    });
+
+    it.each([
+      { accepts: false, expected: { ok: false, error: 'unknown-plugin' }, mode: undefined },
+      { accepts: true, expected: { ok: true }, mode: 'x' },
+    ])('passes accepts the record as the queued write sees it, and saves only when it returns true ($accepts)', async ({ accepts, expected, mode }) => {
+      const store = await storeWith([lint]);
+      const seen: boolean[] = [];
+      // Queued ahead of the save, so only a check inside the queue sees it.
+      const enabling = store.updatePlugin(lint.path, { enabled: !lint.enabled });
+      const saving = store.setPluginSettingValue(lint.path, 'mode', 'x', (record) => {
+        seen.push(record.enabled);
+        return accepts;
+      });
+      await enabling;
+      await expect(saving).resolves.toEqual(expected);
+      expect(seen).toEqual([!lint.enabled]);
+      expect(onDisk().plugins[0].settings?.mode).toBe(mode);
+    });
+
+    it.each([Number.NaN, Number.POSITIVE_INFINITY, null, { a: 1 }, ['a']])(
+      'rejects the value %j and leaves the file unchanged',
+      async (value) => {
+        const store = await storeWith([lint]);
+        const before = readFileSync(settingsFile(), 'utf8');
+        await expect(store.setPluginSettingValue(lint.path, 'mode', value as never)).rejects.toThrow('Invalid settings');
+        expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+      },
+    );
+
+    it('loads string, boolean and finite number values, drops any other value and keeps every key', async () => {
+      const result = await loadFile({
+        plugins: [{ ...lint, settings: { a: 'x', b: true, c: 2, d: null, e: { f: 1 }, g: [1], 'not-declared': 'kept' } }],
+      });
+      expect(result.settings.plugins).toEqual([{ ...lint, settings: { a: 'x', b: true, c: 2, 'not-declared': 'kept' } }]);
+    });
+
+    it.each([null, 'x', ['a']])('loads a settings value of %j as no settings', async (settings) => {
+      const result = await loadFile({ plugins: [{ ...lint, settings }] });
+      expect(result.settings.plugins).toEqual([lint]);
+    });
+
+    it('keeps the values when the plugin is disabled, and drops them with the record on remove', async () => {
+      const store = await storeWith([lint]);
+      await store.setPluginSettingValue(lint.path, 'mode', 'fast');
+      await store.updatePlugin(lint.path, { enabled: false });
+      expect(onDisk().plugins[0].settings).toEqual({ mode: 'fast' });
+      await store.removePlugin(lint.path);
+      expect(store.getPluginSettingValues(lint.path)).toEqual({});
     });
   });
 

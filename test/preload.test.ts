@@ -173,6 +173,16 @@ describe('preload settings bridge', () => {
       call: () => api.setShowHostCounts(true),
       args: ['settings:setShowHostCounts', true],
     },
+    {
+      method: 'getPluginSettingsSections',
+      call: () => api.getPluginSettingsSections(),
+      args: ['settings:getPluginSections'],
+    },
+    {
+      method: 'setPluginSettingValue',
+      call: () => api.setPluginSettingValue('/p/lint', 'mode', 'fast'),
+      args: ['settings:setPluginValue', '/p/lint', 'mode', 'fast'],
+    },
   ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
     const reply = { ok: true, list: ['x'] };
     electron.invoke.mockResolvedValueOnce(reply);

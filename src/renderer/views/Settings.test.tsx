@@ -15,12 +15,19 @@ import type {
   PluginRecord,
   PluginReview,
   PluginsApi,
+  PluginSettingField,
+  PluginSettingResult,
+  PluginSettingsSection,
+  PluginSettingValue,
   RepoGroup,
   ScanSettings,
   SettingsApi,
   Theme,
 } from '../../shared/types';
+import { PLUGIN_SETTING_FIELD_TYPES } from '../../shared/types';
+import describeSchema from '../../../protocol/schemas/describe.schema.json';
 import { PLUGIN_ERROR_TITLES } from '../plugins/PluginErrorCard';
+import { PLUGIN_SETTING_ERRORS } from './settings/PluginSettingsSections';
 import { FULL_RIGHTS_WARNING, HASHES_NOTE, RUNS_COMMANDS_NOTE } from './settings/PluginsSection';
 import { FetchHelpProvider } from '../components/FetchHelpDialog';
 import { useGroups } from '../hooks/useGroups';
@@ -141,6 +148,13 @@ function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [],
     }),
     removeSkipEntry: vi.fn(async (entry: string) => (saved.skipList = saved.skipList.filter((e) => e !== entry))),
     resetSkipList: vi.fn(async () => (saved.skipList = [...DEFAULTS])),
+    getPluginSettingsSections: vi.fn(async (): Promise<PluginSettingsSection[]> => []),
+    setPluginSettingValue: vi.fn(
+      async (_path: string, _fieldId: string, value: PluginSettingValue): Promise<PluginSettingResult> => ({
+        ok: true,
+        value,
+      }),
+    ),
     plugins: fakePlugins(),
   } satisfies Api;
   return { api, saved };
@@ -1257,5 +1271,304 @@ describe('Settings view', () => {
         expect(text!.replaceAll("can't enforce", '')).not.toMatch(FORBIDDEN);
       }
     });
+  });
+});
+
+describe('plugin settings sections (ADR-0049 clause 12)', () => {
+  // jsdom does no layout, so it has no `scrollIntoView`, which Radix Select
+  // calls on the chosen option.
+  if (typeof Element.prototype.scrollIntoView !== 'function') Element.prototype.scrollIntoView = () => {};
+
+  const SCHEMA_TYPES = describeSchema.properties.settingsFields.items.properties.type.enum as PluginSettingField['type'][];
+
+  const sectionOf = (fields: PluginSettingField[], values: PluginSettingsSection['values'] = {}): PluginSettingsSection => ({
+    pluginPath: FOLDER,
+    title: 'Flows settings',
+    fields,
+    values,
+  });
+
+  async function renderSections(sections: PluginSettingsSection[]) {
+    const { api } = fakeApi();
+    api.getPluginSettingsSections.mockResolvedValue(sections);
+    await renderView(api);
+    return api;
+  }
+
+  // Each row names the control a field type draws, how to find it, and how
+  // to change it. A field type the schema adds without a row here fails.
+  const CONTROLS: Record<
+    PluginSettingField['type'],
+    {
+      field: PluginSettingField;
+      find: () => HTMLElement;
+      change: (control: HTMLElement) => void;
+      saved: PluginSettingValue;
+      /** What the control shows: an input's text, a switch's state or the chosen option. */
+      shown: (control: HTMLElement) => string | boolean | null;
+    }
+  > = {
+    text: {
+      field: { id: 'branch', label: 'Branch', type: 'text', description: 'The branch to watch.' },
+      find: () => screen.getByRole('textbox', { name: 'Branch' }),
+      change: (control) => {
+        fireEvent.change(control, { target: { value: 'main' } });
+        fireEvent.blur(control);
+      },
+      saved: 'main',
+      shown: (control) => (control as HTMLInputElement).value,
+    },
+    number: {
+      field: { id: 'limit', label: 'Limit', type: 'number', description: 'At most this many.' },
+      find: () => screen.getByRole('spinbutton', { name: 'Limit' }),
+      change: (control) => {
+        fireEvent.change(control, { target: { value: '12' } });
+        fireEvent.submit(control.closest('form')!);
+      },
+      saved: 12,
+      shown: (control) => (control as HTMLInputElement).value,
+    },
+    boolean: {
+      field: { id: 'verbose', label: 'Verbose', type: 'boolean', description: 'Print more.' },
+      find: () => screen.getByRole('switch', { name: 'Verbose' }),
+      change: (control) => fireEvent.click(control),
+      saved: true,
+      shown: (control) => (control as HTMLInputElement).checked,
+    },
+    select: {
+      field: { id: 'mode', label: 'Mode', type: 'select', options: ['fast', 'slow'], description: 'How to run.' },
+      find: () => screen.getByRole('combobox', { name: 'Mode' }),
+      change: (control) => {
+        fireEvent.keyDown(control, { key: 'Enter' });
+        fireEvent.keyDown(screen.getByRole('option', { name: 'slow' }), { key: 'Enter' });
+      },
+      saved: 'slow',
+      shown: (control) => control.textContent,
+    },
+  };
+
+  it('has a control for exactly the field types the protocol schema lists', () => {
+    expect(Object.keys(CONTROLS).sort()).toEqual([...SCHEMA_TYPES].sort());
+    expect([...PLUGIN_SETTING_FIELD_TYPES].sort()).toEqual([...SCHEMA_TYPES].sort());
+  });
+
+  it.each(SCHEMA_TYPES)(
+    'draws a %s field with its control, label and help text, saves a change and shows the saved value',
+    async (type) => {
+      const control = CONTROLS[type];
+      const api = await renderSections([sectionOf([control.field])]);
+      const region = section('Flows settings');
+      expect(within(region).getByText(control.field.description!)).toBeTruthy();
+      const element = control.find();
+      expect(region.contains(element)).toBe(true);
+
+      control.change(element);
+      await settle();
+      expect(api.setPluginSettingValue).toHaveBeenCalledWith(FOLDER, control.field.id, control.saved);
+      expect(control.shown(control.find())).toBe(typeof control.saved === 'boolean' ? control.saved : String(control.saved));
+    },
+  );
+
+  it.each([
+    { name: 'text', type: 'text' as const, values: {}, typed: 'main', saved: 'main', next: 'dev' },
+    { name: 'number', type: 'number' as const, values: {}, typed: '12', saved: 12, next: '13' },
+    { name: 'number written unlike its stored form', type: 'number' as const, values: { limit: 12 }, typed: '12.0', saved: 12, next: '13' },
+  ])('saves a $name field once when Enter is followed by blur, then saves the next edit', async ({ type, values, typed, saved, next }) => {
+    const control = CONTROLS[type];
+    const api = await renderSections([sectionOf([control.field], values)]);
+    const input = control.find() as HTMLInputElement;
+    fireEvent.change(input, { target: { value: typed } });
+    // The blur comes while the first save is still on its way.
+    fireEvent.submit(input.closest('form')!);
+    fireEvent.blur(input);
+    await settle();
+    // And once it has landed.
+    fireEvent.blur(input);
+    await settle();
+    expect(api.setPluginSettingValue).toHaveBeenCalledTimes(1);
+    expect(api.setPluginSettingValue).toHaveBeenCalledWith(FOLDER, control.field.id, saved);
+    expect(input.value).toBe(String(saved));
+
+    fireEvent.change(input, { target: { value: next } });
+    fireEvent.blur(input);
+    await settle();
+    expect(api.setPluginSettingValue).toHaveBeenCalledTimes(2);
+  });
+
+  const SIGNED = { command: 'c'.repeat(64), manifest: 'm'.repeat(64) };
+  it.each([
+    {
+      action: 'Enable',
+      record: { path: FOLDER, kind: 'folder' as const, enabled: false, approvedHashes: null },
+      steps: ['Review', 'Enable'],
+      before: [] as PluginSettingsSection[],
+      after: [sectionOf([CONTROLS.text.field])],
+    },
+    {
+      action: 'Disable',
+      record: { path: FOLDER, kind: 'folder' as const, enabled: true, approvedHashes: SIGNED },
+      steps: ['Disable'],
+      before: [sectionOf([CONTROLS.text.field])],
+      after: [] as PluginSettingsSection[],
+    },
+  ])('reads the sections again after $action', async ({ record, steps, before, after }) => {
+    const { api } = fakeApi();
+    api.plugins.setRecords([record]);
+    api.getPluginSettingsSections.mockResolvedValue(before);
+    await renderView(api);
+    expect(screen.queryByRole('region', { name: 'Flows settings' }) !== null).toBe(before.length > 0);
+
+    api.getPluginSettingsSections.mockResolvedValue(after);
+    for (const step of steps) {
+      fireEvent.click(within(section('Plugins')).getByRole('button', { name: step }));
+      await settle();
+    }
+    expect(screen.queryByRole('region', { name: 'Flows settings' }) !== null).toBe(after.length > 0);
+  });
+
+  it('shows the stored values it gets', async () => {
+    await renderSections([
+      sectionOf([CONTROLS.text.field, CONTROLS.number.field, CONTROLS.boolean.field, CONTROLS.select.field], {
+        branch: 'dev',
+        limit: 4,
+        verbose: true,
+        mode: 'fast',
+      }),
+    ]);
+    expect((CONTROLS.text.find() as HTMLInputElement).value).toBe('dev');
+    expect((CONTROLS.number.find() as HTMLInputElement).value).toBe('4');
+    expect((CONTROLS.boolean.find() as HTMLInputElement).checked).toBe(true);
+    expect(CONTROLS.select.find().textContent).toBe('fast');
+  });
+
+  it('draws no plugin section when no plugin is enabled', async () => {
+    const { api } = fakeApi();
+    api.plugins.setRecords([{ path: FOLDER, kind: 'folder', enabled: false, approvedHashes: null }]);
+    // Main lists no section when no plugin is enabled.
+    await renderView(api);
+    expect(api.getPluginSettingsSections).toHaveBeenCalledTimes(1);
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
+    expect(headings.at(-1)).toBe('Plugins');
+    expect(headings).not.toContain('Flows settings');
+  });
+
+  it('draws one section per plugin main lists', async () => {
+    await renderSections([sectionOf([CONTROLS.text.field]), { ...sectionOf([CONTROLS.boolean.field]), pluginPath: EXE, title: 'Size' }]);
+    expect(within(section('Flows settings')).getByRole('textbox', { name: 'Branch' })).toBeTruthy();
+    expect(within(section('Size')).getByRole('switch', { name: 'Verbose' })).toBeTruthy();
+  });
+
+  it('shows a hostile title, label, help text and option as plain text', async () => {
+    const hostile = '<img src=x onerror="alert(1)"><b>bold</b>';
+    await renderSections([
+      {
+        ...sectionOf([
+          { id: 'a', label: hostile, type: 'text', description: hostile },
+          { id: 'b', label: 'Pick', type: 'select', options: [hostile] },
+        ]),
+        title: hostile,
+      },
+    ]);
+    const region = section(hostile);
+    expect(region.querySelector('img, b')).toBeNull();
+    expect(within(region).getAllByText(hostile).length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByRole('textbox', { name: hostile })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Pick' }), { key: 'Enter' });
+    expect(screen.getByRole('option', { name: hostile })).toBeTruthy();
+    expect(document.querySelector('img, b')).toBeNull();
+  });
+
+  it('lists a select option once and leaves out an empty one', async () => {
+    await renderSections([sectionOf([{ id: 'mode', label: 'Mode', type: 'select', options: ['fast', '', 'fast', 'slow'] }])]);
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Mode' }), { key: 'Enter' });
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['fast', 'slow']);
+  });
+
+  it('refuses an empty number field, without saving', async () => {
+    const api = await renderSections([sectionOf([CONTROLS.number.field], { limit: 4 })]);
+    const input = CONTROLS.number.find();
+    // A browser, and jsdom, give '' for text a number input can't parse.
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.blur(input);
+    await settle();
+    expect(within(section('Flows settings')).getByRole('alert').textContent).toBe('Enter a number.');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(api.setPluginSettingValue).not.toHaveBeenCalled();
+  });
+
+  it('saves nothing when the input still holds the stored value', async () => {
+    const api = await renderSections([sectionOf([CONTROLS.text.field], { branch: 'dev' })]);
+    fireEvent.blur(CONTROLS.text.find());
+    await settle();
+    expect(api.setPluginSettingValue).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { error: 'STALE' as const, message: PLUGIN_SETTING_ERRORS.STALE },
+    { error: 'invalid-value' as const, message: PLUGIN_SETTING_ERRORS['invalid-value'] },
+  ])('shows the $error refusal next to the field', async ({ error, message }) => {
+    const api = await renderSections([sectionOf([CONTROLS.boolean.field])]);
+    api.setPluginSettingValue.mockResolvedValueOnce({ ok: false, error });
+    fireEvent.click(CONTROLS.boolean.find());
+    await settle();
+    expect(within(section('Flows settings')).getByRole('alert').textContent).toBe(message);
+    expect((CONTROLS.boolean.find() as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('shows a save failure when the call rejects', async () => {
+    const api = await renderSections([sectionOf([CONTROLS.select.field])]);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    api.setPluginSettingValue.mockRejectedValueOnce(new Error('ipc down'));
+    CONTROLS.select.change(CONTROLS.select.find());
+    await settle();
+    expect(within(section('Flows settings')).getByRole('alert').textContent).toBe('Could not save the change. Try again.');
+  });
+
+  type SaveMock = ReturnType<typeof fakeApi>['api']['setPluginSettingValue'];
+  const FAILURES = [
+    { failure: 'STALE', fail: (mock: SaveMock) => mock.mockResolvedValueOnce({ ok: false, error: 'STALE' }) },
+    { failure: 'invalid-value', fail: (mock: SaveMock) => mock.mockResolvedValueOnce({ ok: false, error: 'invalid-value' }) },
+    { failure: 'a rejected call', fail: (mock: SaveMock) => mock.mockRejectedValueOnce(new Error('ipc down')) },
+  ];
+  it.each(
+    (['text', 'number'] as const).flatMap((type) =>
+      FAILURES.map((row) => ({ ...row, type, typed: type === 'text' ? 'main' : '12', saved: type === 'text' ? 'main' : 12 })),
+    ),
+  )('saves the same $type draft again after $failure', async ({ type, fail, typed, saved }) => {
+    const control = CONTROLS[type];
+    const api = await renderSections([sectionOf([control.field])]);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    fail(api.setPluginSettingValue);
+    const input = control.find() as HTMLInputElement;
+    fireEvent.change(input, { target: { value: typed } });
+    fireEvent.blur(input);
+    await settle();
+    expect(within(section('Flows settings')).getByRole('alert')).toBeTruthy();
+
+    fireEvent.submit(input.closest('form')!);
+    await settle();
+    expect(api.setPluginSettingValue).toHaveBeenCalledTimes(2);
+    expect(api.setPluginSettingValue).toHaveBeenLastCalledWith(FOLDER, control.field.id, saved);
+    expect(within(section('Flows settings')).queryByRole('alert')).toBeNull();
+    expect(input.value).toBe(String(saved));
+  });
+
+  it('shows an error in place of the sections when they cannot be read', async () => {
+    const { api } = fakeApi();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    api.getPluginSettingsSections.mockRejectedValue(new Error('ipc down'));
+    await renderView(api);
+    expect(screen.getByText('Could not read plugin settings.')).toBeTruthy();
+    expect(section('Plugins')).toBeTruthy();
+  });
+
+  it('reads the sections again when reloadKey changes', async () => {
+    const { api } = fakeApi();
+    const view = renderSettings({ api, reloadKey: 1 });
+    await settle();
+    api.getPluginSettingsSections.mockResolvedValue([sectionOf([CONTROLS.text.field])]);
+    view.rerender(<SettingsWithGroups api={api} reloadKey={2} />);
+    await settle();
+    expect(section('Flows settings')).toBeTruthy();
   });
 });

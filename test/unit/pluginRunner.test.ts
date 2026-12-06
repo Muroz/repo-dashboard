@@ -369,7 +369,7 @@ describe('runPlugin spawn', () => {
     await runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
     const env = spawnSpy.mock.lastCall?.[2]?.env;
     expect(env).not.toBe(process.env);
-    expect(env).toEqual({ ...process.env });
+    expect(env).toEqual({ ...process.env, DASHBOARD_PLUGIN_SETTINGS: '{}' });
 
     vi.mocked(getLoadedShellEnv).mockReturnValue({ ...process.env, PLUGIN_TEST_MARK: 'shell' });
     await runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
@@ -392,6 +392,94 @@ describe('runPlugin spawn', () => {
       kind: 'SPAWN',
       stderr: '',
     });
+  });
+});
+
+describe('DASHBOARD_PLUGIN_SETTINGS', () => {
+  const section = { kind: 'settings.section', id: 'prefs', title: 'Prefs' };
+  const field = (id: string, type: string, extra: object = {}) => ({ id, label: id, type, ...extra });
+  const describeWith = (fields: object[], contributions: object[] = [...DESCRIBE.contributions, section]) => ({
+    ...DESCRIBE,
+    contributions,
+    settingsFields: fields,
+  });
+
+  /** Writes a stub that also saves the variable it sees, per verb, next to itself. */
+  const settingsStub = (describe: object, file?: string): Stub => {
+    const options = {
+      describe,
+      before: "fs.writeFileSync(__filename + '.' + args[0] + '.env', process.env.DASHBOARD_PLUGIN_SETTINGS ?? '(unset)');",
+    };
+    return file === undefined ? stubIn(options) : writeStub(file, options);
+  };
+  const seen = (stub: Stub, verb: string): unknown => JSON.parse(readFileSync(`${stub.file}.${verb}.env`, 'utf8'));
+
+  const STORED = { mode: 'fast', limit: 3, verbose: 'yes', undeclared: 'secret-ish', dropped: 'old' };
+
+  it('holds only stored values of fields the latest describe declares, and drops a field the describe has since dropped', async () => {
+    const first = describeWith([
+      field('mode', 'select', { options: ['fast', 'slow'] }),
+      field('limit', 'number'),
+      // A stored string no longer fits a field that is now boolean.
+      field('verbose', 'boolean'),
+      field('dropped', 'text'),
+    ]);
+    const stub = settingsStub(first);
+    const { store, runner } = runnerFor([{ ...(await approved(stub.file)), settings: STORED }]);
+
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' });
+    // No describe yet this session, so the describe run gets {}.
+    expect(seen(stub, 'describe')).toEqual({});
+    expect(seen(stub, 'status')).toEqual({ mode: 'fast', limit: 3, dropped: 'old' });
+    expect(spawnSpy.mock.lastCall?.[2]?.env?.DASHBOARD_PLUGIN_SETTINGS).toBe(
+      JSON.stringify({ mode: 'fast', limit: 3, dropped: 'old' }),
+    );
+
+    // The plugin drops `dropped`; the user approves the new files.
+    settingsStub(describeWith([field('mode', 'select', { options: ['fast', 'slow'] }), field('limit', 'number')]), stub.file);
+    store.state.plugins = [{ ...(await approved(stub.file)), settings: STORED }];
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' });
+    expect(seen(stub, 'status')).toEqual({ mode: 'fast', limit: 3 });
+
+    // A later describe run gets the values the latest describe declares.
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
+    expect(seen(stub, 'describe')).toEqual({ mode: 'fast', limit: 3 });
+    // The record still holds every stored key.
+    expect(store.state.plugins[0]!.settings).toEqual(STORED);
+  });
+
+  it('is {} when the describe has settingsFields but no settings.section contribution', async () => {
+    const stub = settingsStub(describeWith([field('mode', 'text')], DESCRIBE.contributions));
+    const { runner } = runnerFor([{ ...(await approved(stub.file)), settings: { mode: 'x' } }]);
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' });
+    expect(seen(stub, 'status')).toEqual({});
+  });
+
+  it('is {} when the plugin has no stored values', async () => {
+    const stub = settingsStub(describeWith([field('mode', 'text')]));
+    const { runner } = runnerFor([await approved(stub.file)]);
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' });
+    expect(seen(stub, 'status')).toEqual({});
+  });
+
+  it('replaces a variable of the same name in the inherited environment', async () => {
+    vi.stubEnv('DASHBOARD_PLUGIN_SETTINGS', '{"injected":true}');
+    const stub = settingsStub(describeWith([field('mode', 'text')]));
+    const { runner } = runnerFor([{ ...(await approved(stub.file)), settings: { mode: 'x' } }]);
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' });
+    expect(seen(stub, 'describe')).toEqual({});
+    expect(seen(stub, 'status')).toEqual({ mode: 'x' });
+
+    vi.mocked(getLoadedShellEnv).mockReturnValue({ DASHBOARD_PLUGIN_SETTINGS: '{"shell":true}', PATH: process.env.PATH ?? '' });
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' });
+    expect(seen(stub, 'status')).toEqual({ mode: 'x' });
+  });
+
+  it('is {} for the describe run of the review screen', async () => {
+    vi.stubEnv('DASHBOARD_PLUGIN_SETTINGS', '{"injected":true}');
+    const stub = settingsStub(describeWith([field('mode', 'text')]));
+    await describeForReview(stub.file);
+    expect(seen(stub, 'describe')).toEqual({});
   });
 });
 

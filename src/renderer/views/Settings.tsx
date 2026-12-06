@@ -1,6 +1,6 @@
 // Edits the roots, ignore patterns, skip list, repo groups, Fetch on refresh,
-// Allow fast-forward, Show issue and pull request counts, Theme and Plugins in
-// `settings.json`. Main checks and saves every change, and this view then shows
+// Allow fast-forward, Show issue and pull request counts, Theme, Plugins and
+// each enabled plugin's settings section in `settings.json`. Main checks and saves every change, and this view then shows
 // what main saved. Theme and group changes need no scan. The other changes
 // apply from the next scan, automatic or Refresh. Adding a root through the
 // folder picker starts that scan.
@@ -13,6 +13,7 @@ import { FetchHelpLink } from '../components/FetchHelpLink';
 import { GroupsEditor } from '../components/GroupsEditor';
 import { ThemePicker } from '../components/ThemePicker';
 import type { GroupsState } from '../hooks/useGroups';
+import { PluginSettingsSections } from './settings/PluginSettingsSections';
 import { PluginsSection } from './settings/PluginsSection';
 
 const styles = stylex.create({
@@ -342,6 +343,8 @@ export function SettingsView({
   const [rootsError, setRootsError] = useState<string | null>(null);
   const [patternsError, setPatternsError] = useState<string | null>(null);
   const [skipError, setSkipError] = useState<string | null>(null);
+  // Enabling or disabling a plugin adds or removes its settings section.
+  const [pluginChanges, setPluginChanges] = useState(0);
 
   useEffect(() => {
     let mounted = true;
@@ -548,7 +551,9 @@ export function SettingsView({
 
       <ThemeSetting theme={theme} save={(next) => api.setTheme(next)} onSaved={setTheme} />
 
-      <PluginsSection api={api.plugins} />
+      <PluginsSection api={api.plugins} onPluginsChanged={() => setPluginChanges((count) => count + 1)} />
+
+      <PluginSettingsSections api={api} reloadKey={`${reloadKey}:${pluginChanges}`} />
     </div>
   );
 }

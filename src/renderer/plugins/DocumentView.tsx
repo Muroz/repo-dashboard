@@ -3,14 +3,14 @@
 // Every plugin string reaches React as a text child, except that a link's href
 // also fills the anchor's `href` attribute. A link click goes to main through
 // `openLink`, which checks the URL and asks the user first (clause 6); the
-// renderer never navigates itself. Mermaid fences show as code until the app
-// draws diagrams.
+// renderer never navigates itself. `MermaidBlock` draws each mermaid fence.
 
 import * as stylex from '@stylexjs/stylex';
 import { useMemo, type MouseEvent, type ReactNode } from 'react';
 import type { PluginsApi } from '../../shared/types';
 import { CodeBlock } from './CodeBlock';
 import { parseDocumentBlocks, type DocumentBlock, type DocumentInline } from './documentBlocks';
+import { MermaidBlock } from './MermaidBlock';
 
 type OpenLink = PluginsApi['openLink'];
 
@@ -175,7 +175,7 @@ function Block({ block, openLink }: { block: DocumentBlock; openLink: OpenLink }
     case 'code':
       return <CodeBlock code={block.text} language={block.language} />;
     case 'mermaid':
-      return <CodeBlock code={block.source} language="mermaid" />;
+      return <MermaidBlock source={block.source} />;
     case 'table':
       return (
         <div {...stylex.props(styles.tableWrap)}>

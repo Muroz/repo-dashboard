@@ -26,6 +26,8 @@ import {
   type PluginKind,
   type PluginRecord,
   type PluginResult,
+  type PluginSettingValue,
+  type PluginSettingValues,
   type ProjectType,
   type RepoGroup,
   type Settings,
@@ -64,12 +66,33 @@ const isApprovedHashes = (value: unknown): value is PluginApprovedHashes =>
   typeof value.command === 'string' &&
   (value.manifest === undefined || typeof value.manifest === 'string');
 
+const isSettingValue = (value: unknown): value is PluginSettingValue =>
+  typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));
+
+const isSettingValues = (value: unknown): value is PluginSettingValues =>
+  isPlainObject(value) && Object.values(value).every(isSettingValue);
+
 const isPluginRecord = (value: unknown): value is PluginRecord =>
   isPlainObject(value) &&
   isPluginPath(value.path) &&
   isPluginKind(value.kind) &&
   typeof value.enabled === 'boolean' &&
-  (value.approvedHashes === null ? value.enabled === false : isApprovedHashes(value.approvedHashes));
+  (value.approvedHashes === null ? value.enabled === false : isApprovedHashes(value.approvedHashes)) &&
+  (value.settings === undefined || isSettingValues(value.settings));
+
+/**
+ * The plugin settings values in parsed file contents. Every key stays, even
+ * one the plugin no longer declares (ADR-0049 clause 12); only a value that is
+ * not a string, boolean or finite number is dropped.
+ */
+const settingValuesFromFile = (value: unknown): PluginSettingValues | undefined => {
+  if (!isPlainObject(value)) return undefined;
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, entry]): [string, PluginSettingValue][] =>
+      isSettingValue(entry) ? [[key, entry]] : [],
+    ),
+  );
+};
 
 const isPluginList = (value: unknown): value is PluginRecord[] =>
   Array.isArray(value) &&
@@ -108,8 +131,9 @@ export function isSettings(value: unknown): value is Settings {
  * kind or a non-boolean `enabled` is dropped, as is a second entry for the
  * same path, and the other entries stay. An entry whose `approvedHashes` is
  * `null` or malformed loads as `null` with `enabled: false`, so the plugin
- * must pass review again before it runs (ADR-0047 clause 7). Unknown keys are
- * dropped.
+ * must pass review again before it runs (ADR-0047 clause 7). A `settings`
+ * object keeps every key whose value is a string, boolean or finite number.
+ * Unknown keys are dropped.
  */
 export function pluginsFromFile(value: unknown): PluginRecord[] {
   if (!Array.isArray(value)) return [];
@@ -120,13 +144,16 @@ export function pluginsFromFile(value: unknown): PluginRecord[] {
     const { path, kind, enabled, approvedHashes } = entry;
     if (!isPluginPath(path) || !isPluginKind(kind) || typeof enabled !== 'boolean' || paths.has(path)) continue;
     paths.add(path);
+    let record: PluginRecord;
     if (isApprovedHashes(approvedHashes)) {
       const { command, manifest } = approvedHashes;
       const hashes = manifest === undefined ? { command } : { command, manifest };
-      plugins.push({ path, kind, enabled, approvedHashes: hashes });
+      record = { path, kind, enabled, approvedHashes: hashes };
     } else {
-      plugins.push({ path, kind, enabled: false, approvedHashes: null });
+      record = { path, kind, enabled: false, approvedHashes: null };
     }
+    const settings = settingValuesFromFile(entry.settings);
+    plugins.push(settings === undefined ? record : { ...record, settings });
   }
   return plugins;
 }
@@ -301,6 +328,25 @@ export interface SettingsStore {
   updatePlugin(path: string, patch: PluginPatch): Promise<PluginResult>;
   /** Removes the plugin stored at `path`, or returns `unknown-plugin`. */
   removePlugin(path: string): Promise<PluginResult>;
+  /**
+   * Saves `value` as `fieldId` in the `settings` of the plugin stored at
+   * `pluginPath`, keeping every other stored key, declared or not (ADR-0049
+   * clause 12). It reads the record inside the write queue, so it merges into
+   * the values as the last write left them. Returns `unknown-plugin`, and
+   * writes nothing, when no plugin has that path or when `accepts` returns
+   * false for the record as it stands inside the queue. Rejects with `Invalid
+   * settings`, and writes nothing, for a value that is not a string, boolean
+   * or finite number. The caller checks, through `accepts`, that the plugin
+   * is enabled and declares the field.
+   */
+  setPluginSettingValue(
+    pluginPath: string,
+    fieldId: string,
+    value: PluginSettingValue,
+    accepts?: (record: PluginRecord) => boolean,
+  ): Promise<PluginResult>;
+  /** Every stored settings value of the plugin at `pluginPath`, declared or not, or `{}`. */
+  getPluginSettingValues(pluginPath: string): PluginSettingValues;
   /**
    * Every group, and the members whose group exists. A member that names a
    * missing group is left out, so its repo shows as Ungrouped (ADR-0040
@@ -494,6 +540,23 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
         if (!plugins.some((plugin) => plugin.path === path)) return { result: UNKNOWN_PLUGIN };
         return { result: PLUGIN_OK, next: plugins.filter((plugin) => plugin.path !== path) };
       }),
+
+    setPluginSettingValue: (pluginPath, fieldId, value, accepts = () => true) =>
+      editPlugins((plugins) => {
+        const index = plugins.findIndex((plugin) => plugin.path === pluginPath);
+        if (index === -1) return { result: UNKNOWN_PLUGIN };
+        const record = plugins[index]!;
+        if (!accepts(structuredClone(record))) return { result: UNKNOWN_PLUGIN };
+        // A computed key defines an own property, so an id such as
+        // `__proto__` can't change the object's prototype.
+        const next = { ...record, settings: { ...record.settings, [fieldId]: value } };
+        return { result: PLUGIN_OK, next: plugins.map((plugin, i) => (i === index ? next : plugin)) };
+      }),
+
+    getPluginSettingValues(pluginPath) {
+      const settings = loaded().plugins.find((plugin) => plugin.path === pluginPath)?.settings;
+      return settings === undefined ? {} : structuredClone(settings);
+    },
 
     listGroups() {
       loaded();

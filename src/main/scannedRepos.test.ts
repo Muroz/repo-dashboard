@@ -14,6 +14,7 @@ const found = (realpath: string, p = realpath): ScanEvent => ({
 
 const details = (id: string, remoteUrl: string | null, worktrees: WorktreeInfo[] = []): ScanEvent => ({
   type: 'repoDetails',
+  scanId: 1,
   id,
   details: {
     head: { kind: 'branch', name: 'main' },
