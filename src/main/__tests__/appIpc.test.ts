@@ -470,6 +470,8 @@ describe('the worktree details channel', () => {
     await expect(app.worktreeDetails({ repoId: repo, index: 2 })).resolves.toMatchObject({ code: 'UNKNOWN_WORKTREE' });
     expect(runGitMock).not.toHaveBeenCalled();
 
+    // `status --branch` always prints the HEAD commit; without one, no `log` runs.
+    runGitMock.mockResolvedValueOnce({ ok: true, stdout: '# branch.oid 1234567890abcdef\n# branch.head feature\n' });
     await expect(app.worktreeDetails({ repoId: repo, index: 0 })).resolves.toMatchObject({ ok: true });
     expect(runGitMock.mock.calls.map(([cwd, args]) => [cwd, args[0]])).toEqual([
       [tree, 'status'],

@@ -29,7 +29,7 @@ import { getRemote } from '../git/remote';
 import { normalizeRemoteUrl, toWebPageUrl } from '../git/remoteUrl';
 import { getRepoDetails, getStatusFacts, unwrapGit as unwrap } from '../git/repoDetails';
 import { GitNotFoundError, findFilterNames, locateGit, runGit } from '../git/runGit';
-import { checkWorktreePath, getWorktrees, isLinkedWorktree } from '../git/worktrees';
+import { checkWorktreePath, findLinkedWorktree, getWorktrees } from '../git/worktrees';
 import { contributionApplies } from '../plugins/contributionApplies';
 import { detectProjectTypes } from '../project/detectProjectTypes';
 import { createPool, DEFAULT_CONCURRENCY } from './pool';
@@ -151,12 +151,15 @@ export function readRepoDetails(repoPath: string, projectTypes: readonly Project
 /**
  * Reads one repo's details. With `fetch`, it first fetches, before
  * `git status` (ADR-0008 clause 2). The git calls run one after another, so
- * each pool slot holds at most one git process.
+ * each pool slot holds at most one git process. `worktreeList` is the
+ * `worktree list --porcelain` output the same scan's grouping step read for
+ * this repo, or `null`; when it is a string, no second `worktree list` runs.
  */
 async function readDetails(
   repoPath: string,
   fetch: boolean,
   projectTypes: readonly ProjectType[],
+  worktreeList: string | null = null,
 ): Promise<RepoDetails> {
   // The fetch needs the remote's name, so read it first and reuse it below.
   let fetched: { url: string | null } | null = null;
@@ -168,7 +171,7 @@ async function readDetails(
   }
   const { lastCommit, ...facts } = await getRepoDetails(repoPath);
   const { url } = fetched ?? unwrap(await getRemote(repoPath));
-  const { worktrees } = unwrap(await getWorktrees(repoPath));
+  const { worktrees } = unwrap(await getWorktrees(repoPath, worktreeList));
   // Only a branch that could be fast-forwarded needs the filter check, so
   // most repos cost no extra git call. A failed check leaves it unknown rather
   // than failing the card: the update handler checks again and refuses then.
@@ -373,9 +376,10 @@ export async function runScan(
     repoPath: string,
     projectTypes: readonly ProjectType[],
     fetch = true,
+    worktreeList: string | null = null,
   ): Promise<boolean> => {
     try {
-      const details = await runJob(() => readDetails(repoPath, fetch && fetchOnRefresh, projectTypes));
+      const details = await runJob(() => readDetails(repoPath, fetch && fetchOnRefresh, projectTypes, worktreeList));
       const entry = entries.get(id);
       if (entry) entry.remoteUrl = details.remoteUrl;
       emit({ type: 'repoDetails', scanId, id, details });
@@ -383,7 +387,16 @@ export async function runScan(
       // Queued only now, after the repo's own job, because its worktree list
       // comes from that job. A prunable or missing worktree runs no git.
       details.worktrees.forEach((worktree, index) => {
-        if (worktreeState(worktree) === 'ok') summaries.push(summarize(id, index, worktree));
+        if (worktreeState(worktree) !== 'ok') return;
+        // A linked worktree that stays an entry lists its own folder. That
+        // row's fields come from the `status` this job just ran there, so no
+        // second `status` runs (ADR-0053 clause 4).
+        if (worktree.path === id) {
+          const { head, changes, upstream } = details;
+          emit({ type: 'worktreeSummary', repoId: id, index, summary: { head, changes, upstream } });
+        } else {
+          summaries.push(summarize(id, index, worktree));
+        }
       });
       return true;
     } catch (error) {
@@ -404,11 +417,11 @@ export async function runScan(
   ): Promise<boolean> => {
     const grouping = decideGrouping(id, repoPath);
     groupings.push(grouping);
-    return grouping.then((outcome) => {
+    return grouping.then(({ outcome, worktreeList }) => {
       const job =
         outcome === 'grouped' || outcome === 'failed'
           ? Promise.resolve(false)
-          : fillDetails(id, repoPath, projectTypes, outcome === 'repo');
+          : fillDetails(id, repoPath, projectTypes, outcome === 'repo', worktreeList);
       // A grouped worktree has no card of its own, so no card view either. A
       // repo whose git failed keeps its card, so its views are still called.
       if (outcome !== 'grouped') queueCardViews(id, topLevelNames);
@@ -419,16 +432,20 @@ export async function runScan(
   // A `.git` file marks a submodule or a linked worktree. Only git can tell
   // which, since ADR-0001 clause 6 keeps the app out of the `.git` file.
   // `repo` is not a linked worktree; `worktree` is one that stays an entry.
+  // `worktreeList` is the `worktree list` output read here, if any. It lives
+  // only in this scan's closures, so the next scan reads it again (ADR-0053
+  // clause 7).
   const decideGrouping = async (
     id: string,
     repoPath: string,
-  ): Promise<'grouped' | 'failed' | 'repo' | 'worktree'> => {
+  ): Promise<{ outcome: 'grouped' | 'failed' | 'repo' | 'worktree'; worktreeList?: string | null }> => {
     let mainRepoPath: string | null;
+    let worktreeList: string | null;
     try {
-      mainRepoPath = unwrap(await runJob(() => isLinkedWorktree(repoPath))).mainRepoPath;
+      ({ mainRepoPath, worktreeList } = unwrap(await runJob(() => findLinkedWorktree(repoPath))));
     } catch (error) {
       reportFailure(id, error);
-      return 'failed';
+      return { outcome: 'failed' };
     }
     if (mainRepoPath !== null) {
       // The main repo may sit later in the walk, so wait for the walk to end
@@ -446,12 +463,12 @@ export async function runScan(
           entries.delete(id);
           grouped.push(id);
           emit({ type: 'repoGrouped', id, mainId });
-          return 'grouped';
+          return { outcome: 'grouped' };
         }
       }
       // Otherwise the main repo is outside every root, or has no details.
     }
-    return mainRepoPath === null ? 'repo' : 'worktree';
+    return mainRepoPath === null ? { outcome: 'repo' } : { outcome: 'worktree', worktreeList };
   };
 
   const onRepo = (repo: FoundRepo): void => {

@@ -49,6 +49,15 @@ export function statusFacts(status: RepoStatus): FastForwardFacts {
 }
 
 /**
+ * True when `status` printed `# branch.oid (initial)`. `status --branch`
+ * always prints a `branch.oid` line, so a `null` short hash means that line
+ * read `(initial)`.
+ */
+function isInitial(status: RepoStatus): boolean {
+  return status.shortHash === null;
+}
+
+/**
  * Reads the branch, file counts and upstream with one `status --porcelain=v2
  * --branch` in `cwd`. A collapsed worktree row shows only these (ADR-0020
  * clause 3).
@@ -60,12 +69,17 @@ export async function getStatusFacts(cwd: string, signal?: AbortSignal): Promise
 /**
  * Reads the branch, file counts, upstream and last commit with `cwd` as git's
  * working folder: a scanned repo, or a worktree path that main has checked.
- * Aborting `signal` stops the running git and rejects with
+ * Branch, upstream and ahead/behind come only from `status` (ADR-0053
+ * clause 1). Aborting `signal` stops the running git and rejects with
  * `GitCancelledError`. Rejects with `GitNotFoundError` or `ReaderError` when
  * git is missing or fails.
  */
 export async function getRepoDetails(cwd: string, signal?: AbortSignal): Promise<WorktreeDetails> {
-  const facts = await getStatusFacts(cwd, signal);
+  const { status } = unwrapGit(await getStatus(cwd, signal));
+  const facts = statusFacts(status);
+  // `# branch.oid (initial)`: HEAD names a branch with no commit yet, so
+  // `log -1` has nothing to show and would only fail.
+  if (isInitial(status)) return { ...facts, lastCommit: null };
   const { commit } = unwrapGit(await getHeadCommit(cwd, signal));
   return {
     ...facts,

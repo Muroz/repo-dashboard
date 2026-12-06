@@ -250,3 +250,93 @@ run 5
 last name over 5 runs: median 1410.5 ms, max 2252.9 ms
 scan end over 5 runs: median 4029.0 ms, max 4606.0 ms
 ```
+
+## After call cuts
+
+The scanner after it stopped running redundant git calls per repo (ADR-0053), measured on 2026-12-06 on an Apple M2 with 8 cores, with the pool size unchanged at 8. The scan now runs no `log -1` for a branch with no commit, and reuses the grouping step's `worktree list` for a linked worktree that stays an entry. That entry's own row in its worktree list takes its summary from the entry's `status` instead of running a second one. A plain repo with commits still needs `status`, `log -1`, `remote -v` and `worktree list`.
+
+`git calls per repo` stays at 5.00 because `buildManyRepos` makes 100 plain repos with commits, none of which the cuts touch. The fifth process is the `rev-parse` that `runGit` runs before each `status` to find the repo's filter drivers (ADR-0006 clause 6). The fixture build took 4056.3 ms compared with 10849.4 ms in the Before run, so the machine was less busy, and this run does not show how much of the drop in scan end this change made.
+
+`pnpm run bench:scan -- --load 4`:
+
+```text
+cpu        Apple M2
+cores      8
+platform   darwin 23.6.0, node v22.23.4
+options    --count 100 --runs 5 --load 4 --pool 8
+fixture    100 repos built in 4056.3 ms
+
+run 1
+  repos found              100
+  first name               2.6 ms
+  last name (walk)         302.3 ms
+  details end (git)        1531.6 ms
+  scan end                 1531.6 ms
+  total                    1531.6 ms
+  name to details p50      609.8 ms
+  name to details p95      1159.8 ms
+  name to details max      1229.3 ms
+  event-loop delay p99     14.1 ms
+  event-loop delay max     14.6 ms
+  git calls per repo       5.00
+  pool size                8
+run 2
+  repos found              100
+  first name               1.3 ms
+  last name (walk)         284.6 ms
+  details end (git)        1413.1 ms
+  scan end                 1413.1 ms
+  total                    1413.1 ms
+  name to details p50      619.8 ms
+  name to details p95      1084.4 ms
+  name to details max      1128.6 ms
+  event-loop delay p99     17.1 ms
+  event-loop delay max     17.9 ms
+  git calls per repo       5.00
+  pool size                8
+run 3
+  repos found              100
+  first name               0.9 ms
+  last name (walk)         135.4 ms
+  details end (git)        1353.1 ms
+  scan end                 1353.1 ms
+  total                    1353.1 ms
+  name to details p50      582.6 ms
+  name to details p95      1177.7 ms
+  name to details max      1217.8 ms
+  event-loop delay p99     4.7 ms
+  event-loop delay max     7.8 ms
+  git calls per repo       5.00
+  pool size                8
+run 4
+  repos found              100
+  first name               1.6 ms
+  last name (walk)         237.1 ms
+  details end (git)        1333.2 ms
+  scan end                 1333.2 ms
+  total                    1333.2 ms
+  name to details p50      552.2 ms
+  name to details p95      1035.1 ms
+  name to details max      1096.1 ms
+  event-loop delay p99     6.8 ms
+  event-loop delay max     7.1 ms
+  git calls per repo       5.00
+  pool size                8
+run 5
+  repos found              100
+  first name               1.1 ms
+  last name (walk)         305.7 ms
+  details end (git)        1344.3 ms
+  scan end                 1344.3 ms
+  total                    1344.3 ms
+  name to details p50      591.9 ms
+  name to details p95      975.0 ms
+  name to details max      1038.6 ms
+  event-loop delay p99     10.0 ms
+  event-loop delay max     11.8 ms
+  git calls per repo       5.00
+  pool size                8
+
+last name over 5 runs: median 284.6 ms, max 305.7 ms
+scan end over 5 runs: median 1353.1 ms, max 1531.6 ms
+```

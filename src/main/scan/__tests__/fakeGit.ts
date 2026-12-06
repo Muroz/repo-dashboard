@@ -15,6 +15,11 @@ export interface FakeGitOptions {
   gitDirsStdout?: string;
   /** Makes `git worktree list` fail for these repo paths. */
   failWorktree?: ReadonlySet<string>;
+  /**
+   * Repo paths whose branch has no commit yet: `git status` prints
+   * `# branch.oid (initial)`, and `git log` fails as real git does.
+   */
+  initial?: ReadonlySet<string>;
   /** Makes `git status` report an `origin/main` upstream with these counts. */
   upstream?: { ahead: number; behind: number };
   /** Linked worktree path to its main repo path. */
@@ -56,9 +61,16 @@ export function fakeGit(options: FakeGitOptions = {}) {
           upstream === undefined
             ? ''
             : `# branch.upstream origin/main\n# branch.ab +${upstream.ahead} -${upstream.behind}\n`;
-        return ok(`# branch.oid 1234567890abcdef\n# branch.head main\n${tracking}? new.txt\n`);
+        const oid = options.initial?.has(repoPath) ? '(initial)' : '1234567890abcdef';
+        return ok(`# branch.oid ${oid}\n# branch.head main\n${tracking}? new.txt\n`);
       }
       case 'log':
+        if (options.initial?.has(repoPath)) {
+          return {
+            ok: false,
+            error: { kind: 'exit', message: 'git exited with code 128', args, stderr: '', exitCode: 128 },
+          };
+        }
         return ok('Initial\0Tester\x002026-01-01T00:00:00+00:00\n');
       case 'remote': {
         if (options.noRemote?.has(repoPath)) return ok('');

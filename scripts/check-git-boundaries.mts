@@ -53,6 +53,8 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'test/run-git.test.ts',
   'src/main/git/getStatus.integration.test.ts',
   'src/main/ipc/notesHandlers.integration.test.ts',
+  // Builds a linked worktree with real git, then scans it through runGit.
+  'src/main/scan/orchestrator.integration.test.ts',
   'test/gitReaders.test.ts',
   // Builds hostile repos and serves them over git:// for the fetch tests.
   'test/integration/fetch.integration.test.ts',
