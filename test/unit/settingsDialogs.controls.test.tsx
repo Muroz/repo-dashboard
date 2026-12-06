@@ -104,6 +104,7 @@ function settingsApi(): SettingsApi {
       disable: vi.fn(async () => ({ ok: true as const })),
       remove: vi.fn(async () => ({ ok: true as const })),
       openLink: vi.fn(async () => ({ ok: true as const })),
+      openPage: vi.fn(async () => ({ ok: false as const, kind: 'STALE' as const, message: '', stderr: '' })),
     },
   };
 }

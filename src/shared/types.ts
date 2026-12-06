@@ -553,6 +553,14 @@ export interface PluginsApi {
    * (ADR-0049 clause 6).
    */
   openLink(url: string): Promise<PluginOpenLinkResult>;
+  /**
+   * Runs the view of a plugin page. Pass `repoRealpath` for a `repo.page` and
+   * leave it out for a `nav.page`. Main returns `STALE` and runs nothing when
+   * the plugin, the page id in its latest `describe` or the repo in the latest
+   * scan no longer matches (ADR-0049 clause 14). Treat an error's `message` and
+   * `stderr` as hostile plain text (ADR-0047 clause 18).
+   */
+  openPage(path: string, pageId: string, repoRealpath?: string): Promise<PluginRunResult<PluginStatus>>;
 }
 
 /** The settings the repo list toolbar reads and changes over IPC. */
@@ -836,6 +844,11 @@ export const IPC_CHANNELS = {
   pluginsRemove: 'plugins:remove',
   /** Renderer to main, invoke. Takes a URL from a plugin document; resolves to a `PluginOpenLinkResult`. */
   pluginsOpenLink: 'plugins:openLink',
+  /**
+   * Renderer to main, invoke. Takes a plugin path, a page id and, for a
+   * `repo.page`, a repo realpath; resolves to a `PluginRunResult<PluginStatus>`.
+   */
+  pluginsOpenPage: 'plugins:openPage',
   /** Main to renderer. Carries one `PluginCardResult`. */
   pluginCardResult: 'plugins:cardResult',
 } as const;

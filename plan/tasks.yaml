@@ -4989,7 +4989,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-097
-    status: todo
+    status: done
     title: "Page-open IPC: run a plugin page's view after re-checking path, page id
       and repo"
     description: "This task adds an `openPage(pluginPath, pageId, repoRealpath?)`

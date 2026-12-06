@@ -18,6 +18,8 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSchemas } from '../../protocol/validate.mjs';
 import { hashPluginFiles, MANIFEST_FILE, MANIFEST_MAX_BYTES } from '../../src/main/plugins/pluginHash';
+import { openPage, type OpenPageDeps } from '../../src/main/plugins/pluginIpc';
+import * as statusCache from '../../src/main/plugins/statusCache';
 import { PROTOCOL_SCHEMAS } from '../../src/main/plugins/protocolSchemas';
 import {
   createPluginRunner,
@@ -42,6 +44,8 @@ vi.mock('node:child_process', async (importOriginal) => {
 });
 
 vi.mock('../../src/main/plugins/shellEnv', () => ({ getLoadedShellEnv: vi.fn(() => null) }));
+// `pluginIpc.ts` imports `openPluginLink.ts`, which imports Electron.
+vi.mock('electron', () => ({}));
 
 const spawnSpy = vi.mocked(spawn);
 const schemasDir = fileURLToPath(new URL('../../protocol/schemas/', import.meta.url));
@@ -737,5 +741,185 @@ describe('describeForReview', () => {
   it('returns SPAWN when spawn throws, as it does for a path holding a NUL byte', async () => {
     await expect(describeForReview('/tmp/plug\0in')).resolves.toMatchObject({ ok: false, kind: 'SPAWN', stderr: '' });
     expect(spawnSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('openPage', () => {
+  const PAGE_DESCRIBE = {
+    ...DESCRIBE,
+    contributions: [
+      { kind: 'repo.card', id: 'card', title: 'Card', view: 'summary' },
+      { kind: 'repo.card', id: 'slow-a', title: 'Slow A', view: 'slow-a', statusOnRefresh: false },
+      { kind: 'repo.card', id: 'slow-b', title: 'Slow B', view: 'slow-b', statusOnRefresh: false },
+      { kind: 'repo.card', id: 'fast', title: 'Fast', view: 'fast', statusOnRefresh: true },
+      { kind: 'repo.page', id: 'detail', title: 'Detail', view: 'detail-view' },
+      { kind: 'nav.page', id: 'home', title: 'Home', view: 'home-view' },
+      { kind: 'nav.page', id: 'bare', title: 'Bare' },
+    ],
+  };
+
+  /**
+   * A stored, enabled plugin whose describe has already run, as launch runs it,
+   * and a scan that found one repo. The spies start clean after that describe.
+   */
+  async function pageSetup(options: StubOptions = {}) {
+    const stub = stubIn({ describe: PAGE_DESCRIBE, ...options });
+    const repo = tempDir();
+    const { runner, store } = runnerFor([await approved(stub.file)], scanOf(repo));
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toMatchObject({ ok: true });
+    spawnSpy.mockClear();
+    const runPlugin = vi.spyOn(runner, 'runPlugin');
+    const deps: OpenPageDeps = { listPlugins: () => store.state.plugins, runner, scannedRepos: scanOf(repo), statusCache };
+    return { stub, repo, store, runner, runPlugin, deps };
+  }
+
+  const cached = (pluginPath: string, viewId: string, repoRealpath: string) =>
+    statusCache.get({ pluginPath, viewId, repoRealpath });
+
+  beforeEach(() => {
+    statusCache.clear();
+  });
+
+  afterEach(() => {
+    statusCache.clear();
+  });
+
+  it.each([
+    ['is no longer stored', (store: ReturnType<typeof fakeStore>) => (store.state.plugins = [])],
+    [
+      'is no longer enabled',
+      (store: ReturnType<typeof fakeStore>) => (store.state.plugins = store.state.plugins.map((p) => ({ ...p, enabled: false }))),
+    ],
+  ])('returns STALE without spawning for a plugin path that %s', async (_case, change) => {
+    const { stub, repo, store, runPlugin, deps } = await pageSetup();
+    change(store);
+    await expect(openPage(deps, stub.file, 'detail', repo)).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    await expect(openPage(deps, stub.file, 'home')).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(runPlugin).not.toHaveBeenCalled();
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no contribution declares', 'nowhere'],
+    ['is a repo.card id, not a page', 'card'],
+    ['is a page with no view', 'bare'],
+  ])('returns STALE without spawning for a page id that %s', async (_case, pageId) => {
+    const { stub, repo, runPlugin, deps } = await pageSetup();
+    await expect(openPage(deps, stub.file, pageId, repo)).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    await expect(openPage(deps, stub.file, pageId)).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(runPlugin).not.toHaveBeenCalled();
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns STALE without spawning when this session has no describe for the plugin', async () => {
+    const stub = stubIn({ describe: PAGE_DESCRIBE });
+    const repo = tempDir();
+    const { runner, store } = runnerFor([await approved(stub.file)], scanOf(repo));
+    const runPlugin = vi.spyOn(runner, 'runPlugin');
+    const deps: OpenPageDeps = { listPlugins: () => store.state.plugins, runner, scannedRepos: scanOf(repo), statusCache };
+    await expect(openPage(deps, stub.file, 'detail', repo)).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(runPlugin).not.toHaveBeenCalled();
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns STALE without spawning for a repo realpath that the latest scan does not contain', async () => {
+    const { stub, repo, runPlugin, deps } = await pageSetup();
+    // The repo was in an earlier scan, but the latest finished scan no longer lists it.
+    const scanned = scanOf(repo);
+    scanned.observe({ type: 'scanStarted', roots: [] });
+    scanned.observe({ type: 'scanFinished' });
+    const later: OpenPageDeps = { ...deps, scannedRepos: scanned };
+    await expect(openPage(later, stub.file, 'detail', repo)).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    await expect(openPage(later, stub.file, 'detail', path.join(repo, 'other'))).resolves.toMatchObject({ kind: 'STALE' });
+    expect(runPlugin).not.toHaveBeenCalled();
+    expect(spawnSpy).not.toHaveBeenCalled();
+    expect(cached(stub.file, 'slow-a', repo)).toBeUndefined();
+  });
+
+  it('returns STALE without spawning for a repo.page with no repo, or a nav.page with one', async () => {
+    const { stub, repo, runPlugin, deps } = await pageSetup();
+    await expect(openPage(deps, stub.file, 'detail')).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    await expect(openPage(deps, stub.file, 'home', repo)).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(runPlugin).not.toHaveBeenCalled();
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('opening a repo.page runs its view and stores a timestamped result for each statusOnRefresh: false card view', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-05T10:00:00Z'));
+    const { stub, repo, deps } = await pageSetup();
+
+    await expect(openPage(deps, stub.file, 'detail', repo)).resolves.toEqual({ ok: true, value: STATUS });
+
+    const at = Date.parse('2026-12-05T10:00:00Z');
+    expect(cached(stub.file, 'slow-a', repo)).toEqual({ result: { ok: true, value: STATUS }, at });
+    expect(cached(stub.file, 'slow-b', repo)).toEqual({ result: { ok: true, value: STATUS }, at });
+    expect(cached(stub.file, 'fast', repo)).toBeUndefined();
+    expect(cached(stub.file, 'summary', repo)).toBeUndefined();
+    // The page and the two cards ran, each with the repo; describe did not run again.
+    expect(
+      stub
+        .calls()
+        .slice(1)
+        .map((call) => call.args)
+        .sort(),
+    ).toEqual(
+      [
+        ['status', '--view', 'detail-view', '--repo', repo],
+        ['status', '--view', 'slow-a', '--repo', repo],
+        ['status', '--view', 'slow-b', '--repo', repo],
+      ].sort(),
+    );
+  });
+
+  it('stores a card error and still returns the page result', async () => {
+    const { stub, repo, deps } = await pageSetup({
+      before: "if (args.includes('slow-a')) { process.stderr.write('boom'); process.exit(2); }",
+    });
+    await expect(openPage(deps, stub.file, 'detail', repo)).resolves.toEqual({ ok: true, value: STATUS });
+    expect(cached(stub.file, 'slow-a', repo)?.result).toEqual({
+      ok: false,
+      kind: 'EXIT',
+      message: 'The plugin exited with code 2.',
+      stderr: 'boom',
+    });
+    expect(cached(stub.file, 'slow-b', repo)?.result).toEqual({ ok: true, value: STATUS });
+  });
+
+  it('returns the page error unchanged', async () => {
+    const { stub, repo, deps } = await pageSetup({ before: "if (args.includes('detail-view')) process.stdout.write('{');" });
+    await expect(openPage(deps, stub.file, 'detail', repo)).resolves.toEqual({
+      ok: false,
+      kind: 'NOT_JSON',
+      message: 'The plugin printed stdout that is not JSON.',
+      stderr: '',
+    });
+  });
+
+  it('returns NEEDS_REVIEW from the runner when the plugin file changed after approval', async () => {
+    const { stub, repo, deps } = await pageSetup();
+    writeStub(stub.file, { describe: PAGE_DESCRIBE, before: '// changed' });
+    await expect(openPage(deps, stub.file, 'detail', repo)).resolves.toMatchObject({ ok: false, kind: 'NEEDS_REVIEW' });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('opening a nav.page passes no --repo argument and stores no card result', async () => {
+    const { stub, repo, deps } = await pageSetup();
+    await expect(openPage(deps, stub.file, 'home')).resolves.toEqual({ ok: true, value: STATUS });
+    expect(spawnSpy).toHaveBeenCalledTimes(1);
+    expect(spawnSpy).toHaveBeenLastCalledWith(stub.file, ['status', '--view', 'home-view'], expect.objectContaining({ shell: false }));
+    expect(spawnSpy.mock.lastCall?.[1]).not.toContain('--repo');
+    expect(cached(stub.file, 'slow-a', repo)).toBeUndefined();
+  });
+
+  it.each([
+    ['repo.page', 'detail', true],
+    ['nav.page', 'home', false],
+  ])('turns a runner rejection into a SPAWN result for a %s', async (_case, pageId, withRepo) => {
+    const { stub, repo, runPlugin, deps } = await pageSetup();
+    runPlugin.mockRejectedValue(new Error('bug'));
+    const failed = { ok: false, kind: 'SPAWN', message: 'The plugin call failed: bug', stderr: '' };
+    await expect(openPage(deps, stub.file, pageId, withRepo ? repo : undefined)).resolves.toEqual(failed);
+    if (withRepo) expect(cached(stub.file, 'slow-a', repo)?.result).toEqual(failed);
   });
 });
