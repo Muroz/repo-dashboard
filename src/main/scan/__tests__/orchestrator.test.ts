@@ -1,4 +1,6 @@
-import { rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixture, type Fixture } from '../../../../test/main/scan/fixtures';
 import type {
@@ -15,6 +17,8 @@ import { FETCH_TIMEOUT_MESSAGE, GIT_NOT_FOUND_MESSAGE, runGit, type GitResult } 
 import { parseWorktreePorcelain } from '../../git/parseWorktreePorcelain';
 import { defaultSettings } from '../../persistence/defaultSettings';
 import { createJobPool, JOB_CALL_LIMIT, type JobCallContext } from '../../plugins/jobPool';
+import { JobPoller } from '../../plugins/jobPoller';
+import { createJobStore, type JobRecord, type JobState } from '../../persistence/jobStore';
 import { getNotesStore } from '../../persistence/stores';
 import { createNotesStore } from '../../persistence/notesStore';
 import { registerScanIpc, type ScanEventTarget } from '../ipc';
@@ -1751,6 +1755,69 @@ describe('plugin card views at launch and on Refresh (ADR-0047 clauses 13 and 14
 
     expect(t.statusCalls()).toHaveLength(2);
     expect(t.cards).toEqual([]);
+  });
+});
+
+describe('timer-driven job polling (ADR-0057 clause 7)', () => {
+  const V1 = '/plugins/v1';
+  const OFF = '/plugins/off';
+  const plugins: PluginRecord[] = [
+    { path: V1, kind: 'executable', enabled: true, approvedHashes: { command: 'abc' }, protocolVersion: 1 },
+    { path: OFF, kind: 'executable', enabled: false, approvedHashes: { command: 'abc' }, protocolVersion: 1 },
+  ];
+  const job = (jobId: string, state: JobState, pluginPath = V1): JobRecord => ({
+    pluginPath,
+    jobId,
+    actionId: 'act',
+    input: {},
+    repo: null,
+    startedAt: '2026-01-01T00:00:00.000Z',
+    state,
+  });
+  let userDataDir: string;
+
+  beforeEach(async () => {
+    userDataDir = await mkdtemp(path.join(os.tmpdir(), 'job-poll-'));
+  });
+
+  afterEach(async () => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    await rm(userDataDir, { recursive: true, force: true });
+  });
+
+  async function startPoller(records: JobRecord[]) {
+    await writeFile(path.join(userDataDir, 'jobs.json'), JSON.stringify(records));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    // Stands in for the runner's job call, which spawns the plugin.
+    const spawn = vi.fn<NonNullable<Parameters<typeof createJobPool>[0]>>(async () => ({ ok: true, value: [] }) as never);
+    const poller = new JobPoller({
+      jobPool: createJobPool(spawn),
+      jobStore: createJobStore({ userDataDir }),
+      plugins: { getStore: () => ({ get: () => ({ ...defaultSettings('/nonexistent-home'), plugins }), updatePlugin: vi.fn() }), latestDescribe: () => null },
+      onUpdate: () => undefined,
+    });
+    await poller.start();
+    return spawn;
+  }
+
+  it.each([
+    { name: 'spawns no plugin with only done, waiting and disabled-plugin jobs', running: false },
+    // Shows the fake clock and file reads do reach a poll when one is due.
+    { name: 'spawns for a running job of an enabled version 1 plugin', running: true },
+  ])('$name in the 60 s after launch', async ({ running }) => {
+    const records = [job('done', 'done'), job('waiting', 'waiting'), job('off', 'running', OFF), job('off-c', 'cancelling', OFF)];
+    const spawn = await startPoller(running ? [...records, job('live', 'running')] : records);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    // Let the poller's file reads, which the fake clock doesn't wait for, finish.
+    for (let i = 0; i < 200; i++) await new Promise((resolve) => setImmediate(resolve));
+
+    if (running) expect(spawn.mock.calls.map(([, call]) => call)).toContainEqual({ verb: 'events', jobId: 'live', after: 0 });
+    else {
+      expect(spawn).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    }
   });
 });
 

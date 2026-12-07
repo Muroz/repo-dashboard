@@ -1,0 +1,599 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createJobStore, type JobKey, type JobRecord, type JobState } from '../../src/main/persistence/jobStore';
+import type { JobCall, JobCallContext } from '../../src/main/plugins/jobPool';
+import {
+  HIDDEN_POLL_MS,
+  JobPoller,
+  LOG_EVENTS_KEPT,
+  VISIBLE_POLL_MS,
+  type JobPollerDeps,
+  type JobPollerUpdate,
+} from '../../src/main/plugins/jobPoller';
+import type { PluginDescribe, PluginJobEvent, PluginRecord, PluginRunResult } from '../../src/shared/types';
+
+const PLUGIN = '/plugins/one';
+const OTHER = '/plugins/two';
+const DESCRIBE: PluginDescribe = { contributions: [] };
+
+const plugin = (pluginPath: string, changes: Partial<PluginRecord> = {}): PluginRecord => ({
+  path: pluginPath,
+  kind: 'executable',
+  enabled: true,
+  approvedHashes: { command: 'abc' },
+  protocolVersion: 1,
+  ...changes,
+});
+
+const job = (jobId: string, state: JobState, pluginPath = PLUGIN): JobRecord => ({
+  pluginPath,
+  jobId,
+  actionId: 'act',
+  input: {},
+  repo: null,
+  startedAt: '2026-01-01T00:00:00.000Z',
+  state,
+});
+
+const keyOf = (record: JobKey): JobKey => ({ pluginPath: record.pluginPath, jobId: record.jobId });
+const k = (key: JobKey): string => `${key.pluginPath}\n${key.jobId}`;
+
+const event = (seq: number, kind: PluginJobEvent['kind'] = 'progress', extra: Record<string, unknown> = {}, jobId = 'job-1'): PluginJobEvent => ({
+  seq,
+  time: '2026-01-01T00:00:00Z',
+  jobId,
+  kind,
+  ...(kind === 'progress' ? { phase: 'work' } : {}),
+  ...(kind === 'log' ? { line: `line ${seq}` } : {}),
+  ...extra,
+});
+
+type Respond = (call: JobCall) => PluginRunResult<unknown> | Promise<PluginRunResult<unknown>>;
+
+/** An in-memory jobStore, so every step is a microtask the fake clock can flush. */
+function memoryStore(records: JobRecord[]) {
+  const stored = new Map(records.map((record) => [k(record), { ...record }]));
+  return {
+    stored,
+    listJobs: vi.fn(async () => [...stored.values()].map((record) => ({ ...record }))),
+    getJob: vi.fn(async (key: JobKey) => {
+      const record = stored.get(k(key));
+      return record === undefined ? ('STALE' as const) : { ...record };
+    }),
+    setState: vi.fn(async (key: JobKey, state: JobState) => {
+      const record = stored.get(k(key));
+      if (record === undefined) return 'STALE' as const;
+      record.state = state;
+      return 'OK' as const;
+    }),
+    setDone: vi.fn(async (key: JobKey, state: JobState, outcome: string, summary: string) => {
+      const record = stored.get(k(key));
+      if (record === undefined) return 'STALE' as const;
+      Object.assign(record, { state, outcome, summary });
+      return 'OK' as const;
+    }),
+  };
+}
+
+interface Setup {
+  records?: JobRecord[];
+  plugins?: PluginRecord[];
+  respond?: Respond;
+  jobStore?: JobPollerDeps['jobStore'];
+}
+
+function setup(options: Setup = {}) {
+  const memory = memoryStore(options.records ?? [job('job-1', 'running')]);
+  const jobStore = options.jobStore ?? memory;
+  const plugins = options.plugins ?? [plugin(PLUGIN), plugin(OTHER)];
+  let respond: Respond = options.respond ?? (() => ({ ok: true, value: [] }));
+  const submitJobCall = vi.fn(async (_record: PluginRecord, call: JobCall, _context: JobCallContext) => respond(call));
+  const settings = { get: () => ({ plugins }), updatePlugin: vi.fn() };
+  const latestDescribe = vi.fn((_pluginPath: string) => DESCRIBE);
+  const updates: JobPollerUpdate[] = [];
+  const poller = new JobPoller({
+    jobPool: { submitJobCall } as unknown as JobPollerDeps['jobPool'],
+    jobStore,
+    plugins: { getStore: () => settings, latestDescribe } as unknown as JobPollerDeps['plugins'],
+    onUpdate: (update) => updates.push(update),
+  });
+  const calls = (jobId?: string) =>
+    submitJobCall.mock.calls.map(([, call]) => call).filter((call) => jobId === undefined || ('jobId' in call && call.jobId === jobId));
+  return {
+    poller,
+    memory,
+    plugins,
+    settings,
+    submitJobCall,
+    updates,
+    calls,
+    setRespond: (next: Respond) => (respond = next),
+  };
+}
+
+const KEY: JobKey = { pluginPath: PLUGIN, jobId: 'job-1' };
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+});
+
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});
+
+describe('poll intervals (ADR-0057 clause 9)', () => {
+  it('defines 1 s while visible and 15 s otherwise', () => {
+    expect(VISIBLE_POLL_MS).toBe(1000);
+    expect(HIDDEN_POLL_MS).toBe(15000);
+  });
+
+  it('polls a running job every 15 s while it is not visible', async () => {
+    const t = setup();
+    await t.poller.start();
+
+    // A new set that leaves this job hidden doesn't restart its wait.
+    await vi.advanceTimersByTimeAsync(10_000);
+    await t.poller.setVisibleJobs([]);
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS - 10_000 - 1);
+    expect(t.calls()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.calls()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls()).toHaveLength(2);
+  });
+
+  it('polls a visible job every 1 s, and every 15 s again once it leaves the visible set', async () => {
+    const t = setup();
+    await t.poller.start();
+    await t.poller.setVisibleJobs([KEY]);
+
+    await vi.advanceTimersByTimeAsync(3 * VISIBLE_POLL_MS);
+    expect(t.calls()).toHaveLength(3);
+
+    await t.poller.setVisibleJobs([]);
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS - 1);
+    expect(t.calls()).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.calls()).toHaveLength(4);
+  });
+
+  it('ignores a visible key that is not in jobs.json, even once a job with that key appears', async () => {
+    const t = setup();
+    await t.poller.start();
+    const later: JobKey = { pluginPath: PLUGIN, jobId: 'job-2' };
+    await t.poller.setVisibleJobs([later]);
+
+    t.memory.stored.set(k(later), job('job-2', 'running'));
+    await t.poller.resume(later);
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS - 1);
+    expect(t.calls('job-2')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.calls('job-2')).toHaveLength(1);
+  });
+
+  it('keeps only the latest visible set when two calls overlap', async () => {
+    const t = setup();
+    await t.poller.start();
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    const realList = t.memory.listJobs.getMockImplementation()!;
+    t.memory.listJobs.mockImplementationOnce(async () => {
+      await slow;
+      return realList();
+    });
+
+    const first = t.poller.setVisibleJobs([KEY]);
+    await t.poller.setVisibleJobs([]);
+    release();
+    await first;
+
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS - 1);
+    expect(t.calls()).toHaveLength(0);
+  });
+
+  it('applies a visibility change made during a poll once that poll ends', async () => {
+    let release!: (result: PluginRunResult<unknown>) => void;
+    const t = setup({ respond: () => new Promise((resolve) => (release = resolve)) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls()).toHaveLength(1);
+
+    await t.poller.setVisibleJobs([KEY]);
+    // No second poll starts while the first still runs.
+    await vi.advanceTimersByTimeAsync(VISIBLE_POLL_MS);
+    expect(t.calls()).toHaveLength(1);
+
+    t.setRespond(() => ({ ok: true, value: [] }));
+    release({ ok: true, value: [] });
+    await vi.advanceTimersByTimeAsync(VISIBLE_POLL_MS);
+    expect(t.calls()).toHaveLength(2);
+  });
+});
+
+describe('each poll', () => {
+  it('asks for events after 0, then after the highest seq applied, with the plugin and its latest describe', async () => {
+    const t = setup({ respond: () => ({ ok: true, value: [event(1), event(2), event(3)] }) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    t.setRespond(() => ({ ok: true, value: [] }));
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.calls()).toEqual([
+      { verb: 'events', jobId: 'job-1', after: 0 },
+      { verb: 'events', jobId: 'job-1', after: 3 },
+    ]);
+    const [record, , context] = t.submitJobCall.mock.calls[0]!;
+    expect(record).toEqual(plugin(PLUGIN));
+    expect(context).toEqual({ store: t.settings, describe: DESCRIBE });
+  });
+
+  it("drops events at or below the highest applied seq and events for another job (ADR-0057 clause 16)", async () => {
+    const t = setup({
+      respond: () => ({ ok: true, value: [event(1, 'log'), event(2, 'progress', {}, 'job-9'), event(1), event(3)] }),
+    });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.poller.getEvents(KEY).map((e) => e.seq)).toEqual([1, 3]);
+    expect(t.updates).toEqual([{ type: 'events', key: KEY, events: [event(1, 'log'), event(3)], state: 'running' }]);
+
+    // A plugin that ignores --after sends old lines again; none applies.
+    t.setRespond(() => ({ ok: true, value: [event(2), event(3)] }));
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls().at(-1)).toEqual({ verb: 'events', jobId: 'job-1', after: 3 });
+    expect(t.poller.getEvents(KEY).map((e) => e.seq)).toEqual([1, 3]);
+    expect(t.updates).toHaveLength(1);
+    expect(t.memory.setState).not.toHaveBeenCalled();
+  });
+
+  it('sets the record to waiting on a decision and stops polling', async () => {
+    const decision = event(2, 'decision', { decision: { id: 'd1' } });
+    const t = setup({ respond: () => ({ ok: true, value: [event(1), decision, event(3)] }) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.memory.setState).toHaveBeenCalledWith(KEY, 'waiting');
+    expect(t.memory.stored.get(k(KEY))!.state).toBe('waiting');
+    expect(t.updates).toEqual([{ type: 'events', key: KEY, events: [event(1), decision], state: 'waiting' }]);
+    // The line after the decision waits for the next poll after a resume.
+    expect(t.poller.getEvents(KEY).map((e) => e.seq)).toEqual([1, 2]);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.calls()).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['done', 'failed', 'cancelled'] as const)(
+    'sets the record to %s from a done event, saves its outcome and summary, and stops polling',
+    async (outcome) => {
+      const done = event(1, 'done', { outcome, summary: 'All set' });
+      const t = setup({ records: [job('job-1', 'cancelling')], respond: () => ({ ok: true, value: [done] }) });
+      await t.poller.start();
+      await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+      expect(t.memory.setDone).toHaveBeenCalledWith(KEY, outcome, outcome, 'All set');
+      expect(t.memory.stored.get(k(KEY))).toMatchObject({ state: outcome, outcome, summary: 'All set' });
+      expect(t.updates).toEqual([{ type: 'events', key: KEY, events: [done], state: outcome }]);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(t.calls()).toHaveLength(1);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it('stops without writing when a done event carries an outcome the schema does not allow', async () => {
+    const t = setup({ respond: () => ({ ok: true, value: [event(1, 'done', { outcome: 'odd', summary: 'x' })] }) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.memory.setDone).not.toHaveBeenCalled();
+    expect(t.memory.stored.get(k(KEY))!.state).toBe('running');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    { kind: 'TIMEOUT', message: 'The plugin ran longer than 10000 ms.' },
+    { kind: 'SCHEMA', message: 'Line 2: bad' },
+  ] as const)('changes no state on a $kind error, emits it and polls again at the next interval', async ({ kind, message }) => {
+    const error = { ok: false, kind, message, stderr: '' } as const;
+    const t = setup({ respond: () => error });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.updates).toEqual([{ type: 'error', key: KEY, error }]);
+    expect(t.memory.setState).not.toHaveBeenCalled();
+    expect(t.memory.setDone).not.toHaveBeenCalled();
+    expect(t.memory.stored.get(k(KEY))!.state).toBe('running');
+
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls()).toEqual([
+      { verb: 'events', jobId: 'job-1', after: 0 },
+      { verb: 'events', jobId: 'job-1', after: 0 },
+    ]);
+  });
+
+  it('polls again at the next interval when a jobStore read fails', async () => {
+    const t = setup();
+    t.memory.getJob.mockRejectedValueOnce(new Error('EIO'));
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls()).toHaveLength(1);
+  });
+
+  it('keeps no event from a poll whose state write throws, and fetches them again at the next interval', async () => {
+    const decision = event(2, 'decision', { decision: {} });
+    const t = setup({ respond: () => ({ ok: true, value: [event(1), decision] }) });
+    t.memory.setState.mockRejectedValueOnce(new Error('EIO'));
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.poller.getEvents(KEY)).toEqual([]);
+    expect(t.updates).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls().map((call) => ('after' in call ? call.after : -1))).toEqual([0, 0]);
+    expect(t.memory.stored.get(k(KEY))!.state).toBe('waiting');
+    expect(t.poller.getEvents(KEY)).toEqual([event(1), decision]);
+  });
+
+  it('keeps every non-log event and the last 200 log events of a job', async () => {
+    const events: PluginJobEvent[] = [];
+    for (let seq = 1; seq <= 250; seq++) events.push(event(seq, seq % 50 === 0 ? 'progress' : 'log'));
+    const t = setup({ respond: () => ({ ok: true, value: events }) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    const kept = t.poller.getEvents(KEY);
+    const logs = kept.filter((e) => e.kind === 'log');
+    expect(LOG_EVENTS_KEPT).toBe(200);
+    expect(logs).toHaveLength(200);
+    expect(logs[0]!.seq).toBe(46);
+    expect(logs.at(-1)!.seq).toBe(249);
+    expect(kept.filter((e) => e.kind === 'progress').map((e) => e.seq)).toEqual([50, 100, 150, 200, 250]);
+    // Order stays as the plugin sent it.
+    expect(kept.map((e) => e.seq)).toEqual([...kept.map((e) => e.seq)].sort((a, b) => a - b));
+  });
+});
+
+describe('stopping and resuming', () => {
+  it('stops polling a key once jobStore reports it STALE before the call', async () => {
+    const t = setup();
+    await t.poller.start();
+    t.memory.stored.delete(k(KEY));
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.calls()).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('stops polling a key once jobStore reports it STALE on the state write', async () => {
+    const t = setup({ respond: () => ({ ok: true, value: [event(1, 'decision', { decision: {} })] }) });
+    t.memory.setState.mockResolvedValueOnce('STALE');
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.updates).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('stops polling a key once jobStore reports it STALE on the done write', async () => {
+    const t = setup({ respond: () => ({ ok: true, value: [event(1, 'done', { outcome: 'done', summary: '' })] }) });
+    t.memory.setDone.mockResolvedValueOnce('STALE');
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.updates).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('spawns nothing and stops when the record has left running or cancelling by the time it is polled', async () => {
+    const t = setup();
+    await t.poller.start();
+    t.memory.stored.get(k(KEY))!.state = 'waiting';
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.calls()).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    { name: 'a waiting job set to running', state: 'running' },
+    { name: 'a waiting job set to cancelling', state: 'cancelling' },
+  ] as const)('polls $name and then resumed again, after the last applied seq', async ({ state }) => {
+    const t = setup({ respond: () => ({ ok: true, value: [event(1), event(2, 'decision', { decision: {} })] }) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.memory.stored.get(k(KEY))!.state).toBe('waiting');
+
+    // Resuming a waiting job does nothing.
+    await t.poller.resume(KEY);
+    expect(vi.getTimerCount()).toBe(0);
+
+    t.setRespond(() => ({ ok: true, value: [] }));
+    await t.memory.setState(KEY, state);
+    await t.poller.resume(KEY);
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls()).toEqual([
+      { verb: 'events', jobId: 'job-1', after: 0 },
+      { verb: 'events', jobId: 'job-1', after: 2 },
+    ]);
+  });
+
+  it.each(['waiting', 'done', 'failed', 'cancelled'] as const)('does nothing when resuming a %s job', async (state) => {
+    const t = setup({ records: [job('job-1', state)] });
+    await t.poller.resume(KEY);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.calls()).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does nothing when resuming a key that is not in jobs.json', async () => {
+    const t = setup();
+    await t.poller.resume({ pluginPath: PLUGIN, jobId: 'missing' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not start a second timer chain when resuming a job it already polls', async () => {
+    const t = setup();
+    await t.poller.start();
+    await t.poller.resume(KEY);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('clears every timer on stop, drops a result that arrives after it and resumes nothing', async () => {
+    let release!: (result: PluginRunResult<unknown>) => void;
+    const t = setup({
+      records: [job('job-1', 'running'), job('job-2', 'running')],
+      respond: (call) =>
+        'jobId' in call && call.jobId === 'job-1' ? new Promise((resolve) => (release = resolve)) : { ok: true, value: [] },
+    });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    t.poller.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    release({ ok: true, value: [event(1)] });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await t.poller.resume(KEY);
+
+    expect(t.updates).toEqual([]);
+    expect(t.poller.getEvents(KEY)).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('plugin checks', () => {
+  it.each([
+    { name: 'no plugin is enabled', plugins: [plugin(PLUGIN, { enabled: false })] },
+    { name: 'only a version 0 plugin is enabled', plugins: [plugin(PLUGIN, { protocolVersion: 0 })] },
+    { name: 'the plugin has no stored version', plugins: [(({ protocolVersion: _v, ...rest }) => rest)(plugin(PLUGIN))] },
+    { name: 'the plugin is not approved', plugins: [plugin(PLUGIN, { approvedHashes: null })] },
+    { name: 'the plugin is not stored', plugins: [] },
+  ])('starts no timer when $name', async ({ plugins }) => {
+    const t = setup({ plugins, records: [job('job-1', 'running'), job('job-2', 'cancelling')] });
+    await t.poller.start();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.calls()).toHaveLength(0);
+  });
+
+  it('at launch polls only running and cancelling jobs: none for waiting, done or cancelled ones in 60 s', async () => {
+    const t = setup({ records: [job('job-w', 'waiting'), job('job-d', 'done'), job('job-c', 'cancelled')] });
+    await t.poller.start();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.calls()).toHaveLength(0);
+  });
+
+  it('at launch polls running and cancelling jobs of enabled version 1 plugins', async () => {
+    const t = setup({
+      plugins: [plugin(PLUGIN), plugin(OTHER, { enabled: false })],
+      records: [job('job-r', 'running'), job('job-c', 'cancelling'), job('job-x', 'running', OTHER)],
+    });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls().map((call) => ('jobId' in call ? call.jobId : '')).sort()).toEqual(['job-c', 'job-r']);
+  });
+
+  it('spawns nothing and stops when the plugin was disabled in settings, for example by a hash change, before the tick', async () => {
+    const t = setup();
+    await t.poller.start();
+    t.plugins[0]!.enabled = false;
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.calls()).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("stops polling every job of a plugin whose call returns NEEDS_REVIEW, and emits the error", async () => {
+    const error = { ok: false, kind: 'NEEDS_REVIEW', message: 'changed', stderr: '' } as const;
+    const t = setup({
+      records: [job('job-1', 'running'), job('job-2', 'running'), job('job-3', 'running', OTHER)],
+      respond: (call) => ('jobId' in call && call.jobId === 'job-1' ? error : { ok: true, value: [] }),
+    });
+    await t.poller.start();
+    await t.poller.setVisibleJobs([KEY]);
+    await vi.advanceTimersByTimeAsync(VISIBLE_POLL_MS);
+    expect(t.updates).toEqual([{ type: 'error', key: KEY, error }]);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.calls('job-1')).toHaveLength(1);
+    expect(t.calls('job-2')).toHaveLength(0);
+    expect(t.calls('job-3').length).toBeGreaterThan(0);
+  });
+});
+
+describe('disabling and approving a plugin (ADR-0057 clause 12)', () => {
+  let base: string;
+  let userDataDir: string;
+
+  beforeEach(() => {
+    base = mkdtempSync(path.join(os.tmpdir(), 'job-poller-'));
+    userDataDir = path.join(base, 'userData');
+  });
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  /** Lets real file reads finish; the fake clock only flushes microtasks. */
+  const until = async (check: () => boolean): Promise<void> => {
+    for (let i = 0; i < 1000 && !check(); i++) await new Promise((resolve) => setImmediate(resolve));
+    expect(check()).toBe(true);
+  };
+
+  it('stops all its jobs before the next tick with no cancel and the same jobs.json bytes, then resumes them on approval', async () => {
+    const records = [
+      job('job-r', 'running'),
+      job('job-c', 'cancelling'),
+      job('job-w', 'waiting'),
+      job('job-o', 'running', OTHER),
+    ];
+    mkdirSync(userDataDir, { recursive: true });
+    const file = path.join(userDataDir, 'jobs.json');
+    writeFileSync(file, JSON.stringify(records));
+    const before = readFileSync(file);
+    const t = setup({ jobStore: createJobStore({ userDataDir }) });
+    await t.poller.start();
+    expect(vi.getTimerCount()).toBe(3);
+
+    t.plugins[0]!.enabled = false;
+    t.poller.onPluginDisabled(PLUGIN);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    await until(() => t.calls().length === 1);
+
+    expect(t.calls()).toEqual([{ verb: 'events', jobId: 'job-o', after: 0 }]);
+    expect(t.submitJobCall.mock.calls.every(([, call]) => call.verb === 'events')).toBe(true);
+    expect(readFileSync(file).equals(before)).toBe(true);
+
+    t.plugins[0]!.enabled = true;
+    await t.poller.onPluginEnabled(PLUGIN);
+    expect(vi.getTimerCount()).toBe(3);
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    await until(() => t.calls().length === 4);
+    expect(t.calls().map((call) => ('jobId' in call ? call.jobId : '')).sort()).toEqual(['job-c', 'job-o', 'job-o', 'job-r']);
+    expect(readFileSync(file).equals(before)).toBe(true);
+  });
+
+  it('drops the result of a call that was running when the plugin was disabled', async () => {
+    let release!: (result: PluginRunResult<unknown>) => void;
+    const t = setup({ respond: () => new Promise((resolve) => (release = resolve)) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls()).toHaveLength(1);
+
+    t.poller.onPluginDisabled(PLUGIN);
+    release({ ok: true, value: [event(1, 'done', { outcome: 'done', summary: 'x' })] });
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(t.updates).toEqual([]);
+    expect(t.memory.setDone).not.toHaveBeenCalled();
+    expect(t.poller.getEvents(KEY)).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
