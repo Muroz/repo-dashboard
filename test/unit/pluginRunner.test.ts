@@ -26,8 +26,11 @@ import {
   describeForReview,
   PLUGIN_OUTPUT_CAP_BYTES,
   PLUGIN_TIMEOUT_MS,
+  type JobCall,
+  type JobCallContext,
   type PluginRunnerDeps,
   type RunPluginRequest,
+  runJobCall,
 } from '../../src/main/plugins/runner';
 import { getLoadedShellEnv } from '../../src/main/plugins/shellEnv';
 import { createScannedRepos } from '../../src/main/scannedRepos';
@@ -1359,5 +1362,349 @@ describe('protocol versions (ADR-0055 clauses 6 and 11)', () => {
         stderr: '',
       });
     });
+  });
+});
+
+describe('runJobCall (ADR-0057 clauses 1 and 17)', () => {
+  const JOB = 'job-1';
+  const EVENT = { seq: 1, time: '2026-12-06T10:00:00Z', jobId: JOB, kind: 'log', line: 'hello' };
+  const DONE = { seq: 2, time: '2026-12-06T10:00:01Z', jobId: JOB, kind: 'done', outcome: 'done', summary: 'ok' };
+  const HOSTILE = 'a b; rm -rf ~ "--repo" \n x';
+
+  /** The output each job verb prints when the test doesn't say. */
+  const OUTPUTS: Record<JobCall['verb'], string> = {
+    run: JSON.stringify({ protocolVersion: 1, jobId: JOB }),
+    events: `${JSON.stringify(EVENT)}\n`,
+    cancel: JSON.stringify({ protocolVersion: 1, state: 'cancelling' }),
+    answer: JSON.stringify({ protocolVersion: 1 }),
+    message: JSON.stringify({ protocolVersion: 1 }),
+  };
+
+  // The stub prints `status` for any verb but `describe`, so `status` holds the job output.
+  const jobStub = (output: string | null = null, before = ''): Stub => stubIn({ before, status: output ?? '' });
+
+  /** A stub that prints, for each verb, the matching entry of OUTPUTS. */
+  const verbStub = (): Stub =>
+    stubIn({
+      before: `const outputs = ${JSON.stringify(OUTPUTS)}; process.stdout.write(outputs[args[0]] ?? ''); process.exit(0);`,
+    });
+
+  const v1 = async (file: string): Promise<PluginRecord> => ({ ...(await approved(file)), protocolVersion: 1 });
+
+  const contextFor = (store = fakeStore([]), describe: JobCallContext['describe'] = null): JobCallContext => ({ store, describe });
+
+  const CALLS: [string, JobCall, string[]][] = [
+    ['run with no repo or input', { verb: 'run', actionId: 'build' }, ['run', 'build']],
+    [
+      'run with a repo and input',
+      { verb: 'run', actionId: 'build', repoRealpath: '/repos/my repo', input: { branch: 'main', force: true } },
+      ['run', 'build', '--repo', '/repos/my repo', '--input', '{"branch":"main","force":true}'],
+    ],
+    ['events', { verb: 'events', jobId: JOB, after: 0 }, ['events', '--job', JOB, '--after', '0']],
+    ['cancel', { verb: 'cancel', jobId: JOB }, ['cancel', '--job', JOB]],
+    [
+      'answer with notes',
+      { verb: 'answer', jobId: JOB, decisionId: 'd1', choice: 'yes', notes: 'looks fine' },
+      ['answer', '--job', JOB, '--decision', 'd1', '--choice', 'yes', '--notes', 'looks fine'],
+    ],
+    [
+      'answer with empty notes',
+      { verb: 'answer', jobId: JOB, decisionId: 'd1', choice: 'yes', notes: '' },
+      ['answer', '--job', JOB, '--decision', 'd1', '--choice', 'yes'],
+    ],
+    ['message', { verb: 'message', jobId: JOB, text: 'thanks' }, ['message', '--thread', JOB, '--text', 'thanks']],
+  ];
+
+  beforeEach(() => {
+    validateCalls.length = 0;
+  });
+
+  it.each(CALLS)('spawns %s with the SPEC argv and shell: false', async (_case, call, argv) => {
+    const stub = verbStub();
+    const result = await runJobCall(await v1(stub.file), call, contextFor());
+    expect(result.ok).toBe(true);
+    expect(spawnSpy).toHaveBeenCalledExactlyOnceWith(stub.file, argv, expect.objectContaining({ shell: false }));
+    expect(stub.calls().map((entry) => entry.args)).toEqual([argv]);
+  });
+
+  it.each([
+    [
+      'run action id and repo path',
+      { verb: 'run', actionId: HOSTILE, repoRealpath: `/${HOSTILE}` },
+      ['run', HOSTILE, '--repo', `/${HOSTILE}`],
+    ],
+    [
+      'answer decision, choice and notes',
+      { verb: 'answer', jobId: JOB, decisionId: HOSTILE, choice: HOSTILE, notes: HOSTILE },
+      ['answer', '--job', JOB, '--decision', HOSTILE, '--choice', HOSTILE, '--notes', HOSTILE],
+    ],
+    ['message text', { verb: 'message', jobId: JOB, text: HOSTILE }, ['message', '--thread', JOB, '--text', HOSTILE]],
+  ] satisfies [string, JobCall, string[]][])('passes hostile %s each as one argv element', async (_case, call, argv) => {
+    const stub = verbStub();
+    await expect(runJobCall(await v1(stub.file), call, contextFor())).resolves.toMatchObject({ ok: true });
+    expect(spawnSpy).toHaveBeenCalledExactlyOnceWith(stub.file, argv, expect.objectContaining({ shell: false }));
+    expect(stub.calls().map((entry) => entry.args)).toEqual([argv]);
+  });
+
+  // Ids that start with a dash could read as options to the plugin's parser.
+  // Free text may start with one, and ordinary ids still pass.
+  it.each([
+    ['a run action id of --repo', { verb: 'run', actionId: '--repo' }, null],
+    ['a run action id of -x', { verb: 'run', actionId: '-x' }, null],
+    ['an answer decision id of --choice', { verb: 'answer', jobId: JOB, decisionId: '--choice', choice: 'yes' }, null],
+    ['an empty answer decision id', { verb: 'answer', jobId: JOB, decisionId: '', choice: 'yes' }, null],
+    ['an answer choice of -n', { verb: 'answer', jobId: JOB, decisionId: 'd1', choice: '-n' }, null],
+    ['an empty answer choice', { verb: 'answer', jobId: JOB, decisionId: 'd1', choice: '' }, null],
+    ['a run action id with an inner dash', { verb: 'run', actionId: 'build-all' }, ['run', 'build-all']],
+    [
+      'answer ids with inner dashes',
+      { verb: 'answer', jobId: JOB, decisionId: 'pick-one', choice: 'keep-both' },
+      ['answer', '--job', JOB, '--decision', 'pick-one', '--choice', 'keep-both'],
+    ],
+    [
+      'notes that start with a dash',
+      { verb: 'answer', jobId: JOB, decisionId: 'd1', choice: 'yes', notes: '- see log' },
+      ['answer', '--job', JOB, '--decision', 'd1', '--choice', 'yes', '--notes', '- see log'],
+    ],
+    [
+      'a reply that starts with a dash',
+      { verb: 'message', jobId: JOB, text: '--force please' },
+      ['message', '--thread', JOB, '--text', '--force please'],
+    ],
+  ] satisfies [string, JobCall, string[] | null][])('checks %s for a leading dash', async (_case, call, argv) => {
+    const stub = verbStub();
+    const result = await runJobCall(await v1(stub.file), call, contextFor());
+    if (argv === null) {
+      expect(result).toMatchObject({ ok: false, kind: 'STALE', stderr: '' });
+      expect(spawnSpy).not.toHaveBeenCalled();
+    } else {
+      expect(result.ok).toBe(true);
+      expect(stub.calls().map((entry) => entry.args)).toEqual([argv]);
+    }
+  });
+
+  it('passes hostile input values inside the one --input element', async () => {
+    const stub = verbStub();
+    const input = { note: HOSTILE, other: '--repo' };
+    await runJobCall(await v1(stub.file), { verb: 'run', actionId: 'build', input }, contextFor());
+    expect(stub.calls()[0]?.args).toEqual(['run', 'build', '--input', JSON.stringify(input)]);
+  });
+
+  it.each([
+    ['run', { verb: 'run', actionId: 'build' }],
+    ['events', { verb: 'events', jobId: JOB, after: 0 }],
+    ['cancel', { verb: 'cancel', jobId: JOB }],
+    ['answer', { verb: 'answer', jobId: JOB, decisionId: 'd1', choice: 'yes' }],
+    ['message', { verb: 'message', jobId: JOB, text: 'thanks' }],
+  ] satisfies [string, JobCall][])(
+    'returns an error and spawns nothing for %s to a version 0 plugin (ADR-0055 clause 7)',
+    async (_case, call) => {
+      const stub = verbStub();
+      // A version 0 record is stored with no protocolVersion field.
+      const result = await runJobCall(await approved(stub.file), call, contextFor());
+      expect(result).toEqual({
+        ok: false,
+        kind: 'STALE',
+        message: 'The plugin was approved for protocol version 0, which has no job verbs.',
+        stderr: '',
+      });
+      expect(spawnSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['is disabled', { enabled: false }],
+    ['has no approved hashes', { approvedHashes: null }],
+  ])('returns STALE and spawns nothing for a plugin that %s', async (_case, patch) => {
+    const stub = verbStub();
+    const record = { ...(await v1(stub.file)), ...patch };
+    await expect(runJobCall(record, { verb: 'cancel', jobId: JOB }, contextFor())).resolves.toEqual({
+      ok: false,
+      kind: 'STALE',
+      message: 'The plugin is not enabled.',
+      stderr: '',
+    });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an events job id outside the run pattern', { verb: 'events', jobId: '../x', after: 0 }],
+    ['a cancel job id that starts with a dash', { verb: 'cancel', jobId: '--repo' }],
+    ['an answer job id that is not a string', { verb: 'answer', jobId: 7, decisionId: 'd', choice: 'c' }],
+    ['a message job id of 65 characters', { verb: 'message', jobId: 'a'.repeat(65), text: 'hi' }],
+    ['a negative after', { verb: 'events', jobId: JOB, after: -1 }],
+    ['a fractional after', { verb: 'events', jobId: JOB, after: 1.5 }],
+    ['an empty action id', { verb: 'run', actionId: '' }],
+    ['a relative repo path', { verb: 'run', actionId: 'build', repoRealpath: 'repos/a' }],
+    ['an array input', { verb: 'run', actionId: 'build', input: [] }],
+    ['a null input', { verb: 'run', actionId: 'build', input: null }],
+    ['an answer with no choice', { verb: 'answer', jobId: JOB, decisionId: 'd' }],
+    ['an answer with no decision', { verb: 'answer', jobId: JOB, choice: 'c' }],
+    ['notes that are not text', { verb: 'answer', jobId: JOB, decisionId: 'd', choice: 'c', notes: 1 }],
+    ['a reply that is not text', { verb: 'message', jobId: JOB }],
+    ['an unknown verb', { verb: 'status', jobId: JOB }],
+  ])('returns STALE and spawns nothing for %s', async (_case, call) => {
+    const stub = verbStub();
+    const result = await runJobCall(await v1(stub.file), call as unknown as JobCall, contextFor());
+    expect(result).toMatchObject({ ok: false, kind: 'STALE', stderr: '' });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('accepts a job id of 64 characters, the longest the pattern allows', async () => {
+    const stub = verbStub();
+    await runJobCall(await v1(stub.file), { verb: 'cancel', jobId: 'a'.repeat(64) }, contextFor());
+    expect(stub.calls()[0]?.args).toEqual(['cancel', '--job', 'a'.repeat(64)]);
+  });
+
+  it('stores enabled: false, returns NEEDS_REVIEW and spawns nothing when the command changed after approval', async () => {
+    const stub = verbStub();
+    const record = await v1(stub.file);
+    writeStub(stub.file, { status: 'changed' });
+    const store = fakeStore([record]);
+    await expect(runJobCall(record, { verb: 'events', jobId: JOB, after: 0 }, contextFor(store))).resolves.toEqual({
+      ok: false,
+      kind: 'NEEDS_REVIEW',
+      message: 'A plugin file is missing or changed since approval, so the app disabled the plugin.',
+      stderr: '',
+    });
+    expect(store.updatePlugin).toHaveBeenCalledExactlyOnceWith(stub.file, { enabled: false });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns NEEDS_REVIEW and spawns nothing when the command file is missing', async () => {
+    const stub = verbStub();
+    const record = await v1(stub.file);
+    rmSync(stub.file);
+    const store = fakeStore([record]);
+    await expect(runJobCall(record, { verb: 'cancel', jobId: JOB }, contextFor(store))).resolves.toMatchObject({
+      kind: 'NEEDS_REVIEW',
+    });
+    expect(store.updatePlugin).toHaveBeenCalledExactlyOnceWith(stub.file, { enabled: false });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('kills only its own child with SIGKILL at PLUGIN_TIMEOUT_MS and returns TIMEOUT', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const kill = vi.spyOn(process, 'kill');
+    const stub = jobStub(null, `${holdPipes} ${hangForever}`);
+    const record = await v1(stub.file);
+    const childKills = await spyOnNextChildKill();
+    let done = false;
+    const result = runJobCall(record, { verb: 'run', actionId: 'build' }, contextFor()).finally(() => {
+      done = true;
+    });
+    await until(() => stub.calls().length === 1);
+    const { pid } = stub.calls()[0]!;
+    await vi.advanceTimersByTimeAsync(PLUGIN_TIMEOUT_MS - 1);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toMatchObject({ ok: false, kind: 'TIMEOUT' });
+    expect(childKills).toHaveLength(1);
+    expect(childKills[0]).toHaveBeenCalledExactlyOnceWith('SIGKILL');
+    expectPipesDestroyed(childKills[0]!);
+    // Read before `isAlive`, which probes the pid with process.kill itself.
+    expect(kill).not.toHaveBeenCalled();
+    await until(() => !isAlive(pid));
+  });
+
+  it('kills its own child and returns OUTPUT_CAP when the output passes PLUGIN_OUTPUT_CAP_BYTES', async () => {
+    const stub = jobStub(null, `process.stdout.write('x'.repeat(${PLUGIN_OUTPUT_CAP_BYTES + 1})); ${hangForever}`);
+    const childKills = await spyOnNextChildKill();
+    const result = await runJobCall(await v1(stub.file), { verb: 'events', jobId: JOB, after: 0 }, contextFor());
+    expect(result).toMatchObject({ ok: false, kind: 'OUTPUT_CAP' });
+    expect(childKills[0]).toHaveBeenCalledExactlyOnceWith('SIGKILL');
+  });
+
+  it('returns the run output, checked against the version 1 run schema only', async () => {
+    const stub = verbStub();
+    await expect(runJobCall(await v1(stub.file), { verb: 'run', actionId: 'build' }, contextFor())).resolves.toEqual({
+      ok: true,
+      value: { protocolVersion: 1, jobId: JOB },
+    });
+    expect(validateCalls).toEqual([['run.schema.json', { protocolVersion: 1, jobId: JOB }, 1]]);
+  });
+
+  it.each([
+    ['a path', '../etc'],
+    ['a leading dash', '-x'],
+    ['a space', 'job 1'],
+  ])('returns SCHEMA, with no job id, for a run output whose jobId holds %s', async (_case, jobId) => {
+    const stub = jobStub(JSON.stringify({ protocolVersion: 1, jobId }));
+    const result = await runJobCall(await v1(stub.file), { verb: 'run', actionId: 'build' }, contextFor());
+    expect(result).toEqual({ ok: false, kind: 'SCHEMA', message: expect.stringMatching(/^\/jobId /), stderr: '' });
+  });
+
+  it('returns NOT_JSON for a run output that is not JSON', async () => {
+    const stub = jobStub('job-1');
+    const result = await runJobCall(await v1(stub.file), { verb: 'run', actionId: 'build' }, contextFor());
+    expect(result).toMatchObject({ ok: false, kind: 'NOT_JSON' });
+  });
+
+  it('returns EXIT with stderr for a job call that exits non-zero', async () => {
+    const stub = jobStub(null, "process.stderr.write('nope'); process.exit(3);");
+    const result = await runJobCall(await v1(stub.file), { verb: 'cancel', jobId: JOB }, contextFor());
+    expect(result).toEqual({ ok: false, kind: 'EXIT', message: 'The plugin exited with code 3.', stderr: 'nope' });
+  });
+
+  it.each([
+    ['cancel', { verb: 'cancel', jobId: JOB } as const, { protocolVersion: 1, state: 'running' }],
+    ['answer', { verb: 'answer', jobId: JOB, decisionId: 'd', choice: 'c' } as const, { protocolVersion: 1, extra: true }],
+    ['message', { verb: 'message', jobId: JOB, text: 'hi' } as const, { protocolVersion: 0 }],
+  ])('returns SCHEMA for a %s output that breaks its version 1 schema', async (verb, call, output) => {
+    const stub = jobStub(JSON.stringify(output));
+    const result = await runJobCall(await v1(stub.file), call, contextFor());
+    expect(result).toMatchObject({ ok: false, kind: 'SCHEMA' });
+    expect(validateCalls.at(-1)).toEqual([`${verb}.schema.json`, output, 1]);
+  });
+
+  it('returns every events line in order, skipping blank lines', async () => {
+    const stub = jobStub(`\n${JSON.stringify(EVENT)}\n  \n${JSON.stringify(DONE)}\n`);
+    await expect(runJobCall(await v1(stub.file), { verb: 'events', jobId: JOB, after: 0 }, contextFor())).resolves.toEqual({
+      ok: true,
+      value: [EVENT, DONE],
+    });
+    expect(validateCalls.filter((call) => call[0] === 'events.schema.json')).toEqual([
+      ['events.schema.json', EVENT, 1],
+      ['events.schema.json', DONE, 1],
+    ]);
+  });
+
+  it('returns no events, and no error, for empty events output', async () => {
+    const stub = jobStub('');
+    await expect(runJobCall(await v1(stub.file), { verb: 'events', jobId: JOB, after: 3 }, contextFor())).resolves.toEqual({
+      ok: true,
+      value: [],
+    });
+  });
+
+  it('returns SCHEMA and no events when one events line among valid ones breaks the schema', async () => {
+    const bad = { ...EVENT, seq: 2, kind: 'log', line: 'two\nlines' };
+    const stub = jobStub([EVENT, bad, DONE].map((event) => JSON.stringify(event)).join('\n'));
+    const result = await runJobCall(await v1(stub.file), { verb: 'events', jobId: JOB, after: 0 }, contextFor());
+    expect(result).toEqual({ ok: false, kind: 'SCHEMA', message: expect.stringMatching(/^Line 2: \/line /), stderr: '' });
+    expect(result).not.toHaveProperty('value');
+  });
+
+  it('returns NOT_JSON and no events when one events line is not JSON', async () => {
+    const stub = jobStub(`${JSON.stringify(EVENT)}\nnot json\n`);
+    const result = await runJobCall(await v1(stub.file), { verb: 'events', jobId: JOB, after: 0 }, contextFor());
+    expect(result).toEqual({
+      ok: false,
+      kind: 'NOT_JSON',
+      message: "Line 2 of the plugin's events output is not JSON.",
+      stderr: '',
+    });
+  });
+
+  it('sends the settings values that the given describe declares', async () => {
+    const stub = verbStub();
+    const record = { ...(await v1(stub.file)), settings: { token: 'x', dropped: 'y' } };
+    const describe = {
+      ...DESCRIBE,
+      contributions: [{ kind: 'settings.section', id: 'prefs', title: 'Prefs' }],
+      settingsFields: [{ id: 'token', label: 'Token', type: 'text' as const }],
+    };
+    await runJobCall(record, { verb: 'cancel', jobId: JOB }, contextFor(fakeStore([]), describe));
+    expect(spawnSpy.mock.lastCall?.[2]?.env).toMatchObject({ DASHBOARD_PLUGIN_SETTINGS: '{"token":"x"}' });
   });
 });

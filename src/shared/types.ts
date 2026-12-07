@@ -486,7 +486,10 @@ export const PLUGIN_STDERR_CAP_CHARS = 4096;
  *   plugin's latest `describe` doesn't declare.
  * - `SPAWN`: the process could not start.
  * - `STALE`: the plugin is not stored or not enabled, or the view or repo is
- *   not in the latest `describe` or scan. Main started nothing.
+ *   not in the latest `describe` or scan. For a job call, it also covers a
+ *   plugin whose approved protocol version has no job verbs, and a request
+ *   whose fields are malformed, such as a job id outside the `run` schema's
+ *   pattern. Main started nothing.
  * - `NEEDS_REVIEW`: a plugin file is missing or changed since approval, or its
  *   `describe` now declares a protocol version other than the approved one.
  *   Main disabled the plugin and ran nothing more (ADR-0047 clause 7, ADR-0055
@@ -550,6 +553,36 @@ export interface PluginStatus {
   protocolVersion: 0;
   primitives: unknown[];
   actions?: { label: string; target: { page: string } }[];
+}
+
+/** A valid version 1 `run` output. `jobId` matches the `run` schema's pattern. */
+export interface PluginRunOutput {
+  protocolVersion: 1;
+  jobId: string;
+}
+
+/**
+ * One valid line of version 1 `events` output. Each `kind` adds its own
+ * payload fields, which `protocol/schemas/v1/events.schema.json` lists. Treat
+ * every string in it as hostile text (ADR-0057 clause 17).
+ */
+export interface PluginJobEvent {
+  seq: number;
+  time: string;
+  jobId: string;
+  kind: 'progress' | 'log' | 'decision' | 'message' | 'done';
+  [payload: string]: unknown;
+}
+
+/** A valid version 1 `cancel` output. */
+export interface PluginCancelOutput {
+  protocolVersion: 1;
+  state: 'cancelling' | 'cancelled';
+}
+
+/** A valid version 1 `answer` or `message` output, which holds nothing else. */
+export interface PluginAckOutput {
+  protocolVersion: 1;
 }
 
 /**

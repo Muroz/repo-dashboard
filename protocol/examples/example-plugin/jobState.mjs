@@ -3,16 +3,19 @@
 // `os` and `path` built-ins and starts no process.
 //
 // No file is ever rewritten. `run` writes the job file `<jobId>.json` once.
-// Each later `answer`, `cancel` or `message` writes one new action file
-// `<jobId>.<seq>.json`, with seq 1, 2, 3 and so on, opened with `wx` so that
-// two verbs can't both write the same seq. A reader works out the job's state
-// from the job file and its action files in seq order. Two verbs on one job
-// therefore need no lock, and a verb killed part way leaves nothing to clean up.
+// Each later `answer`, `cancel` or `message` adds one action file
+// `<jobId>.<seq>.json`, with seq 1, 2, 3 and so on. The verb writes the action
+// to its own temp file `<jobId>.<seq>.json.<pid>.tmp`, then hard-links that to
+// the action file name, which fails when another verb took the seq first. So an
+// action file is complete from the moment it appears. A reader works out the
+// job's state from the job file and its action files in seq order. Two verbs on
+// one job therefore need no lock. A verb killed part way leaves at most its
+// temp file, which readers skip once its process has ended.
 //
 // The folder is `EXAMPLE_PLUGIN_STATE_DIR` when that is set and not empty, and
 // `<home>/.repo-dashboard-example-plugin` otherwise.
 
-import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -26,13 +29,10 @@ import path from 'node:path';
  */
 const JOB_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-/**
- * How long a reader waits for an action file that exists but holds no complete
- * JSON yet. `wx` creates the file empty, and its writer fills it a moment later.
- */
+/** How long a reader waits for a live verb that is still writing the next action file. */
 const ACTION_WAIT_MS = 1000;
 
-/** How long between reads of an action file that isn't complete yet. */
+/** How long between looks for that action file. */
 const ACTION_RETRY_MS = 5;
 
 /** The job state can't be read or written. The plugin reports the message and exits 1. */
@@ -95,39 +95,73 @@ function sleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/** Returns the parsed contents of `file`, `null` when it is missing, or `undefined` when it isn't complete JSON. */
-function readJson(file) {
-  let text;
+/**
+ * Returns the JSON object in `file`, or `null` when nothing exists at that
+ * path. Throws `unreadable()` when something there doesn't read as a JSON
+ * object, such as a dangling symlink, a folder, text that isn't JSON, or JSON
+ * that isn't an object.
+ */
+function readRecord(file, unreadable) {
   try {
-    text = readFileSync(file, 'utf8');
+    lstatSync(file);
   } catch (error) {
     if (error.code === 'ENOENT') return null;
     throw error;
   }
+  let value;
   try {
-    return JSON.parse(text);
+    value = JSON.parse(readFileSync(file, 'utf8'));
   } catch {
-    return undefined;
+    throw unreadable();
   }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw unreadable();
+  return value;
+}
+
+/** Whether `pid` names a running process, whoever owns it. */
+function processRuns(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+/** Whether a running process holds a temp file for action `seq` of job `id`, so it may still link that action file. */
+function writerPending(dir, id, seq) {
+  const prefix = `${id}.${seq}.json.`;
+  return readdirSync(dir).some((name) => {
+    if (!name.startsWith(prefix) || !name.endsWith('.tmp')) return false;
+    const pid = name.slice(prefix.length, -'.tmp'.length);
+    return /^[1-9][0-9]*$/.test(pid) && processRuns(Number(pid));
+  });
 }
 
 /**
  * Reads job `id` and its actions in seq order, stopping at the first seq with
- * no file. An action file that isn't complete JSON is still being written, so
- * the reader waits for it up to `ACTION_WAIT_MS`, then throws `JobStateError`.
+ * no action file and no running writer. While a running process holds a temp
+ * file for that seq, the reader waits for it to link the action file, up to
+ * `ACTION_WAIT_MS`, then throws `JobStateError`. It skips a temp file whose
+ * process has ended, because nothing can link that file any more.
  */
 function readJob(dir, id) {
-  const job = readJson(path.join(dir, `${id}.json`));
+  const unreadable = (what) => () => new JobStateError(`job ${JSON.stringify(id)} has an unreadable ${what}`);
+  const job = readRecord(path.join(dir, `${id}.json`), unreadable('job file'));
   if (job === null) throw new UnknownJobError(`unknown job ${JSON.stringify(id)}`);
-  if (job === undefined || job.jobId !== id) throw new JobStateError(`job ${JSON.stringify(id)} has an unreadable job file`);
+  if (job.jobId !== id) throw unreadable('job file')();
   const actions = [];
   for (let seq = 1; ; seq += 1) {
+    const file = path.join(dir, `${id}.${seq}.json`);
     const deadline = Date.now() + ACTION_WAIT_MS;
-    let action = readJson(path.join(dir, `${id}.${seq}.json`));
-    while (action === undefined) {
+    let action = readRecord(file, unreadable('action file'));
+    while (action === null) {
+      const pending = writerPending(dir, id, seq);
+      // Look again after the listing: a writer may have linked the file and removed its temp file in between.
+      action = readRecord(file, unreadable('action file'));
+      if (action !== null || !pending) break;
       if (Date.now() >= deadline) throw new JobStateError(`job ${JSON.stringify(id)} is busy`);
       sleep(ACTION_RETRY_MS);
-      action = readJson(path.join(dir, `${id}.${seq}.json`));
     }
     if (action === null) return { job, actions };
     actions.push(action);
@@ -136,10 +170,10 @@ function readJob(dir, id) {
 
 /**
  * Returns job `id` and its actions. Throws `BadJobIdError`, `UnknownJobError`
- * or `JobStateError`. An action file this call doesn't find was created after
- * the call looked for it, and `addAction` reads the clock for its `at` after
- * that. So a caller that reads the clock before this call has every action
- * whose `at` is at or before that time.
+ * or `JobStateError`. An action this call doesn't return belongs to a verb that
+ * created its temp file after this call last looked for one, and `addAction`
+ * reads the clock for `at` after creating that file. So a caller that reads the
+ * clock before this call has every action whose `at` is at or before that time.
  */
 export function loadJob(id) {
   assertJobId(id);
@@ -150,30 +184,35 @@ export function loadJob(id) {
  * Adds `action` to job `id` as its next action file, with `at` set to the time
  * the file was created, and never earlier than the previous action's `at`.
  * Returns the job and every action up to and including the new one. When
- * another verb takes the same seq first, `wx` fails with EEXIST and this reads
- * again and takes the next seq. Each retry follows another verb's new file, so
- * the loop ends.
+ * something already holds the action file name, `linkSync` fails with EEXIST
+ * and this reads again. The new read either counts that file or throws
+ * `JobStateError` for it, so each retry takes a higher seq and the loop ends.
  */
 export function addAction(id, action) {
   assertJobId(id);
   const dir = openStateDir();
   for (;;) {
     const { job, actions } = readJob(dir, id);
-    let fd;
+    const file = path.join(dir, `${id}.${actions.length + 1}.json`);
+    const temp = `${file}.${process.pid}.tmp`;
+    // A temp file with this name was left by an ended process that had this pid.
+    rmSync(temp, { force: true });
+    const fd = openSync(temp, 'wx', 0o600);
+    let record;
     try {
-      fd = openSync(path.join(dir, `${id}.${actions.length + 1}.json`), 'wx', 0o600);
-    } catch (error) {
-      if (error.code === 'EEXIST') continue;
-      throw error;
-    }
-    try {
-      // The clock is read after the file exists, so a reader that found no file here read its own clock earlier.
-      const at = Math.max(Date.now(), actions.at(-1)?.at ?? 0);
-      const record = { ...action, at };
+      // The clock is read after the temp file exists, so a reader that saw neither file read its own clock earlier.
+      record = { ...action, at: Math.max(Date.now(), actions.at(-1)?.at ?? 0) };
       writeFileSync(fd, `${JSON.stringify(record)}\n`);
-      return { job, actions: [...actions, record] };
     } finally {
       closeSync(fd);
+    }
+    try {
+      linkSync(temp, file);
+      return { job, actions: [...actions, record] };
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    } finally {
+      rmSync(temp, { force: true });
     }
   }
 }

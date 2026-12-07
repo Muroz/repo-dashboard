@@ -14,7 +14,11 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import {
   PLUGIN_STDERR_CAP_CHARS,
+  type PluginAckOutput,
+  type PluginCancelOutput,
   type PluginDescribe,
+  type PluginJobEvent,
+  type PluginRunOutput,
   type PluginRecord,
   type PluginRunErrorKind,
   type PluginRunResult,
@@ -84,6 +88,17 @@ type Failure = Extract<PluginRunResult, { ok: false }>;
 
 const fail = (kind: PluginRunErrorKind, message: string, stderr = ''): Failure => ({ ok: false, kind, message, stderr });
 
+// Stores `enabled: false`, so the plugin runs nothing more until the user
+// reviews it again. `why` starts the returned message.
+async function disablePlugin(store: Pick<SettingsStore, 'updatePlugin'>, record: PluginRecord, why: string): Promise<Failure> {
+  try {
+    await store.updatePlugin(record.path, { enabled: false });
+  } catch {
+    return fail('NEEDS_REVIEW', `${why}, and the app could not save the plugin as disabled.`);
+  }
+  return fail('NEEDS_REVIEW', `${why}, so the app disabled the plugin.`);
+}
+
 const hashKey = (record: PluginRecord): string =>
   `${pluginProtocolVersion(record)}:${record.approvedHashes?.command ?? ''}:${record.approvedHashes?.manifest ?? ''}`;
 
@@ -129,16 +144,8 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
     }
   };
 
-  // Stores `enabled: false`, so the plugin runs nothing more until the user
-  // reviews it again. `why` starts the returned message.
-  const disableForReview = async (record: PluginRecord, why: string): Promise<Failure> => {
-    try {
-      await deps.getStore().updatePlugin(record.path, { enabled: false });
-    } catch {
-      return fail('NEEDS_REVIEW', `${why}, and the app could not save the plugin as disabled.`);
-    }
-    return fail('NEEDS_REVIEW', `${why}, so the app disabled the plugin.`);
-  };
+  const disableForReview = (record: PluginRecord, why: string): Promise<Failure> =>
+    disablePlugin(deps.getStore(), record, why);
 
   const runDescribe = async (record: PluginRecord, commandPath: string): Promise<PluginRunResult<PluginDescribe>> => {
     const env = pluginSettingsEnv(cachedDescribe(record), record);
@@ -264,6 +271,169 @@ export async function describeForReview(
   return declared.reason === 'unsupported'
     ? fail('REFUSED', `The plugin ${declared.message}.`, output.stderr)
     : fail('SCHEMA', declared.message, output.stderr);
+}
+
+/**
+ * One call of a job verb, the five verbs a version 1 plugin answers to start
+ * and follow jobs (`protocol/SPEC.md`, "Job verbs").
+ */
+export type JobCall =
+  | {
+      verb: 'run';
+      actionId: string;
+      repoRealpath?: string;
+      /** The user's form values, keyed by input id. Sent as `--input` with their `JSON.stringify`. */
+      input?: Record<string, unknown>;
+    }
+  | { verb: 'events'; jobId: string; after: number }
+  | { verb: 'cancel'; jobId: string }
+  | { verb: 'answer'; jobId: string; decisionId: string; choice: string; notes?: string }
+  | { verb: 'message'; jobId: string; text: string };
+
+export type JobVerb = JobCall['verb'];
+
+/** What a successful call of each job verb returns. */
+export interface JobCallValues {
+  run: PluginRunOutput;
+  events: PluginJobEvent[];
+  cancel: PluginCancelOutput;
+  answer: PluginAckOutput;
+  message: PluginAckOutput;
+}
+
+export type JobCallResult<V extends JobVerb = JobVerb> = PluginRunResult<JobCallValues[V]>;
+
+export interface JobCallContext {
+  /** Where a hash mismatch stores `enabled: false`. */
+  store: Pick<SettingsStore, 'updatePlugin'>;
+  /** The plugin's latest valid `describe` this session, which picks the settings values sent. */
+  describe: PluginDescribe | null;
+}
+
+/**
+ * Runs one job verb of `record` (ADR-0057 clause 1). Outside tests, only
+ * `jobPool.ts` calls it, under the job pool's own limit (ADR-0057 clause 2).
+ *
+ * It spawns nothing and returns an error when the record's approved protocol
+ * version is not 1, when the record is not enabled, when a request field is
+ * malformed, when an action, decision or choice id is empty or starts with a
+ * dash, when a job id breaks the `run` schema's pattern, or when a plugin
+ * file no longer matches its approved hash. That last case also stores
+ * `enabled: false` and returns `NEEDS_REVIEW`. Every value the call passes,
+ * notes and reply text included, is one argv element. The run has the same
+ * timeout and output cap as `runPlugin`, and its output is checked against the
+ * version 1 schemas only. For `events`, each non-empty stdout line is one event,
+ * and one bad line fails the whole call.
+ *
+ * It does not check the job, action or repo against `jobs.json`, the latest
+ * `describe` or the latest scan. The caller must (ADR-0057 clause 16).
+ */
+export async function runJobCall<C extends JobCall>(
+  record: PluginRecord,
+  call: C,
+  context: JobCallContext,
+): Promise<JobCallResult<C['verb']>> {
+  return (await jobCall(record, call, context)) as JobCallResult<C['verb']>;
+}
+
+async function jobCall(record: PluginRecord, call: JobCall, context: JobCallContext): Promise<JobCallResult> {
+  // A version 0 plugin never gets a job verb (ADR-0055 clause 7).
+  if (record.protocolVersion !== 1) {
+    return fail('STALE', 'The plugin was approved for protocol version 0, which has no job verbs.');
+  }
+  if (!record.enabled || record.approvedHashes === null) return fail('STALE', 'The plugin is not enabled.');
+  const args = jobCallArgs(call);
+  if (typeof args === 'string') return fail('STALE', args);
+
+  const hashes = await hashPluginFiles(record);
+  if (hashes.commandPath === null || !hashesMatch(record, hashes, record.approvedHashes)) {
+    return disablePlugin(context.store, record, 'A plugin file is missing or changed since approval');
+  }
+
+  const run = await spawnPlugin(hashes.commandPath, args, pluginSettingsEnv(context.describe, record));
+  if (!run.ok) return run;
+  if (call.verb === 'events') return eventLines(run.stdout, run.stderr);
+  let value: unknown;
+  try {
+    value = JSON.parse(run.stdout);
+  } catch {
+    return fail('NOT_JSON', 'The plugin printed stdout that is not JSON.', run.stderr);
+  }
+  return validated<JobCallValues[JobVerb]>({ ok: true, value, stderr: run.stderr }, `${call.verb}.schema.json`, 1);
+}
+
+/**
+ * The argv for `call`, in the forms `protocol/SPEC.md` gives, or why the call
+ * is malformed. A request that came over IPC may break its type, so each field
+ * is checked here.
+ */
+function jobCallArgs(call: JobCall): string[] | string {
+  const isText = (value: unknown): value is string => typeof value === 'string';
+  // An id the plugin's argument parser could read as an option. Notes and reply
+  // text are the user's own words, so a leading dash there is allowed.
+  const isId = (value: unknown): value is string => isText(value) && value !== '' && !value.startsWith('-');
+  if (call.verb === 'run') {
+    const { actionId, repoRealpath, input } = call;
+    if (!isId(actionId)) return 'The action id is empty or starts with a dash.';
+    if (repoRealpath !== undefined && !(isText(repoRealpath) && path.isAbsolute(repoRealpath))) {
+      return 'The repo path is not absolute.';
+    }
+    if (input !== undefined && (typeof input !== 'object' || input === null || Array.isArray(input))) {
+      return 'The input is not an object.';
+    }
+    return [
+      'run',
+      actionId,
+      ...(repoRealpath === undefined ? [] : ['--repo', repoRealpath]),
+      ...(input === undefined ? [] : ['--input', JSON.stringify(input)]),
+    ];
+  }
+
+  // Checked against the `run` schema itself, which holds the only copy of the
+  // job id pattern (ADR-0056 clause 9).
+  const { jobId } = call as { jobId: unknown };
+  if (!validateProtocol('run.schema.json', { protocolVersion: 1, jobId }, 1).ok) {
+    return 'The job id does not match the run schema.';
+  }
+  const job = jobId as string;
+  switch (call.verb) {
+    case 'events':
+      if (!Number.isSafeInteger(call.after) || call.after < 0) return 'The event number is not a whole number of 0 or more.';
+      return ['events', '--job', job, '--after', String(call.after)];
+    case 'cancel':
+      return ['cancel', '--job', job];
+    case 'answer': {
+      const { decisionId, choice, notes } = call;
+      if (!isId(decisionId) || !isId(choice)) return 'The decision or choice id is empty or starts with a dash.';
+      if (notes !== undefined && !isText(notes)) return 'The notes are not text.';
+      const withNotes = notes === undefined || notes === '' ? [] : ['--notes', notes];
+      return ['answer', '--job', job, '--decision', decisionId, '--choice', choice, ...withNotes];
+    }
+    case 'message':
+      if (!isText(call.text)) return 'The reply is not text.';
+      return ['message', '--thread', job, '--text', call.text];
+    default:
+      return 'Unknown job verb.';
+  }
+}
+
+/** Parses and checks each non-empty line of `events` stdout, or fails on the first bad one. */
+function eventLines(stdout: string, stderr: string): PluginRunResult<PluginJobEvent[]> {
+  const events: PluginJobEvent[] = [];
+  const lines = stdout.split('\n');
+  for (const [index, line] of lines.entries()) {
+    if (line.trim() === '') continue;
+    let value: unknown;
+    try {
+      value = JSON.parse(line);
+    } catch {
+      return fail('NOT_JSON', `Line ${index + 1} of the plugin's events output is not JSON.`, stderr);
+    }
+    const outcome = validateProtocol('events.schema.json', value, 1);
+    if (!outcome.ok) return fail('SCHEMA', `Line ${index + 1}: ${validationErrorText(outcome)}`, stderr);
+    events.push(value as PluginJobEvent);
+  }
+  return { ok: true, value: events };
 }
 
 /** The variable that carries a plugin's settings values, documented in `protocol/SPEC.md`. */

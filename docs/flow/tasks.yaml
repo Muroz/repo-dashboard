@@ -6933,7 +6933,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-130
-    status: todo
+    status: done
     title: Runner job calls and a separate job pool capped by JOB_CALL_LIMIT
     description: Adds `runJobCall` to the one plugin runner, so the five job verbs
       spawn with argv arrays, the existing timeout and output cap, and v1
@@ -7464,7 +7464,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-139
-    status: todo
+    status: done
     title: Example plugin declares protocol v1 and runs an offline sample job with
       progress, logs, a decision and a thread
     description: Moves the example plugin to protocol version 1 and keeps every v0

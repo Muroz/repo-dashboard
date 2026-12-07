@@ -496,7 +496,7 @@ describe('example plugin sample job', () => {
     expect(events(stateDir, jobId, seen.length).map((event) => event.kind)).toEqual(['message', 'done']);
   });
 
-  it('refuses to write through a symlink planted at the next action file, and reports the job busy', () => {
+  it('refuses to write through a symlink planted at the next action file', () => {
     const stateDir = tempDir();
     const jobId = start(stateDir);
     const target = join(tempDir(), 'target');
@@ -506,19 +506,52 @@ describe('example plugin sample job', () => {
       ['cancel', '--job', jobId],
       ['events', '--job', jobId, '--after', '0'],
     ]) {
-      expect(runIn(stateDir, ...args)).toEqual({ code: 1, stdout: '', stderr: `example plugin: job ${JSON.stringify(jobId)} is busy\n` });
+      expect(runIn(stateDir, ...args)).toEqual({
+        code: 1,
+        stdout: '',
+        stderr: `example plugin: job ${JSON.stringify(jobId)} has an unreadable action file\n`,
+      });
     }
     expect(readFileSync(target, 'utf8')).toBe('untouched');
     expect(readdirSync(stateDir).sort()).toEqual([`${jobId}.1.json`, `${jobId}.json`]);
   });
 
-  it.each([
-    ['an empty job file', ''],
-    ['a job file that names another job', JSON.stringify({ jobId: 'job-other', startedAt: 0, label: 'x', repo: null })],
-  ])('exits 1 for %s', (_name, content) => {
+  const validJob = (jobId: string) => JSON.stringify({ jobId, action: 'sample-global', repo: null, label: 'x', startedAt: Date.now() });
+  // Each row plants something at the job file or at action file 1. The first row
+  // plants a well-formed file of that kind. The plugin must refuse every other
+  // row rather than read it as a missing file, which made a verb that adds an
+  // action retry the same action file name for ever.
+  const plantedFiles: [name: string, plant: (file: string, jobId: string) => void, valid: boolean][] = [
+    ['a valid file', (file, jobId) => writeFileSync(file, file.endsWith(`${jobId}.json`) ? validJob(jobId) : JSON.stringify({ kind: 'message', text: 'hi', at: 0 })), true],
+    ['an empty file', (file) => writeFileSync(file, ''), false],
+    ['a file that is not JSON', (file) => writeFileSync(file, '{"kind":'), false],
+    ['JSON null', (file) => writeFileSync(file, 'null'), false],
+    ['a JSON number', (file) => writeFileSync(file, '5'), false],
+    ['a JSON array', (file) => writeFileSync(file, '[]'), false],
+    ['a folder', (file) => mkdirSync(file), false],
+    ['a dangling symlink', (file) => symlinkSync(join(tmpdir(), 'repo-dashboard-no-such-file'), file), false],
+  ];
+  describe.each(['job file', 'action file'] as const)('with something planted at the %s', (what) => {
+    it.each(plantedFiles)('reads %s, or refuses it with exit 1', (_name, plant, valid) => {
+      const stateDir = tempDir();
+      const jobId = 'job-planted';
+      if (what === 'action file') writeFileSync(join(stateDir, `${jobId}.json`), validJob(jobId));
+      plant(join(stateDir, what === 'job file' ? `${jobId}.json` : `${jobId}.1.json`), jobId);
+      for (const args of [
+        ['events', '--job', jobId, '--after', '0'],
+        ['message', '--thread', jobId, '--text', 'next'],
+      ]) {
+        const result = runIn(stateDir, ...args);
+        if (valid) expect(result, args[0]).toMatchObject({ code: 0, stderr: '' });
+        else expect(result, args[0]).toEqual({ code: 1, stdout: '', stderr: `example plugin: job ${JSON.stringify(jobId)} has an unreadable ${what}\n` });
+      }
+    });
+  });
+
+  it('exits 1 for a job file that names another job', () => {
     const stateDir = tempDir();
     const jobId = 'job-planted';
-    writeFileSync(join(stateDir, `${jobId}.json`), content);
+    writeFileSync(join(stateDir, `${jobId}.json`), validJob('job-other'));
     expect(runIn(stateDir, 'events', '--job', jobId, '--after', '0')).toEqual({
       code: 1,
       stdout: '',
@@ -540,21 +573,55 @@ describe('example plugin sample job', () => {
     return { child, done };
   }
 
-  it('makes a verb wait for an action file that another verb has created but not filled yet', async () => {
+  it('makes a verb wait while a running process holds the temp file for the next action', async () => {
     const stateDir = tempDir();
     const { jobId, seen } = toDecision(stateDir);
-    const actionFile = join(stateDir, `${jobId}.1.json`);
-    writeFileSync(actionFile, '');
+    // This test's own process stands in for a verb that is still writing action 1.
+    const temp = join(stateDir, `${jobId}.1.json.${process.pid}.tmp`);
+    writeFileSync(temp, '');
     const answering = spawnIn(stateDir, 'answer', '--job', jobId, '--decision', 'merge-gate', '--choice', 'merge');
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(answering.child.exitCode).toBeNull();
-    writeFileSync(actionFile, JSON.stringify({ kind: 'message', text: 'first', at: Date.now() }));
+    writeFileSync(join(stateDir, `${jobId}.1.json`), JSON.stringify({ kind: 'message', text: 'first', at: Date.now() }));
+    rmSync(temp);
     expect(await answering.done).toEqual({ code: 0, stdout: '{"protocolVersion":1}\n', stderr: '' });
     const added = events(stateDir, jobId, seen.length);
     expect(added.map((event) => event.message?.from)).toEqual(['user', 'plugin', 'plugin']);
     expect(messageText(added[0]?.message)).toEqual(['first']);
     expect(messageText(added[2]?.message)).toEqual(['Choice: merge']);
     expect(readdirSync(stateDir).sort()).toEqual([`${jobId}.1.json`, `${jobId}.2.json`, `${jobId}.json`]);
+  });
+
+  it('reports the job busy when a running process keeps the temp file for the next action', () => {
+    const stateDir = tempDir();
+    const jobId = start(stateDir);
+    writeFileSync(join(stateDir, `${jobId}.1.json.${process.pid}.tmp`), '');
+    expect(runIn(stateDir, 'events', '--job', jobId, '--after', '0')).toEqual({
+      code: 1,
+      stdout: '',
+      stderr: `example plugin: job ${JSON.stringify(jobId)} is busy\n`,
+    });
+  });
+
+  // Rows are temp file names. `{pid}` stands for a process that has ended and
+  // `{self}` for this running test. A verb killed after it created its temp file
+  // leaves the first row behind.
+  it.each([
+    ['the temp file of an ended process', '{jobId}.1.json.{pid}.tmp'],
+    ['a temp file with no pid', '{jobId}.1.json..tmp'],
+    ['a temp file with a pid that is not a number', '{jobId}.1.json.abc.tmp'],
+    ["a running process's temp file for another job", 'job-other.1.json.{self}.tmp'],
+  ])('does not wait for %s', (_name, pattern) => {
+    const stateDir = tempDir();
+    const { jobId, seen } = toDecision(stateDir);
+    const ended = spawnSync(process.execPath, ['-e', '']);
+    expect(ended.status).toBe(0);
+    const name = pattern.replace('{jobId}', jobId).replace('{pid}', String(ended.pid)).replace('{self}', String(process.pid));
+    writeFileSync(join(stateDir, name), '');
+    // A wait would end in a `busy` refusal, which `jsonVerb` and `events` reject.
+    jsonVerb(stateDir, 'cancel.schema.json', 'cancel', '--job', jobId);
+    expect(events(stateDir, jobId, seen.length).at(-1)).toMatchObject({ kind: 'done', outcome: 'cancelled' });
+    expect(readdirSync(stateDir).sort()).toEqual([`${jobId}.1.json`, name, `${jobId}.json`].sort());
   });
 
   it('loses no message when messages and events calls on one job run at once', async () => {
