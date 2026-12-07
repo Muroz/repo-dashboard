@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import {
   AHEAD_REPOS,
   EXAMPLE_PLUGIN_DIR,
+  EXAMPLE_PLUGIN_STATE_ENV,
   FIXTURE_REPOS,
   LAYOUT_LONG_BRANCH,
   LAYOUT_REPOS,
@@ -80,16 +81,25 @@ describe('ahead fixture', () => {
   });
 });
 
+/** The state folder variable as this file found it, before any test set it. */
+const stateEnvAtStart = process.env[EXAMPLE_PLUGIN_STATE_ENV];
+
 describe('plugin settings fixtures', () => {
   const examplesDir = path.resolve('protocol/examples');
   const exampleDir = path.join(examplesDir, 'example-plugin');
   let userDataDir = '';
+  let savedStateEnv: string | undefined;
 
+  // writeExamplePluginSettings sets the state folder variable for the whole
+  // process, so each test puts it back for the tests after it.
   beforeEach(() => {
     userDataDir = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-plugin-settings-'));
+    savedStateEnv = process.env[EXAMPLE_PLUGIN_STATE_ENV];
   });
 
   afterEach(() => {
+    if (savedStateEnv === undefined) delete process.env[EXAMPLE_PLUGIN_STATE_ENV];
+    else process.env[EXAMPLE_PLUGIN_STATE_ENV] = savedStateEnv;
     rmSync(userDataDir, { recursive: true, force: true });
   });
 
@@ -110,8 +120,12 @@ describe('plugin settings fixtures', () => {
         kind: 'folder',
         enabled: true,
         approvedHashes: { command: expected.command, manifest: expected.manifest },
+        protocolVersion: 1,
       },
     ]);
+    // The stored version is the one the plugin declares, so the app runs it without a new review.
+    const manifest = JSON.parse(readFileSync(path.join(exampleDir, MANIFEST_FILE), 'utf8')) as { protocolVersion: unknown };
+    expect(manifest.protocolVersion).toBe(1);
     expect(path.isAbsolute(EXAMPLE_PLUGIN_DIR)).toBe(true);
 
     // The hashes are SHA-256 of the files on disk, not only what the function says.
@@ -130,6 +144,13 @@ describe('plugin settings fixtures', () => {
 
     const plugins = written().plugins as { path: string }[];
     expect(plugins.map((plugin) => plugin.path)).toEqual([exampleDir]);
+  });
+
+  it('points the example plugin state folder beside userData, inside the test temp folder', async () => {
+    const nested = path.join(userDataDir, 'userData');
+    mkdirSync(nested);
+    await writeExamplePluginSettings(nested, { roots: [] });
+    expect(process.env[EXAMPLE_PLUGIN_STATE_ENV]).toBe(path.join(userDataDir, 'example-plugin-state'));
   });
 
   it('writes only plugin paths under protocol/examples/', async () => {
@@ -165,6 +186,13 @@ describe('plugin settings fixtures', () => {
     expect(reached).toContain(pluginHash);
     expect(existsSync(runner)).toBe(true);
     expect(reached).not.toContain(runner);
+  });
+});
+
+// Runs after the suite above, which calls writeExamplePluginSettings in several tests.
+describe('after the plugin settings fixtures', () => {
+  it('leaves the example plugin state folder variable as the file found it', () => {
+    expect(process.env[EXAMPLE_PLUGIN_STATE_ENV]).toBe(stateEnvAtStart);
   });
 });
 

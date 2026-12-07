@@ -287,20 +287,39 @@ export function approvedHashesFrom(hashes: PluginFileHashes): PluginApprovedHash
 
 /**
  * The record of the example plugin as if the user had approved and enabled
- * it: its hashes are those of the files on disk now (ADR-0047 clause 7).
+ * it: its hashes are those of the files on disk now (ADR-0047 clause 7), and
+ * its protocol version is the one its `describe` declares (ADR-0055 clause 11).
  */
 export async function examplePluginRecord(): Promise<PluginRecord> {
   const record = { path: EXAMPLE_PLUGIN_DIR, kind: 'folder' } as const;
-  return { ...record, enabled: true, approvedHashes: approvedHashesFrom(await hashPluginFiles(record)) };
+  return { ...record, enabled: true, approvedHashes: approvedHashesFrom(await hashPluginFiles(record)), protocolVersion: 1 };
 }
+
+/** The environment variable that names the folder where the example plugin keeps its job state. */
+export const EXAMPLE_PLUGIN_STATE_ENV = 'EXAMPLE_PLUGIN_STATE_DIR';
 
 /**
  * Writes `settings.json` in `userDataDir` with `settings` and the example
  * plugin enabled, so the app launches with a plugin already on. It replaces
  * any `plugins` field in `settings`.
+ *
+ * It also sets `EXAMPLE_PLUGIN_STATE_DIR` in this process's environment to
+ * `example-plugin-state` beside `userDataDir`, so the plugin keeps job state
+ * in the test's own temp folder rather than the shared system one. An app you
+ * launch afterwards with this process's environment hands the variable to the
+ * plugin: the runner starts plugins with the login shell's environment, which
+ * inherits the app's, or with the app's own. The folder sits outside `userDataDir`,
+ * because ADR-0056 clause 1 allows no job file there other than `jobs.json`.
+ *
+ * The variable stays set after the test. A test that runs in the same process
+ * as other tests saves and restores it, as `test/e2e-fixtures.test.ts` does.
+ * The e2e specs that call this launch the app with this process's environment
+ * and don't restore it. A later test there either calls this again, which
+ * replaces the value, or launches without the example plugin, which never reads it.
  */
 export async function writeExamplePluginSettings(userDataDir: string, settings: FixtureSettings): Promise<void> {
   writeFixtureSettings(userDataDir, { ...settings, plugins: [await examplePluginRecord()] });
+  process.env[EXAMPLE_PLUGIN_STATE_ENV] = path.join(path.dirname(userDataDir), 'example-plugin-state');
 }
 
 /**
