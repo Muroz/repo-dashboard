@@ -316,7 +316,8 @@ export interface JobCallContext {
  *
  * It spawns nothing and returns an error when the record's approved protocol
  * version is not 1, when the record is not enabled, when a request field is
- * malformed or a job id breaks the `run` schema's pattern, or when a plugin
+ * malformed, when an action, decision or choice id is empty or starts with a
+ * dash, when a job id breaks the `run` schema's pattern, or when a plugin
  * file no longer matches its approved hash. That last case also stores
  * `enabled: false` and returns `NEEDS_REVIEW`. Every value the call passes,
  * notes and reply text included, is one argv element. The run has the same
@@ -368,9 +369,12 @@ async function jobCall(record: PluginRecord, call: JobCall, context: JobCallCont
  */
 function jobCallArgs(call: JobCall): string[] | string {
   const isText = (value: unknown): value is string => typeof value === 'string';
+  // An id the plugin's argument parser could read as an option. Notes and reply
+  // text are the user's own words, so a leading dash there is allowed.
+  const isId = (value: unknown): value is string => isText(value) && value !== '' && !value.startsWith('-');
   if (call.verb === 'run') {
     const { actionId, repoRealpath, input } = call;
-    if (!isText(actionId) || actionId === '') return 'The request names no action.';
+    if (!isId(actionId)) return 'The action id is empty or starts with a dash.';
     if (repoRealpath !== undefined && !(isText(repoRealpath) && path.isAbsolute(repoRealpath))) {
       return 'The repo path is not absolute.';
     }
@@ -400,7 +404,7 @@ function jobCallArgs(call: JobCall): string[] | string {
       return ['cancel', '--job', job];
     case 'answer': {
       const { decisionId, choice, notes } = call;
-      if (!isText(decisionId) || !isText(choice)) return 'The answer names no decision or choice.';
+      if (!isId(decisionId) || !isId(choice)) return 'The decision or choice id is empty or starts with a dash.';
       if (notes !== undefined && !isText(notes)) return 'The notes are not text.';
       const withNotes = notes === undefined || notes === '' ? [] : ['--notes', notes];
       return ['answer', '--job', job, '--decision', decisionId, '--choice', choice, ...withNotes];

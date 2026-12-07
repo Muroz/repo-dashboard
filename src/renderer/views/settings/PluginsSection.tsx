@@ -189,6 +189,26 @@ function capabilityOf(value: Record<string, unknown>, key: string): 'Yes' | 'No'
   return (caps as Record<string, unknown>)[key] === true ? 'Yes' : 'No';
 }
 
+/** Shown on the review screen of a version 1 plugin only (ADR-0057 clause 14). */
+export const BACKGROUND_PROCESSES_NOTE =
+  "This plugin starts background processes that keep running after the app's call returns.";
+
+/** Maps a version 1 action's `scope` to the words the review screen shows. Any other value shows blank. */
+export function actionScopeLabel(scope: unknown): 'One repo' | 'No repo' | '' {
+  if (scope === 'repo') return 'One repo';
+  if (scope === 'none') return 'No repo';
+  return '';
+}
+
+function actionsOf(value: Record<string, unknown>): { id: string; label: string; scope: string }[] {
+  const list = value.actions;
+  if (!Array.isArray(list)) return [];
+  return list.map((entry: unknown) => {
+    const fields = typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : {};
+    return { id: text(fields.id), label: text(fields.label), scope: actionScopeLabel(fields.scope) };
+  });
+}
+
 const CAPABILITIES = [
   { key: 'writesFiles', label: 'Writes files' },
   { key: 'usesNetwork', label: 'Uses the network' },
@@ -217,6 +237,9 @@ function ReviewScreen({ review, busy, onEnable, onCancel }: ReviewScreenProps) {
   if (!review.result.ok) return null;
   const value = review.result.value as Record<string, unknown>;
   const contributions = contributionsOf(value);
+  // Main validated the describe against the version it declares, so this is the version it was checked as.
+  const isVersion1 = value.protocolVersion === 1;
+  const actions = isVersion1 ? actionsOf(value) : [];
   return (
     <div role="group" aria-labelledby={headingId} {...stylex.props(styles.panel)}>
       <h3 id={headingId} {...stylex.props(styles.subheading)}>
@@ -252,7 +275,25 @@ function ReviewScreen({ review, busy, onEnable, onCancel }: ReviewScreenProps) {
       <div {...stylex.props(styles.warning)}>
         <p {...stylex.props(styles.warningLine)}>{FULL_RIGHTS_WARNING}</p>
         <p {...stylex.props(styles.warningLine)}>{RUNS_COMMANDS_NOTE}</p>
+        {isVersion1 && <p {...stylex.props(styles.warningLine)}>{BACKGROUND_PROCESSES_NOTE}</p>}
       </div>
+      {isVersion1 && (
+        <>
+          <h4 {...stylex.props(styles.subheading)}>Actions</h4>
+          {actions.length === 0 ? (
+            <p {...stylex.props(styles.help)}>None.</p>
+          ) : (
+            <ul aria-label="Actions" {...stylex.props(styles.plainList)}>
+              {actions.map((action) => (
+                // The version 1 schema requires unique action ids, so the id is a stable key.
+                <li key={action.id}>
+                  <span>{action.label}</span>: <span {...stylex.props(styles.term)}>{action.scope}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
       <h4 {...stylex.props(styles.subheading)}>What the plugin says it does</h4>
       <dl aria-label="What the plugin says it does" {...stylex.props(styles.facts)}>
         {CAPABILITIES.map(({ key, label }) => (

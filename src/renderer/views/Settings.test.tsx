@@ -28,7 +28,13 @@ import { PLUGIN_SETTING_FIELD_TYPES } from '../../shared/types';
 import describeSchema from '../../../protocol/schemas/describe.schema.json';
 import { PLUGIN_ERROR_TITLES } from '../plugins/PluginErrorCard';
 import { PLUGIN_SETTING_ERRORS } from './settings/PluginSettingsSections';
-import { FULL_RIGHTS_WARNING, HASHES_NOTE, RUNS_COMMANDS_NOTE } from './settings/PluginsSection';
+import {
+  actionScopeLabel,
+  BACKGROUND_PROCESSES_NOTE,
+  FULL_RIGHTS_WARNING,
+  HASHES_NOTE,
+  RUNS_COMMANDS_NOTE,
+} from './settings/PluginsSection';
 import { FetchHelpProvider } from '../components/FetchHelpDialog';
 import { useGroups } from '../hooks/useGroups';
 import { SettingsView, type SettingsViewProps } from './Settings';
@@ -1202,6 +1208,79 @@ describe('Settings view', () => {
       expect(review.getByTestId('plugin-review-version').textContent).toBe('<b>1</b>');
       expect(review.getByRole('list', { name: 'Where it appears' }).textContent).toBe(`<i>repo.card</i>: ${hostile}`);
       expect(section('Plugins').querySelector('img, b, i')).toBeNull();
+    });
+
+    describe('version 1 actions and background processes (ADR-0057 clause 14)', () => {
+      const ACTIONS = [
+        { id: 'build', label: 'Build', scope: 'repo' },
+        { id: 'sync-all', label: 'Sync all', scope: 'none' },
+      ];
+
+      async function reviewWith(describe: PluginDescribe) {
+        const plugins = await withPlugins([needsReview(FOLDER, 'folder')]);
+        plugins.review.mockResolvedValueOnce(reviewOf(FOLDER, 'folder', describe));
+        fireEvent.click(rowOf(FOLDER).getByRole('button', { name: 'Review' }));
+        await settle();
+        return area().getByRole('group', { name: 'Review plugin' });
+      }
+
+      it('lists each action label with One repo or No repo for its scope', async () => {
+        const review = within(await reviewWith({ ...DESCRIBE, protocolVersion: 1, actions: ACTIONS }));
+        const list = review.getByRole('list', { name: 'Actions' });
+        expect(Array.from(list.querySelectorAll('li'), (li) => li.textContent)).toEqual([
+          'Build: One repo',
+          'Sync all: No repo',
+        ]);
+        expect(within(list).getByText('Build')).toBeTruthy();
+        expect(within(list).getByText('Sync all')).toBeTruthy();
+        expect(within(list).getByText('One repo')).toBeTruthy();
+        expect(within(list).getByText('No repo')).toBeTruthy();
+        expect(within(list).queryByRole('button')).toBeNull();
+      });
+
+      it('says the plugin starts background processes', async () => {
+        const review = within(await reviewWith({ ...DESCRIBE, protocolVersion: 1, actions: ACTIONS }));
+        expect(review.getByText(BACKGROUND_PROCESSES_NOTE)).toBeTruthy();
+        expect(BACKGROUND_PROCESSES_NOTE).toBe(
+          "This plugin starts background processes that keep running after the app's call returns.",
+        );
+      });
+
+      it('says a version 1 plugin with no actions has none, and still shows the background note', async () => {
+        const review = within(await reviewWith({ ...DESCRIBE, protocolVersion: 1, actions: [] }));
+        expect(review.queryByRole('list', { name: 'Actions' })).toBeNull();
+        expect(review.getByText('None.')).toBeTruthy();
+        expect(review.getByText(BACKGROUND_PROCESSES_NOTE)).toBeTruthy();
+      });
+
+      it('shows neither the actions nor the background note for a version 0 plugin, even if it lists actions', async () => {
+        const review = within(await reviewWith({ ...DESCRIBE, actions: ACTIONS }));
+        expect(review.queryByText(BACKGROUND_PROCESSES_NOTE)).toBeNull();
+        expect(review.queryByRole('list', { name: 'Actions' })).toBeNull();
+        expect(review.queryByText('Actions')).toBeNull();
+        expect(review.queryByText('Build')).toBeNull();
+        expect(review.queryByText('Sync all')).toBeNull();
+        expect(review.queryByText(/One repo|No repo/)).toBeNull();
+      });
+
+      it('shows an action label as literal text', async () => {
+        const review = await reviewWith({
+          ...DESCRIBE,
+          protocolVersion: 1,
+          actions: [{ id: 'bold', label: '<b>x</b>', scope: 'repo' }],
+        });
+        expect(within(review).getByText('<b>x</b>')).toBeTruthy();
+        expect(review.querySelector('b')).toBeNull();
+      });
+
+      it.each([
+        ['repo', 'One repo'],
+        ['none', 'No repo'],
+        ['all', ''],
+        [undefined, ''],
+      ])('maps a scope of %j to %j', (scope, label) => {
+        expect(actionScopeLabel(scope)).toBe(label);
+      });
     });
 
     it.each([

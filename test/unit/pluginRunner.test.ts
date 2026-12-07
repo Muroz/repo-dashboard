@@ -1428,14 +1428,59 @@ describe('runJobCall (ADR-0057 clauses 1 and 17)', () => {
   });
 
   it.each([
-    ['answer notes', { verb: 'answer', jobId: JOB, decisionId: 'd1', choice: 'yes', notes: HOSTILE } as const, 8],
-    ['message text', { verb: 'message', jobId: JOB, text: HOSTILE } as const, 4],
-  ])('passes hostile %s as one argv element', async (_case, call, index) => {
+    [
+      'run action id and repo path',
+      { verb: 'run', actionId: HOSTILE, repoRealpath: `/${HOSTILE}` },
+      ['run', HOSTILE, '--repo', `/${HOSTILE}`],
+    ],
+    [
+      'answer decision, choice and notes',
+      { verb: 'answer', jobId: JOB, decisionId: HOSTILE, choice: HOSTILE, notes: HOSTILE },
+      ['answer', '--job', JOB, '--decision', HOSTILE, '--choice', HOSTILE, '--notes', HOSTILE],
+    ],
+    ['message text', { verb: 'message', jobId: JOB, text: HOSTILE }, ['message', '--thread', JOB, '--text', HOSTILE]],
+  ] satisfies [string, JobCall, string[]][])('passes hostile %s each as one argv element', async (_case, call, argv) => {
     const stub = verbStub();
     await expect(runJobCall(await v1(stub.file), call, contextFor())).resolves.toMatchObject({ ok: true });
-    const [args] = stub.calls().map((entry) => entry.args);
-    expect(args).toHaveLength(index + 1);
-    expect(args![index]).toBe(HOSTILE);
+    expect(spawnSpy).toHaveBeenCalledExactlyOnceWith(stub.file, argv, expect.objectContaining({ shell: false }));
+    expect(stub.calls().map((entry) => entry.args)).toEqual([argv]);
+  });
+
+  // Ids that start with a dash could read as options to the plugin's parser.
+  // Free text may start with one, and ordinary ids still pass.
+  it.each([
+    ['a run action id of --repo', { verb: 'run', actionId: '--repo' }, null],
+    ['a run action id of -x', { verb: 'run', actionId: '-x' }, null],
+    ['an answer decision id of --choice', { verb: 'answer', jobId: JOB, decisionId: '--choice', choice: 'yes' }, null],
+    ['an empty answer decision id', { verb: 'answer', jobId: JOB, decisionId: '', choice: 'yes' }, null],
+    ['an answer choice of -n', { verb: 'answer', jobId: JOB, decisionId: 'd1', choice: '-n' }, null],
+    ['an empty answer choice', { verb: 'answer', jobId: JOB, decisionId: 'd1', choice: '' }, null],
+    ['a run action id with an inner dash', { verb: 'run', actionId: 'build-all' }, ['run', 'build-all']],
+    [
+      'answer ids with inner dashes',
+      { verb: 'answer', jobId: JOB, decisionId: 'pick-one', choice: 'keep-both' },
+      ['answer', '--job', JOB, '--decision', 'pick-one', '--choice', 'keep-both'],
+    ],
+    [
+      'notes that start with a dash',
+      { verb: 'answer', jobId: JOB, decisionId: 'd1', choice: 'yes', notes: '- see log' },
+      ['answer', '--job', JOB, '--decision', 'd1', '--choice', 'yes', '--notes', '- see log'],
+    ],
+    [
+      'a reply that starts with a dash',
+      { verb: 'message', jobId: JOB, text: '--force please' },
+      ['message', '--thread', JOB, '--text', '--force please'],
+    ],
+  ] satisfies [string, JobCall, string[] | null][])('checks %s for a leading dash', async (_case, call, argv) => {
+    const stub = verbStub();
+    const result = await runJobCall(await v1(stub.file), call, contextFor());
+    if (argv === null) {
+      expect(result).toMatchObject({ ok: false, kind: 'STALE', stderr: '' });
+      expect(spawnSpy).not.toHaveBeenCalled();
+    } else {
+      expect(result.ok).toBe(true);
+      expect(stub.calls().map((entry) => entry.args)).toEqual([argv]);
+    }
   });
 
   it('passes hostile input values inside the one --input element', async () => {
