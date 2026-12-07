@@ -50,7 +50,7 @@ Prints the primitives and actions for one view. `<view-id>` is the `view` of one
 - **Limits.** The app kills a run that takes more than 10 seconds, or that prints more than 1,048,576 bytes on stdout and stderr combined, and treats it as an error ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 10).
 - **stderr.** Free text for people. The app shows at most 4096 characters of it, as plain text in the error card.
 
-Treat every run as independent. The app calls a plugin only at launch, on Refresh and when you open one of its pages, never on a timer ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 13). Version 1 adds one timer-driven call, [`events`](#events).
+Treat every run as independent. The app calls `describe` and `status` only at launch, on Refresh and when you open one of the plugin's pages, never on a timer ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 13). The one call the app makes on a timer is version 1's [`events`](#events), for a job you started while it runs ([ADR-0057](../docs/flow/adr/0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clause 7).
 
 ## Describe output
 
