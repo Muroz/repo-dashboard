@@ -14,6 +14,7 @@ import type {
 import { FETCH_TIMEOUT_MESSAGE, GIT_NOT_FOUND_MESSAGE, runGit, type GitResult } from '../../git/runGit';
 import { parseWorktreePorcelain } from '../../git/parseWorktreePorcelain';
 import { defaultSettings } from '../../persistence/defaultSettings';
+import { createJobPool, JOB_CALL_LIMIT, type JobCallContext } from '../../plugins/jobPool';
 import { getNotesStore } from '../../persistence/stores';
 import { createNotesStore } from '../../persistence/notesStore';
 import { registerScanIpc, type ScanEventTarget } from '../ipc';
@@ -1434,6 +1435,102 @@ describe('plugin card views at launch and on Refresh (ADR-0047 clauses 13 and 14
     expect(t.statusCalls()).toHaveLength(20);
     expect(eventsOfType(t.events, 'repoDetails')).toHaveLength(20);
     expect(probe.peak()).toBe(DEFAULT_CONCURRENCY);
+  });
+
+  describe('job calls run in their own pool (ADR-0057 clause 3)', () => {
+    type RunJobCall = NonNullable<Parameters<typeof createJobPool>[0]>;
+    const jobRecord: PluginRecord = { ...record(PLUGIN), protocolVersion: 1 };
+    const jobContext: JobCallContext = { store: { updatePlugin: vi.fn() }, describe: null };
+    const ACK: PluginRunResult = { ok: true, value: { protocolVersion: 1 } };
+
+    /** Resolves once `check` returns true, letting I/O run between checks. */
+    const until = async (check: () => boolean): Promise<void> => {
+      const deadline = Date.now() + 5000;
+      while (!check()) {
+        if (Date.now() > deadline) throw new Error('timed out waiting');
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+
+    it('starts a job call while every git pool slot is held', async () => {
+      for (let i = 0; i < DEFAULT_CONCURRENCY + 3; i++) await fx.repo(`r${i}`);
+      let gitInFlight = 0;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const git = fakeGit();
+      runGitMock.mockImplementation(async (repoPath, args) => {
+        gitInFlight++;
+        try {
+          await held;
+          return await git(repoPath, args);
+        } finally {
+          gitInFlight--;
+        }
+      });
+      const t = app();
+      const scanned = t.scan();
+      await until(() => gitInFlight === DEFAULT_CONCURRENCY);
+
+      const run = vi.fn<RunJobCall>(async () => ACK as never);
+      const result = createJobPool(run).submitJobCall(jobRecord, { verb: 'events', jobId: 'job-1', after: 0 }, jobContext);
+      await expect(result).resolves.toEqual(ACK);
+      expect(run).toHaveBeenCalledTimes(1);
+      // The git pool was still full the whole time.
+      expect(gitInFlight).toBe(DEFAULT_CONCURRENCY);
+
+      release();
+      await scanned;
+      expect(eventsOfType(t.events, 'repoDetails')).toHaveLength(DEFAULT_CONCURRENCY + 3);
+    });
+
+    it(`keeps git plus launch and Refresh plugin jobs within ${DEFAULT_CONCURRENCY} while JOB_CALL_LIMIT job calls run`, async () => {
+      for (let i = 0; i < 20; i++) await fx.repo(`r${i}`);
+      let jobsInFlight = 0;
+      let jobPeak = 0;
+      let finishJobs!: () => void;
+      const jobsHeld = new Promise<void>((resolve) => (finishJobs = resolve));
+      const run = vi.fn<RunJobCall>(async () => {
+        jobsInFlight++;
+        jobPeak = Math.max(jobPeak, jobsInFlight);
+        await jobsHeld;
+        jobsInFlight--;
+        return ACK as never;
+      });
+      const jobs = createJobPool(run);
+      const jobResults = Array.from({ length: JOB_CALL_LIMIT + 2 }, (_, i) =>
+        jobs.submitJobCall(jobRecord, { verb: 'events', jobId: `job-${i}`, after: 0 }, jobContext),
+      );
+      await until(() => jobsInFlight === JOB_CALL_LIMIT);
+
+      // As in the ADR-0054 clause 4 case above: git and plugin calls share
+      // one probe, so its peak counts both kinds together.
+      const git = fakeGit({ delayMs: 2 });
+      const PLUGIN_JOB = '<plugin>';
+      let sawJobsRunning = false;
+      const probe = poolProbe(DEFAULT_CONCURRENCY, async (repoPath, args) => {
+        sawJobsRunning ||= jobsInFlight === JOB_CALL_LIMIT;
+        if (args[0] !== PLUGIN_JOB) return git(repoPath, args);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return { ok: true, stdout: '' };
+      });
+      runGitMock.mockImplementation(probe.run);
+      const t = app({
+        describes: { [PLUGIN]: { contributions: [{ kind: 'repo.card', id: 'card', view: 'summary' }] } },
+        runPlugin: async (req) => {
+          await probe.run(req.pluginPath, [PLUGIN_JOB, req.verb]);
+          return req.verb === 'describe' ? { ok: true, value: DESCRIBE } : STATUS;
+        },
+      });
+
+      await t.scan();
+
+      expect(t.statusCalls()).toHaveLength(20);
+      expect(sawJobsRunning).toBe(true);
+      expect(probe.peak()).toBe(DEFAULT_CONCURRENCY);
+      finishJobs();
+      await expect(Promise.all(jobResults)).resolves.toHaveLength(JOB_CALL_LIMIT + 2);
+      expect(jobPeak).toBe(JOB_CALL_LIMIT);
+    });
   });
 
   it('never calls a statusOnRefresh: false view, at launch or on Refresh', async () => {

@@ -44,6 +44,9 @@ const CHILD_PROCESS_ALLOWED = new Set([
   // Spies on child_process to check how runner.ts starts stub plugins, and runs
   // mkfifo to make FIFO plugin files.
   'test/unit/pluginRunner.test.ts',
+  // Mocks child_process's spawn with fake children to count the job calls
+  // that jobPool.ts runs at once. Starts no process.
+  'test/unit/jobPool.test.ts',
   // Spies on child_process to count the plugin spawns that registry.ts and a
   // scan start, and runs mkfifo to make FIFO plugin files.
   'test/unit/pluginRegistry.test.ts',
