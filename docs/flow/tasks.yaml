@@ -7646,7 +7646,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-143
-    status: todo
+    status: done
     title: Enabling a plugin runs no setup check, and a v1 status fixture shows a
       setup need as a warning badge and a fix list item
     description: Pins down that approving a plugin, whether version 0 or version 1,
@@ -7678,7 +7678,7 @@ tasks:
       - "`approve` in `src/main/plugins/registry.ts` calls neither the runner nor
         the job pool, so it sends no `status`, `run` or other plugin verb. Adding
         a runner call to `approve` makes the two tests above fail."
-      - A new fixture `protocol/fixtures/v1/valid/status-setup-needed.json` holds
+      - A new fixture `protocol/fixtures/v1/valid/status.setup-needed.json` holds
         a `status` output with a badge of tone `warning` and a list whose item
         text names a fix, for example `Run gh auth login`.
         `test/unit/protocolSchemas.test.ts` validates it against the version 1

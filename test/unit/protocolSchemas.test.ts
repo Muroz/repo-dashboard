@@ -1,7 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { createValidator, loadSchemas, type Schemas } from '../../protocol/validate.mjs';
+import {
+  createProtocolValidator,
+  createValidator,
+  loadProtocolSchemas,
+  loadSchemas,
+  type Schemas,
+} from '../../protocol/validate.mjs';
 
 const protocolDir = new URL('../../protocol/', import.meta.url);
 const schemas = loadSchemas(fileURLToPath(new URL('schemas/', protocolDir)));
@@ -600,6 +606,27 @@ describe('protocol version 1 fixtures', () => {
     expect(readV1Fixture('invalid', 'status.target-url.json')).toMatchObject({
       actions: [{ target: { url: 'https://example.com' } }],
     });
+  });
+});
+
+// ADR-0057 clause 13: the app runs no setup check, so a plugin reports what
+// needs setting up in its own status output.
+describe('a version 1 status that reports a setup need', () => {
+  const { supported, schemaSets } = loadProtocolSchemas(fileURLToPath(protocolDir));
+  const validateProtocol = createProtocolValidator(supported, schemaSets);
+  const fixture = readV1Fixture('valid', 'status.setup-needed.json');
+
+  it('shows a warning badge and a list item that names the fix', () => {
+    expect(fixture).toMatchObject({
+      primitives: [
+        { type: 'badge', tone: 'warning' },
+        { type: 'list', groups: [{ items: [{ title: 'Run gh auth login' }] }] },
+      ],
+    });
+  });
+
+  it('passes the version 1 status schema', () => {
+    expect(validateProtocol('status.schema.json', fixture, 1)).toEqual({ ok: true });
   });
 });
 

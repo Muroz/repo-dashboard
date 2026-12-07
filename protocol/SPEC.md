@@ -240,6 +240,8 @@ Besides the run target, a version 1 `status` allows `protocolVersion` of exactly
 - **`jobId`**: the id of a job waiting for an answer, matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
 - **`decision`**: the [decision](#decision) the job waits on.
 
+When your plugin needs setup before it can work, such as a CLI login, report it in your own `status` output. Show a `badge` with tone `warning` and a `list` item whose title names the fix, such as `Run gh auth login`. The app runs no setup or health check when the user enables a plugin, so your `status` output is the only place your plugin reports its setup needs ([ADR-0057](../docs/flow/adr/0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clause 13). `fixtures/v1/valid/status.setup-needed.json` shows the pattern.
+
 ### Decision
 
 A question that a job asks the user, answered by picking one option.
