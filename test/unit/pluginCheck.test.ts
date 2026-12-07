@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,11 +53,19 @@ function printingStub(describeText: string, statusText: string): string {
   );
 }
 
-/** Runs plugin-check itself, so its `#!` line and executable bit are part of what runs. */
-function pluginCheck(args: string[], cwd?: string) {
-  const result = spawnSync(PLUGIN_CHECK, args, { encoding: 'utf8', cwd });
+/**
+ * Runs plugin-check itself, so its `#!` line and executable bit are part of
+ * what runs. `env` adds to this process's environment.
+ */
+function pluginCheck(args: string[], cwd?: string, env: Record<string, string> = {}) {
+  const result = spawnSync(PLUGIN_CHECK, args, { encoding: 'utf8', cwd, env: { ...process.env, ...env } });
   if (result.error) throw result.error;
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+/** Runs plugin-check on the example plugin, with its job state in a new temp folder. */
+function exampleCheck(args: string[] = []) {
+  return pluginCheck([EXAMPLE, ...args], undefined, { EXAMPLE_PLUGIN_STATE_DIR: tempDir() });
 }
 
 describe('plugin-check file', () => {
@@ -73,14 +81,43 @@ describe('plugin-check file', () => {
 });
 
 describe('plugin-check on the example plugin', () => {
-  it('exits 0', () => {
-    const result = pluginCheck([EXAMPLE]);
-    expect(result).toEqual({ status: 0, stdout: 'plugin-check: describe and 4 status run(s) pass.\n', stderr: '' });
+  it('exits 0 after following its sample job through a decision to done', () => {
+    const result = exampleCheck();
+    expect(result).toEqual({ status: 0, stdout: 'plugin-check: describe, 4 status run(s) and the sample job pass.\n', stderr: '' });
   });
 
   it('exits 0 with --repo set to a path that does not exist', () => {
     const missing = join(tmpdir(), `no-such-folder-${process.pid}-${Date.now()}`, 'repo');
-    expect(pluginCheck([EXAMPLE, '--repo', missing])).toMatchObject({ status: 0, stderr: '' });
+    expect(exampleCheck(['--repo', missing])).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it('has a sample job that asks a decision and, once answered with its first option, ends done', () => {
+    const env = { ...process.env, EXAMPLE_PLUGIN_STATE_DIR: tempDir() };
+    const runExample = (...args: string[]): string => {
+      const result = spawnSync(EXAMPLE, args, { encoding: 'utf8', env });
+      expect(result.status).toBe(0);
+      return result.stdout;
+    };
+    type Event = { seq: number; kind: string; outcome?: string; decision?: { id: string; options: { id: string }[] } };
+    const eventsAfter = (jobId: string, after: number): Event[] =>
+      runExample('events', '--job', jobId, '--after', String(after))
+        .split('\n')
+        .filter((line) => line !== '')
+        .map((line) => JSON.parse(line) as Event);
+    const waitFor = (jobId: string, kind: string): Event[] => {
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const events = eventsAfter(jobId, 0);
+        if (events.some((event) => event.kind === kind) || Date.now() > deadline) return events;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      }
+    };
+
+    const { jobId } = JSON.parse(runExample('run', 'sample', '--repo', tempDir())) as { jobId: string };
+    const decision = waitFor(jobId, 'decision').find((event) => event.kind === 'decision')?.decision;
+    expect(decision).toBeDefined();
+    runExample('answer', '--job', jobId, '--decision', decision!.id, '--choice', decision!.options[0]!.id);
+    expect(waitFor(jobId, 'done').at(-1)).toMatchObject({ kind: 'done', outcome: 'done' });
   });
 
   it('uses every primitive schema and every contribution kind across its outputs', () => {
@@ -147,7 +184,8 @@ describe('plugin-check protocol versions', () => {
   });
 
   it('checks describe and status of a plugin that declares version 1 against the version 1 schemas', () => {
-    const describeOut = { ...DESCRIBE_ONE_VIEW, protocolVersion: 1, actions: [{ id: 'build', label: 'Build', scope: 'repo' }] };
+    // No actions, so no sample job to run.
+    const describeOut = { ...DESCRIBE_ONE_VIEW, protocolVersion: 1, actions: [] };
     const result = pluginCheck([printingStub(JSON.stringify(describeOut), JSON.stringify({ ...RUN_STATUS, protocolVersion: 1 }))]);
     expect(result).toEqual({ status: 0, stdout: 'plugin-check: describe and 1 status run(s) pass.\n', stderr: '' });
   });
@@ -333,4 +371,245 @@ describe('plugin-check runs', () => {
       expect(pluginCheck(args)).toEqual({ status: 2, stdout: '', stderr: 'usage: plugin-check <command> [--repo <dir>]\n' });
     },
   );
+});
+
+describe('plugin-check sample job', () => {
+  const JOB_ID = 'job-1';
+  const SAMPLE = { id: 'sample', label: 'Sample', scope: 'repo', sample: true };
+  const event = (seq: number, payload: Record<string, unknown>) =>
+    JSON.stringify({ seq, time: '2026-12-06T10:00:00Z', jobId: JOB_ID, ...payload });
+  const LOG = event(1, { kind: 'log', line: 'Starting.' });
+  const DECISION = event(2, {
+    kind: 'decision',
+    decision: {
+      type: 'decision',
+      id: 'gate',
+      title: 'Finish?',
+      summary: 'Pick one.',
+      options: [
+        { id: 'keep', label: 'Keep' },
+        { id: 'drop', label: 'Drop' },
+      ],
+    },
+  });
+  const DONE = event(3, { kind: 'done', outcome: 'done', summary: 'Kept.' });
+
+  interface JobStub {
+    /** The describe's `actions`. */
+    actions?: unknown[];
+    protocolVersion?: number;
+    /** What `run` prints. */
+    run?: string;
+    /** The lines `events` prints, every call, before and after `answer` runs. */
+    before?: string[];
+    after?: string[];
+    /** What `answer` prints. */
+    answer?: string;
+    /** The exit codes of `run`, `events` and `answer`. */
+    runExit?: number;
+    eventsExit?: number;
+    answerExit?: number;
+  }
+
+  /**
+   * Writes a plugin that answers every verb from `stub`. It ignores `--after`
+   * and prints all its lines on every `events` call. It logs each call's time
+   * and argv to the returned `log` file.
+   */
+  function jobStub(stub: JobStub): { command: string; log: string } {
+    const dir = tempDir();
+    const config = {
+      log: join(dir, 'calls.log'),
+      answered: join(dir, 'answered'),
+      describe: JSON.stringify({
+        ...DESCRIBE_ONE_VIEW,
+        protocolVersion: stub.protocolVersion ?? 1,
+        contributions: [],
+        actions: stub.actions ?? [SAMPLE],
+      }),
+      run: stub.run ?? JSON.stringify({ protocolVersion: 1, jobId: JOB_ID }),
+      before: stub.before ?? [LOG, DECISION],
+      after: stub.after ?? [LOG, DECISION, DONE],
+      answer: stub.answer ?? JSON.stringify({ protocolVersion: 1 }),
+      runExit: stub.runExit ?? 0,
+      eventsExit: stub.eventsExit ?? 0,
+      answerExit: stub.answerExit ?? 0,
+    };
+    const command = writeStub(
+      [
+        "import { appendFileSync, existsSync, writeFileSync } from 'node:fs';",
+        `const c = ${JSON.stringify(config)};`,
+        'const [verb] = process.argv.slice(2);',
+        "appendFileSync(c.log, JSON.stringify({ at: Date.now(), argv: process.argv.slice(2) }) + '\\n');",
+        "if (verb === 'describe') process.stdout.write(c.describe);",
+        "else if (verb === 'run') { process.stdout.write(c.run); process.exitCode = c.runExit; }",
+        "else if (verb === 'answer') { writeFileSync(c.answered, ''); process.stdout.write(c.answer); process.exitCode = c.answerExit; }",
+        "else if (verb === 'events') {",
+        "  for (const line of existsSync(c.answered) ? c.after : c.before) process.stdout.write(line + '\\n');",
+        '  process.exitCode = c.eventsExit;',
+        '} else process.exitCode = 2;',
+      ].join('\n'),
+    );
+    return { command, log: config.log };
+  }
+
+  const readCalls = (log: string): { at: number; argv: string[] }[] =>
+    readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { at: number; argv: string[] });
+
+  /** The `--repo` folder plugin-check gave `run`. */
+  const repoOf = (log: string): string => {
+    const runArgv = readCalls(log).find((call) => call.argv[0] === 'run')!.argv;
+    expect(runArgv.slice(0, 3)).toEqual(['run', 'sample', '--repo']);
+    return runArgv[3]!;
+  };
+
+  const SHORT = { PLUGIN_CHECK_JOB_TIMEOUT_MS: '500' };
+
+  it('runs the sample with a temp --repo, polls events after the highest seq, answers the first option and stops at done', () => {
+    const { command, log } = jobStub({});
+    const result = pluginCheck([command, '--repo', '/no/such/repo']);
+    expect(result).toEqual({ status: 0, stdout: 'plugin-check: describe, 0 status run(s) and the sample job pass.\n', stderr: '' });
+
+    const calls = readCalls(log);
+    const argvs = calls.map((call) => call.argv);
+    expect(argvs[0]).toEqual(['describe']);
+    const [, runArgv, ...rest] = argvs;
+    expect(runArgv!.slice(0, 3)).toEqual(['run', 'sample', '--repo']);
+    const repo = runArgv![3]!;
+    expect(runArgv).toHaveLength(4);
+    // A new temp folder by its real path, removed by the end, and never the --repo given.
+    expect(repo.startsWith(join(realpathSync(tmpdir()), 'plugin-check-repo-'))).toBe(true);
+    expect(existsSync(repo)).toBe(false);
+    expect(rest).toEqual([
+      ['events', '--job', JOB_ID, '--after', '0'],
+      ['answer', '--job', JOB_ID, '--decision', 'gate', '--choice', 'keep'],
+      ['events', '--job', JOB_ID, '--after', '2'],
+    ]);
+  });
+
+  it('waits about 200 ms between events calls', () => {
+    const { command, log } = jobStub({ before: [LOG], after: [] });
+    // The job never reaches a decision, so plugin-check polls until the limit.
+    expect(pluginCheck([command], undefined, { PLUGIN_CHECK_JOB_TIMEOUT_MS: '1000' }).status).toBe(1);
+    const events = readCalls(log).filter((call) => call.argv[0] === 'events');
+    expect(events.length).toBeGreaterThanOrEqual(3);
+    for (let i = 1; i < events.length; i += 1) expect(events[i]!.at - events[i - 1]!.at).toBeGreaterThanOrEqual(190);
+    expect(events.map((call) => call.argv[4])).toEqual(['0', ...events.slice(1).map(() => '1')]);
+  });
+
+  it('runs an action with scope none without --repo, and stops at a done that comes before any decision', () => {
+    const { command, log } = jobStub({ actions: [{ ...SAMPLE, scope: 'none' }], before: [LOG, event(2, { kind: 'done', outcome: 'failed', summary: 'x' })] });
+    expect(pluginCheck([command])).toMatchObject({ status: 0, stderr: '' });
+    expect(readCalls(log).map((call) => call.argv)).toEqual([
+      ['describe'],
+      ['run', 'sample'],
+      ['events', '--job', JOB_ID, '--after', '0'],
+    ]);
+  });
+
+  it('runs no job for a version 0 plugin, even one whose describe carries a sample action', () => {
+    const { command, log } = jobStub({ protocolVersion: 0 });
+    expect(pluginCheck([command])).toEqual({ status: 0, stdout: 'plugin-check: describe and 0 status run(s) pass.\n', stderr: '' });
+    expect(readCalls(log).map((call) => call.argv)).toEqual([['describe']]);
+  });
+
+  it.each([
+    ['no action', [{ ...SAMPLE, sample: undefined }, { id: 'other', label: 'Other', scope: 'none', sample: false }], 0],
+    ['two actions', [SAMPLE, { ...SAMPLE, id: 'other' }], 2],
+  ])('exits 1, running no job, when %s is marked sample', (_case, actions, count) => {
+    const { command, log } = jobStub({ actions });
+    expect(pluginCheck([command])).toEqual({
+      status: 1,
+      stdout: '',
+      stderr: `describe - /actions must mark exactly one action "sample": true, but ${count} do\n`,
+    });
+    expect(readCalls(log).map((call) => call.argv)).toEqual([['describe']]);
+  });
+
+  describe('on each version 1 invalid job verb fixture', () => {
+    const invalid = readdirSync(join(protocolDir, 'fixtures', 'v1', 'invalid')).sort();
+    const fixture = (file: string): string => JSON.stringify(readJson(join(protocolDir, 'fixtures', 'v1', 'invalid', file)));
+    const byVerb = (verb: string) => invalid.filter((file) => file.startsWith(`${verb}.`));
+
+    it('finds a fixture for each job verb plugin-check calls', () => {
+      for (const verb of ['run', 'events', 'answer']) expect(byVerb(verb).length).toBeGreaterThan(0);
+    });
+
+    it.each(byVerb('run'))('exits 1 naming the mismatch when run prints %s', (file) => {
+      const result = pluginCheck([jobStub({ run: fixture(file) }).command]);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toMatch(/^run sample \/\S* \S/);
+    });
+
+    it.each(byVerb('events'))('exits 1 naming the mismatch when events prints %s', (file) => {
+      const result = pluginCheck([jobStub({ before: [fixture(file)] }).command]);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toMatch(new RegExp(`^events ${JOB_ID} (/\\S*|\\(root\\)) \\S`));
+    });
+
+    it.each(byVerb('answer'))('exits 1 naming the mismatch when answer prints %s', (file) => {
+      const { command, log } = jobStub({ answer: fixture(file) });
+      const result = pluginCheck([command]);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toMatch(new RegExp(`^answer ${JOB_ID} /\\S* \\S`));
+      // It stops at the bad answer and follows the job no further.
+      expect(readCalls(log).at(-1)!.argv[0]).toBe('answer');
+    });
+  });
+
+  it('exits 1 when the job reaches neither a decision nor done within the limit', () => {
+    const started = Date.now();
+    const { command, log } = jobStub({ before: [] });
+    const result = pluginCheck([command], undefined, SHORT);
+    expect(result).toEqual({ status: 1, stdout: '', stderr: `events ${JOB_ID} reached no decision or done event within 500 ms\n` });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(existsSync(repoOf(log))).toBe(false);
+  });
+
+  it('exits 1 when the job does not reach done within the limit after the answer', () => {
+    const result = pluginCheck([jobStub({ after: [LOG, DECISION] }).command], undefined, SHORT);
+    expect(result).toEqual({ status: 1, stdout: '', stderr: `events ${JOB_ID} reached no done event within 500 ms\n` });
+  });
+
+  it('skips an event whose seq is not above the highest seen', () => {
+    // A done with a lower seq than the log before it doesn't end the job.
+    const result = pluginCheck([jobStub({ before: [event(5, { kind: 'log', line: 'x' }), DONE] }).command], undefined, SHORT);
+    expect(result).toEqual({ status: 1, stdout: '', stderr: `events ${JOB_ID} reached no decision or done event within 500 ms\n` });
+  });
+
+  it.each([
+    ['run exits non-zero', { runExit: 5 }, 'run sample exited with code 5\n'],
+    ['run prints stdout that is not JSON', { run: 'oops' }, 'run sample printed stdout that is not JSON\n'],
+    ['events exits non-zero', { eventsExit: 3 }, `events ${JOB_ID} exited with code 3\n`],
+    ['events prints a line that is not JSON', { before: [LOG, 'oops'] }, `events ${JOB_ID} line 2 is not JSON\n`],
+    ['answer exits non-zero', { answerExit: 4 }, `answer ${JOB_ID} exited with code 4\n`],
+    ['answer prints stdout that is not JSON', { answer: 'oops' }, `answer ${JOB_ID} printed stdout that is not JSON\n`],
+  ])('exits 1 and removes the temp repo when %s', (_case, stub, stderr) => {
+    const { command, log } = jobStub(stub);
+    expect(pluginCheck([command])).toEqual({ status: 1, stdout: '', stderr });
+    const repo = repoOf(log);
+    expect(repo.startsWith(join(realpathSync(tmpdir()), 'plugin-check-repo-'))).toBe(true);
+    expect(existsSync(repo)).toBe(false);
+  });
+
+  it('answers only the first decision, and follows a later one through to done', () => {
+    const later = event(3, { kind: 'decision', decision: { ...(JSON.parse(DECISION) as { decision: object }).decision, id: 'again' } });
+    const { command, log } = jobStub({ after: [LOG, DECISION, later, event(4, { kind: 'done', outcome: 'done', summary: 'x' })] });
+    expect(pluginCheck([command])).toMatchObject({ status: 0, stderr: '' });
+    const answers = readCalls(log).filter((call) => call.argv[0] === 'answer');
+    expect(answers.map((call) => call.argv)).toEqual([['answer', '--job', JOB_ID, '--decision', 'gate', '--choice', 'keep']]);
+  });
+
+  it.each(['0', 'abc', '-5', ''])('exits 2, running nothing, when PLUGIN_CHECK_JOB_TIMEOUT_MS is %j', (value) => {
+    const { command, log } = jobStub({});
+    expect(pluginCheck([command], undefined, { PLUGIN_CHECK_JOB_TIMEOUT_MS: value })).toEqual({
+      status: 2,
+      stdout: '',
+      stderr: 'plugin-check: PLUGIN_CHECK_JOB_TIMEOUT_MS must be a whole number of milliseconds above 0\n',
+    });
+    expect(existsSync(log)).toBe(false);
+  });
 });

@@ -7521,7 +7521,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-140
-    status: todo
+    status: done
     title: plugin-check follows a v1 plugin's sample job to a decision, answers it,
       and validates every output
     description: Extends protocol/plugin-check so that, for a v1 plugin, after the

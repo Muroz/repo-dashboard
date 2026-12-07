@@ -360,6 +360,22 @@ describe('example plugin sample job', () => {
     }
   }
 
+  /**
+   * Sets each action's time to the job start plus the matching offset, in
+   * seq order. A test that orders an action against a timeline step or the
+   * answer delay uses this, because the gap between two spawned calls grows
+   * under load.
+   */
+  function placeActions(stateDir: string, jobId: string, offsets: number[]): void {
+    const job = JSON.parse(readFileSync(join(stateDir, `${jobId}.json`), 'utf8')) as { startedAt: number };
+    offsets.forEach((offset, index) => {
+      const actionFile = join(stateDir, `${jobId}.${index + 1}.json`);
+      const action = JSON.parse(readFileSync(actionFile, 'utf8')) as { at: number };
+      action.at = job.startedAt + offset;
+      writeFileSync(actionFile, JSON.stringify(action));
+    });
+  }
+
   /** Starts a sample job and follows it to its decision. Returns the job id and every event so far. */
   function toDecision(stateDir: string): { jobId: string; seen: JobEvent[] } {
     const jobId = start(stateDir);
@@ -462,7 +478,8 @@ describe('example plugin sample job', () => {
     const atEnd = contents();
     expect(atEnd).toMatchObject(afterMessage);
     expect(Object.keys(atEnd).sort()).toEqual([`${jobId}.1.json`, `${jobId}.2.json`, `${jobId}.3.json`, `${jobId}.4.json`, `${jobId}.json`]);
-    // The cancel came before the answer's done was due, so it ends the job.
+    // The cancel comes before the answer's done is due, so it ends the job.
+    placeActions(stateDir, jobId, [2050, 2100, 2150, 2200]);
     age(stateDir, jobId, 1000);
     const all = events(stateDir, jobId);
     expect(all.filter((event) => event.kind === 'done')).toEqual([expect.objectContaining({ outcome: 'cancelled' })]);
@@ -473,8 +490,9 @@ describe('example plugin sample job', () => {
   it('places a message sent during the run after the steps due at its time, the same on every call', () => {
     const stateDir = tempDir();
     const jobId = start(stateDir);
-    age(stateDir, jobId, 500);
     jsonVerb(stateDir, 'message.schema.json', 'message', '--thread', jobId, '--text', 'early');
+    // Between the log at 400 ms and the progress at 600 ms.
+    placeActions(stateDir, jobId, [500]);
     age(stateDir, jobId, 2000);
     const all = events(stateDir, jobId);
     const kinds = all.map((event) => (event.kind === 'message' ? `message:${event.message?.from ?? ''}` : event.kind));
