@@ -104,8 +104,12 @@ describe('submitJobCall', () => {
     await expect(Promise.all(results)).resolves.toEqual(
       Array.from({ length: 6 }, () => ({ ok: true, value: { protocolVersion: 1, state: 'cancelled' } })),
     );
-    // Calls start in the order they were queued.
-    expect(spawnMock.mock.calls.map((call) => (call[1] as string[])[2])).toEqual([0, 1, 2, 3, 4, 5].map((i) => `job-${i}`));
+    // Calls start in the order they were queued. The first JOB_CALL_LIMIT start
+    // together, and each hashes the plugin file before it spawns, so they may
+    // reach spawn in any order. Each later call starts only when a slot frees.
+    const spawned = spawnMock.mock.calls.map((call) => (call[1] as string[])[2]);
+    expect(spawned.slice(0, JOB_CALL_LIMIT).sort()).toEqual(['job-0', 'job-1', 'job-2']);
+    expect(spawned.slice(JOB_CALL_LIMIT)).toEqual(['job-3', 'job-4', 'job-5']);
   });
 });
 

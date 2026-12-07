@@ -1,8 +1,8 @@
 {
   "id": "example",
   "name": "Example",
-  "version": "0.1.0",
-  "protocolVersion": 0,
+  "version": "0.2.0",
+  "protocolVersion": 1,
   "command": "plugin.mjs",
   "contributions": [
     {
@@ -14,7 +14,14 @@
     },
     { "kind": "repo.page", "id": "example-page", "title": "Example detail", "view": "page" },
     { "kind": "nav.page", "id": "example-nav", "title": "Example overview", "view": "nav", "statusOnRefresh": false },
-    { "kind": "settings.section", "id": "example-settings", "title": "Example" }
+    { "kind": "settings.section", "id": "example-settings", "title": "Example" },
+    {
+      "kind": "repo.card",
+      "id": "example-jobs-card",
+      "title": "Example jobs",
+      "view": "jobs",
+      "when": { "files": ["example-jobs.marker"] }
+    }
   ],
   "settingsFields": [
     { "id": "label", "label": "Label", "type": "text", "description": "Any text. The example plugin never reads it." },
@@ -22,5 +29,20 @@
     { "id": "limit", "label": "Rows to show", "type": "number" },
     { "id": "sort", "label": "Sort by", "type": "select", "options": ["name", "updated"] }
   ],
-  "capabilities": { "writesFiles": false, "usesNetwork": false, "runsCommandsInRepos": false }
+  "actions": [
+    {
+      "id": "sample",
+      "label": "Run sample job",
+      "scope": "repo",
+      "inputs": [
+        { "id": "label", "label": "Label", "type": "text", "description": "A name for this run. The job shows it in its log and its final summary." }
+      ],
+      "confirm": "Start the sample job? It runs offline for about 2 seconds, then asks how to finish.",
+      "cancellable": true,
+      "acceptsText": true,
+      "sample": true
+    },
+    { "id": "sample-global", "label": "Run sample job without a repo", "scope": "none", "cancellable": true, "acceptsText": true }
+  ],
+  "capabilities": { "writesFiles": true, "usesNetwork": false, "runsCommandsInRepos": false }
 }

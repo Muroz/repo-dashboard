@@ -6994,7 +6994,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-131
-    status: todo
+    status: done
     title: "jobPoller: timer-driven events polling of running user-started jobs
       only, with seq tracking, stop states and disable handling"
     description: "Creates src/main/plugins/jobPoller.ts, the only plugin caller
@@ -7464,7 +7464,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-139
-    status: todo
+    status: done
     title: Example plugin declares protocol v1 and runs an offline sample job with
       progress, logs, a decision and a thread
     description: Moves the example plugin to protocol version 1 and keeps every v0

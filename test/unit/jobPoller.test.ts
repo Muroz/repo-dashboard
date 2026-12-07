@@ -390,6 +390,26 @@ describe('stopping and resuming', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it.each([
+    { name: 'unchanged, with progress', during: 'none', events: [event(1)], state: 'running', polledAgain: true },
+    { name: 'set to cancelling, with progress', during: 'cancelling', events: [event(1)], state: 'cancelling', polledAgain: true },
+    { name: 'set to cancelling, with a decision', during: 'cancelling', events: [event(1, 'decision', { decision: {} })], state: 'waiting', polledAgain: false },
+    { name: 'removed, with progress', during: 'removed', events: [event(1)], state: null, polledAgain: false },
+  ] as const)('reads the record again after the call: $name', async ({ during, events, state, polledAgain }) => {
+    const t = setup();
+    t.setRespond(() => {
+      if (during === 'cancelling') t.memory.stored.get(k(KEY))!.state = 'cancelling';
+      if (during === 'removed') t.memory.stored.delete(k(KEY));
+      return { ok: true, value: [...events] };
+    });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.updates).toEqual(state === null ? [] : [{ type: 'events', key: KEY, events, state }]);
+    if (state !== null) expect(t.memory.stored.get(k(KEY))!.state).toBe(state);
+    expect(vi.getTimerCount()).toBe(polledAgain ? 1 : 0);
+  });
+
   it('spawns nothing and stops when the record has left running or cancelling by the time it is polled', async () => {
     const t = setup();
     await t.poller.start();

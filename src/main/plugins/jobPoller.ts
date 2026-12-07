@@ -37,7 +37,11 @@ export type JobPollerUpdate =
    * state they set, or the record's state when they set none.
    */
   | { type: 'events'; key: JobKey; events: PluginJobEvent[]; state: JobState }
-  /** The `events` call failed. The poller changed no state and polls again at the next interval. */
+  /**
+   * The `events` call failed. The poller changes no state. It polls again at
+   * the next interval, except after `NEEDS_REVIEW`, when it stops polling
+   * every job of the plugin.
+   */
   | { type: 'error'; key: JobKey; error: Extract<PluginRunResult, { ok: false }> };
 
 export interface JobPollerDeps {
@@ -249,7 +253,11 @@ export class JobPoller {
       }
     }
 
-    let state: JobState = record.state;
+    // The call can take up to the runner's timeout, and a `cancel` may have
+    // set the record to `cancelling` or pruning may have removed it meanwhile.
+    const latest = await jobStore.getJob(key);
+    if (latest === 'STALE' || !this.current(entry)) return false;
+    let state: JobState = latest.state;
     if (stopAt?.kind === 'decision') {
       if ((await jobStore.setState(key, 'waiting')) === 'STALE') return false;
       state = 'waiting';

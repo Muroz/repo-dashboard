@@ -1,21 +1,35 @@
 #!/usr/bin/env node
-// The example plugin for protocol version 0. It answers `describe` and
+// The example plugin for protocol version 1. It answers `describe` and
 // `status` with fixed data. Its `describe` output declares every contribution
-// kind, and its views together use every view primitive. See ../../SPEC.md.
+// kind, and its views together use every version 0 primitive. See ../../SPEC.md.
 //
-// It imports nothing and uses only the `process` global, so it never touches
-// the file system: `--repo` is read as a string, and the folder need not exist.
+// It also answers the job verbs `run`, `events`, `cancel`, `answer` and
+// `message` for an offline sample job. The job starts no process and makes no
+// network call: each `events` call works out from the clock which steps are
+// due, so the job advances with time. Its progress, log lines and thread
+// messages, and its one decision, cover the version 1 primitives.
+// `jobState.mjs` keeps each job in files between calls.
+//
+// `status` and `describe` never touch the file system: `--repo` is read as a
+// string, and the folder need not exist. No verb reads the repo folder.
+
+import { BadJobIdError, JobStateError, addAction, createJob, loadJob, newJobId } from './jobState.mjs';
+
+const SAMPLE_INPUTS = [
+  { id: 'label', label: 'Label', type: 'text', description: 'A name for this run. The job shows it in its log and its final summary.' },
+];
 
 const DESCRIBE = {
   id: 'example',
   name: 'Example',
-  version: '0.1.0',
-  protocolVersion: 0,
+  version: '0.2.0',
+  protocolVersion: 1,
   contributions: [
     { kind: 'repo.card', id: 'example-card', title: 'Example', view: 'card', when: { files: ['.flows.yaml'] } },
     { kind: 'repo.page', id: 'example-page', title: 'Example detail', view: 'page' },
     { kind: 'nav.page', id: 'example-nav', title: 'Example overview', view: 'nav', statusOnRefresh: false },
     { kind: 'settings.section', id: 'example-settings', title: 'Example' },
+    { kind: 'repo.card', id: 'example-jobs-card', title: 'Example jobs', view: 'jobs', when: { files: ['example-jobs.marker'] } },
   ],
   settingsFields: [
     { id: 'label', label: 'Label', type: 'text', description: 'Any text. The example plugin never reads it.' },
@@ -23,8 +37,25 @@ const DESCRIBE = {
     { id: 'limit', label: 'Rows to show', type: 'number' },
     { id: 'sort', label: 'Sort by', type: 'select', options: ['name', 'updated'] },
   ],
-  capabilities: { writesFiles: false, usesNetwork: false, runsCommandsInRepos: false },
+  actions: [
+    {
+      id: 'sample',
+      label: 'Run sample job',
+      scope: 'repo',
+      inputs: SAMPLE_INPUTS,
+      confirm: 'Start the sample job? It runs offline for about 2 seconds, then asks how to finish.',
+      cancellable: true,
+      acceptsText: true,
+      sample: true,
+    },
+    { id: 'sample-global', label: 'Run sample job without a repo', scope: 'none', cancellable: true, acceptsText: true },
+  ],
+  // The job verbs write state files in the folder `jobState.mjs` picks, never in a repo.
+  capabilities: { writesFiles: true, usesNetwork: false, runsCommandsInRepos: false },
 };
+
+/** Inputs by action id. The `run` verb refuses any other input key. */
+const ACTION_INPUTS = { sample: SAMPLE_INPUTS, 'sample-global': [] };
 
 /**
  * The last part of a path, found by splitting the string. A trailing `/` is
@@ -37,7 +68,7 @@ function baseName(path) {
 
 const VIEWS = {
   card: () => ({
-    protocolVersion: 0,
+    protocolVersion: 1,
     primitives: [
       { type: 'badge', label: 'Example', tone: 'success' },
       { type: 'stats', items: [{ label: 'Runs', value: 3 }, { label: 'State', value: 'idle' }] },
@@ -48,7 +79,7 @@ const VIEWS = {
     ],
   }),
   page: (repo) => ({
-    protocolVersion: 0,
+    protocolVersion: 1,
     primitives: [
       {
         type: 'list',
@@ -60,10 +91,18 @@ const VIEWS = {
     ],
   }),
   nav: () => ({
-    protocolVersion: 0,
+    protocolVersion: 1,
     primitives: [
       { type: 'diff', title: 'Change', text: '--- a/example\n+++ b/example\n@@ -1 +1 @@\n-old\n+new\n' },
       { type: 'document', title: 'About', markdown: '# Example\n\nA plugin that returns **fixed** data.\n' },
+    ],
+  }),
+  jobs: () => ({
+    protocolVersion: 1,
+    primitives: [{ type: 'badge', label: 'Example jobs', tone: 'accent' }],
+    actions: [
+      { label: 'Run sample', target: { run: 'sample' } },
+      { label: 'Open detail', target: { page: 'example-page' } },
     ],
   }),
 };
@@ -78,13 +117,22 @@ function fail(message) {
   process.exitCode = 2;
 }
 
-/** Reads `--name value` pairs. Returns undefined, after reporting why, on anything else. */
-function readOptions(args) {
+/** Like `fail`, with exit code 1: the call was well formed but the job can't take it. */
+function refuse(message) {
+  process.stderr.write(`example plugin: ${message}\n`);
+  process.exitCode = 1;
+}
+
+/**
+ * Reads `--name value` pairs whose names are in `allowed`. Returns undefined,
+ * after reporting why, on anything else, including a name given twice.
+ */
+function readOptions(args, allowed) {
   const options = {};
   for (let i = 0; i < args.length; i += 2) {
     const name = args[i];
     const value = args[i + 1];
-    if (name !== '--view' && name !== '--repo') {
+    if (!allowed.includes(name)) {
       fail(`unknown option ${JSON.stringify(name)}`);
       return undefined;
     }
@@ -92,22 +140,281 @@ function readOptions(args) {
       fail(`${name} needs a value`);
       return undefined;
     }
+    if (Object.hasOwn(options, name.slice(2))) {
+      fail(`${name} given twice`);
+      return undefined;
+    }
     options[name.slice(2)] = value;
   }
   return options;
 }
 
-function main(argv) {
-  const [verb, ...args] = argv;
-  if (verb === 'describe' && args.length === 0) {
-    process.stdout.write(`${JSON.stringify(DESCRIBE)}\n`);
+/** Returns options holding every name in `required`, or undefined after reporting the first one missing. */
+function readRequired(verb, args, allowed, required) {
+  const options = readOptions(args, allowed);
+  if (options === undefined) return undefined;
+  const missing = required.find((name) => options[name.slice(2)] === undefined);
+  if (missing !== undefined) {
+    fail(`${verb} needs ${missing}`);
+    return undefined;
+  }
+  return options;
+}
+
+function print(value) {
+  process.stdout.write(`${JSON.stringify(value)}\n`);
+}
+
+// The sample job --------------------------------------------------------------
+
+/** How long after an answer the job reports `done`. */
+const ANSWER_TO_DONE_MS = 300;
+
+const DECISION = {
+  type: 'decision',
+  id: 'merge-gate',
+  title: 'Finish the sample job',
+  summary: 'The sample job built **3** parts. Merge keeps them, revise asks for another pass, and discard throws them away.',
+  options: [
+    { id: 'merge', label: 'Merge' },
+    { id: 'revise', label: 'Revise' },
+    { id: 'discard', label: 'Discard' },
+  ],
+  discards: ['discard'],
+  requiresNotes: ['revise'],
+  detail: { type: 'document', title: 'What each option does', markdown: '- **Merge** ends the job as done.\n- **Revise** needs notes and ends the job as done.\n- **Discard** ends the job as failed.\n' },
+  jobName: 'Sample job',
+};
+
+/** A log line may hold no line break, so the user's label loses any. */
+const oneLine = (text) => text.replace(/[\r\n]+/g, ' ');
+
+const textBody = (text) => [{ type: 'list', groups: [{ items: [{ title: text }] }] }];
+
+/**
+ * The job's steps, as [milliseconds after start, payload of the event]. The
+ * decision comes last, about 2 seconds after start.
+ */
+const TIMELINE = [
+  [0, () => ({ kind: 'progress', phase: 'prepare', fraction: 0 })],
+  [200, (job) => ({ kind: 'log', line: oneLine(`Preparing "${job.label}"${job.repo === null ? '' : ` for ${baseName(job.repo)}`}`) })],
+  [400, () => ({ kind: 'log', line: 'Listing the sample parts' })],
+  [600, () => ({ kind: 'progress', phase: 'prepare', fraction: 1 })],
+  [700, () => ({ kind: 'progress', phase: 'build', fraction: 0 })],
+  [900, () => ({ kind: 'log', line: 'Building part 1 of 3' })],
+  [1100, () => ({ kind: 'progress', phase: 'build', fraction: 0.33 })],
+  [1200, () => ({ kind: 'log', line: 'Building part 2 of 3' })],
+  [1400, () => ({ kind: 'progress', phase: 'build', fraction: 0.67 })],
+  [1500, () => ({ kind: 'log', line: 'Building part 3 of 3' })],
+  [1700, () => ({ kind: 'progress', phase: 'build', fraction: 1 })],
+  [1800, () => ({ kind: 'log', line: 'Build finished' })],
+  [
+    1900,
+    () => ({
+      kind: 'message',
+      message: {
+        from: 'plugin',
+        body: [
+          { type: 'document', markdown: 'The sample build is ready. Choose how to finish it.' },
+          { type: 'progress', phase: 'build', fraction: 1 },
+        ],
+      },
+    }),
+  ],
+  [2000, () => ({ kind: 'decision', decision: DECISION })],
+];
+
+/**
+ * Appends one event to the log with the next `seq`. A message event gets its
+ * id and time here, so they match the event's.
+ */
+function append(state, at, payload) {
+  const seq = state.events.length + 1;
+  const time = new Date(at).toISOString();
+  const event = { seq, time, jobId: state.job.jobId, ...payload };
+  if (payload.kind === 'message') event.message = { id: `m${seq}`, ...payload.message, time };
+  state.events.push(event);
+}
+
+/** Adds the timeline steps, and the `done` that follows an answer, that are due by `until`. */
+function tick(state, until) {
+  const { job } = state;
+  if (state.finished) return;
+  while (state.step < TIMELINE.length && job.startedAt + TIMELINE[state.step][0] <= until) {
+    const [offset, payload] = TIMELINE[state.step];
+    append(state, job.startedAt + offset, payload(job));
+    state.step += 1;
+  }
+  if (state.answer !== null && state.answer.at + ANSWER_TO_DONE_MS <= until) {
+    const { choice } = state.answer;
+    const outcome = choice === 'discard' ? 'failed' : 'done';
+    const summary = { merge: 'Merged', revise: 'Sent back for revision', discard: 'Discarded' }[choice];
+    append(state, state.answer.at + ANSWER_TO_DONE_MS, { kind: 'done', outcome, summary: `${summary} "${job.label}".` });
+    state.finished = true;
+  }
+}
+
+/**
+ * Applies one action at its time `at`. Returns the reason the job refuses it,
+ * or undefined. A refused action changes nothing, so replaying it again later
+ * refuses it again.
+ */
+function apply(state, action) {
+  const { job } = state;
+  if (action.kind === 'answer') {
+    if (state.finished || state.step < TIMELINE.length || state.answer !== null) return `job ${job.jobId} is not waiting for an answer`;
+    state.answer = { choice: action.choice, at: action.at };
+    const items = [{ title: 'Choice', detail: action.choice }];
+    if (action.notes !== '') items.push({ title: 'Notes', detail: action.notes });
+    append(state, action.at, { kind: 'message', message: { from: 'plugin', body: [{ type: 'list', title: 'Your answer', groups: [{ items }] }] } });
+    return undefined;
+  }
+  if (state.finished) return `job ${job.jobId} has finished`;
+  if (action.kind === 'cancel') {
+    append(state, action.at, { kind: 'done', outcome: 'cancelled', summary: `Cancelled "${job.label}".` });
+    state.finished = true;
+    return undefined;
+  }
+  append(state, action.at, { kind: 'message', message: { from: 'user', body: textBody(action.text) } });
+  append(state, action.at, { kind: 'message', message: { from: 'plugin', body: [{ type: 'document', markdown: 'You wrote:' }, ...textBody(action.text)] } });
+  return undefined;
+}
+
+/**
+ * Works out the job's events by `now` from its job file and actions. Each
+ * action comes after the timeline steps due by its `at`, so every call puts
+ * the same events in the same order, and each event keeps its `seq` however
+ * late or often `events` runs. Returns the events and, for each action, the
+ * reason it was refused or undefined.
+ */
+function replay(job, actions, now) {
+  const state = { job, events: [], step: 0, answer: null, finished: false };
+  const refusals = actions.map((action) => {
+    tick(state, action.at);
+    return apply(state, action);
+  });
+  tick(state, now);
+  return { events: state.events, refusals };
+}
+
+/**
+ * Adds `action` to job `id` and prints `output`, or exits 1 with the reason
+ * the job refused it. A refused action stays on disk, and every later replay
+ * refuses it again. `main` reports the errors `addAction` throws.
+ */
+function act(id, action, output) {
+  const { job, actions } = addAction(id, action);
+  const added = actions.at(-1);
+  const refusal = replay(job, actions, added.at).refusals.at(-1);
+  if (refusal !== undefined) refuse(refusal);
+  else print(output);
+}
+
+/** Parses `--input`. Returns the label, or undefined after reporting why not. */
+function readLabel(action, inputText) {
+  if (inputText === undefined) return 'untitled';
+  let input;
+  try {
+    input = JSON.parse(inputText);
+  } catch {
+    fail('--input is not JSON');
+    return undefined;
+  }
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    fail('--input must be a JSON object');
+    return undefined;
+  }
+  const declared = ACTION_INPUTS[action].map((field) => field.id);
+  const extra = Object.keys(input).find((key) => !declared.includes(key));
+  if (extra !== undefined) {
+    fail(`unknown input ${JSON.stringify(extra)}`);
+    return undefined;
+  }
+  if (input.label === undefined || input.label === '') return 'untitled';
+  if (typeof input.label !== 'string') {
+    fail('input label must be a string');
+    return undefined;
+  }
+  return input.label;
+}
+
+function runVerb(args) {
+  const [action, ...rest] = args;
+  if (action === undefined) {
+    fail('run needs an action');
     return;
   }
-  if (verb !== 'status') {
-    fail(`usage: plugin.mjs describe | plugin.mjs status --view <id> [--repo <path>]`);
+  if (!Object.hasOwn(ACTION_INPUTS, action)) {
+    fail(`unknown action ${JSON.stringify(action)}`);
     return;
   }
-  const options = readOptions(args);
+  const options = readOptions(rest, ['--repo', '--input']);
+  if (options === undefined) return;
+  const scope = DESCRIBE.actions.find((declared) => declared.id === action).scope;
+  if (scope === 'repo' && options.repo === undefined) {
+    fail(`action ${action} needs --repo`);
+    return;
+  }
+  if (scope === 'none' && options.repo !== undefined) {
+    fail(`action ${action} takes no --repo`);
+    return;
+  }
+  const label = readLabel(action, options.input);
+  if (label === undefined) return;
+  const job = {
+    jobId: newJobId(),
+    action,
+    repo: options.repo ?? null,
+    label,
+    startedAt: Date.now(),
+  };
+  createJob(job);
+  print({ protocolVersion: 1, jobId: job.jobId });
+}
+
+function eventsVerb(args) {
+  const options = readRequired('events', args, ['--job', '--after'], ['--job', '--after']);
+  if (options === undefined) return;
+  if (!/^(0|[1-9][0-9]*)$/.test(options.after)) {
+    fail(`--after must be a whole number, got ${JSON.stringify(options.after)}`);
+    return;
+  }
+  const after = Number(options.after);
+  // Read the clock before the files: see `loadJob`.
+  const now = Date.now();
+  const { job, actions } = loadJob(options.job);
+  for (const event of replay(job, actions, now).events) if (event.seq > after) print(event);
+}
+
+function cancelVerb(args) {
+  const options = readRequired('cancel', args, ['--job'], ['--job']);
+  if (options === undefined) return;
+  // The `done` event carries the cancel's time, so the next verb on this job that replays it, `events` among them, reports it.
+  act(options.job, { kind: 'cancel' }, { protocolVersion: 1, state: 'cancelling' });
+}
+
+function answerVerb(args) {
+  const options = readRequired('answer', args, ['--job', '--decision', '--choice', '--notes'], ['--job', '--decision', '--choice']);
+  if (options === undefined) return;
+  const notes = options.notes ?? '';
+  // An unknown or malformed job id is reported before anything wrong with the answer itself.
+  loadJob(options.job);
+  if (options.decision !== DECISION.id) refuse(`unknown decision ${JSON.stringify(options.decision)}`);
+  else if (!DECISION.options.some((option) => option.id === options.choice)) refuse(`unknown choice ${JSON.stringify(options.choice)}`);
+  else if (DECISION.requiresNotes.includes(options.choice) && notes.trim() === '') refuse(`choice ${options.choice} needs --notes`);
+  else act(options.job, { kind: 'answer', choice: options.choice, notes }, { protocolVersion: 1 });
+}
+
+function messageVerb(args) {
+  const options = readRequired('message', args, ['--thread', '--text'], ['--thread', '--text']);
+  if (options === undefined) return;
+  act(options.thread, { kind: 'message', text: options.text }, { protocolVersion: 1 });
+}
+
+const JOB_VERBS = { run: runVerb, events: eventsVerb, cancel: cancelVerb, answer: answerVerb, message: messageVerb };
+
+function statusVerb(args) {
+  const options = readOptions(args, ['--view', '--repo']);
   if (options === undefined) return;
   if (options.view === undefined) {
     fail('status needs --view');
@@ -117,7 +424,31 @@ function main(argv) {
     fail(`unknown view ${JSON.stringify(options.view)}`);
     return;
   }
-  process.stdout.write(`${JSON.stringify(VIEWS[options.view](options.repo))}\n`);
+  print(VIEWS[options.view](options.repo));
+}
+
+function main(argv) {
+  const [verb, ...args] = argv;
+  if (verb === 'describe' && args.length === 0) {
+    print(DESCRIBE);
+    return;
+  }
+  if (verb === 'status') {
+    statusVerb(args);
+    return;
+  }
+  if (verb !== undefined && Object.hasOwn(JOB_VERBS, verb)) {
+    try {
+      JOB_VERBS[verb](args);
+    } catch (error) {
+      // A malformed job id is bad usage. An unknown job, a busy job or an unsafe state folder is a refusal.
+      if (error instanceof BadJobIdError) fail(error.message);
+      else if (error instanceof JobStateError) refuse(error.message);
+      else throw error;
+    }
+    return;
+  }
+  fail('usage: plugin.mjs describe | status --view <id> [--repo <path>] | run | events | cancel | answer | message');
 }
 
 main(process.argv.slice(2));

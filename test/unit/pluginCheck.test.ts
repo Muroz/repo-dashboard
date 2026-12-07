@@ -75,7 +75,7 @@ describe('plugin-check file', () => {
 describe('plugin-check on the example plugin', () => {
   it('exits 0', () => {
     const result = pluginCheck([EXAMPLE]);
-    expect(result).toEqual({ status: 0, stdout: 'plugin-check: describe and 3 status run(s) pass.\n', stderr: '' });
+    expect(result).toEqual({ status: 0, stdout: 'plugin-check: describe and 4 status run(s) pass.\n', stderr: '' });
   });
 
   it('exits 0 with --repo set to a path that does not exist', () => {
