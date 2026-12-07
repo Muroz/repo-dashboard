@@ -12,6 +12,7 @@ import {
   SETTINGS_LIST_CAP,
   SettingsListCapError,
   createSettingsStore,
+  pluginProtocolVersion,
   type NewPlugin,
   type PluginPatch,
   type SettingsStore,
@@ -558,6 +559,59 @@ describe('plugin records (ADR-0047 clause 1)', () => {
     });
   });
 
+  // ADR-0055 clause 11: the version the approved describe declared.
+  describe('protocolVersion', () => {
+    it('reads a stored record without the field as version 0', async () => {
+      const result = await loadFile({ plugins: [lint] });
+      const [record] = result.settings.plugins;
+      expect(record).not.toHaveProperty('protocolVersion');
+      expect(pluginProtocolVersion(record!)).toBe(0);
+    });
+
+    it('keeps a stored version 1 through a load', async () => {
+      const result = await loadFile({ plugins: [{ ...lint, protocolVersion: 1 }] });
+      expect(result.settings.plugins).toEqual([{ ...lint, protocolVersion: 1 }]);
+      expect(pluginProtocolVersion(result.settings.plugins[0]!)).toBe(1);
+    });
+
+    it.each([0, 2, '1', null])('loads a stored protocolVersion of %j as no field, which reads as 0', async (protocolVersion) => {
+      const result = await loadFile({ plugins: [{ ...lint, protocolVersion }] });
+      expect(result.settings.plugins).toStrictEqual([lint]);
+    });
+
+    it('stores version 1 from a patch, inside the write queue', async () => {
+      const store = await storeWith([size]);
+      const queue = queueOf();
+      queue.mockClear();
+      const hashes = { command: 'c9' };
+      await store.updatePlugin(size.path, { enabled: true, approvedHashes: hashes, protocolVersion: 1 });
+      expect(queue).toHaveBeenCalledTimes(1);
+      expect(onDisk().plugins).toEqual([{ ...size, enabled: true, approvedHashes: hashes, protocolVersion: 1 }]);
+    });
+
+    it('removes the field for a patch of version 0, and keeps it for a patch without one', async () => {
+      const store = await storeWith([{ ...lint, protocolVersion: 1 }]);
+      await store.updatePlugin(lint.path, { enabled: false });
+      expect(onDisk().plugins).toEqual([{ ...lint, enabled: false, protocolVersion: 1 }]);
+      await store.updatePlugin(lint.path, { protocolVersion: 0 });
+      expect(onDisk().plugins).toStrictEqual([{ ...lint, enabled: false }]);
+    });
+
+    it('rejects a patch with an unsupported version and leaves the file unchanged', async () => {
+      const store = await storeWith([lint]);
+      const before = readFileSync(settingsFile(), 'utf8');
+      const patch = { protocolVersion: 2 } as unknown as PluginPatch;
+      await expect(store.updatePlugin(lint.path, patch)).rejects.toThrow('Invalid settings');
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+    });
+
+    it('accepts a whole-settings update whose record holds version 0 or 1', async () => {
+      const store = await storeWith([]);
+      const plugins: PluginRecord[] = [{ ...lint, protocolVersion: 0 }, { ...size, protocolVersion: 1 }];
+      await expect(store.update((s) => ({ ...s, plugins }))).resolves.toMatchObject({ plugins });
+    });
+  });
+
   // ADR-0047 clause 7: a plugin with no approved hashes never stays enabled.
   describe('enabled with no approved hashes', () => {
     const hashes = { command: 'c9' };
@@ -639,6 +693,20 @@ describe('plugin records (ADR-0047 clause 1)', () => {
       const before = readFileSync(settingsFile(), 'utf8');
       await expect(store.removePlugin('/plugins/gone')).resolves.toEqual({ ok: false, error: 'unknown-plugin' });
       expect(readFileSync(settingsFile(), 'utf8')).toBe(before);
+    });
+
+    it('checks accepts against the record as it stands inside the queue', async () => {
+      const store = await storeWith([size]);
+      const accepts = vi.fn((record: PluginRecord) => record.approvedHashes === null);
+      const approvedHashes = { command: 'a'.repeat(64) };
+      const approve = store.updatePlugin(size.path, { enabled: true, approvedHashes });
+      const refused = store.removePlugin(size.path, accepts);
+      await expect(Promise.all([approve, refused])).resolves.toEqual([{ ok: true }, { ok: false, error: 'unknown-plugin' }]);
+      expect(accepts).toHaveBeenCalledWith(expect.objectContaining({ path: size.path, approvedHashes }));
+      expect(onDisk().plugins).toEqual([{ ...size, enabled: true, approvedHashes }]);
+      await store.updatePlugin(size.path, { approvedHashes: null });
+      await expect(store.removePlugin(size.path, accepts)).resolves.toEqual({ ok: true });
+      expect(onDisk().plugins).toEqual([]);
     });
 
     it('runs in the write queue, so an update queued just after it finds nothing', async () => {

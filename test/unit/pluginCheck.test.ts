@@ -66,7 +66,7 @@ describe('plugin-check file', () => {
     expect(text.split('\n')[0]).toBe('#!/usr/bin/env node');
     expect(statSync(PLUGIN_CHECK).mode & 0o111).toBe(0o111);
     expect(text).toContain("await import('./validate.mjs')");
-    expect(text).toContain("loadSchemas(path.join(__dirname, 'schemas'))");
+    expect(text).toContain('loadProtocolSchemas(__dirname)');
     expect(text).toContain('const TIMEOUT_MS = 10_000;');
     expect(text).toContain('shell: false');
   });
@@ -133,6 +133,38 @@ describe('plugin-check on each invalid fixture', () => {
   });
 });
 
+describe('plugin-check protocol versions', () => {
+  const RUN_STATUS = { primitives: [], actions: [{ label: 'Build', target: { run: 'build' } }] };
+
+  it.each([
+    ['2', 2],
+    ['a string', '1'],
+    ['missing', undefined],
+  ])('exits 1, running no status, when describe declares a version that is %s', (_case, version) => {
+    const describeOut = { ...DESCRIBE_ONE_VIEW, protocolVersion: version };
+    const result = pluginCheck([printingStub(JSON.stringify(describeOut), '[]')]);
+    expect(result).toEqual({ status: 1, stdout: '', stderr: 'describe - /protocolVersion must be one of [0,1]\n' });
+  });
+
+  it('checks describe and status of a plugin that declares version 1 against the version 1 schemas', () => {
+    const describeOut = { ...DESCRIBE_ONE_VIEW, protocolVersion: 1, actions: [{ id: 'build', label: 'Build', scope: 'repo' }] };
+    const result = pluginCheck([printingStub(JSON.stringify(describeOut), JSON.stringify({ ...RUN_STATUS, protocolVersion: 1 }))]);
+    expect(result).toEqual({ status: 0, stdout: 'plugin-check: describe and 1 status run(s) pass.\n', stderr: '' });
+  });
+
+  it('checks status against the version describe declared, not the one status declares', () => {
+    const result = pluginCheck([printingStub(JSON.stringify(DESCRIBE_ONE_VIEW), JSON.stringify({ ...RUN_STATUS, protocolVersion: 1 }))]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`status ${STUB_VIEW} /protocolVersion must equal 0\n`);
+  });
+
+  it('refuses a version 1 describe that breaks the version 1 schema', () => {
+    const describeOut = { ...DESCRIBE_ONE_VIEW, protocolVersion: 1, actions: [{ id: 'build', label: 'Build' }] };
+    const result = pluginCheck([printingStub(JSON.stringify(describeOut), '[]')]);
+    expect(result).toEqual({ status: 1, stdout: '', stderr: 'describe - /actions/0/scope is required\n' });
+  });
+});
+
 describe('plugin-check output', () => {
   it('prints one line per schema error with verb, view id, path and message', () => {
     const result = pluginCheck([printingStub(JSON.stringify(readFixture('invalid', 'describe.secret-field.json')), '')]);
@@ -161,9 +193,9 @@ describe('plugin-check output', () => {
   });
 
   it('runs no status after describe fails the schema', () => {
-    const describeOut = { ...DESCRIBE_ONE_VIEW, protocolVersion: 1 };
+    const describeOut = { ...DESCRIBE_ONE_VIEW, capabilities: undefined };
     const result = pluginCheck([printingStub(JSON.stringify(describeOut), '[]')]);
-    expect(result).toMatchObject({ status: 1, stderr: 'describe - /protocolVersion must equal 0\n' });
+    expect(result).toMatchObject({ status: 1, stderr: 'describe - /capabilities is required\n' });
   });
 
   it('checks every view, not only the first one that fails', () => {

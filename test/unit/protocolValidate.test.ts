@@ -1,8 +1,21 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createValidator, loadSchemas, type Schemas } from '../../protocol/validate.mjs';
+import {
+  createProtocolValidator,
+  createValidator,
+  loadProtocolSchemas,
+  loadSchemas,
+  type Schemas,
+} from '../../protocol/validate.mjs';
+import {
+  declaredProtocolVersion,
+  PROTOCOL_SCHEMAS,
+  PROTOCOL_SCHEMAS_V1,
+  SUPPORTED_PROTOCOL_VERSIONS,
+} from '../../src/main/plugins/protocolSchemas';
 
 const root = new URL('../../', import.meta.url);
 
@@ -437,10 +450,101 @@ describe('loadSchemas', () => {
   });
 });
 
+describe('createProtocolValidator', () => {
+  // Version 0 takes strings and version 1 takes numbers, so a row shows which set ran.
+  const sets = { 0: { 'v.schema.json': { type: 'string' } }, 1: { 'v.schema.json': { type: 'number' } } };
+  const validate = createProtocolValidator([0, 1], sets);
+
+  it("validates only against the given version's schema set", () => {
+    expect(validate('v.schema.json', 'a', 0)).toEqual({ ok: true });
+    expect(validate('v.schema.json', 1, 1)).toEqual({ ok: true });
+    expect(validate('v.schema.json', 1, 0)).toEqual({
+      ok: false,
+      error: 'schema mismatch',
+      errors: [{ path: '', message: 'expected string, got number' }],
+    });
+    expect(validate('v.schema.json', 'a', 1)).toEqual({
+      ok: false,
+      error: 'schema mismatch',
+      errors: [{ path: '', message: 'expected number, got string' }],
+    });
+  });
+
+  // A schema name no set holds would throw if the validator looked it up, so
+  // an error result shows it returned before validating.
+  it.each([
+    ['2', 2],
+    ['the string "1"', '1'],
+    ['undefined', undefined],
+  ])('returns an error result, without validating, for version %s', (_case, version) => {
+    // @ts-expect-error The version must be one that version.json lists.
+    expect(validate('missing.schema.json', 'a', version)).toEqual({ ok: false, error: 'unsupported protocol version' });
+  });
+
+  it('returns an error result, without validating, when called with no version', () => {
+    // @ts-expect-error The version is a required argument.
+    expect(validate('missing.schema.json', 'a')).toEqual({ ok: false, error: 'unsupported protocol version' });
+  });
+
+  it('throws when a supported version has no schema set', () => {
+    expect(() => createProtocolValidator([0, 1, 2], sets)).toThrow('No schema set for protocol version 2');
+  });
+
+  it('builds no validator for a set whose version is not supported', () => {
+    const only0 = createProtocolValidator([0], sets);
+    expect(only0('v.schema.json', 1, 1)).toEqual({ ok: false, error: 'unsupported protocol version' });
+  });
+
+  it('checks every schema set up front', () => {
+    expect(() => createProtocolValidator([0], { 0: { 'n.schema.json': { format: 'x' } } })).toThrow('"format"');
+  });
+});
+
+describe('loadProtocolSchemas', () => {
+  it('loads version 0 from protocol/schemas/ and version 1 from protocol/schemas/v1/ over it, as the app bundles them', () => {
+    const loaded = loadProtocolSchemas(fileURLToPath(new URL('protocol/', root)));
+    expect(loaded).toEqual({ supported: [0, 1], schemaSets: { 0: PROTOCOL_SCHEMAS, 1: PROTOCOL_SCHEMAS_V1 } });
+  });
+
+  it('throws when version.json lists a version it has no set for', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'protocol-versions-'));
+    try {
+      mkdirSync(join(dir, 'schemas'));
+      writeFileSync(join(dir, 'version.json'), '{ "supported": [0, 2] }');
+      expect(() => loadProtocolSchemas(dir)).toThrow('No schema set for protocol version 2');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('declaredProtocolVersion', () => {
+  const unsupported = (shown: string) => ({
+    ok: false,
+    reason: 'unsupported',
+    message: `declares protocol version ${shown}, but this app supports only versions 0 and 1`,
+  });
+  const missing = { ok: false, reason: 'missing', message: '/protocolVersion must be one of [0,1]' };
+
+  it.each([
+    ['version 0', { protocolVersion: 0 }, { ok: true, version: 0 }],
+    ['version 1', { protocolVersion: 1 }, { ok: true, version: 1 }],
+    ['version 2', { protocolVersion: 2 }, unsupported('2')],
+    ['a string', { protocolVersion: '1' }, unsupported('of type string')],
+    ['null', { protocolVersion: null }, unsupported('of type null')],
+    ['no protocolVersion', {}, missing],
+    ['an array', [1], missing],
+    ['null output', null, missing],
+  ])('reads %s', (_case, output, expected) => {
+    expect(declaredProtocolVersion(output)).toEqual(expected);
+  });
+});
+
 describe('protocol version', () => {
-  it('protocol/version.json holds exactly protocol version 0', () => {
+  it('protocol/version.json lists the supported protocol versions, 0 and 1', () => {
     const text = readFileSync(new URL('protocol/version.json', root), 'utf8');
-    expect(text.trim()).toBe('{"protocolVersion": 0}');
+    expect(JSON.parse(text)).toStrictEqual({ supported: [0, 1] });
+    expect(SUPPORTED_PROTOCOL_VERSIONS).toEqual([0, 1]);
   });
 
   it('leaves the app version in package.json apart from the protocol version', () => {

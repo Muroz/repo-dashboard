@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Runs a plugin through every verb of plugin protocol version 0 and checks
-// each output against the schemas in this folder (ADR-0046 clause 7). It
+// Runs a plugin through `describe` and `status` and checks each output against
+// the schemas in this folder for the protocol version that the plugin's
+// describe declares (ADR-0046 clause 7, ADR-0055 clause 6). It
 // validates with ./validate.mjs, the same code the app uses (clause 4), and
 // loads only Node built-ins and files in this folder (clause 5), so you can run
 // it without installing any package.
@@ -76,13 +77,18 @@ async function main(args) {
     process.stderr.write(`${USAGE}\n`);
     return 2;
   }
-  const { createValidator, loadSchemas } = await import('./validate.mjs');
-  const validate = createValidator(loadSchemas(path.join(__dirname, 'schemas')));
+  const { createProtocolValidator, loadProtocolSchemas } = await import('./validate.mjs');
+  const { supported, schemaSets } = loadProtocolSchemas(__dirname);
+  const validate = createProtocolValidator(supported, schemaSets);
   let failed = false;
   const print = (line) => process.stderr.write(`${line}\n`);
 
-  /** Runs one verb and validates its output. Returns the output, or undefined after printing why it failed. */
-  const check = (verb, view, runArgs, schemaName) => {
+  /**
+   * Runs one verb and validates its output against the schemas of `version`,
+   * or of the version the output declares when `version` is undefined.
+   * Returns the output, or undefined after printing why it failed.
+   */
+  const check = (verb, view, runArgs, schemaName, version) => {
     const label = `${verb} ${oneLine(view)}`;
     const result = run(options.command, runArgs);
     if (result.failure !== undefined) {
@@ -90,21 +96,26 @@ async function main(args) {
       failed = true;
       return undefined;
     }
-    const errors = validate(schemaName, result.output);
-    for (const error of errors) print(`${label} ${oneLine(error.path || '(root)')} ${oneLine(error.message)}`);
-    if (errors.length > 0) {
-      failed = true;
-      return undefined;
+    const declared = typeof result.output === 'object' && result.output !== null ? result.output.protocolVersion : undefined;
+    const outcome = validate(schemaName, result.output, version ?? declared);
+    if (outcome.ok) return result.output;
+    failed = true;
+    if (outcome.error === 'unsupported protocol version') {
+      print(`${label} /protocolVersion must be one of ${JSON.stringify(supported)}`);
+    } else {
+      for (const error of outcome.errors) print(`${label} ${oneLine(error.path || '(root)')} ${oneLine(error.message)}`);
     }
-    return result.output;
+    return undefined;
   };
 
+  // A plugin is checked against the schemas of the version its describe
+  // declares, as the app does (ADR-0055 clause 6).
   const description = check('describe', '-', ['describe'], 'describe.schema.json');
   if (description === undefined) return 1;
   const viewContributions = description.contributions.filter((contribution) => contribution.view !== undefined);
   for (const { kind, view } of viewContributions) {
     const repoArgs = REPO_KINDS.has(kind) ? ['--repo', options.repo] : [];
-    check('status', view, ['status', '--view', view, ...repoArgs], 'status.schema.json');
+    check('status', view, ['status', '--view', view, ...repoArgs], 'status.schema.json', description.protocolVersion);
   }
   if (failed) return 1;
   process.stdout.write(`plugin-check: describe and ${viewContributions.length} status run(s) pass.\n`);

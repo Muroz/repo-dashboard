@@ -43,6 +43,23 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...actual, spawn: vi.fn(actual.spawn) };
 });
 
+// Each call to a validator that `createProtocolValidator` built, as
+// [schemaName, value, version]. A plain array, so `vi.restoreAllMocks` leaves it alone.
+const validateCalls = vi.hoisted((): unknown[][] => []);
+vi.mock('../../protocol/validate.mjs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../protocol/validate.mjs')>();
+  return {
+    ...actual,
+    createProtocolValidator: (...args: Parameters<typeof actual.createProtocolValidator>) => {
+      const validate = actual.createProtocolValidator(...args);
+      return (...call: Parameters<typeof validate>) => {
+        validateCalls.push(call);
+        return validate(...call);
+      };
+    },
+  };
+});
+
 vi.mock('../../src/main/plugins/shellEnv', () => ({ getLoadedShellEnv: vi.fn(() => null) }));
 // `pluginIpc.ts` imports `openPluginLink.ts`, which imports Electron.
 vi.mock('electron', () => ({}));
@@ -1156,5 +1173,191 @@ describe('openPage', () => {
     const failed = { ok: false, kind: 'SPAWN', message: 'The plugin call failed: bug', stderr: '' };
     await expect(openPage(deps, stub.file, pageId, withRepo ? repo : undefined)).resolves.toEqual(failed);
     if (withRepo) expect(cached(stub.file, 'slow-a', repo)?.result).toEqual(failed);
+  });
+});
+
+describe('protocol versions (ADR-0055 clauses 6 and 11)', () => {
+  const DESCRIBE_V1 = { ...DESCRIBE, protocolVersion: 1, actions: [{ id: 'build', label: 'Build', scope: 'repo' }] };
+  const STATUS_V1 = { ...STATUS, protocolVersion: 1 };
+
+  beforeEach(() => {
+    validateCalls.length = 0;
+  });
+
+  it.each([
+    ['0, stored as no field', {}, { describe: DESCRIBE, status: STATUS }, 0],
+    ['1', { protocolVersion: 1 as const }, { describe: DESCRIBE_V1, status: STATUS_V1 }, 1],
+  ])("validates every output against the stored record's version %s", async (_case, stored, outputs, version) => {
+    const stub = stubIn(outputs);
+    const { runner } = runnerFor([{ ...(await approved(stub.file)), ...stored }]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' })).resolves.toEqual({
+      ok: true,
+      value: outputs.status,
+    });
+    expect(validateCalls).toEqual([
+      ['describe.schema.json', outputs.describe, version],
+      ['status.schema.json', outputs.status, version],
+    ]);
+  });
+
+  it("checks status against the record's version, not the one status declares", async () => {
+    const stub = stubIn({ status: STATUS_V1 });
+    const { runner } = runnerFor([await approved(stub.file)]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' })).resolves.toEqual({
+      ok: false,
+      kind: 'SCHEMA',
+      message: '/protocolVersion must equal 0',
+      stderr: '',
+    });
+    expect(validateCalls.map((call) => call[2])).toEqual([0, 0]);
+  });
+
+  it('stores enabled: false, returns NEEDS_REVIEW and spawns nothing more when a version 0 plugin now declares 1', async () => {
+    const stub = stubIn({ describe: DESCRIBE_V1, status: STATUS_V1 });
+    const { runner, store } = runnerFor([await approved(stub.file)]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' })).resolves.toEqual({
+      ok: false,
+      kind: 'NEEDS_REVIEW',
+      message: 'The plugin now declares protocol version 1, but you approved it as version 0, so the app disabled the plugin.',
+      stderr: '',
+    });
+    expect(store.updatePlugin).toHaveBeenCalledWith(stub.file, { enabled: false });
+    expect(store.state.plugins[0]?.enabled).toBe(false);
+    expect(validateCalls).toEqual([]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' })).resolves.toMatchObject({
+      kind: 'STALE',
+    });
+    expect(spawnSpy).toHaveBeenCalledTimes(1);
+    expect(stub.calls().map((call) => call.args)).toEqual([['describe']]);
+    expect(runner.latestDescribe(stub.file)).toBeNull();
+  });
+
+  it.each([
+    ['declares 0 for a record approved as 1', DESCRIBE, 'declares protocol version 0, but you approved it as version 1', 1 as const],
+    ['declares 2', { ...DESCRIBE, protocolVersion: 2 }, 'declares protocol version 2, but this app supports only versions 0 and 1', undefined],
+    ['declares a string', { ...DESCRIBE, protocolVersion: '0' }, 'declares protocol version of type string, but this app supports only versions 0 and 1', undefined],
+  ])('returns NEEDS_REVIEW when describe %s', async (_case, describeOut, why, protocolVersion) => {
+    const stub = stubIn({ describe: describeOut });
+    const record = await approved(stub.file);
+    const { runner, store } = runnerFor([protocolVersion === undefined ? record : { ...record, protocolVersion }]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toEqual({
+      ok: false,
+      kind: 'NEEDS_REVIEW',
+      message: `The plugin now ${why}, so the app disabled the plugin.`,
+      stderr: '',
+    });
+    expect(store.state.plugins[0]?.enabled).toBe(false);
+  });
+
+  it('returns SCHEMA, and keeps the plugin enabled, for a describe that declares no version', async () => {
+    const stub = stubIn({ describe: { ...DESCRIBE, protocolVersion: undefined } });
+    const { runner, store } = runnerFor([await approved(stub.file)]);
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toEqual({
+      ok: false,
+      kind: 'SCHEMA',
+      message: '/protocolVersion is required',
+      stderr: '',
+    });
+    expect(store.state.plugins[0]?.enabled).toBe(true);
+    expect(validateCalls.map((call) => call[2])).toEqual([0]);
+  });
+
+  it('keeps no cached describe once the record is approved at another version with the same hashes', async () => {
+    const stub = stubIn();
+    const { runner, store } = runnerFor([await approved(stub.file)]);
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'describe' });
+    expect(runner.latestDescribe(stub.file)).toEqual(DESCRIBE);
+    store.state.plugins = [{ ...store.state.plugins[0]!, protocolVersion: 1 }];
+    expect(runner.latestDescribe(stub.file)).toBeNull();
+  });
+
+  // ADR-0058 clause 3.
+  describe('status run targets', () => {
+    const runStatus = (version: number) => ({
+      protocolVersion: version,
+      primitives: [],
+      actions: [{ label: 'Build', target: { run: 'a' } }],
+    });
+    const statusOf = async (describeOut: unknown, statusOut: unknown, protocolVersion: 0 | 1) => {
+      const stub = stubIn({ describe: describeOut, status: statusOut });
+      const { runner } = runnerFor([{ ...(await approved(stub.file)), protocolVersion }]);
+      return runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' });
+    };
+
+    it('returns a version 1 status whose run target names a declared action with repo scope', async () => {
+      const describeOut = { ...DESCRIBE_V1, actions: [{ id: 'a', label: 'A', scope: 'repo' }] };
+      await expect(statusOf(describeOut, runStatus(1), 1)).resolves.toEqual({ ok: true, value: runStatus(1) });
+    });
+
+    it.each([
+      ['is undeclared', [{ id: 'b', label: 'B', scope: 'repo' }]],
+      ['has scope none', [{ id: 'a', label: 'A', scope: 'none' }]],
+    ])('returns SCHEMA for a version 1 run target whose action %s in the latest describe', async (_case, actions) => {
+      await expect(statusOf({ ...DESCRIBE_V1, actions }, runStatus(1), 1)).resolves.toEqual({
+        ok: false,
+        kind: 'SCHEMA',
+        message: '/actions/0/target/run names no action with repo scope in the latest describe',
+        stderr: '',
+      });
+    });
+
+    it('returns SCHEMA from the version 0 schemas for a version 0 status with a run target', async () => {
+      await expect(statusOf(DESCRIBE, runStatus(0), 0)).resolves.toMatchObject({ ok: false, kind: 'SCHEMA', message: expect.stringMatching(/^\/actions\/0\/target/) });
+      expect(validateCalls.map((call) => call[2])).toEqual([0, 0]);
+    });
+  });
+
+  describe('describeForReview', () => {
+    it.each([
+      ['0', DESCRIBE, 0],
+      ['1', DESCRIBE_V1, 1],
+    ])("with 'declared', validates a describe that declares %s against that version", async (_case, describeOut, version) => {
+      const stub = stubIn({ describe: describeOut });
+      await expect(describeForReview(stub.file, 'declared')).resolves.toEqual({ ok: true, value: describeOut });
+      expect(validateCalls).toEqual([['describe.schema.json', describeOut, version]]);
+    });
+
+    it("with 'declared', returns REFUSED for a version that version.json doesn't list, without validating", async () => {
+      const stub = stubIn({ describe: { ...DESCRIBE, protocolVersion: 2 }, before: "process.stderr.write('v2');" });
+      await expect(describeForReview(stub.file, 'declared')).resolves.toEqual({
+        ok: false,
+        kind: 'REFUSED',
+        message: 'The plugin declares protocol version 2, but this app supports only versions 0 and 1.',
+        stderr: 'v2',
+      });
+      expect(validateCalls).toEqual([]);
+    });
+
+    it("with 'declared', returns SCHEMA for a describe that declares no version", async () => {
+      const stub = stubIn({ describe: [] });
+      await expect(describeForReview(stub.file, 'declared')).resolves.toEqual({
+        ok: false,
+        kind: 'SCHEMA',
+        message: '/protocolVersion must be one of [0,1]',
+        stderr: '',
+      });
+    });
+
+    it("with 'declared', returns a failed run unchanged", async () => {
+      const stub = stubIn({ describe: 'nope' });
+      await expect(describeForReview(stub.file, 'declared')).resolves.toMatchObject({ ok: false, kind: 'NOT_JSON' });
+    });
+
+    it('with a version, validates against that version only', async () => {
+      const stub = stubIn({ describe: DESCRIBE_V1 });
+      await expect(describeForReview(stub.file, 1)).resolves.toEqual({ ok: true, value: DESCRIBE_V1 });
+      await expect(describeForReview(stub.file, 0)).resolves.toMatchObject({ ok: false, kind: 'SCHEMA' });
+      expect(validateCalls.map((call) => call[2])).toEqual([1, 0]);
+    });
+
+    it('returns SCHEMA, not a value, for a version the validator has no schemas for', async () => {
+      const stub = stubIn();
+      await expect(describeForReview(stub.file, 2 as never)).resolves.toEqual({
+        ok: false,
+        kind: 'SCHEMA',
+        message: 'unsupported protocol version',
+        stderr: '',
+      });
+    });
   });
 });

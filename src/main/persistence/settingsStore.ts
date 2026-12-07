@@ -29,6 +29,7 @@ import {
   type PluginSettingValue,
   type PluginSettingValues,
   type ProjectType,
+  type ProtocolVersion,
   type RepoGroup,
   type Settings,
   type SortOrder,
@@ -78,7 +79,15 @@ const isPluginRecord = (value: unknown): value is PluginRecord =>
   isPluginKind(value.kind) &&
   typeof value.enabled === 'boolean' &&
   (value.approvedHashes === null ? value.enabled === false : isApprovedHashes(value.approvedHashes)) &&
+  (value.protocolVersion === undefined || value.protocolVersion === 0 || value.protocolVersion === 1) &&
   (value.settings === undefined || isSettingValues(value.settings));
+
+/**
+ * The protocol version a stored plugin was approved with. A record without
+ * the field reads as 0, because every record stored before the field existed
+ * is a version 0 plugin.
+ */
+export const pluginProtocolVersion = (record: PluginRecord): ProtocolVersion => record.protocolVersion ?? 0;
 
 /**
  * The plugin settings values in parsed file contents. Every key stays, even
@@ -131,7 +140,10 @@ export function isSettings(value: unknown): value is Settings {
  * kind or a non-boolean `enabled` is dropped, as is a second entry for the
  * same path, and the other entries stay. An entry whose `approvedHashes` is
  * `null` or malformed loads as `null` with `enabled: false`, so the plugin
- * must pass review again before it runs (ADR-0047 clause 7). A `settings`
+ * must pass review again before it runs (ADR-0047 clause 7). A
+ * `protocolVersion` of 1 stays; any other value, or none, is left out, so the
+ * record reads as version 0 and the runner refuses a plugin whose `describe`
+ * declares another version (ADR-0055 clause 11). A `settings`
  * object keeps every key whose value is a string, boolean or finite number.
  * Unknown keys are dropped.
  */
@@ -152,6 +164,7 @@ export function pluginsFromFile(value: unknown): PluginRecord[] {
     } else {
       record = { path, kind, enabled: false, approvedHashes: null };
     }
+    if (entry.protocolVersion === 1) record.protocolVersion = 1;
     const settings = settingValuesFromFile(entry.settings);
     plugins.push(settings === undefined ? record : { ...record, settings });
   }
@@ -274,7 +287,7 @@ export interface NewPlugin {
 }
 
 /** The fields `updatePlugin` may change. */
-export type PluginPatch = Partial<Pick<PluginRecord, 'enabled' | 'approvedHashes'>>;
+export type PluginPatch = Partial<Pick<PluginRecord, 'enabled' | 'approvedHashes' | 'protocolVersion'>>;
 
 const PLUGIN_OK: PluginResult = { ok: true };
 const UNKNOWN_PLUGIN: PluginResult = { ok: false, error: 'unknown-plugin' };
@@ -319,15 +332,19 @@ export interface SettingsStore {
    */
   addPlugin(plugin: NewPlugin): Promise<PluginResult>;
   /**
-   * Changes `enabled` or `approvedHashes` of the plugin stored at `path`. A
-   * plugin left with `approvedHashes: null` is stored with `enabled: false`,
+   * Changes `enabled`, `approvedHashes` or `protocolVersion` of the plugin
+   * stored at `path`. A `protocolVersion` of 0 removes the field. A plugin left with `approvedHashes: null` is stored with `enabled: false`,
    * whatever the patch says (ADR-0047 clause 7). Returns `unknown-plugin`, and writes nothing, when no plugin has that path.
    * Rejects with `Invalid settings`, and writes nothing, when the patch holds a
    * bad value.
    */
   updatePlugin(path: string, patch: PluginPatch): Promise<PluginResult>;
-  /** Removes the plugin stored at `path`, or returns `unknown-plugin`. */
-  removePlugin(path: string): Promise<PluginResult>;
+  /**
+   * Removes the plugin stored at `path`. Returns `unknown-plugin`, and writes
+   * nothing, when no plugin has that path or when `accepts` returns false for
+   * the record as it stands inside the queue.
+   */
+  removePlugin(path: string, accepts?: (record: PluginRecord) => boolean): Promise<PluginResult>;
   /**
    * Saves `value` as `fieldId` in the `settings` of the plugin stored at
    * `pluginPath`, keeping every other stored key, declared or not (ADR-0049
@@ -531,13 +548,17 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
         const next = { ...plugins[index]! };
         if (patch.enabled !== undefined) next.enabled = patch.enabled;
         if (patch.approvedHashes !== undefined) next.approvedHashes = patch.approvedHashes;
+        // Version 0 is stored as no field, which reads as 0.
+        if (patch.protocolVersion === 0) delete next.protocolVersion;
+        else if (patch.protocolVersion !== undefined) next.protocolVersion = patch.protocolVersion;
         if (next.approvedHashes === null) next.enabled = false;
         return { result: PLUGIN_OK, next: plugins.map((plugin, i) => (i === index ? next : plugin)) };
       }),
 
-    removePlugin: (path) =>
+    removePlugin: (path, accepts = () => true) =>
       editPlugins((plugins) => {
-        if (!plugins.some((plugin) => plugin.path === path)) return { result: UNKNOWN_PLUGIN };
+        const record = plugins.find((plugin) => plugin.path === path);
+        if (record === undefined || !accepts(structuredClone(record))) return { result: UNKNOWN_PLUGIN };
         return { result: PLUGIN_OK, next: plugins.filter((plugin) => plugin.path !== path) };
       }),
 

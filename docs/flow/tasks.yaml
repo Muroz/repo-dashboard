@@ -6404,7 +6404,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-121
-    status: todo
+    status: done
     title: Validate each plugin against the protocol version it was approved with,
       and refuse unsupported or changed versions
     description: Makes protocol/validate.mjs pick its schema set from an explicit

@@ -5,7 +5,13 @@
 // Tests check that the keys of each set match the folder listing, so add an
 // import here when you add a schema file.
 
-import type { Schemas } from '../../../protocol/validate.mjs';
+import {
+  createProtocolValidator,
+  type ProtocolValidation,
+  type ProtocolVersion,
+  type Schemas,
+} from '../../../protocol/validate.mjs';
+import versionFile from '../../../protocol/version.json';
 import describe from '../../../protocol/schemas/describe.schema.json';
 import manifest from '../../../protocol/schemas/manifest.schema.json';
 import status from '../../../protocol/schemas/status.schema.json';
@@ -59,3 +65,56 @@ export const PROTOCOL_SCHEMAS_V1: Schemas = {
   'answer.schema.json': answerV1,
   'message.schema.json': messageV1,
 };
+
+/** The protocol versions `protocol/version.json` lists, the only versions a plugin may declare (ADR-0055 clause 1). */
+export const SUPPORTED_PROTOCOL_VERSIONS: readonly number[] = versionFile.supported;
+
+/**
+ * True for a version in `SUPPORTED_PROTOCOL_VERSIONS`. A plugin's declared
+ * version is hostile, so check it with this before using it to pick schemas
+ * (ADR-0055 clause 12).
+ */
+export const isSupportedProtocolVersion = (value: unknown): value is ProtocolVersion =>
+  SUPPORTED_PROTOCOL_VERSIONS.includes(value as number);
+
+export type DeclaredVersion =
+  | { ok: true; version: ProtocolVersion }
+  | { ok: false; reason: 'missing' | 'unsupported'; message: string };
+
+/**
+ * The protocol version that `output`, a `describe` output or a manifest,
+ * declares. Fails with `missing` when `output` is not an object or has no
+ * `protocolVersion`, and with `unsupported` when it has one that
+ * `version.json` doesn't list.
+ */
+export function declaredProtocolVersion(output: unknown): DeclaredVersion {
+  const declared =
+    typeof output === 'object' && output !== null && !Array.isArray(output)
+      ? (output as Record<string, unknown>).protocolVersion
+      : undefined;
+  if (isSupportedProtocolVersion(declared)) return { ok: true, version: declared };
+  if (declared === undefined) {
+    return { ok: false, reason: 'missing', message: `/protocolVersion must be one of ${JSON.stringify(SUPPORTED_PROTOCOL_VERSIONS)}` };
+  }
+  const shown = typeof declared === 'number' ? String(declared) : `of type ${declared === null ? 'null' : typeof declared}`;
+  return {
+    ok: false,
+    reason: 'unsupported',
+    message: `declares protocol version ${shown}, but this app supports only versions ${SUPPORTED_PROTOCOL_VERSIONS.join(' and ')}`,
+  };
+}
+
+/**
+ * Validates plugin output against the schema set of the version passed in,
+ * and only that set (ADR-0055 clause 6).
+ */
+export const validateProtocol = createProtocolValidator(SUPPORTED_PROTOCOL_VERSIONS, {
+  0: PROTOCOL_SCHEMAS,
+  1: PROTOCOL_SCHEMAS_V1,
+});
+
+/** One line for a failed `validateProtocol`: the first mismatch's JSON Pointer, or `(root)`, and its message. */
+export function validationErrorText(outcome: Exclude<ProtocolValidation, { ok: true }>): string {
+  const first = outcome.error === 'schema mismatch' ? outcome.errors[0] : undefined;
+  return first === undefined ? outcome.error : `${first.path || '(root)'} ${first.message}`;
+}

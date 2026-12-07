@@ -3,7 +3,8 @@
 // its files still match the hashes the user approved. `describeForReview`
 // skips those checks for a plugin not yet approved. After each run it validates stdout with
 // `protocol/validate.mjs`, the checker plugin authors run too (ADR-0046
-// clause 4). Every failure becomes a `PluginRunResult` error, and no part of an
+// clause 4), against the schemas of the protocol version stored at approval
+// only (ADR-0055 clauses 6 and 11). Every failure becomes a `PluginRunResult` error, and no part of an
 // output that fails reaches the caller (ADR-0047 clauses 7, 8, 10 and 11).
 //
 // Plugin stdout and stderr are hostile: they may echo repo content (ADR-0047
@@ -11,7 +12,6 @@
 
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { createValidator } from '../../../protocol/validate.mjs';
 import {
   PLUGIN_STDERR_CAP_CHARS,
   type PluginDescribe,
@@ -19,13 +19,15 @@ import {
   type PluginRunErrorKind,
   type PluginRunResult,
   type PluginStatus,
+  type ProtocolVersion,
 } from '../../shared/types';
 import { recordSpawn } from '../e2eLog';
-import type { SettingsStore } from '../persistence/settingsStore';
+import { pluginProtocolVersion, type SettingsStore } from '../persistence/settingsStore';
 import type { ScannedRepos } from '../scannedRepos';
 import { declaredSettingFields, declaredSettingValues } from '../../shared/pluginSettings';
+import { actionTargetError } from './actionTargets';
 import { hashesMatch, hashPluginFiles } from './pluginHash';
-import { PROTOCOL_SCHEMAS } from './protocolSchemas';
+import { declaredProtocolVersion, validateProtocol, validationErrorText } from './protocolSchemas';
 import { getLoadedShellEnv } from './shellEnv';
 
 export const PLUGIN_TIMEOUT_MS = 10000;
@@ -35,10 +37,6 @@ export const PLUGIN_OUTPUT_CAP_BYTES = 1048576;
 // A UTF-8 character takes at most 4 bytes, so this many bytes always hold
 // PLUGIN_STDERR_CAP_CHARS characters.
 const STDERR_KEEP_BYTES = PLUGIN_STDERR_CAP_CHARS * 4;
-
-const PAGE_KINDS = new Set(['repo.page', 'nav.page']);
-
-const validate = createValidator(PROTOCOL_SCHEMAS);
 
 export type { PluginDescribe, PluginStatus };
 
@@ -87,12 +85,12 @@ type Failure = Extract<PluginRunResult, { ok: false }>;
 const fail = (kind: PluginRunErrorKind, message: string, stderr = ''): Failure => ({ ok: false, kind, message, stderr });
 
 const hashKey = (record: PluginRecord): string =>
-  `${record.approvedHashes?.command ?? ''}:${record.approvedHashes?.manifest ?? ''}`;
+  `${pluginProtocolVersion(record)}:${record.approvedHashes?.command ?? ''}:${record.approvedHashes?.manifest ?? ''}`;
 
 export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
   // The latest valid describe per plugin path, kept for this session only.
-  // `key` holds the approved hashes it ran under, so a re-approval at new
-  // hashes runs describe again.
+  // `key` holds the approved protocol version and hashes it ran under, so a
+  // re-approval at a new version or new hashes runs describe again.
   const describes = new Map<string, { key: string; value: PluginDescribe }>();
 
   const cachedDescribe = (record: PluginRecord): PluginDescribe | null => {
@@ -131,9 +129,33 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
     }
   };
 
+  // Stores `enabled: false`, so the plugin runs nothing more until the user
+  // reviews it again. `why` starts the returned message.
+  const disableForReview = async (record: PluginRecord, why: string): Promise<Failure> => {
+    try {
+      await deps.getStore().updatePlugin(record.path, { enabled: false });
+    } catch {
+      return fail('NEEDS_REVIEW', `${why}, and the app could not save the plugin as disabled.`);
+    }
+    return fail('NEEDS_REVIEW', `${why}, so the app disabled the plugin.`);
+  };
+
   const runDescribe = async (record: PluginRecord, commandPath: string): Promise<PluginRunResult<PluginDescribe>> => {
     const env = pluginSettingsEnv(cachedDescribe(record), record);
-    const result = await spawnAndValidate<PluginDescribe>(commandPath, ['describe'], 'describe.schema.json', env);
+    const approved = pluginProtocolVersion(record);
+    const output = await spawnJson(commandPath, ['describe'], env);
+    if (!output.ok) return output;
+    // A plugin approved as one version never gets another version's
+    // behaviour without a new review (ADR-0055 clause 11). Output without a
+    // version fails the schema check below instead.
+    const declared = declaredProtocolVersion(output.value);
+    if (declared.ok ? declared.version !== approved : declared.reason === 'unsupported') {
+      const now = declared.ok
+        ? `declares protocol version ${declared.version}, but you approved it as version ${approved}`
+        : declared.message;
+      return disableForReview(record, `The plugin now ${now}`);
+    }
+    const result = validated<PluginDescribe>(output, 'describe.schema.json', approved);
     if (result.ok) describes.set(record.path, { key: hashKey(record), value: result.value });
     return result;
   };
@@ -146,12 +168,7 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
 
     const hashes = await hashPluginFiles(record);
     if (hashes.commandPath === null || !hashesMatch(record, hashes, record.approvedHashes)) {
-      try {
-        await deps.getStore().updatePlugin(record.path, { enabled: false });
-      } catch {
-        return fail('NEEDS_REVIEW', 'A plugin file is missing or changed since approval, and the app could not save the plugin as disabled.');
-      }
-      return fail('NEEDS_REVIEW', 'A plugin file is missing or changed since approval, so the app disabled the plugin.');
+      return disableForReview(record, 'A plugin file is missing or changed since approval');
     }
     const { commandPath } = hashes;
 
@@ -183,17 +200,12 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
     // path can be read as another option.
     const args = ['status', '--view', viewId, ...(repoRealpath === undefined ? [] : ['--repo', repoRealpath])];
     const env = pluginSettingsEnv(describe, record);
-    const result = await spawnAndValidate<PluginStatus>(commandPath, args, 'status.schema.json', env);
+    const output = await spawnJson(commandPath, args, env);
+    if (!output.ok) return output;
+    const result = validated<PluginStatus>(output, 'status.schema.json', pluginProtocolVersion(record));
     if (!result.ok) return result;
-
-    const pages = new Set(
-      describe.contributions.filter((contribution) => PAGE_KINDS.has(contribution.kind)).map((contribution) => contribution.id),
-    );
-    const badAction = (result.value.actions ?? []).findIndex((action) => !pages.has(action.target.page));
-    if (badAction !== -1) {
-      return fail('SCHEMA', `/actions/${badAction}/target/page names no repo.page or nav.page in the latest describe`);
-    }
-    return result;
+    const badTarget = actionTargetError(describe, result.value);
+    return badTarget === null ? result : fail('SCHEMA', badTarget);
   };
 
   return {
@@ -234,12 +246,24 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
  * validation as `runPlugin` but without the stored, enabled and hash checks.
  * Call it only after the user confirms the full-rights warning (ADR-0047
  * clause 5).
+ *
+ * `version` picks the schemas. With `'declared'`, the output's own
+ * `protocolVersion` picks them: a version `protocol/version.json` doesn't list
+ * gives `REFUSED`, and output with no version gives `SCHEMA`.
  */
-export function describeForReview(absPath: string): Promise<PluginRunResult<PluginDescribe>> {
-  if (typeof absPath !== 'string' || !path.isAbsolute(absPath)) {
-    return Promise.resolve(fail('SPAWN', 'The plugin path is not absolute.'));
-  }
-  return spawnAndValidate<PluginDescribe>(absPath, ['describe'], 'describe.schema.json', EMPTY_SETTINGS_ENV);
+export async function describeForReview(
+  absPath: string,
+  version: ProtocolVersion | 'declared' = 0,
+): Promise<PluginRunResult<PluginDescribe>> {
+  if (typeof absPath !== 'string' || !path.isAbsolute(absPath)) return fail('SPAWN', 'The plugin path is not absolute.');
+  const output = await spawnJson(absPath, ['describe'], EMPTY_SETTINGS_ENV);
+  if (!output.ok) return output;
+  if (version !== 'declared') return validated<PluginDescribe>(output, 'describe.schema.json', version);
+  const declared = declaredProtocolVersion(output.value);
+  if (declared.ok) return validated<PluginDescribe>(output, 'describe.schema.json', declared.version);
+  return declared.reason === 'unsupported'
+    ? fail('REFUSED', `The plugin ${declared.message}.`, output.stderr)
+    : fail('SCHEMA', declared.message, output.stderr);
 }
 
 /** The variable that carries a plugin's settings values, documented in `protocol/SPEC.md`. */
@@ -260,23 +284,28 @@ export function pluginSettingsEnv(describe: PluginDescribe | null, record: Plugi
   return { [PLUGIN_SETTINGS_ENV]: JSON.stringify(values) };
 }
 
-async function spawnAndValidate<T>(
-  commandPath: string,
-  args: string[],
-  schemaName: string,
-  settingsEnv: SettingsEnv,
-): Promise<PluginRunResult<T>> {
+interface JsonOutput {
+  ok: true;
+  /** Parsed stdout, not yet validated. */
+  value: unknown;
+  stderr: string;
+}
+
+/** Runs the plugin and parses its stdout as JSON. */
+async function spawnJson(commandPath: string, args: string[], settingsEnv: SettingsEnv): Promise<JsonOutput | Failure> {
   const run = await spawnPlugin(commandPath, args, settingsEnv);
   if (!run.ok) return run;
-  let value: unknown;
   try {
-    value = JSON.parse(run.stdout);
+    return { ok: true, value: JSON.parse(run.stdout), stderr: run.stderr };
   } catch {
     return fail('NOT_JSON', 'The plugin printed stdout that is not JSON.', run.stderr);
   }
-  const [first] = validate(schemaName, value);
-  if (first !== undefined) return fail('SCHEMA', `${first.path || '(root)'} ${first.message}`, run.stderr);
-  return { ok: true, value: value as T };
+}
+
+/** Checks `output` against the `schemaName` schema of protocol `version` only. */
+function validated<T>(output: JsonOutput, schemaName: string, version: ProtocolVersion): PluginRunResult<T> {
+  const outcome = validateProtocol(schemaName, output.value, version);
+  return outcome.ok ? { ok: true, value: output.value as T } : fail('SCHEMA', validationErrorText(outcome), output.stderr);
 }
 
 /** Starts the plugin and collects its output, or returns why the run failed. */

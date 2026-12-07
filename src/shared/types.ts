@@ -1,5 +1,9 @@
 // Types shared by the main process, the preload and the renderer.
 
+import type { ProtocolVersion } from '../../protocol/validate.mjs';
+
+export type { ProtocolVersion };
+
 /**
  * The one definition of the project types (ADR-0041 clause 1). The marker
  * files for each live in `src/main/project/detectProjectTypes.ts`.
@@ -405,6 +409,14 @@ export interface PluginRecord {
   enabled: boolean;
   approvedHashes: PluginApprovedHashes | null;
   /**
+   * The protocol version that the `describe` the user approved declared
+   * (ADR-0055 clause 11). `updatePlugin` and loading leave it out for version
+   * 0, and a record without it reads as 0, since records stored before
+   * version 1 existed are all version 0. Read it with `pluginProtocolVersion` in
+   * `src/main/persistence/settingsStore.ts`.
+   */
+  protocolVersion?: ProtocolVersion;
+  /**
    * The values the user saved in the plugin's `settings.section`, keyed by
    * field id. It may hold ids the plugin's latest `describe` no longer
    * declares; main keeps them stored but never shows or sends them (ADR-0049
@@ -475,11 +487,14 @@ export const PLUGIN_STDERR_CAP_CHARS = 4096;
  * - `SPAWN`: the process could not start.
  * - `STALE`: the plugin is not stored or not enabled, or the view or repo is
  *   not in the latest `describe` or scan. Main started nothing.
- * - `NEEDS_REVIEW`: a plugin file is missing or changed since approval. Main
- *   disabled the plugin and started nothing (ADR-0047 clause 7).
+ * - `NEEDS_REVIEW`: a plugin file is missing or changed since approval, or its
+ *   `describe` now declares a protocol version other than the approved one.
+ *   Main disabled the plugin and ran nothing more (ADR-0047 clause 7, ADR-0055
+ *   clause 11).
  * - `REFUSED`: the plugin's files can't be reviewed, for example a missing
- *   command file. Main started nothing. Only the Settings review flow shows it,
- *   for a `refused` review stage.
+ *   command file, or its `describe` declares a protocol version the app
+ *   doesn't support. Only the Settings review flow shows it, for a `refused`
+ *   review stage.
  */
 export type PluginRunErrorKind =
   | 'TIMEOUT'

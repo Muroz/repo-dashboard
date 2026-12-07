@@ -15,7 +15,6 @@ import { createHash } from 'node:crypto';
 import type { Stats } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { createValidator } from '../../../protocol/validate.mjs';
 import type {
   PluginApprovedHashes,
   PluginChangeResult,
@@ -23,19 +22,18 @@ import type {
   PluginKind,
   PluginRecord,
   PluginReview,
+  ProtocolVersion,
 } from '../../shared/types';
 import type { SettingsStore } from '../persistence/settingsStore';
 import { hashPluginFile, readPluginFileCapped } from './pluginFiles';
 import { MANIFEST_FILE, MANIFEST_MAX_BYTES } from './pluginHash';
-import { PROTOCOL_SCHEMAS } from './protocolSchemas';
+import { declaredProtocolVersion, validateProtocol, validationErrorText } from './protocolSchemas';
 import { describeForReview } from './runner';
 import { ensureShellEnv } from './shellEnv';
 import { dropPlugin } from './statusCache';
 
 export { MANIFEST_MAX_BYTES };
 export { contributionApplies, type ContributionWhen } from './contributionApplies';
-
-const validate = createValidator(PROTOCOL_SCHEMAS);
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
@@ -65,8 +63,10 @@ export interface PluginRegistry {
    */
   confirmWarning(pluginPath: string): Promise<PluginReview>;
   /**
-   * Stores `enabled: true` and `reviewedHashes`, then starts loading the login
-   * shell environment, only when the plugin's files still hash to
+   * Stores `enabled: true`, `reviewedHashes` and the protocol version that the
+   * reviewed describe declares, then starts loading the login shell
+   * environment. It runs no setup or health check (ADR-0057 clause 13). It
+   * does this only when the plugin's files still hash to
    * `reviewedHashes`. A folder's manifest must also still pass the review
    * checks. Otherwise returns `NEEDS_REVIEW`, or `STALE` for a path that is not
    * stored, and changes nothing.
@@ -86,16 +86,23 @@ export interface PluginRegistry {
 }
 
 type FolderCheck =
-  | { ok: true; describe: PluginDescribe; commandPath: string; hashes: { command: string; manifest: string } }
+  | {
+      ok: true;
+      describe: PluginDescribe;
+      version: ProtocolVersion;
+      commandPath: string;
+      hashes: { command: string; manifest: string };
+    }
   | { ok: false; message: string };
 
 const refuse = (message: string): { ok: false; message: string } => ({ ok: false, message });
 
 /**
  * Runs the folder checks of ADR-0047 clause 4: the manifest is JSON that
- * passes `manifest.schema.json`, and the realpath of its `command` is a file
- * inside the folder's realpath. The manifest hash comes from the same bytes
- * that were parsed.
+ * declares a supported protocol version and passes that version's
+ * `manifest.schema.json`, and the realpath of its `command` is a file inside
+ * the folder's realpath. The manifest hash comes from the same bytes that were
+ * parsed.
  */
 async function checkFolder(folder: string): Promise<FolderCheck> {
   const bytes = await readPluginFileCapped(path.join(folder, MANIFEST_FILE), MANIFEST_MAX_BYTES);
@@ -107,8 +114,18 @@ async function checkFolder(folder: string): Promise<FolderCheck> {
   } catch {
     return refuse(`${MANIFEST_FILE} is not JSON.`);
   }
-  const [first] = validate('manifest.schema.json', manifest);
-  if (first !== undefined) return refuse(`${MANIFEST_FILE} breaks the manifest schema: ${first.path || '(root)'} ${first.message}`);
+  // The declared version is hostile; it only picks one of the supported
+  // schema sets (ADR-0055 clause 12).
+  const declared = declaredProtocolVersion(manifest);
+  if (!declared.ok) {
+    return refuse(
+      declared.reason === 'unsupported'
+        ? `${MANIFEST_FILE} ${declared.message}.`
+        : `${MANIFEST_FILE} breaks the manifest schema: ${declared.message}`,
+    );
+  }
+  const outcome = validateProtocol('manifest.schema.json', manifest, declared.version);
+  if (!outcome.ok) return refuse(`${MANIFEST_FILE} breaks the manifest schema: ${validationErrorText(outcome)}`);
 
   const { command } = manifest as { command: string };
   let realFolder: string;
@@ -129,6 +146,7 @@ async function checkFolder(folder: string): Promise<FolderCheck> {
   return {
     ok: true,
     describe: manifest as PluginDescribe,
+    version: declared.version,
     commandPath: realCommand,
     hashes: { command: commandHash, manifest: sha256(bytes) },
   };
@@ -172,6 +190,13 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
 
   const stale = (pluginPath: string): PluginReview => ({ stage: 'refused', path: pluginPath, error: 'STALE', message: STALE_MESSAGE });
   const refused = (pluginPath: string, message: string): PluginReview => ({ stage: 'refused', path: pluginPath, error: 'REFUSED', message });
+
+  // Drops the session's cached results and pinned describes for the path.
+  const forget = (pluginPath: string): void => {
+    dropPlugin(pluginPath);
+    reviewed.delete(pluginPath);
+    confirmed.delete(pluginPath);
+  };
 
   const changed = (result: { ok: boolean }): PluginChangeResult =>
     result.ok ? { ok: true } : { ok: false, error: 'STALE', message: STALE_MESSAGE };
@@ -220,9 +245,22 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
       // shown describe started, not as it is later.
       const command = isExecutableFile(await statOrNull(pluginPath)) ? await hashPluginFile(pluginPath) : null;
       if (command === null) return refused(pluginPath, 'The plugin file is missing or is not an executable file.');
-      const result = await describeForReview(pluginPath);
+      const result = await describeForReview(pluginPath, 'declared');
       if (result.ok) confirmed.set(pluginPath, { hashes: { command }, describe: result.value });
       else confirmed.delete(pluginPath);
+      // `describeForReview` gives REFUSED only for an unsupported protocol
+      // version. The add stored the executable before its describe could run
+      // (ADR-0047 clause 5), so a record never approved is removed to leave
+      // nothing stored, as a refused folder does (ADR-0055 clause 1). The
+      // check runs inside the write queue, so an approval that lands first
+      // keeps its record. An approved record keeps its settings and is
+      // disabled instead.
+      if (!result.ok && result.kind === 'REFUSED') {
+        const removed = await deps.getStore().removePlugin(pluginPath, (current) => current.approvedHashes === null);
+        if (!removed.ok) await deps.getStore().updatePlugin(pluginPath, { enabled: false });
+        forget(pluginPath);
+        return refused(pluginPath, result.message);
+      }
       return { stage: 'review', path: pluginPath, kind: 'executable', commandPath: pluginPath, result, hashes: { command } };
     },
 
@@ -252,7 +290,12 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
       }
       if (!sameHashes(current, reviewedHashes)) return needsReview;
 
-      const result = await deps.getStore().updatePlugin(pluginPath, { enabled: true, approvedHashes: current });
+      // Each describe here passed the schemas of the version it declares
+      // (ADR-0055 clause 11). With no confirmed describe, the app stores
+      // version 0, so the runner disables the plugin if its describe declares
+      // another version.
+      const protocolVersion: ProtocolVersion = describe === null ? 0 : (describe.protocolVersion as ProtocolVersion);
+      const result = await deps.getStore().updatePlugin(pluginPath, { enabled: true, approvedHashes: current, protocolVersion });
       if (!result.ok) return { ok: false, error: 'STALE', message: STALE_MESSAGE };
       if (describe === null) reviewed.delete(pluginPath);
       else reviewed.set(pluginPath, { hashes: current, describe });
@@ -272,9 +315,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
 
     async remove(pluginPath) {
       const result = await deps.getStore().removePlugin(pluginPath);
-      dropPlugin(pluginPath);
-      reviewed.delete(pluginPath);
-      confirmed.delete(pluginPath);
+      forget(pluginPath);
       return changed(result);
     },
 

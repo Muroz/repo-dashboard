@@ -1,6 +1,6 @@
 # Repo Dashboard plugin protocol
 
-This is the protocol between Repo Dashboard and its plugins, in version 0 and in [version 1](#version-1). `protocol/version.json` holds the version number, and no other file defines it. The protocol version is separate from the app version in `package.json` ([ADR-0046](../docs/flow/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md)).
+This is the protocol between Repo Dashboard and its plugins, in version 0 and in [version 1](#version-1). `protocol/version.json` lists the supported versions in `supported`, and no other file defines them. The protocol version is separate from the app version in `package.json` ([ADR-0046](../docs/flow/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md)).
 
 A plugin is any executable that answers two verbs, `describe` and `status`, as a short-lived process that prints one JSON value. A plugin returns data, never UI. The app draws that data with its own components ([ADR-0049](../docs/flow/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)).
 
@@ -10,7 +10,7 @@ The JSON Schemas in `schemas/` are the contract. Where this prose and a schema d
 
 | Path | What it holds |
 | --- | --- |
-| `version.json` | The protocol version, `0`. |
+| `version.json` | The supported protocol versions, `0` and `1`. |
 | `schemas/describe.schema.json` | The output of `describe`. |
 | `schemas/status.schema.json` | The output of `status`. |
 | `schemas/manifest.schema.json` | The `dashboard-plugin.json` file of a folder plugin. |
@@ -204,6 +204,14 @@ Version 1 adds actions, which start long-running jobs, and three primitives that
 
 The version 1 schema set is every version 0 file, with each file in `schemas/v1/` taking the place of the version 0 file of the same name. So in version 1, `describe.schema.json` and `status.schema.json` are the files in `schemas/v1/`, the seven version 0 primitives are unchanged, and `manifest.schema.json` checks a manifest against the version 1 describe. The set also holds the version 0 describe under the name `v0/describe.schema.json`, and the version 1 describe takes every version 0 field from it by `$ref`. Fixture names follow the version 0 rule, under `fixtures/v1/`.
 
+### Which version applies
+
+Your `describe`, or a folder plugin's manifest, declares one version in `protocolVersion`. The app and `plugin-check` validate every output of the plugin against that version's schemas only ([ADR-0055](../docs/flow/adr/0055-protocol-version-1-lives-in-protocol-beside-an-unc.md) clause 6):
+
+- **When you add a plugin.** A version that `version.json` doesn't list is refused, and the app stores nothing. For a folder plugin the manifest's version decides at once. An executable runs `describe` only after you confirm the full-rights warning, so the app refuses it then and removes the record the add made.
+- **On approval.** The app stores the version that the reviewed `describe` declared.
+- **Later calls.** When a `describe` declares any other version, the app disables the plugin, runs nothing more and shows it as needing review. A plugin approved as version 0 never gets version 1 behaviour without a new review (clause 11).
+
 ### Actions in describe
 
 A version 1 `describe` holds every version 0 field, with `protocolVersion` exactly `1`, plus an optional `actions` array. An action is a job that the user can start. Each action has these fields, and no others:
@@ -223,7 +231,7 @@ A version 1 `describe` holds every version 0 field, with `protocolVersion` exact
 
 In version 1, a `status` action's `target` holds exactly one key: `page`, as in version 0, or `run`. `{ "run": "<action id>" }` starts the action with that id. Both ids match `^[a-z0-9][a-z0-9-]*$`. A target with both keys, with neither or with any other key fails the schema, such as `{ "url": "https://example.com" }`. A card still shows at most two actions.
 
-The schema checks only the shape. A `run` id must also name an action with `repo` scope in the same plugin's `describe` ([ADR-0058](../docs/flow/adr/0058-decision-progress-and-thread-render-as-fixed-app-c.md) clause 3), which the schema can't check.
+The schema checks only the shape. A `run` id must also name an action with `repo` scope in the same plugin's `describe` ([ADR-0058](../docs/flow/adr/0058-decision-progress-and-thread-render-as-fixed-app-c.md) clause 3). The schema can't check this, so the app checks it against the plugin's latest `describe` and shows an error card when it fails.
 
 ### Status in version 1
 
@@ -365,7 +373,12 @@ The output matches `message.schema.json`: exactly `{ "protocolVersion": 1 }`, wi
 
 When a change makes a fixture that used to pass now fail, or removes a field, it is a breaking change. It must do both of these ([ADR-0046](../docs/flow/adr/0046-plugin-protocol-version-0-lives-in-protocol-as-the.md) clause 8):
 
-1. Raise `protocolVersion` in `version.json`, and the `const` in `describe.schema.json` and `status.schema.json` with it.
+1. Add a new version to `supported` in `version.json`, with its own schema set beside the existing ones. Existing versions and their schemas stay as they are. The app and `plugin-check` accept the version only after you also change these files:
+   - **New schemas.** Each verb schema with a `protocolVersion` property sets it to a `const` of the new number.
+   - **`protocol/validate.mjs`.** `loadProtocolSchemas` returns the new set under its number.
+   - **`protocol/validate.d.mts`.** The `ProtocolVersion` type includes the number.
+   - **`src/main/plugins/protocolSchemas.ts`.** The app's bundled schema map holds the new set under its number.
+   - **`src/main/persistence/settingsStore.ts`.** `isPluginRecord` and the read that normalizes plugin records keep a stored `protocolVersion` of the new number.
 2. Add a note to the changelog below that names the version and says what an existing plugin must change.
 
 A change that only accepts more, such as a new optional field, keeps the version. A reviewer decides whether a change breaks compatibility.

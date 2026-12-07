@@ -30,11 +30,13 @@ import {
   type PluginReview,
 } from '../../src/main/plugins/registry';
 import { pluginContributions } from '../../src/main/plugins/pluginIpc';
+import { actionTargetError } from '../../src/main/plugins/actionTargets';
+import { validateProtocol } from '../../src/main/plugins/protocolSchemas';
 import { ensureShellEnv } from '../../src/main/plugins/shellEnv';
 import { detectProjectTypes } from '../../src/main/project/detectProjectTypes';
 import { runScan } from '../../src/main/scan/orchestrator';
 import { walkRoots, type FoundRepo } from '../../src/main/scan/walker';
-import type { PluginRecord, ScanEvent } from '../../src/shared/types';
+import type { PluginRecord, PluginStatus, ScanEvent } from '../../src/shared/types';
 import { createFixture } from '../main/scan/fixtures';
 import { SCRIPT_TEST_TIMEOUT_MS } from '../scriptTimeout';
 
@@ -857,6 +859,214 @@ describe('contributionApplies', () => {
         await fixture.cleanup();
       }
     });
+  });
+});
+
+describe('protocol versions (ADR-0055 clauses 1 and 11)', () => {
+  const DESCRIBE_V1 = { ...DESCRIBE, protocolVersion: 1, actions: [{ id: 'build', label: 'Build', scope: 'repo' }] };
+  const UNSUPPORTED = 'declares protocol version 2, but this app supports only versions 0 and 1.';
+
+  it('refuses a folder whose manifest declares version 2 with a message, stores nothing and spawns nothing', async () => {
+    const { registry, store } = await setup();
+    const { folder, manifestFile } = folderPlugin();
+    writeFileSync(manifestFile, JSON.stringify({ ...MANIFEST, protocolVersion: 2 }));
+    await expect(registry.addPickedPlugin(folder)).resolves.toEqual({ ok: false, message: `dashboard-plugin.json ${UNSUPPORTED}` });
+    expect(store.get().plugins).toEqual([]);
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('refuses a folder whose manifest declares no version', async () => {
+    const { registry, store } = await setup();
+    const { folder, manifestFile } = folderPlugin();
+    writeFileSync(manifestFile, JSON.stringify({ ...MANIFEST, protocolVersion: undefined }));
+    await expect(registry.addPickedPlugin(folder)).resolves.toEqual({
+      ok: false,
+      message: 'dashboard-plugin.json breaks the manifest schema: /protocolVersion must be one of [0,1]',
+    });
+    expect(store.get().plugins).toEqual([]);
+  });
+
+  it.each([
+    [2, 'declares protocol version 2'],
+    [-1, 'declares protocol version -1'],
+    [0.5, 'declares protocol version 0.5'],
+    ['1', 'declares protocol version of type string'],
+    [null, 'declares protocol version of type null'],
+  ])('refuses an executable whose describe declares %j at the review step and stores nothing', async (declared, shown) => {
+    const { registry, store } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'), { ...DESCRIBE, protocolVersion: declared });
+    await registry.addPickedPlugin(stub.file);
+    await expect(registry.confirmWarning(stub.file)).resolves.toEqual({
+      stage: 'refused',
+      path: stub.file,
+      error: 'REFUSED',
+      message: `The plugin ${shown}, but this app supports only versions 0 and 1.`,
+    });
+    expect(store.get().plugins).toEqual([]);
+    expect(registry.reviewedDescribe(stub.file, { command: shaOf(stub.file) })).toBeNull();
+    // With the record gone, the review is stale, so nothing can approve it.
+    await expect(registry.approve(stub.file, { command: shaOf(stub.file) })).resolves.toMatchObject({ ok: false, error: 'STALE' });
+  });
+
+  it.each([
+    ['enabled', false],
+    ['disabled by the user', true],
+  ])('keeps an approved executable that is %s and now declares version 2, disabled with its settings', async (_case, disableFirst) => {
+    const { registry, store } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'), DESCRIBE);
+    await registry.addPickedPlugin(stub.file);
+    const approvedHashes = hashesOf(await registry.confirmWarning(stub.file));
+    await registry.approve(stub.file, approvedHashes);
+    await store.setPluginSettingValue(stub.file, 'token', 'kept');
+    if (disableFirst) await registry.disable(stub.file);
+    else expect(registry.reviewedDescribe(stub.file, approvedHashes)).not.toBeNull();
+
+    writeStub(stub.file, { ...DESCRIBE, protocolVersion: 2 });
+    await expect(registry.confirmWarning(stub.file)).resolves.toMatchObject({ stage: 'refused', error: 'REFUSED' });
+    expect(recordOf(store, stub.file)).toMatchObject({ enabled: false, approvedHashes, settings: { token: 'kept' } });
+    expect(registry.reviewedDescribe(stub.file, approvedHashes)).toBeNull();
+  });
+
+  it('keeps the record when an approval lands in the write queue before the refusal removes it', async () => {
+    const approvedHashes = { command: 'a'.repeat(64) };
+    const { registry, store } = await setup((inner) => ({
+      ...inner,
+      async removePlugin(pluginPath, accepts) {
+        await inner.updatePlugin(pluginPath, { enabled: true, approvedHashes });
+        return inner.removePlugin(pluginPath, accepts);
+      },
+    }));
+    const stub = writeStub(path.join(tempDir(), 'tool'), { ...DESCRIBE, protocolVersion: 2 });
+    await registry.addPickedPlugin(stub.file);
+    await expect(registry.confirmWarning(stub.file)).resolves.toMatchObject({ stage: 'refused', error: 'REFUSED' });
+    expect(recordOf(store, stub.file)).toMatchObject({ enabled: false, approvedHashes });
+  });
+
+  it.each([
+    ['0', DESCRIBE, undefined],
+    ['1', DESCRIBE_V1, 1],
+  ])('takes a folder that declares %s to the review screen and stores that version on approval', async (_case, describeOut, stored) => {
+    const { registry, store } = await setup();
+    const { folder, manifestFile } = folderPlugin();
+    writeFileSync(manifestFile, JSON.stringify({ ...describeOut, command: 'bin/plugin' }));
+    await expect(registry.addPickedPlugin(folder)).resolves.toEqual({ ok: true, kind: 'folder' });
+    const review = await registry.getReview(folder);
+    expect(review).toMatchObject({ stage: 'review', result: { ok: true, value: { protocolVersion: describeOut.protocolVersion } } });
+    await expect(registry.approve(folder, hashesOf(review))).resolves.toEqual({ ok: true });
+    expect(recordOf(store, folder)?.protocolVersion).toBe(stored);
+  });
+
+  it.each([
+    ['0', DESCRIBE, undefined],
+    ['1', DESCRIBE_V1, 1],
+  ])('takes an executable that declares %s to the review screen and stores that version on approval', async (_case, describeOut, stored) => {
+    const { registry, store } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'), describeOut);
+    await registry.addPickedPlugin(stub.file);
+    const review = await registry.confirmWarning(stub.file);
+    expect(review).toMatchObject({ stage: 'review', result: { ok: true, value: describeOut } });
+    await expect(registry.approve(stub.file, hashesOf(review))).resolves.toEqual({ ok: true });
+    expect(recordOf(store, stub.file)?.protocolVersion).toBe(stored);
+  });
+
+  it('stores version 0 when an executable approved as version 1 is approved again without a confirmed describe', async () => {
+    const { registry, store } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'), DESCRIBE_V1);
+    await registry.addPickedPlugin(stub.file);
+    await registry.approve(stub.file, hashesOf(await registry.confirmWarning(stub.file)));
+    expect(recordOf(store, stub.file)?.protocolVersion).toBe(1);
+    writeStub(stub.file, { ...DESCRIBE_V1, name: 'Changed' });
+    await expect(registry.approve(stub.file, { command: shaOf(stub.file) })).resolves.toEqual({ ok: true });
+    expect(recordOf(store, stub.file)).not.toHaveProperty('protocolVersion');
+  });
+
+  it('refuses a version 1 manifest that breaks the version 1 schema', async () => {
+    const { registry } = await setup();
+    const { folder, manifestFile } = folderPlugin();
+    writeFileSync(manifestFile, JSON.stringify({ ...DESCRIBE_V1, actions: [{ id: 'build', label: 'Build' }], command: 'bin/plugin' }));
+    await expect(registry.addPickedPlugin(folder)).resolves.toEqual({
+      ok: false,
+      message: 'dashboard-plugin.json breaks the manifest schema: /actions/0/scope is required',
+    });
+  });
+
+  // ADR-0057 clause 13: enabling runs no setup or health check.
+  it.each([
+    ['a folder', 0],
+    ['an executable', 1],
+  ])('spawns nothing when enabling %s beyond the describe its review ran', async (kind, reviewSpawns) => {
+    const { registry, store } = await setup();
+    let pluginPath: string;
+    let review: PluginReview;
+    if (kind === 'a folder') {
+      const { folder, manifestFile } = folderPlugin();
+      writeFileSync(manifestFile, JSON.stringify({ ...DESCRIBE_V1, command: 'bin/plugin' }));
+      pluginPath = folder;
+      await registry.addPickedPlugin(pluginPath);
+      review = await registry.getReview(pluginPath);
+    } else {
+      pluginPath = writeStub(path.join(tempDir(), 'tool'), DESCRIBE_V1).file;
+      await registry.addPickedPlugin(pluginPath);
+      review = await registry.confirmWarning(pluginPath);
+    }
+    expect(spawnSpy).toHaveBeenCalledTimes(reviewSpawns);
+    await expect(registry.approve(pluginPath, hashesOf(review))).resolves.toEqual({ ok: true });
+    expect(recordOf(store, pluginPath)?.enabled).toBe(true);
+    expect(spawnSpy).toHaveBeenCalledTimes(reviewSpawns);
+  });
+});
+
+// ADR-0058 clause 3. The runner applies the same check to each status call;
+// `test/unit/pluginRunner.test.ts` covers that wiring.
+describe('status action targets against the approved describe', () => {
+  const actionsDescribe = (actions: unknown[]) => ({ ...DESCRIBE, protocolVersion: 1, actions });
+
+  /** The describe the registry keeps after approving an executable that prints `describeOut`. */
+  async function approvedDescribe(describeOut: unknown) {
+    const { registry } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'), describeOut);
+    await registry.addPickedPlugin(stub.file);
+    const hashes = hashesOf(await registry.confirmWarning(stub.file));
+    await registry.approve(stub.file, hashes);
+    const reviewed = registry.reviewedDescribe(stub.file, hashes);
+    if (reviewed === null) throw new Error('no reviewed describe');
+    return reviewed;
+  }
+
+  // The v1 status schema allows `{ run }`, which `PluginStatus` doesn't type.
+  const runStatus = (version: number) =>
+    ({ protocolVersion: version, primitives: [], actions: [{ label: 'Build', target: { run: 'a' } }] }) as unknown as PluginStatus;
+  const runError = '/actions/0/target/run names no action with repo scope in the latest describe';
+
+  it('accepts a version 1 run target that names a declared action with repo scope', async () => {
+    const describeOut = await approvedDescribe(actionsDescribe([{ id: 'a', label: 'A', scope: 'repo' }]));
+    expect(validateProtocol('status.schema.json', runStatus(1), 1)).toEqual({ ok: true });
+    expect(actionTargetError(describeOut, runStatus(1))).toBeNull();
+  });
+
+  it.each([
+    ['is undeclared', actionsDescribe([{ id: 'b', label: 'B', scope: 'repo' }])],
+    ['has scope none', actionsDescribe([{ id: 'a', label: 'A', scope: 'none' }])],
+    ['is missing because describe declares no actions', { ...DESCRIBE, protocolVersion: 1 }],
+  ])('gives an error for a version 1 run target whose action %s', async (_case, describeOut) => {
+    expect(actionTargetError(await approvedDescribe(describeOut), runStatus(1))).toBe(runError);
+  });
+
+  it('gives an error for a page target that names no page, after an accepted action', async () => {
+    const describeOut = await approvedDescribe(actionsDescribe([{ id: 'a', label: 'A', scope: 'repo' }]));
+    const status = {
+      ...runStatus(1),
+      actions: [
+        { label: 'Build', target: { run: 'a' } },
+        { label: 'Open', target: { page: 'card' } },
+      ],
+    } as unknown as PluginStatus;
+    expect(actionTargetError(describeOut, status)).toBe('/actions/1/target/page names no repo.page or nav.page in the latest describe');
+  });
+
+  it('fails version 0 validation for a version 0 status with a run target', () => {
+    expect(validateProtocol('status.schema.json', runStatus(0), 0)).toMatchObject({ ok: false, error: 'schema mismatch' });
+    expect(validateProtocol('status.schema.json', { ...runStatus(0), actions: [] }, 0)).toEqual({ ok: true });
   });
 });
 

@@ -75,6 +75,53 @@ function schemaFileNames(folder) {
 }
 
 /**
+ * Reads `version.json` and the schema set of each version it lists from the
+ * protocol folder `protocolDir`. Version 0 is `schemas/` with its primitives.
+ * Version 1 is the version 0 set with each file in `schemas/v1/` in place of
+ * its namesake, plus the version 0 describe as `v0/describe.schema.json`
+ * (ADR-0055 clauses 2 and 3). Throws when `version.json` lists a version this
+ * function has no set for.
+ */
+export function loadProtocolSchemas(protocolDir) {
+  const { supported } = JSON.parse(readFileSync(join(protocolDir, 'version.json'), 'utf8'));
+  const schemasDir = join(protocolDir, 'schemas');
+  const v0 = loadSchemas(schemasDir);
+  const known = {
+    0: v0,
+    1: { ...v0, ...loadSchemas(join(schemasDir, 'v1')), 'v0/describe.schema.json': v0['describe.schema.json'] },
+  };
+  const schemaSets = {};
+  for (const version of supported) {
+    if (!Object.hasOwn(known, version)) throw new Error(`No schema set for protocol version ${version}`);
+    schemaSets[version] = known[version];
+  }
+  return { supported, schemaSets };
+}
+
+/**
+ * Builds one validator per version in `supported`, from `schemaSets[version]`,
+ * and throws as `createValidator` does, or when a version has no set. Returns
+ * `validate(schemaName, value, version)`, which checks `value` against that
+ * version's set only (ADR-0055 clause 6). For a `version` not in `supported`,
+ * including a missing one, it returns
+ * `{ ok: false, error: 'unsupported protocol version' }` without validating.
+ */
+export function createProtocolValidator(supported, schemaSets) {
+  // A Map compares keys with SameValueZero, so the string '1' never matches 1.
+  const validators = new Map();
+  for (const version of supported) {
+    if (!Object.hasOwn(schemaSets, version)) throw new Error(`No schema set for protocol version ${version}`);
+    validators.set(version, createValidator(schemaSets[version]));
+  }
+  return function validate(schemaName, value, version) {
+    const check = validators.get(version);
+    if (check === undefined) return { ok: false, error: 'unsupported protocol version' };
+    const errors = check(schemaName, value);
+    return errors.length === 0 ? { ok: true } : { ok: false, error: 'schema mismatch', errors };
+  };
+}
+
+/**
  * Checks every schema up front and throws on an unsupported keyword, a bad
  * keyword value, a `$ref` to a file not in `schemas` or a pointer that lands
  * on no object, or a `$ref` cycle. Then
