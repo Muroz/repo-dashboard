@@ -9,7 +9,6 @@ import {
   rmSync,
   statSync,
   symlinkSync,
-  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -345,14 +344,20 @@ describe('example plugin sample job', () => {
 
   /**
    * Moves the job's clock back by `ms`, as if that much time had passed, so the
-   * test needn't wait. It edits the state file that jobState.mjs writes.
+   * test needn't wait. It edits the job file and action files that jobState.mjs
+   * writes, which the plugin itself never rewrites.
    */
   function age(stateDir: string, jobId: string, ms: number): void {
-    const file = join(stateDir, `${jobId}.json`);
-    const job = JSON.parse(readFileSync(file, 'utf8')) as { startedAt: number; answer: { at: number } | null };
+    const jobFile = join(stateDir, `${jobId}.json`);
+    const job = JSON.parse(readFileSync(jobFile, 'utf8')) as { startedAt: number };
     job.startedAt -= ms;
-    if (job.answer !== null) job.answer.at -= ms;
-    writeFileSync(file, JSON.stringify(job));
+    writeFileSync(jobFile, JSON.stringify(job));
+    for (let seq = 1; existsSync(join(stateDir, `${jobId}.${seq}.json`)); seq += 1) {
+      const actionFile = join(stateDir, `${jobId}.${seq}.json`);
+      const action = JSON.parse(readFileSync(actionFile, 'utf8')) as { at: number };
+      action.at -= ms;
+      writeFileSync(actionFile, JSON.stringify(action));
+    }
   }
 
   /** Starts a sample job and follows it to its decision. Returns the job id and every event so far. */
@@ -381,17 +386,17 @@ describe('example plugin sample job', () => {
     expect(start(stateDir)).not.toBe(jobId);
   });
 
-  it('keeps state under <tmpdir>/repo-dashboard-example-plugin when EXAMPLE_PLUGIN_STATE_DIR is unset or empty', () => {
-    const fakeTmp = tempDir();
+  it('keeps state under <home>/.repo-dashboard-example-plugin when EXAMPLE_PLUGIN_STATE_DIR is unset or empty', () => {
+    const fakeHome = tempDir();
     for (const stateEnv of [undefined, '']) {
-      const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: fakeTmp, EXAMPLE_PLUGIN_STATE_DIR: stateEnv };
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: fakeHome, EXAMPLE_PLUGIN_STATE_DIR: stateEnv };
       if (stateEnv === undefined) delete env.EXAMPLE_PLUGIN_STATE_DIR;
       const result = spawnSync(pluginPath, ['run', 'sample-global'], { encoding: 'utf8', env });
       expect(result.status).toBe(0);
       const { jobId } = JSON.parse(result.stdout) as { jobId: string };
-      expect(existsSync(join(fakeTmp, 'repo-dashboard-example-plugin', `${jobId}.json`))).toBe(true);
+      expect(existsSync(join(fakeHome, '.repo-dashboard-example-plugin', `${jobId}.json`))).toBe(true);
     }
-    expect(statSync(join(fakeTmp, 'repo-dashboard-example-plugin')).mode & 0o777).toBe(0o700);
+    expect(statSync(join(fakeHome, '.repo-dashboard-example-plugin')).mode & 0o777).toBe(0o700);
   });
 
   /** Makes folder `dir` with exactly `mode`, which `mkdirSync` alone can't promise under a umask. */
@@ -401,7 +406,7 @@ describe('example plugin sample job', () => {
   };
 
   // Each row sets up the state folder path, then runs a job in it. `default`
-  // rows leave EXAMPLE_PLUGIN_STATE_DIR unset, so the plugin uses <tmpdir>.
+  // rows leave EXAMPLE_PLUGIN_STATE_DIR unset, so the plugin uses <home>.
   const stateFolders: [name: string, where: 'default' | 'env', setUp: (dir: string) => void, refusal: string | null][] = [
     ['a missing folder', 'default', () => {}, null],
     ['a missing folder', 'env', () => {}, null],
@@ -415,10 +420,10 @@ describe('example plugin sample job', () => {
     ['a regular file', 'default', (dir) => writeFileSync(dir, ''), 'it is not a folder'],
   ];
   it.each(stateFolders)('with %s as the %s state folder, refuses it only when unsafe', (_name, where, setUp, refusal) => {
-    const fakeTmp = tempDir();
-    const dir = join(fakeTmp, where === 'default' ? 'repo-dashboard-example-plugin' : 'state');
+    const fakeHome = tempDir();
+    const dir = join(fakeHome, where === 'default' ? '.repo-dashboard-example-plugin' : 'state');
     setUp(dir);
-    const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: fakeTmp, EXAMPLE_PLUGIN_STATE_DIR: where === 'env' ? dir : undefined };
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: fakeHome, EXAMPLE_PLUGIN_STATE_DIR: where === 'env' ? dir : undefined };
     if (where === 'default') delete env.EXAMPLE_PLUGIN_STATE_DIR;
     const result = spawnSync(pluginPath, ['run', 'sample-global'], { encoding: 'utf8', env });
     if (refusal === null) {
@@ -436,21 +441,89 @@ describe('example plugin sample job', () => {
     }
   });
 
-  it('refuses to write through a file or symlink planted at the temp file path, then clears it', () => {
+  it('never rewrites a file: events writes nothing, and each answer, cancel or message adds one action file', () => {
+    const stateDir = tempDir();
+    const { jobId } = toDecision(stateDir);
+    const contents = () => Object.fromEntries(readdirSync(stateDir).map((name) => [name, readFileSync(join(stateDir, name), 'utf8')]));
+    const atStart = contents();
+    expect(Object.keys(atStart)).toEqual([`${jobId}.json`]);
+    events(stateDir, jobId);
+    expect(contents()).toEqual(atStart);
+
+    runIn(stateDir, 'message', '--thread', jobId, '--text', 'hi');
+    const afterMessage = contents();
+    expect(afterMessage).toMatchObject(atStart);
+    expect(JSON.parse(afterMessage[`${jobId}.1.json`] ?? '')).toMatchObject({ kind: 'message', text: 'hi' });
+
+    // A refused answer still adds its file, and every later replay refuses it again.
+    runIn(stateDir, 'answer', '--job', jobId, '--decision', 'merge-gate', '--choice', 'merge');
+    runIn(stateDir, 'answer', '--job', jobId, '--decision', 'merge-gate', '--choice', 'discard');
+    runIn(stateDir, 'cancel', '--job', jobId);
+    const atEnd = contents();
+    expect(atEnd).toMatchObject(afterMessage);
+    expect(Object.keys(atEnd).sort()).toEqual([`${jobId}.1.json`, `${jobId}.2.json`, `${jobId}.3.json`, `${jobId}.4.json`, `${jobId}.json`]);
+    // The cancel came before the answer's done was due, so it ends the job.
+    age(stateDir, jobId, 1000);
+    const all = events(stateDir, jobId);
+    expect(all.filter((event) => event.kind === 'done')).toEqual([expect.objectContaining({ outcome: 'cancelled' })]);
+    const answers = all.filter((event) => event.message?.from === 'plugin' && event.message.body[0]?.type === 'list');
+    expect(answers.map((event) => messageText(event.message))).toEqual([['Choice: merge']]);
+  });
+
+  it('places a message sent during the run after the steps due at its time, the same on every call', () => {
+    const stateDir = tempDir();
+    const jobId = start(stateDir);
+    age(stateDir, jobId, 500);
+    jsonVerb(stateDir, 'message.schema.json', 'message', '--thread', jobId, '--text', 'early');
+    age(stateDir, jobId, 2000);
+    const all = events(stateDir, jobId);
+    const kinds = all.map((event) => (event.kind === 'message' ? `message:${event.message?.from ?? ''}` : event.kind));
+    expect(kinds.slice(0, 5)).toEqual(['progress', 'log', 'log', 'message:user', 'message:plugin']);
+    expect(kinds.at(-1)).toBe('decision');
+    expect(events(stateDir, jobId)).toEqual(all);
+  });
+
+  it('refuses an answer sent before the decision, and still takes one once the decision is out', () => {
+    const stateDir = tempDir();
+    const jobId = start(stateDir);
+    expect(runIn(stateDir, 'answer', '--job', jobId, '--decision', 'merge-gate', '--choice', 'merge').code).toBe(1);
+    age(stateDir, jobId, 2000);
+    const seen = events(stateDir, jobId);
+    expect(seen.at(-1)?.kind).toBe('decision');
+    expect(seen.map((event) => event.kind)).not.toContain('done');
+    answer(stateDir, jobId, '--choice', 'merge');
+    age(stateDir, jobId, 1000);
+    expect(events(stateDir, jobId, seen.length).map((event) => event.kind)).toEqual(['message', 'done']);
+  });
+
+  it('refuses to write through a symlink planted at the next action file, and reports the job busy', () => {
     const stateDir = tempDir();
     const jobId = start(stateDir);
     const target = join(tempDir(), 'target');
     writeFileSync(target, 'untouched');
-    const stateFile = join(stateDir, `${jobId}.json`);
-    const before = readFileSync(stateFile, 'utf8');
-    symlinkSync(target, `${stateFile}.tmp`);
-    const failed = runIn(stateDir, 'events', '--job', jobId, '--after', '0');
-    expect(failed.code).not.toBe(0);
-    expect(failed.stdout).toBe('');
+    symlinkSync(target, join(stateDir, `${jobId}.1.json`));
+    for (const args of [
+      ['cancel', '--job', jobId],
+      ['events', '--job', jobId, '--after', '0'],
+    ]) {
+      expect(runIn(stateDir, ...args)).toEqual({ code: 1, stdout: '', stderr: `example plugin: job ${JSON.stringify(jobId)} is busy\n` });
+    }
     expect(readFileSync(target, 'utf8')).toBe('untouched');
-    expect(readFileSync(stateFile, 'utf8')).toBe(before);
-    expect(readdirSync(stateDir)).toEqual([`${jobId}.json`]);
-    expect(events(stateDir, jobId).length).toBeGreaterThan(0);
+    expect(readdirSync(stateDir).sort()).toEqual([`${jobId}.1.json`, `${jobId}.json`]);
+  });
+
+  it.each([
+    ['an empty job file', ''],
+    ['a job file that names another job', JSON.stringify({ jobId: 'job-other', startedAt: 0, label: 'x', repo: null })],
+  ])('exits 1 for %s', (_name, content) => {
+    const stateDir = tempDir();
+    const jobId = 'job-planted';
+    writeFileSync(join(stateDir, `${jobId}.json`), content);
+    expect(runIn(stateDir, 'events', '--job', jobId, '--after', '0')).toEqual({
+      code: 1,
+      stdout: '',
+      stderr: `example plugin: job ${JSON.stringify(jobId)} has an unreadable job file\n`,
+    });
   });
 
   /** Starts the plugin without waiting for it. `done` settles when it exits. */
@@ -467,19 +540,21 @@ describe('example plugin sample job', () => {
     return { child, done };
   }
 
-  it('makes a verb wait while another holds the job, then keeps its change', async () => {
+  it('makes a verb wait for an action file that another verb has created but not filled yet', async () => {
     const stateDir = tempDir();
     const { jobId, seen } = toDecision(stateDir);
-    const lockFile = join(stateDir, `${jobId}.lock`);
-    writeFileSync(lockFile, '');
+    const actionFile = join(stateDir, `${jobId}.1.json`);
+    writeFileSync(actionFile, '');
     const answering = spawnIn(stateDir, 'answer', '--job', jobId, '--decision', 'merge-gate', '--choice', 'merge');
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await new Promise((resolve) => setTimeout(resolve, 300));
     expect(answering.child.exitCode).toBeNull();
-    expect((JSON.parse(readFileSync(join(stateDir, `${jobId}.json`), 'utf8')) as { answer: unknown }).answer).toBeNull();
-    rmSync(lockFile);
+    writeFileSync(actionFile, JSON.stringify({ kind: 'message', text: 'first', at: Date.now() }));
     expect(await answering.done).toEqual({ code: 0, stdout: '{"protocolVersion":1}\n', stderr: '' });
-    expect(events(stateDir, jobId, seen.length).map((event) => event.kind)).toEqual(['message']);
-    expect(readdirSync(stateDir)).toEqual([`${jobId}.json`]);
+    const added = events(stateDir, jobId, seen.length);
+    expect(added.map((event) => event.message?.from)).toEqual(['user', 'plugin', 'plugin']);
+    expect(messageText(added[0]?.message)).toEqual(['first']);
+    expect(messageText(added[2]?.message)).toEqual(['Choice: merge']);
+    expect(readdirSync(stateDir).sort()).toEqual([`${jobId}.1.json`, `${jobId}.2.json`, `${jobId}.json`]);
   });
 
   it('loses no message when messages and events calls on one job run at once', async () => {
@@ -497,26 +572,6 @@ describe('example plugin sample job', () => {
     expect(added.map((event) => event.seq)).toEqual(added.map((_event, index) => seen.length + index + 1));
   });
 
-  it.each([
-    ['a lock another verb holds now', 0, { code: 1, stdout: '', stderr: 'busy' }],
-    ['a lock left by a verb that died a minute ago', 60, { code: 0, stdout: '{"protocolVersion":1,"state":"cancelling"}\n', stderr: '' }],
-  ])('with %s, a verb on the job gives up or takes over the lock', (_name, ageSeconds, expected) => {
-    const stateDir = tempDir();
-    const jobId = start(stateDir);
-    const lockFile = join(stateDir, `${jobId}.lock`);
-    writeFileSync(lockFile, '');
-    const then = new Date(Date.now() - ageSeconds * 1000);
-    utimesSync(lockFile, then, then);
-    const result = runIn(stateDir, 'cancel', '--job', jobId);
-    if (expected.stderr === 'busy') {
-      expect(result).toEqual({ ...expected, stderr: `example plugin: job ${JSON.stringify(jobId)} is busy\n` });
-      expect(existsSync(lockFile)).toBe(true);
-    } else {
-      expect(result).toEqual(expected);
-      expect(existsSync(lockFile)).toBe(false);
-    }
-  });
-
   it('advances with time: early events hold no decision, and by 2 seconds it reaches the merge-gate decision', () => {
     const stateDir = tempDir();
     const jobId = start(stateDir);
@@ -526,7 +581,9 @@ describe('example plugin sample job', () => {
 
     age(stateDir, jobId, 2000);
     const all = events(stateDir, jobId);
-    expect(all.slice(0, early.length)).toEqual(early);
+    // `age` moves the start time back, so only the event times differ.
+    const withoutTime = (list: JobEvent[]) => list.map(({ time: _time, ...rest }) => rest);
+    expect(withoutTime(all.slice(0, early.length))).toEqual(withoutTime(early));
     expect(all.map((event) => event.seq)).toEqual(all.map((_event, index) => index + 1));
 
     const progress = all.filter((event) => event.kind === 'progress');

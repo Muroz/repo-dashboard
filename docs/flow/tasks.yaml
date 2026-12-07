@@ -6565,7 +6565,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-124
-    status: todo
+    status: done
     title: Review screen lists a v1 plugin's actions and warns that it starts
       background processes
     description: Extends the Settings review screen for v1 plugins. It lists each

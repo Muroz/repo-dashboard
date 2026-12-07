@@ -8,12 +8,12 @@
 // network call: each `events` call works out from the clock which steps are
 // due, so the job advances with time. Its progress, log lines and thread
 // messages, and its one decision, cover the version 1 primitives.
-// `jobState.mjs` keeps each job in a file between calls.
+// `jobState.mjs` keeps each job in files between calls.
 //
 // `status` and `describe` never touch the file system: `--repo` is read as a
 // string, and the folder need not exist. No verb reads the repo folder.
 
-import { BadJobIdError, JobStateError, createJob, newJobId, withJob } from './jobState.mjs';
+import { BadJobIdError, JobStateError, addAction, createJob, loadJob, newJobId } from './jobState.mjs';
 
 const SAMPLE_INPUTS = [
   { id: 'label', label: 'Label', type: 'text', description: 'A name for this run. The job shows it in its log and its final summary.' },
@@ -225,55 +225,89 @@ const TIMELINE = [
 ];
 
 /**
- * Appends one event to the job's log with the next `seq`. A message event
- * gets its id and time here, so they match the event's.
+ * Appends one event to the log with the next `seq`. A message event gets its
+ * id and time here, so they match the event's.
  */
-function append(job, at, payload) {
-  const seq = job.events.length + 1;
+function append(state, at, payload) {
+  const seq = state.events.length + 1;
   const time = new Date(at).toISOString();
-  const event = { seq, time, jobId: job.jobId, ...payload };
+  const event = { seq, time, jobId: state.job.jobId, ...payload };
   if (payload.kind === 'message') event.message = { id: `m${seq}`, ...payload.message, time };
-  job.events.push(event);
+  state.events.push(event);
 }
 
-/**
- * Adds every event that is due by `now`. Events are added once and kept, so
- * each keeps its `seq` however late or often `events` runs. Every job verb
- * calls `advance` first, so events of the verb's own come after those already
- * due and the log stays in time order.
- */
-function advance(job, now) {
-  if (job.finished) return;
-  while (job.step < TIMELINE.length && job.startedAt + TIMELINE[job.step][0] <= now) {
-    const [offset, payload] = TIMELINE[job.step];
-    append(job, job.startedAt + offset, payload(job));
-    job.step += 1;
+/** Adds the timeline steps, and the `done` that follows an answer, that are due by `until`. */
+function tick(state, until) {
+  const { job } = state;
+  if (state.finished) return;
+  while (state.step < TIMELINE.length && job.startedAt + TIMELINE[state.step][0] <= until) {
+    const [offset, payload] = TIMELINE[state.step];
+    append(state, job.startedAt + offset, payload(job));
+    state.step += 1;
   }
-  if (job.cancelRequested) {
-    append(job, now, { kind: 'done', outcome: 'cancelled', summary: `Cancelled "${job.label}".` });
-    job.finished = true;
-  } else if (job.answer !== null && now >= job.answer.at + ANSWER_TO_DONE_MS) {
-    const { choice } = job.answer;
+  if (state.answer !== null && state.answer.at + ANSWER_TO_DONE_MS <= until) {
+    const { choice } = state.answer;
     const outcome = choice === 'discard' ? 'failed' : 'done';
     const summary = { merge: 'Merged', revise: 'Sent back for revision', discard: 'Discarded' }[choice];
-    append(job, job.answer.at + ANSWER_TO_DONE_MS, { kind: 'done', outcome, summary: `${summary} "${job.label}".` });
-    job.finished = true;
+    append(state, state.answer.at + ANSWER_TO_DONE_MS, { kind: 'done', outcome, summary: `${summary} "${job.label}".` });
+    state.finished = true;
   }
 }
 
-/** True when the decision is out and nothing has answered or ended the job. */
-const isWaiting = (job) => job.step === TIMELINE.length && job.answer === null && !job.cancelRequested && !job.finished;
+/**
+ * Applies one action at its time `at`. Returns the reason the job refuses it,
+ * or undefined. A refused action changes nothing, so replaying it again later
+ * refuses it again.
+ */
+function apply(state, action) {
+  const { job } = state;
+  if (action.kind === 'answer') {
+    if (state.finished || state.step < TIMELINE.length || state.answer !== null) return `job ${job.jobId} is not waiting for an answer`;
+    state.answer = { choice: action.choice, at: action.at };
+    const items = [{ title: 'Choice', detail: action.choice }];
+    if (action.notes !== '') items.push({ title: 'Notes', detail: action.notes });
+    append(state, action.at, { kind: 'message', message: { from: 'plugin', body: [{ type: 'list', title: 'Your answer', groups: [{ items }] }] } });
+    return undefined;
+  }
+  if (state.finished) return `job ${job.jobId} has finished`;
+  if (action.kind === 'cancel') {
+    append(state, action.at, { kind: 'done', outcome: 'cancelled', summary: `Cancelled "${job.label}".` });
+    state.finished = true;
+    return undefined;
+  }
+  append(state, action.at, { kind: 'message', message: { from: 'user', body: textBody(action.text) } });
+  append(state, action.at, { kind: 'message', message: { from: 'plugin', body: [{ type: 'document', markdown: 'You wrote:' }, ...textBody(action.text)] } });
+  return undefined;
+}
 
 /**
- * Runs `change` on job `id` after adding the events due now, inside the job's
- * lock, saves the job and returns what `change` returned. `main` reports the
- * errors `withJob` throws.
+ * Works out the job's events by `now` from its job file and actions. Each
+ * action comes after the timeline steps due by its `at`, so every call puts
+ * the same events in the same order, and each event keeps its `seq` however
+ * late or often `events` runs. Returns the events and, for each action, the
+ * reason it was refused or undefined.
  */
-function updateJob(id, change) {
-  return withJob(id, (job) => {
-    advance(job, Date.now());
-    return change(job);
+function replay(job, actions, now) {
+  const state = { job, events: [], step: 0, answer: null, finished: false };
+  const refusals = actions.map((action) => {
+    tick(state, action.at);
+    return apply(state, action);
   });
+  tick(state, now);
+  return { events: state.events, refusals };
+}
+
+/**
+ * Adds `action` to job `id` and prints `output`, or exits 1 with the reason
+ * the job refused it. A refused action stays on disk, and every later replay
+ * refuses it again. `main` reports the errors `addAction` throws.
+ */
+function act(id, action, output) {
+  const { job, actions } = addAction(id, action);
+  const added = actions.at(-1);
+  const refusal = replay(job, actions, added.at).refusals.at(-1);
+  if (refusal !== undefined) refuse(refusal);
+  else print(output);
 }
 
 /** Parses `--input`. Returns the label, or undefined after reporting why not. */
@@ -333,11 +367,6 @@ function runVerb(args) {
     repo: options.repo ?? null,
     label,
     startedAt: Date.now(),
-    step: 0,
-    events: [],
-    answer: null,
-    cancelRequested: false,
-    finished: false,
   };
   createJob(job);
   print({ protocolVersion: 1, jobId: job.jobId });
@@ -351,65 +380,35 @@ function eventsVerb(args) {
     return;
   }
   const after = Number(options.after);
-  const events = updateJob(options.job, (job) => job.events);
-  for (const event of events) if (event.seq > after) print(event);
-}
-
-/**
- * The `updateJob` callback of `cancel`, `answer` and `message` returns the
- * reason it refuses the call, or undefined when it made its change. The verb
- * reports it here, after `withJob` has saved the job.
- */
-function reportChange(refusal, output) {
-  if (refusal !== undefined) refuse(refusal);
-  else print(output);
+  // Read the clock before the files: see `loadJob`.
+  const now = Date.now();
+  const { job, actions } = loadJob(options.job);
+  for (const event of replay(job, actions, now).events) if (event.seq > after) print(event);
 }
 
 function cancelVerb(args) {
   const options = readRequired('cancel', args, ['--job'], ['--job']);
   if (options === undefined) return;
-  const refusal = updateJob(options.job, (job) => {
-    if (job.finished) return `job ${job.jobId} has finished`;
-    // The job stops at the next `events` call, which reports `done`.
-    job.cancelRequested = true;
-    return undefined;
-  });
-  reportChange(refusal, { protocolVersion: 1, state: 'cancelling' });
+  // The `done` event carries the cancel's time, so the next verb on this job that replays it, `events` among them, reports it.
+  act(options.job, { kind: 'cancel' }, { protocolVersion: 1, state: 'cancelling' });
 }
 
 function answerVerb(args) {
   const options = readRequired('answer', args, ['--job', '--decision', '--choice', '--notes'], ['--job', '--decision', '--choice']);
   if (options === undefined) return;
   const notes = options.notes ?? '';
-  const refusal = updateJob(options.job, (job) => {
-    if (!isWaiting(job)) return `job ${job.jobId} is not waiting for an answer`;
-    if (options.decision !== DECISION.id) return `unknown decision ${JSON.stringify(options.decision)}`;
-    if (!DECISION.options.some((option) => option.id === options.choice)) return `unknown choice ${JSON.stringify(options.choice)}`;
-    if (DECISION.requiresNotes.includes(options.choice) && notes.trim() === '') return `choice ${options.choice} needs --notes`;
-    const now = Date.now();
-    job.answer = { choice: options.choice, notes, at: now };
-    const items = [{ title: 'Choice', detail: options.choice }];
-    if (notes !== '') items.push({ title: 'Notes', detail: notes });
-    append(job, now, { kind: 'message', message: { from: 'plugin', body: [{ type: 'list', title: 'Your answer', groups: [{ items }] }] } });
-    return undefined;
-  });
-  reportChange(refusal, { protocolVersion: 1 });
+  // An unknown or malformed job id is reported before anything wrong with the answer itself.
+  loadJob(options.job);
+  if (options.decision !== DECISION.id) refuse(`unknown decision ${JSON.stringify(options.decision)}`);
+  else if (!DECISION.options.some((option) => option.id === options.choice)) refuse(`unknown choice ${JSON.stringify(options.choice)}`);
+  else if (DECISION.requiresNotes.includes(options.choice) && notes.trim() === '') refuse(`choice ${options.choice} needs --notes`);
+  else act(options.job, { kind: 'answer', choice: options.choice, notes }, { protocolVersion: 1 });
 }
 
 function messageVerb(args) {
   const options = readRequired('message', args, ['--thread', '--text'], ['--thread', '--text']);
   if (options === undefined) return;
-  const refusal = updateJob(options.thread, (job) => {
-    if (job.finished) return `job ${job.jobId} has finished`;
-    const now = Date.now();
-    append(job, now, { kind: 'message', message: { from: 'user', body: textBody(options.text) } });
-    append(job, now, {
-      kind: 'message',
-      message: { from: 'plugin', body: [{ type: 'document', markdown: 'You wrote:' }, ...textBody(options.text)] },
-    });
-    return undefined;
-  });
-  reportChange(refusal, { protocolVersion: 1 });
+  act(options.thread, { kind: 'message', text: options.text }, { protocolVersion: 1 });
 }
 
 const JOB_VERBS = { run: runVerb, events: eventsVerb, cancel: cancelVerb, answer: answerVerb, message: messageVerb };
