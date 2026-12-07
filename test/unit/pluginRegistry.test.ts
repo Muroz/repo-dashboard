@@ -17,7 +17,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock, type MockInstance } from 'vitest';
 import { createSettingsStore, type SettingsStore } from '../../src/main/persistence/settingsStore';
 import { MANIFEST_FILE } from '../../src/main/plugins/pluginHash';
 import {
@@ -30,6 +30,8 @@ import {
   type PluginReview,
 } from '../../src/main/plugins/registry';
 import { pluginContributions } from '../../src/main/plugins/pluginIpc';
+// Loaded so its mock below holds spies; the registry itself never imports it.
+import '../../src/main/plugins/jobPool';
 import { actionTargetError } from '../../src/main/plugins/actionTargets';
 import { validateProtocol } from '../../src/main/plugins/protocolSchemas';
 import { ensureShellEnv } from '../../src/main/plugins/shellEnv';
@@ -53,6 +55,35 @@ vi.mock('../../src/main/plugins/shellEnv', () => ({
   ensureShellEnv: vi.fn(async () => ({})),
   getLoadedShellEnv: vi.fn(() => null),
 }));
+
+// Every function the runner and the job pool export, wrapped in a spy that
+// calls the real one, so a row can show that a step reached neither module.
+// The mocks load the modules untyped: a type import of the runner here would
+// break the runner import rule in `scripts/check-plugin-boundaries.mts`.
+const pluginCalls = vi.hoisted(() => {
+  const wrap = (actual: Record<string, unknown>, spies: Map<string, Mock>): Record<string, unknown> =>
+    Object.fromEntries(
+      Object.entries(actual).map(([name, value]) => {
+        if (typeof value !== 'function') return [name, value];
+        const spy = vi.fn(value as (...args: unknown[]) => unknown);
+        spies.set(name, spy);
+        return [name, spy];
+      }),
+    );
+  return { wrap, runner: new Map<string, Mock>(), jobPool: new Map<string, Mock>() };
+});
+
+vi.mock('../../src/main/plugins/runner', async (importOriginal) =>
+  pluginCalls.wrap(await importOriginal<Record<string, unknown>>(), pluginCalls.runner),
+);
+vi.mock('../../src/main/plugins/jobPool', async (importOriginal) =>
+  pluginCalls.wrap(await importOriginal<Record<string, unknown>>(), pluginCalls.jobPool),
+);
+
+const callsTo = (spies: Map<string, Mock>): number => [...spies.values()].reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+const clearCalls = (): void => {
+  for (const spy of [...pluginCalls.runner.values(), ...pluginCalls.jobPool.values()]) spy.mockClear();
+};
 
 const spawnSpy = vi.mocked(spawn);
 const ensureShellEnvMock = vi.mocked(ensureShellEnv);
@@ -139,6 +170,7 @@ function hashesOf(review: PluginReview) {
 beforeEach(() => {
   spawnSpy.mockClear();
   ensureShellEnvMock.mockClear();
+  clearCalls();
 });
 
 afterEach(() => {
@@ -1013,6 +1045,47 @@ describe('protocol versions (ADR-0055 clauses 1 and 11)', () => {
     await expect(registry.approve(pluginPath, hashesOf(review))).resolves.toEqual({ ok: true });
     expect(recordOf(store, pluginPath)?.enabled).toBe(true);
     expect(spawnSpy).toHaveBeenCalledTimes(reviewSpawns);
+  });
+});
+
+// ADR-0057 clause 13: enabling a plugin runs no setup or health check, so
+// `approve` sends no verb through the runner or the job pool.
+describe('approve calls no plugin', () => {
+  it('approves a version 0 folder plugin without calling the runner', async () => {
+    const { registry, store } = await setup();
+    const { folder } = folderPlugin();
+    await registry.addPickedPlugin(folder);
+    const review = await registry.getReview(folder);
+    clearCalls();
+    expect(pluginCalls.runner.size).toBeGreaterThan(0);
+
+    await expect(registry.approve(folder, hashesOf(review))).resolves.toEqual({ ok: true });
+    expect(recordOf(store, folder)?.enabled).toBe(true);
+    expect(callsTo(pluginCalls.runner)).toBe(0);
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('approves a version 1 plugin that declares one action without calling the runner or the job pool', async () => {
+    const describeOut = { ...DESCRIBE, protocolVersion: 1, actions: [{ id: 'build', label: 'Build', scope: 'repo' }] };
+    const { registry, store } = await setup();
+    const stub = writeStub(path.join(tempDir(), 'tool'), describeOut);
+    await registry.addPickedPlugin(stub.file);
+    const review = await registry.confirmWarning(stub.file);
+    // The review's own describe goes through the spied runner, so the spies
+    // see the registry's calls.
+    expect(pluginCalls.runner.get('describeForReview')).toHaveBeenCalledTimes(1);
+    expect(pluginCalls.jobPool.size).toBeGreaterThan(0);
+    clearCalls();
+    spawnSpy.mockClear();
+
+    await expect(registry.approve(stub.file, hashesOf(review))).resolves.toEqual({ ok: true });
+    expect(recordOf(store, stub.file)).toMatchObject({ enabled: true, protocolVersion: 1 });
+    expect(registry.reviewedDescribe(stub.file, hashesOf(review))?.actions).toHaveLength(1);
+    expect(callsTo(pluginCalls.runner)).toBe(0);
+    expect(callsTo(pluginCalls.jobPool)).toBe(0);
+    // No process started, so no status, run or other verb reached the plugin.
+    expect(spawnSpy).not.toHaveBeenCalled();
+    expect(stub.runs()).toBe(1);
   });
 });
 

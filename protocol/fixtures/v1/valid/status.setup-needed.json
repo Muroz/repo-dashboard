@@ -1,0 +1,21 @@
+{
+  "protocolVersion": 1,
+  "primitives": [
+    { "type": "badge", "label": "Setup needed", "tone": "warning" },
+    {
+      "type": "list",
+      "title": "Finish setup",
+      "groups": [
+        {
+          "items": [
+            {
+              "title": "Run gh auth login",
+              "tone": "warning",
+              "detail": "The GitHub CLI is not signed in, so this plugin can't read pull requests."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
