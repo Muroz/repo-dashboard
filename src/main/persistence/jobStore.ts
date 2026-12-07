@@ -10,6 +10,7 @@
 // module needs nothing from the scanner or the notes code (ADR-0056 clause 7).
 
 import { mkdir } from 'node:fs/promises';
+import type { JobJsonValue, PluginJobKey, PluginJobRecord, PluginJobState } from '../../shared/types';
 import { defaultJsonFs, quarantine, readJson, writeJsonAtomic, type JsonFs } from './atomicJson';
 import { assertInsideUserData, jobsJsonPath, resolveStorePaths, type StoreDirs } from './paths';
 import { createWriteQueue } from './writeQueue';
@@ -23,30 +24,14 @@ export const JOB_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const ACTIVE_JOB_STATES = ['running', 'waiting', 'cancelling'] as const;
 export const FINISHED_JOB_STATES = ['done', 'failed', 'cancelled'] as const;
 export type FinishedJobState = (typeof FINISHED_JOB_STATES)[number];
-export type JobState = (typeof ACTIVE_JOB_STATES)[number] | FinishedJobState;
+export type JobState = PluginJobState;
 const JOB_STATES: readonly JobState[] = [...ACTIVE_JOB_STATES, ...FINISHED_JOB_STATES];
 
-export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
-
-export interface JobKey {
-  pluginPath: string;
-  jobId: string;
-}
-
-export interface JobRecord extends JobKey {
-  actionId: string;
-  /** The user's form values, stored as entered. */
-  input: JsonValue;
-  /** The repo's realpath, or `null` for a job that runs on no repo. */
-  repo: string | null;
-  /** ISO 8601 time the app stored the record. Pruning orders by it. */
-  startedAt: string;
-  /** The last state the app saw. */
-  state: JobState;
-  /** From the `done` event; absent until one arrives. */
-  outcome?: string;
-  summary?: string;
-}
+// The renderer reads records over IPC, so their types live in the shared file.
+export type JsonValue = JobJsonValue;
+export type JobKey = PluginJobKey;
+/** One record. Pruning orders records by `startedAt`. */
+export type JobRecord = PluginJobRecord;
 
 export interface StartJobRequest {
   pluginPath: string;
@@ -91,6 +76,13 @@ export interface JobStore {
    * `running`, `waiting` or `cancelling` also drops any outcome and summary.
    */
   setState(key: JobKey, state: JobState): Promise<JobUpdateResult>;
+  /**
+   * In the write queue: sets the record with `key` to the active `state` only
+   * while its stored state is still active. Returns `FINISHED`, and writes
+   * nothing, when the record is already `done`, `failed` or `cancelled`.
+   * `INVALID_STATE`: `state` is not `running`, `waiting` or `cancelling`.
+   */
+  setStateIfActive(key: JobKey, state: JobState): Promise<JobUpdateResult | 'FINISHED'>;
   /**
    * In the write queue: stores a `done` event's result. `state` must be
    * `done`, `failed` or `cancelled`.
@@ -300,6 +292,18 @@ export function createJobStore(
         const { outcome: _outcome, summary: _summary, ...rest } = record;
         return { ...rest, state };
       });
+    },
+
+    async setStateIfActive(key, state) {
+      if (!(ACTIVE_JOB_STATES as readonly string[]).includes(state)) return 'INVALID_STATE';
+      let finished = false;
+      const result = await updateRecord(key, (record) => {
+        finished = isFinished(record.state);
+        if (finished) return record;
+        const { outcome: _outcome, summary: _summary, ...rest } = record;
+        return { ...rest, state };
+      });
+      return finished ? 'FINISHED' : result;
     },
 
     setDone(key, state, outcome, summary) {

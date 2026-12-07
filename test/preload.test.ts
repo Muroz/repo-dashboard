@@ -418,6 +418,70 @@ describe('preload plugins bridge', () => {
   });
 });
 
+describe('preload jobs bridge', () => {
+  const key = { pluginPath: '/p/jobs', jobId: 'job-1' };
+
+  it.each([
+    {
+      method: 'runAction',
+      call: () =>
+        api.jobs.runAction({ pluginPath: '/p/jobs', actionId: 'build', repo: '/repos/a', input: { label: 'x' }, extra: 1 } as never),
+      args: ['plugin:runAction', { pluginPath: '/p/jobs', actionId: 'build', repo: '/repos/a', input: { label: 'x' } }],
+    },
+    {
+      method: 'answer with notes',
+      call: () => api.jobs.answer({ ...key, decisionId: 'gate', choice: 'revise', notes: 'why' }),
+      args: ['plugin:answer', { ...key, decisionId: 'gate', choice: 'revise', notes: 'why' }],
+    },
+    {
+      method: 'answer without notes',
+      call: () => api.jobs.answer({ ...key, decisionId: 'gate', choice: 'merge' }),
+      args: ['plugin:answer', { ...key, decisionId: 'gate', choice: 'merge' }],
+    },
+    { method: 'cancel', call: () => api.jobs.cancel({ ...key, extra: 1 } as never), args: ['plugin:cancel', key] },
+    {
+      method: 'message',
+      call: () => api.jobs.message({ ...key, text: 'hello' }),
+      args: ['plugin:message', { ...key, text: 'hello' }],
+    },
+    { method: 'openJob', call: () => api.jobs.openJob(key), args: ['plugin:openJob', key] },
+    { method: 'listJobs', call: () => api.jobs.listJobs(), args: ['plugin:listJobs'] },
+  ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
+    const reply = { ok: false, kind: 'STALE', message: 'gone' };
+    electron.invoke.mockResolvedValueOnce(reply);
+    await expect(call()).resolves.toBe(reply);
+    expect(electron.invoke.mock.calls).toEqual([args]);
+  });
+
+  it('setVisibleJobs sends only the two key fields of each job', async () => {
+    electron.invoke.mockResolvedValueOnce(undefined);
+    await api.jobs.setVisibleJobs({ keys: [{ ...key, state: 'running' } as never] });
+    expect(electron.invoke.mock.calls).toEqual([['plugin:setVisibleJobs', { keys: [key] }]]);
+  });
+
+  it('onJobUpdate subscribes to plugin:jobUpdate, passes on only the update, and removes exactly that handler', () => {
+    electron.on.mockClear();
+    electron.removeListener.mockClear();
+    const listener = vi.fn();
+    const unsubscribe = api.jobs.onJobUpdate(listener);
+    expect(electron.on.mock.calls).toEqual([['plugin:jobUpdate', expect.any(Function)]]);
+
+    const handler = electron.on.mock.calls[0]![1] as (event: unknown, update: unknown) => void;
+    const update = { type: 'state', key, state: 'running' };
+    handler({ sender: {} }, update);
+    expect(listener.mock.calls).toEqual([[update]]);
+
+    unsubscribe();
+    expect(electron.removeListener.mock.calls).toEqual([['plugin:jobUpdate', handler]]);
+  });
+
+  it('exposes exactly the eight job calls', () => {
+    expect(Object.keys(api.jobs).sort()).toEqual(
+      ['answer', 'cancel', 'listJobs', 'message', 'onJobUpdate', 'openJob', 'runAction', 'setVisibleJobs'].sort(),
+    );
+  });
+});
+
 describe('preload open bridge', () => {
   it.each([
     { method: 'openInVSCode', open: (t: OpenTarget) => api.openInVSCode(t), channel: 'open:vscode' },

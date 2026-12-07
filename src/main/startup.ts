@@ -13,6 +13,8 @@ export interface StartupDeps {
   /** The saved plugins. Called only after `initStores` resolves. */
   getPlugins(): PluginRecord[];
   applyTheme(theme: Theme): void;
+  /** `JobPoller.start`, which polls the stored jobs of enabled version 1 plugins. */
+  startJobPoller(): Promise<void>;
   createWindow(): void;
   showErrorBox(title: string, content: string): void;
   quit(): void;
@@ -36,6 +38,12 @@ export async function openWhenStoresLoad(deps: StartupDeps): Promise<boolean> {
   // Not awaited: the window shouldn't wait on a slow shell. With no plugin
   // enabled, the shell never starts (ADR-0047 clauses 12 and 16).
   if (deps.getPlugins().some((plugin) => plugin.enabled)) void ensureShellEnv();
+  // With no enabled version 1 plugin, the poller reads no jobs.json and runs
+  // no timer (ADR-0057 clause 15). A plugin approved later starts its own
+  // jobs' polling.
+  if (deps.getPlugins().some((plugin) => plugin.enabled && plugin.approvedHashes !== null && plugin.protocolVersion === 1)) {
+    deps.startJobPoller().catch((error: unknown) => console.error('Could not start polling the stored jobs', error));
+  }
   // Before the window exists, so its first paint already uses the saved
   // theme (ADR-0017 clause 9).
   deps.applyTheme(deps.getTheme());

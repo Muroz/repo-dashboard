@@ -31,6 +31,19 @@ import { chooseOption } from './selectTesting';
 // option it moves focus to.
 if (typeof Element.prototype.scrollIntoView !== 'function') Element.prototype.scrollIntoView = () => {};
 
+const JOB_STALE = { ok: false as const, kind: 'STALE' as const, message: '' };
+/** The job calls, which these tests never make. */
+const JOBS_API = {
+  runAction: vi.fn(async () => JOB_STALE),
+  answer: vi.fn(async () => JOB_STALE),
+  cancel: vi.fn(async () => JOB_STALE),
+  message: vi.fn(async () => JOB_STALE),
+  openJob: vi.fn(async () => JOB_STALE),
+  listJobs: vi.fn(async () => []),
+  setVisibleJobs: vi.fn(async () => undefined),
+  onJobUpdate: vi.fn(() => () => {}),
+};
+
 /** A fake preload bridge. `saved` stands in for `settings.json`, so it outlives a remount. */
 function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [] }, savedNotes: NoteRecord[] = []) {
   let listener: ((event: ScanEvent) => void) | null = null;
@@ -115,6 +128,7 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
       contributions: vi.fn(async () => []),
       onCardResult: vi.fn(() => () => {}),
     },
+    jobs: JOBS_API,
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {

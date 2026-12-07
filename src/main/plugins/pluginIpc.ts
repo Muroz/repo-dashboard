@@ -6,23 +6,40 @@
 // (ADR-0049 clause 6). `plugins:openPage` also checks the page id and the repo
 // (ADR-0049 clause 14). This file takes its Electron objects as arguments so a
 // test can drive it without Electron, except that `openPluginLink.ts` imports
-// Electron itself.
+// Electron itself. `registerPluginJobIpc` wires the `plugin:*` job channels,
+// which start, answer, cancel, reply to, open and list a version 1 plugin's
+// jobs.
 
+import { fitsSettingField } from '../../shared/pluginSettings';
 import {
   IPC_CHANNELS,
+  type JobCallReply,
+  type OpenJobResult,
+  type PluginAction,
   type PluginChangeResult,
   type PluginContributions,
+  type PluginDescribe,
+  type PluginJobFailure,
+  type PluginJobKey,
+  type PluginJobRecord,
+  type PluginJobState,
+  type PluginJobUpdate,
   type PluginOpenLinkResult,
   type PluginPickResult,
   type PluginRecord,
   type PluginReview,
   type PluginRunResult,
+  type PluginSettingValue,
   type PluginStatus,
+  type RunActionResult,
 } from '../../shared/types';
 import type { OpenDialogOptions, SettingsHandlersDeps, SettingsHandlersIpcMain } from '../ipc/settingsHandlers';
-import { SETTINGS_LIST_CAP, SettingsListCapError } from '../persistence/settingsStore';
+import type { JobStore } from '../persistence/jobStore';
+import { SETTINGS_LIST_CAP, SettingsListCapError, type SettingsStore } from '../persistence/settingsStore';
 import type { ScanPlugins } from '../scan/orchestrator';
 import type { ScannedRepos } from '../scannedRepos';
+import type { JobPoller } from './jobPoller';
+import type { JobCall, JobPool } from './jobPool';
 import { openPluginLink } from './openPluginLink';
 import type { PluginRegistry } from './registry';
 import { createPluginRunner, type PluginRunner, type PluginRunnerDeps } from './runner';
@@ -146,6 +163,11 @@ export interface PluginIpcDeps {
   scannedRepos: OpenPageDeps['scannedRepos'];
   /** The running scan, which settles when it ends, or `null` when no scan runs. */
   runningScan(): Promise<unknown> | null;
+  /**
+   * Told when the user disables, removes or approves a plugin, so polling of
+   * its jobs stops or starts again (ADR-0057 clause 12).
+   */
+  jobPoller?: Pick<JobPoller, 'onPluginDisabled' | 'onPluginEnabled'>;
 }
 
 export interface ContributionsDeps {
@@ -243,17 +265,32 @@ export function registerPluginIpc(deps: PluginIpcDeps): void {
   // The registry checks the shape of `hashes` itself.
   ipcMain.handle(IPC_CHANNELS.pluginsApprove, async (_event, value, hashes): Promise<PluginChangeResult> => {
     const pluginPath = storedPath(value);
-    return pluginPath === null ? staleChange : registry.approve(pluginPath, hashes);
+    if (pluginPath === null) return staleChange;
+    const result = await registry.approve(pluginPath, hashes);
+    // The plugin is approved even when `jobs.json` can't be read; its jobs
+    // then wait for the next launch.
+    if (result.ok) {
+      await deps.jobPoller?.onPluginEnabled(pluginPath).catch((error: unknown) => {
+        console.error('Could not resume polling the jobs of an approved plugin', error);
+      });
+    }
+    return result;
   });
 
   ipcMain.handle(IPC_CHANNELS.pluginsDisable, async (_event, value): Promise<PluginChangeResult> => {
     const pluginPath = storedPath(value);
-    return pluginPath === null ? staleChange : registry.disable(pluginPath);
+    if (pluginPath === null) return staleChange;
+    const result = await registry.disable(pluginPath);
+    if (result.ok) deps.jobPoller?.onPluginDisabled(pluginPath);
+    return result;
   });
 
   ipcMain.handle(IPC_CHANNELS.pluginsRemove, async (_event, value): Promise<PluginChangeResult> => {
     const pluginPath = storedPath(value);
-    return pluginPath === null ? staleChange : registry.remove(pluginPath);
+    if (pluginPath === null) return staleChange;
+    const result = await registry.remove(pluginPath);
+    if (result.ok) deps.jobPoller?.onPluginDisabled(pluginPath);
+    return result;
   });
 
   ipcMain.handle(IPC_CHANNELS.pluginsContributions, (): Promise<PluginContributions[]> =>
@@ -268,4 +305,248 @@ export function registerPluginIpc(deps: PluginIpcDeps): void {
     (_event, pluginPath, pageId, repoRealpath): Promise<PluginRunResult<PluginStatus>> =>
       openPage(pageDeps, pluginPath, pageId, repoRealpath),
   );
+}
+
+export interface PluginJobIpcDeps {
+  ipcMain: SettingsHandlersIpcMain;
+  /** Where the stored plugins come from, and where the runner stores `enabled: false` on a hash mismatch. */
+  getStore(): Pick<SettingsStore, 'get' | 'updatePlugin'>;
+  /** The runner's latest valid `describe` of the plugin this session. */
+  latestDescribe(pluginPath: string): PluginDescribe | null;
+  /** The current or last finished scan. */
+  scannedRepos: Pick<ScannedRepos, 'get'>;
+  jobStore: Pick<JobStore, 'listJobs' | 'getJob' | 'startJob' | 'setStateIfActive'>;
+  jobPool: Pick<JobPool, 'submitJobCall'>;
+  jobPoller: Pick<JobPoller, 'resume' | 'setVisibleJobs' | 'getEvents' | 'latestDecision' | 'latestThread'>;
+  /** Pushes an update on `plugin:jobUpdate`. */
+  sendJobUpdate(update: PluginJobUpdate): void;
+}
+
+type RunFailure = Extract<PluginRunResult, { ok: false }>;
+
+/** A job request that passed every check, with what the checks read. */
+interface CurrentJob {
+  ok: true;
+  key: PluginJobKey;
+  plugin: PluginRecord;
+  job: PluginJobRecord;
+  action: PluginAction;
+  describe: PluginDescribe | null;
+}
+
+const refuse = (kind: 'STALE' | 'NEEDS_REVIEW' | 'REFUSED', message: string): PluginJobFailure => ({ ok: false, kind, message });
+const NEEDS_REVIEW = refuse('NEEDS_REVIEW', 'The plugin is not stored, not enabled or not approved for protocol version 1.');
+const failed = (error: RunFailure): PluginJobFailure => ({ ok: false, kind: 'FAILED', error });
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === 'string';
+const keyString = (key: PluginJobKey): string => JSON.stringify([key.pluginPath, key.jobId]);
+const FINISHED_STATES: readonly PluginJobState[] = ['done', 'failed', 'cancelled'];
+
+/** The actions of a version 1 `describe`, which the runner has checked against the schema. */
+function declaredActions(describe: PluginDescribe | null): PluginAction[] {
+  return describe !== null && Array.isArray(describe.actions) ? (describe.actions as PluginAction[]) : [];
+}
+
+/**
+ * Whether `input` holds exactly the action's declared input ids, each with a
+ * value of its field's type. The schema keeps input ids unique, so matching
+ * the count and finding every id rules out extra keys.
+ */
+export function inputFitsAction(action: PluginAction, input: Record<string, unknown>): boolean {
+  const fields = action.inputs ?? [];
+  return (
+    Object.keys(input).length === fields.length &&
+    fields.every((field) => Object.hasOwn(input, field.id) && fitsSettingField(field, input[field.id]))
+  );
+}
+
+/** Builds the `plugin:jobUpdate` sender for the windows `targets` returns, skipping any already closed. */
+export function jobUpdateSender(
+  targets: () => readonly { send(channel: string, update: PluginJobUpdate): void; isDestroyed(): boolean }[],
+): (update: PluginJobUpdate) => void {
+  return (update) => {
+    for (const target of targets()) if (!target.isDestroyed()) target.send(IPC_CHANNELS.pluginJobUpdate, update);
+  };
+}
+
+/**
+ * Wires the job channels. Every value comes from the renderer, which is
+ * untrusted. Before any job pool call, `runAction`, `answer`, `cancel` and
+ * `message` need the plugin stored, enabled, approved and protocol version 1,
+ * or return `NEEDS_REVIEW`. They return `STALE` when the job key is not in
+ * `jobs.json`, the action is not in the latest `describe`, or the repo is not
+ * in the latest scan (ADR-0047 clause 8, ADR-0056 clause 8, ADR-0057 clause
+ * 16). `openJob` checks only `jobs.json`, and `setVisibleJobs` drops keys not
+ * in it. `run`,
+ * `answer`, `cancel` and `message` go out only from these handlers, which a
+ * user's press starts (ADR-0057 clause 6). The file starts no timer; polling
+ * is the poller's (ADR-0057 clause 8).
+ */
+export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
+  const { ipcMain, jobStore, jobPool, jobPoller } = deps;
+
+  const approvedPlugin = (pluginPath: string): PluginRecord | null => {
+    const record = deps.getStore().get().plugins.find((plugin) => plugin.path === pluginPath);
+    if (record === undefined || !record.enabled || record.approvedHashes === null || record.protocolVersion !== 1) return null;
+    return record;
+  };
+
+  const context = (describe: PluginDescribe | null) => ({ store: deps.getStore(), describe });
+
+  const currentJob = async (pluginPath: unknown, jobId: unknown): Promise<CurrentJob | PluginJobFailure> => {
+    if (!isText(pluginPath) || !isText(jobId)) return refuse('STALE', 'The request names no job.');
+    const plugin = approvedPlugin(pluginPath);
+    if (plugin === null) return NEEDS_REVIEW;
+    const key = { pluginPath, jobId };
+    const job = await jobStore.getJob(key);
+    if (job === 'STALE') return refuse('STALE', 'No job with that key is in jobs.json.');
+    const describe = deps.latestDescribe(pluginPath);
+    const action = declaredActions(describe).find((candidate) => candidate.id === job.actionId);
+    if (action === undefined) return refuse('STALE', "The plugin's latest describe declares no such action.");
+    if (job.repo !== null && deps.scannedRepos.get(job.repo) === undefined) {
+      return refuse('STALE', 'The repo is not in the latest scan.');
+    }
+    return { ok: true, key, plugin, job, action, describe };
+  };
+
+  // Runs after a successful `answer` or `cancel`: the record first, then the
+  // renderer, then polling, so the next poll sees the new state.
+  const setStateAndResume = async (key: PluginJobKey, state: PluginJobState): Promise<JobCallReply> => {
+    const updated = await jobStore.setStateIfActive(key, state);
+    // The poller stored a finished state while the call ran. That state stands,
+    // and the poller has already pushed it.
+    if (updated === 'FINISHED') return { ok: true };
+    if (updated !== 'OK') return refuse('STALE', 'The job left jobs.json while the call ran.');
+    deps.sendJobUpdate({ type: 'state', key, state });
+    await jobPoller.resume(key);
+    return { ok: true };
+  };
+
+  // Keys with an `answer` or `cancel` in the job pool. Each handler checks the
+  // record's state before its call and sets it only after, so without this two
+  // quick presses could both reach the plugin.
+  const pending = new Set<string>();
+  const onePerJob = async (key: PluginJobKey, call: () => Promise<JobCallReply>): Promise<JobCallReply> => {
+    const id = keyString(key);
+    if (pending.has(id)) return refuse('STALE', 'Another answer or cancel for this job is still running.');
+    pending.add(id);
+    try {
+      return await call();
+    } finally {
+      pending.delete(id);
+    }
+  };
+
+  ipcMain.handle(IPC_CHANNELS.pluginRunAction, async (_event, request): Promise<RunActionResult> => {
+    if (!isObject(request)) return refuse('STALE', 'The request is malformed.');
+    const { pluginPath, actionId, repo, input } = request;
+    if (!isText(pluginPath) || !isText(actionId) || !(repo === null || isText(repo)) || !isObject(input)) {
+      return refuse('STALE', 'The request is malformed.');
+    }
+    const plugin = approvedPlugin(pluginPath);
+    if (plugin === null) return NEEDS_REVIEW;
+    const describe = deps.latestDescribe(pluginPath);
+    const action = declaredActions(describe).find((candidate) => candidate.id === actionId);
+    if (action === undefined) return refuse('STALE', "The plugin's latest describe declares no such action.");
+    if (action.scope === 'repo' && repo === null) return refuse('STALE', 'This action runs on a repo, and the request names none.');
+    if (action.scope === 'none' && repo !== null) return refuse('STALE', 'This action runs on no repo, and the request names one.');
+    if (repo !== null && deps.scannedRepos.get(repo) === undefined) return refuse('STALE', 'The repo is not in the latest scan.');
+    if (!inputFitsAction(action, input)) return refuse('STALE', "The input does not match the action's declared inputs.");
+
+    const values = input as Record<string, PluginSettingValue>;
+    const call = { verb: 'run' as const, actionId, ...(repo === null ? {} : { repoRealpath: repo }), input: values };
+    const runFailure: { error?: RunFailure } = {};
+    // startJob runs the duplicate check and stores the record in its write
+    // queue, so two quick presses can't both start a job (ADR-0057 clause 10).
+    const started = await jobStore.startJob({ pluginPath, actionId, repo, input: values }, async () => {
+      const result = await jobPool.submitJobCall(plugin, call, context(describe));
+      if (!result.ok) {
+        runFailure.error = result;
+        throw new Error(result.message);
+      }
+      return result.value.jobId;
+    });
+    if (started.kind === 'DUPLICATE') {
+      return { ok: false, kind: 'DUPLICATE', jobId: started.jobId, message: 'A job with the same input is already running.' };
+    }
+    if (started.kind === 'ERROR') {
+      return failed(runFailure.error ?? { ok: false, kind: started.code === 'SPAWN_FAILED' ? 'SPAWN' : 'SCHEMA', message: started.message, stderr: '' });
+    }
+    const { job } = started;
+    await jobPoller.resume({ pluginPath: job.pluginPath, jobId: job.jobId });
+    return { ok: true, jobId: job.jobId, job };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.pluginAnswer, async (_event, request): Promise<JobCallReply> => {
+    if (!isObject(request)) return refuse('STALE', 'The request is malformed.');
+    const { decisionId, choice, notes } = request;
+    if (!isText(decisionId) || !isText(choice) || !(notes === undefined || isText(notes))) {
+      return refuse('STALE', 'The request is malformed.');
+    }
+    const current = await currentJob(request.pluginPath, request.jobId);
+    if (!current.ok) return current;
+    const decision = current.job.state === 'waiting' ? jobPoller.latestDecision(current.key) : null;
+    if (decision === null || decision.id !== decisionId) return refuse('STALE', "That is not the job's latest open decision.");
+    if (!decision.options.some((option) => option.id === choice)) return refuse('STALE', "That choice is not one of the decision's options.");
+    if ((decision.requiresNotes ?? []).includes(choice) && (notes ?? '').trim() === '') {
+      return refuse('REFUSED', 'This choice needs notes.');
+    }
+    const answer: JobCall = { verb: 'answer', jobId: current.key.jobId, decisionId, choice, ...(notes === undefined ? {} : { notes }) };
+    return onePerJob(current.key, async () => {
+      const result = await jobPool.submitJobCall(current.plugin, answer, context(current.describe));
+      return result.ok ? setStateAndResume(current.key, 'running') : failed(result);
+    });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.pluginCancel, async (_event, request): Promise<JobCallReply> => {
+    if (!isObject(request)) return refuse('STALE', 'The request is malformed.');
+    const current = await currentJob(request.pluginPath, request.jobId);
+    if (!current.ok) return current;
+    if (current.action.cancellable !== true) return refuse('REFUSED', 'This action is not declared cancellable.');
+    if (FINISHED_STATES.includes(current.job.state)) return refuse('STALE', 'The job has already finished.');
+    return onePerJob(current.key, async () => {
+      const result = await jobPool.submitJobCall(current.plugin, { verb: 'cancel', jobId: current.key.jobId }, context(current.describe));
+      return result.ok ? setStateAndResume(current.key, 'cancelling') : failed(result);
+    });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.pluginMessage, async (_event, request): Promise<JobCallReply> => {
+    if (!isObject(request) || !isText(request.text)) return refuse('STALE', 'The request is malformed.');
+    const { text } = request;
+    if (text.trim() === '') return refuse('REFUSED', 'The reply is empty.');
+    const current = await currentJob(request.pluginPath, request.jobId);
+    if (!current.ok) return current;
+    // Only the job's own thread decides, never a flag on the action.
+    const thread = jobPoller.latestThread(current.key);
+    if (thread === null) return refuse('REFUSED', 'The app holds no thread for this job.');
+    if (!thread.acceptsText) return refuse('REFUSED', "The job's thread takes no text.");
+    const result = await jobPool.submitJobCall(current.plugin, { verb: 'message', jobId: current.key.jobId, text }, context(current.describe));
+    if (!result.ok) return failed(result);
+    await jobPoller.resume(current.key);
+    return { ok: true };
+  });
+
+  // A disabled plugin's jobs stay readable, so this checks only `jobs.json`.
+  ipcMain.handle(IPC_CHANNELS.pluginOpenJob, async (_event, request): Promise<OpenJobResult> => {
+    if (!isObject(request) || !isText(request.pluginPath) || !isText(request.jobId)) return refuse('STALE', 'The request names no job.');
+    const key = { pluginPath: request.pluginPath, jobId: request.jobId };
+    const job = await jobStore.getJob(key);
+    if (job === 'STALE') return refuse('STALE', 'No job with that key is in jobs.json.');
+    return { ok: true, job, events: jobPoller.getEvents(key) };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.pluginListJobs, (): Promise<PluginJobRecord[]> => jobStore.listJobs());
+
+  ipcMain.handle(IPC_CHANNELS.pluginSetVisibleJobs, async (_event, request): Promise<void> => {
+    if (!isObject(request) || !Array.isArray(request.keys)) return;
+    const stored = new Set((await jobStore.listJobs()).map(keyString));
+    const keys = request.keys.flatMap((key: unknown) =>
+      isObject(key) && isText(key.pluginPath) && isText(key.jobId) && stored.has(keyString({ pluginPath: key.pluginPath, jobId: key.jobId }))
+        ? [{ pluginPath: key.pluginPath, jobId: key.jobId }]
+        : [],
+    );
+    await jobPoller.setVisibleJobs(keys);
+  });
 }

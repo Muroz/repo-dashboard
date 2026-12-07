@@ -9,6 +9,19 @@ import { createScanStore } from '../../store/scanStore';
 
 const CODING = '/home/me/Coding';
 
+const JOB_STALE = { ok: false as const, kind: 'STALE' as const, message: '' };
+/** The job calls, which these tests never make. */
+const JOBS_API = {
+  runAction: vi.fn(async () => JOB_STALE),
+  answer: vi.fn(async () => JOB_STALE),
+  cancel: vi.fn(async () => JOB_STALE),
+  message: vi.fn(async () => JOB_STALE),
+  openJob: vi.fn(async () => JOB_STALE),
+  listJobs: vi.fn(async () => []),
+  setVisibleJobs: vi.fn(async () => undefined),
+  onJobUpdate: vi.fn(() => () => {}),
+};
+
 function fakeApi() {
   let listener: ((event: ScanEvent) => void) | null = null;
   const api = {
@@ -73,6 +86,7 @@ function fakeApi() {
       contributions: vi.fn(async () => []),
       onCardResult: vi.fn(() => () => {}),
     },
+    jobs: JOBS_API,
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {

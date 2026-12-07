@@ -1,5 +1,8 @@
 // Polls `events` for jobs the user started, the only plugin call a timer
-// starts (ADR-0057 clause 7). It polls a job only while its record in
+// starts (ADR-0057 clause 7). `events --job <id> --after <seq>` is the job verb
+// that prints, one JSON line each, the job's events numbered above `seq`. The
+// job pool (`jobPool.ts`) queues job calls under their own limit and hands
+// each to the runner (`runner.ts`), the one module that spawns a plugin. The poller polls a job only while its record in
 // `jobs.json` is `running` or `cancelling` and its plugin is enabled, approved
 // and stored as protocol version 1. Every call goes through the job pool, so
 // the runner still checks the plugin's hashes before it spawns (ADR-0057
@@ -12,7 +15,7 @@
 // that the runner has already checked against the version 1 schema
 // (ADR-0057 clause 17).
 
-import type { PluginDescribe, PluginJobEvent, PluginRecord, PluginRunResult } from '../../shared/types';
+import type { PluginDecision, PluginDescribe, PluginJobEvent, PluginRecord, PluginRunResult } from '../../shared/types';
 import {
   FINISHED_JOB_STATES,
   type FinishedJobState,
@@ -156,6 +159,44 @@ export class JobPoller {
   /** The events kept in memory for `key`, oldest first. */
   getEvents(key: JobKey): PluginJobEvent[] {
     return [...(this.kept.get(keyString(key))?.events ?? [])];
+  }
+
+  /**
+   * The decision of the newest `decision` event kept for `key`, or `null` when
+   * there is none or a `done` event came after it. Whether the job still waits
+   * on it is the record's `waiting` state, which the caller checks.
+   */
+  latestDecision(key: JobKey): PluginDecision | null {
+    const events = this.kept.get(keyString(key))?.events ?? [];
+    for (let i = events.length - 1; i >= 0; i--) {
+      const event = events[i]!;
+      if (event.kind === 'done') return null;
+      if (event.kind === 'decision') return event.decision as PluginDecision;
+    }
+    return null;
+  }
+
+  /**
+   * The newest thread primitive for `key` in the events kept for it: a
+   * top-level event field holding a `thread` whose id is the job id
+   * (`protocol/SPEC.md` gives a job's thread the job's id). Returns `null`
+   * when no kept event has one. No version 1 schema lets a verb's output hold
+   * a thread primitive yet: an event carries single thread messages, and
+   * `status` primitives are the seven version 0 ones. So for checked plugin
+   * output this is always `null`.
+   */
+  latestThread(key: JobKey): { acceptsText: boolean } | null {
+    const events = this.kept.get(keyString(key))?.events ?? [];
+    for (let i = events.length - 1; i >= 0; i--) {
+      for (const value of Object.values(events[i]!)) {
+        if (typeof value !== 'object' || value === null) continue;
+        const thread = value as { type?: unknown; id?: unknown; acceptsText?: unknown };
+        if (thread.type === 'thread' && thread.id === key.jobId && typeof thread.acceptsText === 'boolean') {
+          return { acceptsText: thread.acceptsText };
+        }
+      }
+    }
+    return null;
   }
 
   /** The stored plugin when it is enabled, approved and version 1, else null. */

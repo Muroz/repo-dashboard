@@ -7,7 +7,7 @@ import { RENDERER_URL, bundleHandler, installWindowGuards } from './bundle';
 import { E2E_NET_LOG, e2eLogger } from './e2eLog';
 import { createFolderPicker } from './ipc/folderPicker';
 import { APP_SCHEME } from './network';
-import { getNotesStore, getSettingsStore, initStores } from './persistence/stores';
+import { getJobStore, getNotesStore, getSettingsStore, initStores } from './persistence/stores';
 import { lockDownSession } from './sessionLockdown';
 import { openWhenStoresLoad } from './startup';
 import { applyTheme } from './theme';
@@ -49,10 +49,12 @@ app.whenReady().then(async () => {
   const netLog = e2eLogger(process.env[E2E_NET_LOG]);
   lockDownSession(session.defaultSession, netLog && ((url) => netLog({ url })));
   protocol.handle(APP_SCHEME, bundleHandler(RENDERER_DIR));
-  registerAppIpc({
+  const { jobPoller } = registerAppIpc({
     ipcMain,
     getSettingsStore,
     getNotesStore,
+    getJobStore,
+    jobUpdateTargets: () => BrowserWindow.getAllWindows().map((window) => window.webContents),
     showOpenDialog: createFolderPicker({
       fromWebContents: (sender) => BrowserWindow.fromWebContents(sender as IpcMainInvokeEvent['sender']),
       dialog,
@@ -64,6 +66,7 @@ app.whenReady().then(async () => {
     getTheme: () => getSettingsStore().get().theme,
     getPlugins: () => getSettingsStore().get().plugins,
     applyTheme,
+    startJobPoller: () => jobPoller.start(),
     createWindow,
     showErrorBox: (title, content) => dialog.showErrorBox(title, content),
     quit: () => app.quit(),

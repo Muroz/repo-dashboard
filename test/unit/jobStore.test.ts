@@ -282,6 +282,52 @@ describe('setDone', () => {
   });
 });
 
+describe('setStateIfActive', () => {
+  it.each<[JobState, JobState, string, JobState]>([
+    ['running', 'running', 'OK', 'running'],
+    ['waiting', 'running', 'OK', 'running'],
+    ['running', 'cancelling', 'OK', 'cancelling'],
+    ['waiting', 'cancelling', 'OK', 'cancelling'],
+    ['cancelling', 'running', 'OK', 'running'],
+    ['done', 'running', 'FINISHED', 'done'],
+    ['failed', 'cancelling', 'FINISHED', 'failed'],
+    ['cancelled', 'running', 'FINISHED', 'cancelled'],
+  ])('moves a %s record to %s: returns %s and leaves it %s', async (from, to, result, stored) => {
+    seed([record({ jobId: 'job-1', state: from })]);
+    const before = bytes();
+    const { store, renames } = trackedStore();
+    expect(await store.setStateIfActive({ pluginPath: PLUGIN, jobId: 'job-1' }, to)).toBe(result);
+    expect(onDisk()[0]?.state).toBe(stored);
+    if (result === 'FINISHED') {
+      expect(renames()).toBe(0);
+      expect(bytes().equals(before)).toBe(true);
+    }
+  });
+
+  it('drops an outcome and summary left on an active record', async () => {
+    seed([record({ jobId: 'job-1', state: 'waiting', outcome: 'done', summary: 'old' })]);
+    const store = createJobStore({ userDataDir });
+    expect(await store.setStateIfActive({ pluginPath: PLUGIN, jobId: 'job-1' }, 'running')).toBe('OK');
+    expect(onDisk()[0]).toEqual(record({ jobId: 'job-1', state: 'running' }));
+  });
+
+  it.each(['done', 'failed', 'cancelled', 'paused'])('refuses the target state %s and writes nothing', async (state) => {
+    seed([record({ jobId: 'job-1', state: 'running' })]);
+    const before = bytes();
+    const { store, renames } = trackedStore();
+    expect(await store.setStateIfActive({ pluginPath: PLUGIN, jobId: 'job-1' }, state as JobState)).toBe('INVALID_STATE');
+    expect(renames()).toBe(0);
+    expect(bytes().equals(before)).toBe(true);
+  });
+
+  it('returns STALE for an unstored key and writes nothing', async () => {
+    seed([record({ jobId: 'job-1', state: 'running' })]);
+    const { store, renames } = trackedStore();
+    expect(await store.setStateIfActive({ pluginPath: PLUGIN, jobId: 'job-9' }, 'running')).toBe('STALE');
+    expect(renames()).toBe(0);
+  });
+});
+
 describe('startJob', () => {
   it('finds {a:1,b:2} as a duplicate of a stored {b:2,a:1} without calling spawnRun', async () => {
     seed([record({ jobId: 'job-1', state: 'running', input: { b: 2, a: 1 } })]);
@@ -548,7 +594,7 @@ describe('keys', () => {
 describe('plugins and scans', () => {
   it('exports no function that deletes or edits records by plugin', () => {
     const store = createJobStore({ userDataDir });
-    expect(Object.keys(store).sort()).toEqual(['file', 'getJob', 'listJobs', 'setDone', 'setState', 'startJob']);
+    expect(Object.keys(store).sort()).toEqual(['file', 'getJob', 'listJobs', 'setDone', 'setState', 'setStateIfActive', 'startJob']);
   });
 
   it('leaves jobs.json bytes unchanged when the settings store disables the plugin', async () => {

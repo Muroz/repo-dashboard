@@ -17,6 +17,7 @@ import { registerAppIpc } from '../appIpc';
 import { runGit } from '../git/runGit';
 import { getHostCounts } from '../hosts/hostCounts';
 import type { FolderPickResult } from '../ipc/settingsHandlers';
+import { createJobStore } from '../persistence/jobStore';
 import { createNotesStore } from '../persistence/notesStore';
 import { createSettingsStore } from '../persistence/settingsStore';
 import { hashPluginFiles } from '../plugins/pluginHash';
@@ -80,6 +81,9 @@ async function launch(runScan?: typeof realRunScan) {
   const showOpenDialog = vi.fn(
     async (_event: unknown, _options: unknown): Promise<FolderPickResult> => ({ canceled: true, filePaths: [] }),
   );
+  const jobStore = createJobStore(dirs);
+  const jobUpdates: unknown[][] = [];
+  const window = { send: (...args: unknown[]) => void jobUpdates.push(args), isDestroyed: () => false };
   const scan = registerAppIpc({
     ipcMain: {
       handle: (channel, fn) => handlers.set(channel, fn),
@@ -87,6 +91,8 @@ async function launch(runScan?: typeof realRunScan) {
     },
     getSettingsStore: () => settings,
     getNotesStore: () => notes,
+    getJobStore: () => jobStore,
+    jobUpdateTargets: () => [window],
     showOpenDialog,
     ...(runScan === undefined ? {} : { runScan }),
   });
@@ -103,6 +109,8 @@ async function launch(runScan?: typeof realRunScan) {
   };
   return {
     scan,
+    jobStore,
+    jobUpdates,
     sent,
     sentCounts,
     sentCards,
@@ -329,6 +337,107 @@ process.stdout.write(args[0] === 'describe' ? ${JSON.stringify(JSON.stringify(de
     expect(plugin.calls()).toEqual([]);
     expect(ensureShellEnv).not.toHaveBeenCalled();
   });
+});
+
+describe('the job channels', () => {
+  const DESCRIBE_V1 = {
+    id: 'jobs',
+    name: 'Jobs',
+    version: '1.0.0',
+    protocolVersion: 1,
+    contributions: [{ kind: 'repo.card', id: 'card', title: 'Card', view: 'summary' }],
+    settingsFields: [],
+    capabilities: { writesFiles: false, usesNetwork: false, runsCommandsInRepos: false },
+    actions: [{ id: 'build', label: 'Build', scope: 'none', cancellable: true }],
+  };
+  const OUTPUT: Record<string, unknown> = {
+    describe: DESCRIBE_V1,
+    status: { protocolVersion: 1, primitives: [] },
+    run: { protocolVersion: 1, jobId: 'job-1' },
+    cancel: { protocolVersion: 1, state: 'cancelling' },
+  };
+  const EVENT = { seq: 1, time: '2026-12-07T10:00:00Z', jobId: 'job-1', kind: 'progress', phase: 'build' };
+
+  /** A version 1 plugin that logs each argv and prints a fixed output per verb. */
+  function writeJobPlugin() {
+    const file = path.join(base, 'job-plugin');
+    const log = `${file}.log`;
+    writeFileSync(
+      file,
+      `#!/usr/bin/env node
+const args = process.argv.slice(2);
+require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+const output = ${JSON.stringify(OUTPUT)};
+process.stdout.write(args[0] === 'events' ? ${JSON.stringify(JSON.stringify(EVENT))} + '\\n' : JSON.stringify(output[args[0]]));
+`,
+      { mode: 0o755 },
+    );
+    const calls = () =>
+      existsSync(log)
+        ? readFileSync(log, 'utf8')
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as string[])
+        : [];
+    return { file, calls };
+  }
+
+  it('registers the seven job channels', async () => {
+    const app = await launch();
+    const channels = [...app.handlers.keys()].filter((channel) => channel.startsWith('plugin:')).sort();
+    expect(channels).toEqual(
+      [
+        'plugin:answer',
+        'plugin:cancel',
+        'plugin:listJobs',
+        'plugin:message',
+        'plugin:openJob',
+        'plugin:runAction',
+        'plugin:setVisibleJobs',
+      ].sort(),
+    );
+  });
+
+  it('runs an action through the job pool, pushes the cancel and the polled events to the window, and stops polling on disable', async () => {
+    const repo = path.join(homeDir, 'Coding', 'app');
+    mkdirSync(path.join(repo, '.git'), { recursive: true });
+    const plugin = writeJobPlugin();
+    vi.mocked(getHostCounts).mockResolvedValue({ kind: 'OFF' });
+    const app = await launch((request, emit, deps) => {
+      runGitMock.mockImplementation(fakeGit());
+      return realRunScan(request, emit, { ...deps, locateGit: () => '/usr/bin/git' });
+    });
+    await app.settings.addPlugin({ path: plugin.file, kind: 'executable' });
+    const { command } = await hashPluginFiles({ path: plugin.file, kind: 'executable' });
+    await app.settings.updatePlugin(plugin.file, { enabled: true, approvedHashes: { command: command! }, protocolVersion: 1 });
+    // The scan's describe gives main the plugin's actions.
+    app.startScan();
+    await app.scan.idle();
+    const invoke = (channel: string, request?: unknown) => app.handlers.get(channel)!({}, request);
+    const key = { pluginPath: plugin.file, jobId: 'job-1' };
+
+    const run = await invoke(IPC_CHANNELS.pluginRunAction, { pluginPath: plugin.file, actionId: 'build', repo: null, input: {} });
+    expect(run).toMatchObject({ ok: true, jobId: 'job-1', job: { ...key, actionId: 'build', repo: null, state: 'running' } });
+    expect(plugin.calls()).toContainEqual(['run', 'build', '--input', '{}']);
+    expect(await app.jobStore.listJobs()).toMatchObject([{ ...key, state: 'running' }]);
+
+    await expect(invoke(IPC_CHANNELS.pluginCancel, key)).resolves.toEqual({ ok: true });
+    expect(plugin.calls()).toContainEqual(['cancel', '--job', 'job-1']);
+    expect(app.jobUpdates).toEqual([['plugin:jobUpdate', { type: 'state', key, state: 'cancelling' }]]);
+
+    // A visible job polls after one second.
+    await invoke(IPC_CHANNELS.pluginSetVisibleJobs, { keys: [key] });
+    await vi.waitFor(() => expect(app.jobUpdates).toHaveLength(2), { timeout: 5000 });
+    expect(app.jobUpdates[1]).toEqual(['plugin:jobUpdate', { type: 'events', key, events: [EVENT], state: 'cancelling' }]);
+    expect(plugin.calls()).toContainEqual(['events', '--job', 'job-1', '--after', '0']);
+    await expect(invoke(IPC_CHANNELS.pluginOpenJob, key)).resolves.toMatchObject({ ok: true, events: [EVENT] });
+
+    await expect(invoke(IPC_CHANNELS.pluginsDisable, plugin.file)).resolves.toEqual({ ok: true });
+    const pollsBefore = plugin.calls().filter(([verb]) => verb === 'events').length;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(plugin.calls().filter(([verb]) => verb === 'events')).toHaveLength(pollsBefore);
+    app.scan.jobPoller.stop();
+  }, 15000);
 });
 
 describe('the issue and pull request counts setting (ADR-0043 clause 1)', () => {

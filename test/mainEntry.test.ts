@@ -90,15 +90,17 @@ vi.mock('../src/main/persistence/stores', () => ({
   getSettingsStore: () => ({
     get: () => ({
       theme: 'dark',
-      plugins: [{ path: '/plugins/size', kind: 'executable', enabled: true, approvedHashes: { command: 'c' } }],
+      plugins: [{ path: '/plugins/size', kind: 'executable', enabled: true, approvedHashes: { command: 'c' }, protocolVersion: 1 }],
     }),
   }),
   getNotesStore: vi.fn(),
+  getJobStore: vi.fn(),
 }));
 const ensureShellEnv = vi.hoisted(() => vi.fn(() => Promise.resolve({})));
 vi.mock('../src/main/plugins/shellEnv', () => ({ ensureShellEnv }));
 vi.mock('../src/main/sessionLockdown', () => ({ lockDownSession: vi.fn() }));
-vi.mock('../src/main/appIpc', () => ({ registerAppIpc: vi.fn() }));
+const jobPoller = vi.hoisted(() => ({ start: vi.fn(() => Promise.resolve()) }));
+vi.mock('../src/main/appIpc', () => ({ registerAppIpc: vi.fn(() => ({ jobPoller })) }));
 
 describe('main entry', () => {
   it('names the app and pins userData before ready, then opens a titled window', async () => {
@@ -117,6 +119,9 @@ describe('main entry', () => {
     // The stored settings hold an enabled plugin, so launch reads the login
     // shell environment (ADR-0047 clause 12).
     expect(ensureShellEnv).toHaveBeenCalledOnce();
+    // It is also an approved version 1 plugin, so launch starts the job poller
+    // that `registerAppIpc` built (ADR-0057 clause 7).
+    expect(jobPoller.start).toHaveBeenCalledOnce();
 
     // ADR-0017 clause 9: the saved theme is set once, before the window
     // exists, so before any show or ready-to-show handling.

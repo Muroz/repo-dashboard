@@ -307,6 +307,7 @@ describe('openWhenStoresLoad and the shell environment (ADR-0047 clauses 12 and 
       getTheme: () => 'system',
       getPlugins: () => plugins,
       applyTheme: vi.fn(),
+      startJobPoller: vi.fn(async () => undefined),
       createWindow: vi.fn(),
       showErrorBox: vi.fn(),
       quit: vi.fn(),

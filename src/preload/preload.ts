@@ -4,6 +4,7 @@ import {
   type HostCountsMessage,
   type OpenTarget,
   type PluginCardResult,
+  type PluginJobUpdate,
   type RepoDashboardApi,
   type ScanEvent,
   type Settings,
@@ -206,6 +207,42 @@ const api: RepoDashboardApi = {
       ipcRenderer.on(IPC_CHANNELS.pluginCardResult, handler);
       return () => {
         ipcRenderer.removeListener(IPC_CHANNELS.pluginCardResult, handler);
+      };
+    },
+  },
+  // Each call copies only the request's own fields, as the calls above do.
+  jobs: {
+    runAction({ pluginPath, actionId, repo, input }) {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginRunAction, { pluginPath, actionId, repo, input });
+    },
+    answer({ pluginPath, jobId, decisionId, choice, notes }) {
+      return ipcRenderer.invoke(
+        IPC_CHANNELS.pluginAnswer,
+        notes === undefined ? { pluginPath, jobId, decisionId, choice } : { pluginPath, jobId, decisionId, choice, notes },
+      );
+    },
+    cancel({ pluginPath, jobId }) {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginCancel, { pluginPath, jobId });
+    },
+    message({ pluginPath, jobId, text }) {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginMessage, { pluginPath, jobId, text });
+    },
+    openJob({ pluginPath, jobId }) {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginOpenJob, { pluginPath, jobId });
+    },
+    listJobs() {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginListJobs);
+    },
+    async setVisibleJobs({ keys }) {
+      await ipcRenderer.invoke(IPC_CHANNELS.pluginSetVisibleJobs, {
+        keys: keys.map(({ pluginPath, jobId }) => ({ pluginPath, jobId })),
+      });
+    },
+    onJobUpdate(listener) {
+      const handler = (_event: IpcRendererEvent, update: PluginJobUpdate) => listener(update);
+      ipcRenderer.on(IPC_CHANNELS.pluginJobUpdate, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.pluginJobUpdate, handler);
       };
     },
   },

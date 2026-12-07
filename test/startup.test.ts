@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openWhenStoresLoad, type StartupDeps } from '../src/main/startup';
+import type { PluginRecord } from '../src/shared/types';
 
 let base: string;
 let userDataDir: string;
@@ -30,11 +31,55 @@ async function deps(): Promise<StartupDeps> {
     getTheme: vi.fn(() => getSettingsStore().get().theme),
     getPlugins: vi.fn(() => getSettingsStore().get().plugins),
     applyTheme: vi.fn(),
+    startJobPoller: vi.fn(async () => undefined),
     createWindow: vi.fn(),
     showErrorBox: vi.fn(),
     quit: vi.fn(),
   };
 }
+
+const plugin = (overrides: Partial<PluginRecord>): PluginRecord => ({
+  path: '/p/jobs',
+  kind: 'executable',
+  enabled: true,
+  approvedHashes: { command: 'c' },
+  protocolVersion: 1,
+  ...overrides,
+});
+
+describe('openWhenStoresLoad and the job poller (ADR-0057 clause 15)', () => {
+  it('starts the poller at launch when an enabled, approved version 1 plugin is stored', async () => {
+    const d = await deps();
+    vi.mocked(d.getPlugins).mockReturnValue([plugin({ enabled: false }), plugin({ path: '/p/other' })]);
+
+    expect(await openWhenStoresLoad(d)).toBe(true);
+    expect(d.startJobPoller).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['no plugins', []],
+    ['only a disabled version 1 plugin', [plugin({ enabled: false })]],
+    ['only an enabled plugin with no approved hashes', [plugin({ approvedHashes: null })]],
+    ['only an enabled version 0 plugin', [plugin({ protocolVersion: 0 })]],
+  ])('starts no poller with %s', async (_, plugins: PluginRecord[]) => {
+    const d = await deps();
+    vi.mocked(d.getPlugins).mockReturnValue(plugins);
+
+    expect(await openWhenStoresLoad(d)).toBe(true);
+    expect(d.startJobPoller).not.toHaveBeenCalled();
+  });
+
+  it('still opens the window and logs when the poller fails to start', async () => {
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const d = await deps();
+    vi.mocked(d.getPlugins).mockReturnValue([plugin({})]);
+    vi.mocked(d.startJobPoller).mockRejectedValueOnce(new Error('EACCES'));
+
+    expect(await openWhenStoresLoad(d)).toBe(true);
+    expect(d.createWindow).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(logError).toHaveBeenCalledWith('Could not start polling the stored jobs', expect.any(Error)));
+  });
+});
 
 describe('openWhenStoresLoad', () => {
   it('opens the window once the stores load', async () => {

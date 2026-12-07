@@ -14,7 +14,16 @@ import { registerOpenIpc, type OpenIpcDeps } from './openIpc';
 import type { NotesStore } from './persistence/notesStore';
 import { registerSettingsIpc } from './persistence/settingsIpc';
 import type { SettingsStore } from './persistence/settingsStore';
-import { createScanPlugins, registerPluginIpc } from './plugins/pluginIpc';
+import type { JobStore } from './persistence/jobStore';
+import { JobPoller, type JobPollerDeps } from './plugins/jobPoller';
+import { submitJobCall } from './plugins/jobPool';
+import {
+  createScanPlugins,
+  jobUpdateSender,
+  registerPluginIpc,
+  registerPluginJobIpc,
+  type PluginJobIpcDeps,
+} from './plugins/pluginIpc';
 import { createPluginRegistry } from './plugins/registry';
 import { registerSettingsHandlers, type SettingsHandlersDeps } from './ipc/settingsHandlers';
 import { registerScanAndNotesIpc, type ScanAndNotesIpcDeps } from './scanAndNotesIpc';
@@ -28,11 +37,18 @@ export interface AppIpcDeps {
   getSettingsStore(): SettingsStore;
   getNotesStore(): NotesStore;
   showOpenDialog: SettingsHandlersDeps['showOpenDialog'];
+  getJobStore(): JobStore;
+  /** The windows that get `plugin:jobUpdate` pushes. */
+  jobUpdateTargets: Parameters<typeof jobUpdateSender>[0];
   runScan?: ScanAndNotesIpcDeps['runScan'];
   openers?: OpenIpcDeps['openers'];
 }
 
-export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScanAndNotesIpc> {
+/**
+ * Registers every handler. Also returns the job poller without starting it:
+ * `main.ts` hands its `start` to `startup.ts`, which calls it at launch.
+ */
+export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScanAndNotesIpc> & { jobPoller: JobPoller } {
   const { ipcMain } = deps;
   // Scans and page opens share one runner, and with it each plugin's latest
   // `describe`.
@@ -81,6 +97,24 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     getSettings: () => deps.getSettingsStore().get(),
   });
   registerWorktreeDetailsIpc({ ipcMain, scannedRepos: scan.scannedRepos });
+
+  // The job store exists only once the stores load, so each call looks it up.
+  const jobStore: PluginJobIpcDeps['jobStore'] & JobPollerDeps['jobStore'] = {
+    listJobs: () => deps.getJobStore().listJobs(),
+    getJob: (key) => deps.getJobStore().getJob(key),
+    startJob: (request, spawnRun) => deps.getJobStore().startJob(request, spawnRun),
+    setState: (key, state) => deps.getJobStore().setState(key, state),
+    setStateIfActive: (key, state) => deps.getJobStore().setStateIfActive(key, state),
+    setDone: (key, state, outcome, summary) => deps.getJobStore().setDone(key, state, outcome, summary),
+  };
+  const sendJobUpdate = jobUpdateSender(deps.jobUpdateTargets);
+  const latestDescribe = (pluginPath: string) => plugins.runner.latestDescribe(pluginPath);
+  const jobPoller = new JobPoller({
+    jobPool: { submitJobCall },
+    jobStore,
+    plugins: { getStore: deps.getSettingsStore, latestDescribe },
+    onUpdate: sendJobUpdate,
+  });
   registerPluginIpc({
     ipcMain,
     showOpenDialog: deps.showOpenDialog,
@@ -89,6 +123,17 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     runner: plugins.runner,
     scannedRepos: scan.scannedRepos,
     runningScan: scan.running,
+    jobPoller,
   });
-  return scan;
+  registerPluginJobIpc({
+    ipcMain,
+    getStore: deps.getSettingsStore,
+    latestDescribe,
+    scannedRepos: scan.scannedRepos,
+    jobStore,
+    jobPool: { submitJobCall },
+    jobPoller,
+    sendJobUpdate,
+  });
+  return { ...scan, jobPoller };
 }

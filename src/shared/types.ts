@@ -574,6 +574,168 @@ export interface PluginJobEvent {
   [payload: string]: unknown;
 }
 
+/**
+ * One action of a valid version 1 `describe`. A user's press runs it as a job.
+ * Treat `label` and `confirm` as hostile text.
+ */
+export interface PluginAction {
+  id: string;
+  label: string;
+  /** `repo` runs on one scanned repo; `none` runs on no repo. */
+  scope: 'repo' | 'none';
+  /** The form fields the user fills in, with the same shape as `settingsFields`. */
+  inputs?: PluginSettingField[];
+  confirm?: string;
+  cancellable?: boolean;
+  /**
+   * Declared by the plugin. The app never reads it: whether a job takes a
+   * typed reply comes from the `acceptsText` of the job's thread.
+   */
+  acceptsText?: boolean;
+  /** Marks the action `protocol/plugin-check` runs as its sample job (ADR-0055 clause 8). */
+  sample?: boolean;
+}
+
+/** A valid decision primitive (`protocol/schemas/v1/decision.schema.json`). Treat every string as hostile text. */
+export interface PluginDecision {
+  type: 'decision';
+  id: string;
+  title: string;
+  summary: string;
+  options: { id: string; label: string }[];
+  discards?: string[];
+  requiresNotes?: string[];
+  detail?: unknown;
+  jobName?: string;
+}
+
+/** A JSON value, as `jobs.json` stores a job's input. */
+export type JobJsonValue = string | number | boolean | null | JobJsonValue[] | { [key: string]: JobJsonValue };
+
+/** A job record's key in `jobs.json`: always plugin path plus job id, never the job id alone (ADR-0056 clause 8). */
+export interface PluginJobKey {
+  pluginPath: string;
+  jobId: string;
+}
+
+/** The job states a record can hold. `running`, `waiting` and `cancelling` are active; the rest are finished. */
+export type PluginJobState = 'running' | 'waiting' | 'cancelling' | 'done' | 'failed' | 'cancelled';
+
+/** One record in `jobs.json` (ADR-0056 clause 3). `jobId`, `state`, `outcome` and `summary` came from plugin output. */
+export interface PluginJobRecord extends PluginJobKey {
+  actionId: string;
+  /** The user's form values, stored as entered. */
+  input: JobJsonValue;
+  /** The repo's realpath, or `null` for a job that runs on no repo. */
+  repo: string | null;
+  /** ISO 8601 time the app stored the record. */
+  startedAt: string;
+  /** The last state the app saw. */
+  state: PluginJobState;
+  /** From the `done` event; absent until one arrives. */
+  outcome?: string;
+  summary?: string;
+}
+
+/** What the renderer sends to start an action as a job. */
+export interface RunActionRequest {
+  pluginPath: string;
+  actionId: string;
+  /** A realpath from the latest scan for a `repo`-scope action, `null` for a `none`-scope one. */
+  repo: string | null;
+  /** The form values keyed by input id. Every declared input, and nothing else. */
+  input: Record<string, PluginSettingValue>;
+}
+
+/** What the renderer sends to answer a job's open decision. */
+export interface AnswerRequest extends PluginJobKey {
+  decisionId: string;
+  choice: string;
+  notes?: string;
+}
+
+/** What the renderer sends to cancel a job. */
+export type CancelRequest = PluginJobKey;
+
+/** What the renderer sends to reply in a job's thread. */
+export interface MessageRequest extends PluginJobKey {
+  text: string;
+}
+
+/** What the renderer sends to open a job. */
+export type OpenJobRequest = PluginJobKey;
+
+/** What the renderer sends to say which jobs are on screen. */
+export interface SetVisibleJobsRequest {
+  keys: PluginJobKey[];
+}
+
+/**
+ * Why main started or sent nothing for a job request:
+ * - `STALE`: the request is malformed; its job, action, repo, decision or
+ *   choice no longer matches `jobs.json`, the latest `describe`, the latest
+ *   scan or the job's latest open decision; or the job's state no longer
+ *   allows the call, for example a cancel of a finished job.
+ * - `NEEDS_REVIEW`: the plugin is not stored, not enabled, not approved or not
+ *   protocol version 1.
+ * - `REFUSED`: the request is current but not allowed, for example a cancel
+ *   of an action not declared `cancellable`, a choice that needs notes sent
+ *   without them, or a reply to a thread that takes no text.
+ * - `DUPLICATE`: a `running` or `waiting` job with the same plugin, action,
+ *   repo and input exists; `jobId` names it.
+ * - `FAILED`: main called the plugin and the call failed, or `run` printed a
+ *   job id this plugin already used. Treat `error`'s `message` and `stderr`
+ *   as hostile plain text.
+ */
+export type PluginJobFailure =
+  | { ok: false; kind: 'STALE' | 'NEEDS_REVIEW' | 'REFUSED'; message: string }
+  | { ok: false; kind: 'DUPLICATE'; jobId: string; message: string }
+  | { ok: false; kind: 'FAILED'; error: Extract<PluginRunResult, { ok: false }> };
+
+export type RunActionResult = { ok: true; jobId: string; job: PluginJobRecord } | PluginJobFailure;
+
+/** The result of `answer`, `cancel` and `message`. */
+export type JobCallReply = { ok: true } | PluginJobFailure;
+
+/**
+ * The result of `openJob`: the stored record and the events main holds in
+ * memory for this session, oldest first. Main runs no plugin for it.
+ */
+export type OpenJobResult = { ok: true; job: PluginJobRecord; events: PluginJobEvent[] } | PluginJobFailure;
+
+/**
+ * What main pushes on `plugin:jobUpdate`:
+ * - `events`: a poll returned new events; `state` is the job's state after them.
+ * - `error`: an `events` poll failed; main changed no state.
+ * - `state`: main set the job's state after a successful `answer` or `cancel`.
+ */
+export type PluginJobUpdate =
+  | { type: 'events'; key: PluginJobKey; events: PluginJobEvent[]; state: PluginJobState }
+  | { type: 'error'; key: PluginJobKey; error: Extract<PluginRunResult, { ok: false }> }
+  | { type: 'state'; key: PluginJobKey; state: PluginJobState };
+
+/**
+ * The job calls the preload exposes as `window.repoDashboard.jobs`. Main
+ * checks every request against `jobs.json`, the stored plugins, the latest
+ * `describe` and the latest scan before it calls a plugin (ADR-0057 clause 16).
+ */
+export interface PluginJobsApi {
+  /** Starts an action as a job. Call it only from the user's press, after any confirmation and form. */
+  runAction(request: RunActionRequest): Promise<RunActionResult>;
+  answer(request: AnswerRequest): Promise<JobCallReply>;
+  /** Call it only after the user confirms the cancel. */
+  cancel(request: CancelRequest): Promise<JobCallReply>;
+  message(request: MessageRequest): Promise<JobCallReply>;
+  /** The job's record and in-memory events. Runs no plugin. */
+  openJob(request: OpenJobRequest): Promise<OpenJobResult>;
+  /** Every record in `jobs.json`. */
+  listJobs(): Promise<PluginJobRecord[]>;
+  /** Replaces the set of jobs on screen, which main polls more often. */
+  setVisibleJobs(request: SetVisibleJobsRequest): Promise<void>;
+  /** Calls `listener` with each job update main pushes. Returns a function that removes the listener. */
+  onJobUpdate(listener: (update: PluginJobUpdate) => void): () => void;
+}
+
 /** A valid version 1 `cancel` output. */
 export interface PluginCancelOutput {
   protocolVersion: 1;
@@ -993,6 +1155,22 @@ export const IPC_CHANNELS = {
   pluginsContributions: 'plugins:contributions',
   /** Main to renderer. Carries one `PluginCardResult`. */
   pluginCardResult: 'plugins:cardResult',
+  /** Renderer to main, invoke. Takes a `RunActionRequest`; resolves to a `RunActionResult`. */
+  pluginRunAction: 'plugin:runAction',
+  /** Renderer to main, invoke. Takes an `AnswerRequest`; resolves to a `JobCallReply`. */
+  pluginAnswer: 'plugin:answer',
+  /** Renderer to main, invoke. Takes a `CancelRequest`; resolves to a `JobCallReply`. */
+  pluginCancel: 'plugin:cancel',
+  /** Renderer to main, invoke. Takes a `MessageRequest`; resolves to a `JobCallReply`. */
+  pluginMessage: 'plugin:message',
+  /** Renderer to main, invoke. Takes an `OpenJobRequest`; resolves to an `OpenJobResult`. */
+  pluginOpenJob: 'plugin:openJob',
+  /** Renderer to main, invoke. Takes nothing; resolves to the `PluginJobRecord`s in `jobs.json`. */
+  pluginListJobs: 'plugin:listJobs',
+  /** Renderer to main, invoke. Takes a `SetVisibleJobsRequest`; resolves when main has applied it. */
+  pluginSetVisibleJobs: 'plugin:setVisibleJobs',
+  /** Main to renderer. Carries one `PluginJobUpdate`. */
+  pluginJobUpdate: 'plugin:jobUpdate',
 } as const;
 
 /**
@@ -1195,6 +1373,7 @@ export interface RepoDashboardApi {
   /** Saves one plugin settings value under that plugin's record in `settings.json`. */
   setPluginSettingValue(pluginPath: string, fieldId: string, value: PluginSettingValue): Promise<PluginSettingResult>;
   plugins: PluginsApi;
+  jobs: PluginJobsApi;
 }
 
 /** The part of `RepoDashboardApi` the worktree rows use. */
