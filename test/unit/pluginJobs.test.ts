@@ -626,6 +626,35 @@ describe('one answer or cancel per job at a time', () => {
     expect(t.calls().map((call) => call.verb)).toEqual([first]);
   });
 
+  it.each<['answer' | 'cancel', 'answer' | 'cancel']>([
+    ['answer', 'answer'],
+    ['answer', 'cancel'],
+    ['cancel', 'answer'],
+    ['cancel', 'cancel'],
+  ])('a %s whose record read is still pending when a %s ends returns STALE and sends nothing', async (second, first) => {
+    const t = await waitingJob();
+    // The second press reads the record while the job is still waiting, and
+    // that read resolves only after the first press has changed the state.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const realGetJob = t.memory.getJob.getMockImplementation()!;
+    const firstResult = press(t, first);
+    t.memory.getJob.mockImplementationOnce(async (key) => {
+      const snapshot = await realGetJob(key);
+      await gate;
+      return snapshot;
+    });
+    const secondResult = press(t, second);
+    // Any record read the second press makes starts before its handler's
+    // first await, so later reads, such as resume's, skip the gate.
+    t.memory.getJob.mockReset();
+    t.memory.getJob.mockImplementation(realGetJob);
+    await expect(firstResult).resolves.toEqual({ ok: true });
+    release();
+    await expect(secondResult).resolves.toMatchObject(STALE);
+    expect(t.calls().map((call) => call.verb)).toEqual([first]);
+  });
+
   it('takes the next press once the first call has ended', async () => {
     const t = await waitingJob();
     await expect(press(t, 'answer')).resolves.toEqual({ ok: true });

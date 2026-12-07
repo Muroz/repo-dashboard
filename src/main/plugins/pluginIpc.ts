@@ -424,16 +424,24 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
     return { ok: true };
   };
 
-  // Keys with an `answer` or `cancel` in the job pool. Each handler checks the
+  // Keys with an `answer` or `cancel` under way. Each handler checks the
   // record's state before its call and sets it only after, so without this two
-  // quick presses could both reach the plugin.
+  // quick presses could both reach the plugin. The key is taken before the
+  // record and decision are read, so a press never acts on a state that
+  // another press changes while it waits.
   const pending = new Set<string>();
-  const onePerJob = async (key: PluginJobKey, call: () => Promise<JobCallReply>): Promise<JobCallReply> => {
-    const id = keyString(key);
+  const onePerJob = async (
+    pluginPath: unknown,
+    jobId: unknown,
+    call: (current: CurrentJob) => Promise<JobCallReply>,
+  ): Promise<JobCallReply> => {
+    if (!isText(pluginPath) || !isText(jobId)) return refuse('STALE', 'The request names no job.');
+    const id = keyString({ pluginPath, jobId });
     if (pending.has(id)) return refuse('STALE', 'Another answer or cancel for this job is still running.');
     pending.add(id);
     try {
-      return await call();
+      const current = await currentJob(pluginPath, jobId);
+      return current.ok ? await call(current) : current;
     } finally {
       pending.delete(id);
     }
@@ -485,16 +493,14 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
     if (!isText(decisionId) || !isText(choice) || !(notes === undefined || isText(notes))) {
       return refuse('STALE', 'The request is malformed.');
     }
-    const current = await currentJob(request.pluginPath, request.jobId);
-    if (!current.ok) return current;
-    const decision = current.job.state === 'waiting' ? jobPoller.latestDecision(current.key) : null;
-    if (decision === null || decision.id !== decisionId) return refuse('STALE', "That is not the job's latest open decision.");
-    if (!decision.options.some((option) => option.id === choice)) return refuse('STALE', "That choice is not one of the decision's options.");
-    if ((decision.requiresNotes ?? []).includes(choice) && (notes ?? '').trim() === '') {
-      return refuse('REFUSED', 'This choice needs notes.');
-    }
-    const answer: JobCall = { verb: 'answer', jobId: current.key.jobId, decisionId, choice, ...(notes === undefined ? {} : { notes }) };
-    return onePerJob(current.key, async () => {
+    return onePerJob(request.pluginPath, request.jobId, async (current) => {
+      const decision = current.job.state === 'waiting' ? jobPoller.latestDecision(current.key) : null;
+      if (decision === null || decision.id !== decisionId) return refuse('STALE', "That is not the job's latest open decision.");
+      if (!decision.options.some((option) => option.id === choice)) return refuse('STALE', "That choice is not one of the decision's options.");
+      if ((decision.requiresNotes ?? []).includes(choice) && (notes ?? '').trim() === '') {
+        return refuse('REFUSED', 'This choice needs notes.');
+      }
+      const answer: JobCall = { verb: 'answer', jobId: current.key.jobId, decisionId, choice, ...(notes === undefined ? {} : { notes }) };
       const result = await jobPool.submitJobCall(current.plugin, answer, context(current.describe));
       return result.ok ? setStateAndResume(current.key, 'running') : failed(result);
     });
@@ -502,11 +508,9 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
 
   ipcMain.handle(IPC_CHANNELS.pluginCancel, async (_event, request): Promise<JobCallReply> => {
     if (!isObject(request)) return refuse('STALE', 'The request is malformed.');
-    const current = await currentJob(request.pluginPath, request.jobId);
-    if (!current.ok) return current;
-    if (current.action.cancellable !== true) return refuse('REFUSED', 'This action is not declared cancellable.');
-    if (FINISHED_STATES.includes(current.job.state)) return refuse('STALE', 'The job has already finished.');
-    return onePerJob(current.key, async () => {
+    return onePerJob(request.pluginPath, request.jobId, async (current) => {
+      if (current.action.cancellable !== true) return refuse('REFUSED', 'This action is not declared cancellable.');
+      if (FINISHED_STATES.includes(current.job.state)) return refuse('STALE', 'The job has already finished.');
       const result = await jobPool.submitJobCall(current.plugin, { verb: 'cancel', jobId: current.key.jobId }, context(current.describe));
       return result.ok ? setStateAndResume(current.key, 'cancelling') : failed(result);
     });
