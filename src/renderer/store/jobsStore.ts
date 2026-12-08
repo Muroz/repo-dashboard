@@ -47,8 +47,11 @@ export interface JobEntry {
   /** The failure of main's latest `events` poll; cleared by the next event. */
   pollError: Extract<PluginJobUpdate, { type: 'error' }>['error'] | null;
   /**
-   * The open decision from the job's latest `decision` push, which main sends
-   * after a version 1 `status` result names it. `null` until one arrives.
+   * The decision the job waits on: from the newest `decision` event, or from a
+   * `decision` push, which main sends after a version 1 `status` result names
+   * it. It stops being current, and becomes `null`, when a `done` event
+   * arrives or a push reports any state other than `waiting`. A newer decision
+   * event or push replaces it.
    */
   openDecision: PluginDecision | null;
 }
@@ -116,8 +119,10 @@ function keepLogs(events: PluginJobEvent[]): PluginJobEvent[] {
 
 function withState(entry: JobEntry, state: PluginJobState): JobEntry {
   const cancelling = entry.cancelling && !isFinishedState(state);
-  if (entry.job.state === state && cancelling === entry.cancelling) return entry;
-  return { ...entry, job: { ...entry.job, state }, cancelling };
+  // A job that no longer waits has no open decision to answer.
+  const openDecision = state === 'waiting' ? entry.openDecision : null;
+  if (entry.job.state === state && cancelling === entry.cancelling && openDecision === entry.openDecision) return entry;
+  return { ...entry, job: { ...entry.job, state }, cancelling, openDecision };
 }
 
 /**
@@ -171,7 +176,37 @@ function withEvents(entry: JobEntry, push: Extract<JobPush, { type: 'events' }>)
     sentAnswer: null,
     error: null,
     pollError: null,
+    openDecision: push.state === 'waiting' ? openDecisionAfter(next.openDecision, fresh) : null,
   };
+}
+
+/** The open decision after `events`, in order: a decision event replaces it and a done event clears it. */
+function openDecisionAfter(current: PluginDecision | null, events: readonly PluginJobEvent[]): PluginDecision | null {
+  let open = current;
+  for (const event of events) {
+    if (event.kind === 'done') open = null;
+    else if (event.kind === 'decision' && isDecision(event.decision)) open = event.decision;
+  }
+  return open;
+}
+
+// Main checked the event against the version 1 schema. This shallow check
+// only skips a `decision` that lacks a string id, title or summary, or an
+// options array.
+function isDecision(value: unknown): value is PluginDecision {
+  if (typeof value !== 'object' || value === null) return false;
+  const { id, title, summary, options } = value as Record<string, unknown>;
+  return typeof id === 'string' && typeof title === 'string' && typeof summary === 'string' && Array.isArray(options);
+}
+
+/** The id of the decision the job waits on, or `null` when it waits on none or the store does not hold it. */
+export function latestOpenDecisionId(state: JobsState, key: PluginJobKey): string | null {
+  return state.jobs.get(jobKey(key))?.openDecision?.id ?? null;
+}
+
+/** Whether the user sent an answer to `decisionId` and the job has had no event since. */
+export function isAnswerPending(state: JobsState, key: PluginJobKey, decisionId: string): boolean {
+  return state.jobs.get(jobKey(key))?.sentAnswer?.decisionId === decisionId;
 }
 
 function updateEntry(state: JobsState, key: PluginJobKey, change: (entry: JobEntry) => JobEntry): JobsState {

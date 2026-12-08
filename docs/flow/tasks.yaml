@@ -7156,7 +7156,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-133
-    status: todo
+    status: done
     title: DecisionBlock component with main option, notes, discard confirmation and
       one-shot answers
     description: "Draws the decision primitive: the first option as the main button,

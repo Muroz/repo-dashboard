@@ -1,0 +1,147 @@
+// Draws a job's decision primitive (ADR-0058 clause 6): the first option as
+// the main button, the others as secondary buttons, and one notes field.
+// Every string in the decision came from a plugin and is hostile (clause 16).
+// The title, option labels and detail title render as React text children;
+// the summary and the detail's Markdown go only through `DocumentView`, which
+// parses them with `documentBlocks.ts` (ADR-0049 clauses 3 and 4). The notes
+// go to main as a plain string and are never rendered as markup.
+//
+// A sent answer lives in the jobs store, so the buttons stay disabled from
+// the click until the job's next event, even across a remount (clause 7).
+
+import { useId, useState, useSyncExternalStore } from 'react';
+import type { JobCallReply, PluginDecision, PluginJobsApi, PluginsApi } from '../../shared/types';
+import { initialJobsState, isAnswerPending, jobKey, latestOpenDecisionId, useJobsStore, type JobsState } from '../store/jobsStore';
+import { DocumentView } from './DocumentView';
+import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
+import './decisionBlock.css';
+
+type Failure = Extract<JobCallReply, { ok: false }>;
+
+/** The card for a failed answer. `answer` never returns `DUPLICATE`; if it did, it shows as refused. */
+export function answerFailureCard(reply: Failure): FailedPluginRunResult {
+  if (reply.kind === 'FAILED') return reply.error;
+  const kind = reply.kind === 'DUPLICATE' ? 'REFUSED' : reply.kind;
+  return { ok: false, kind, message: reply.message, stderr: '' };
+}
+
+/** The decision's `detail`, when it is a document primitive with Markdown. */
+function detailDocument(detail: unknown): { title?: string; markdown: string } | null {
+  if (typeof detail !== 'object' || detail === null) return null;
+  const { title, markdown } = detail as Record<string, unknown>;
+  if (typeof markdown !== 'string') return null;
+  return typeof title === 'string' ? { title, markdown } : { markdown };
+}
+
+const noStore = (): (() => void) => () => {};
+
+export interface DecisionBlockProps {
+  pluginPath: string;
+  jobId: string;
+  decision: PluginDecision;
+  /** `window.repoDashboard.jobs.answer`. */
+  answer: PluginJobsApi['answer'];
+  /** `window.repoDashboard.plugins.openLink`, for links in the summary and detail. */
+  openLink: PluginsApi['openLink'];
+}
+
+export function DecisionBlock({ pluginPath, jobId, decision, answer, openLink }: DecisionBlockProps) {
+  const store = useJobsStore();
+  const state: JobsState = useSyncExternalStore(store?.subscribe ?? noStore, () => store?.getState() ?? initialJobsState);
+  const [notes, setNotes] = useState('');
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const titleId = useId();
+  const notesId = useId();
+
+  const key = { pluginPath, jobId };
+  const pending = isAnswerPending(state, key, decision.id);
+  const error = pending ? (state.jobs.get(jobKey(key))?.error ?? null) : null;
+  if (error?.kind === 'STALE') return <PluginErrorCard result={answerFailureCard(error)} />;
+
+  const locked = store === null || pending || latestOpenDecisionId(state, key) !== decision.id;
+  const discards = decision.discards ?? [];
+  const requiresNotes = decision.requiresNotes ?? [];
+  const notesMissing = notes.trim() === '';
+  const blockedByNotes = (choice: string): boolean => requiresNotes.includes(choice) && notesMissing;
+  const confirmOption = decision.options.find((option) => option.id === confirming);
+
+  const send = (choice: string): void => {
+    if (store === null) return;
+    store.markAnswerSent(pluginPath, jobId, decision.id);
+    setConfirming(null);
+    // A rejected call leaves the buttons disabled until the job's next event.
+    answer({ pluginPath, jobId, decisionId: decision.id, choice, notes }).then(
+      (reply) => store.callReplied(pluginPath, jobId, reply),
+      () => {},
+    );
+  };
+
+  const press = (choice: string): void => {
+    if (discards.includes(choice)) setConfirming(choice);
+    else send(choice);
+  };
+
+  const detail = detailDocument(decision.detail);
+
+  return (
+    <section className="decision" aria-labelledby={titleId}>
+      <h3 id={titleId} className="decision-title">
+        {decision.title}
+      </h3>
+      <DocumentView markdown={decision.summary} openLink={openLink} />
+      {detail !== null && (
+        <>
+          {detail.title !== undefined && <h4 className="decision-detail-title">{detail.title}</h4>}
+          <DocumentView markdown={detail.markdown} openLink={openLink} />
+        </>
+      )}
+      <div className="decision-notes-field">
+        <label htmlFor={notesId} className="decision-notes-label">
+          Notes
+        </label>
+        <textarea
+          id={notesId}
+          className="decision-notes"
+          value={notes}
+          disabled={locked}
+          onChange={(event) => setNotes(event.target.value)}
+        />
+      </div>
+      <div className="decision-options" role="group" aria-label="Options">
+        {decision.options.map((option, index) => (
+          <button
+            key={option.id}
+            type="button"
+            className={index === 0 ? 'decision-main' : 'decision-secondary'}
+            disabled={locked || confirming !== null || blockedByNotes(option.id)}
+            onClick={() => press(option.id)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      {confirmOption !== undefined && !locked && (
+        <div className="decision-confirm" role="group" aria-label="Confirm discarding work">
+          <p className="decision-confirm-text">
+            {'This choice discards work: '}
+            {confirmOption.label}
+          </p>
+          <div className="decision-confirm-actions">
+            <button
+              type="button"
+              className="decision-main"
+              disabled={blockedByNotes(confirmOption.id)}
+              onClick={() => send(confirmOption.id)}
+            >
+              Confirm
+            </button>
+            <button type="button" className="decision-secondary" onClick={() => setConfirming(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      {error !== null && <PluginErrorCard result={answerFailureCard(error)} />}
+    </section>
+  );
+}
