@@ -1,0 +1,132 @@
+/*
+ * The decision primitive that `DecisionBlock.tsx` draws (ADR-0058 clause 6).
+ * Every value is a semantic token (ADR-0017 clauses 2 and 3), and each button
+ * and the notes field get the shared hover colour and focus ring (clause 7).
+ */
+
+.decision {
+  background-color: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-md);
+  gap: var(--space-5);
+  line-height: var(--line-height-normal);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: var(--space-6);
+}
+
+.decision-title {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  margin: 0;
+}
+
+.decision-detail-title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  margin: 0;
+}
+
+.decision-notes-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.decision-notes-label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.decision-notes {
+  background-color: var(--color-control-bg);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-control-text);
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-normal);
+  min-height: var(--row-height-lg);
+  padding: var(--space-3) var(--space-4);
+  resize: vertical;
+}
+
+.decision-notes:hover {
+  border-color: var(--color-control-border-hover);
+}
+
+.decision-notes:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.decision-options,
+.decision-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.decision-confirm {
+  background-color: var(--color-status-warning-bg);
+  border-radius: var(--radius-sm);
+  color: var(--color-status-warning-fg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+
+.decision-confirm-text {
+  margin: 0;
+}
+
+.decision-main,
+.decision-secondary {
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  min-height: var(--row-height-md);
+  padding: var(--space-3) var(--space-5);
+}
+
+.decision-main {
+  background-color: var(--color-accent);
+  border: 1px solid var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.decision-main:hover:enabled {
+  background-color: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
+}
+
+.decision-secondary {
+  background-color: var(--color-control-bg);
+  border: 1px solid var(--color-control-border);
+  color: var(--color-control-text);
+}
+
+.decision-secondary:hover:enabled {
+  background-color: var(--color-control-bg-hover);
+  border-color: var(--color-control-border-hover);
+}
+
+.decision-main:focus-visible,
+.decision-secondary:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.decision-main:disabled,
+.decision-secondary:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

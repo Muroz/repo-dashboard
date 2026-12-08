@@ -13,13 +13,16 @@ import type {
 } from '../../shared/types';
 import { selectJobList } from '../selectors/jobList';
 import {
+  answerSent,
   applyPush,
   cancelSent,
   createJobsStore,
   initialJobsState,
+  isAnswerPending,
   jobKey,
   jobsLoaded,
   JobsStoreProvider,
+  latestOpenDecisionId,
   LOG_EVENTS_KEPT,
   runReplied,
   useReportVisibleJob,
@@ -265,6 +268,80 @@ describe('applying pushes to a held job', () => {
     expect(polled.jobs.get(jobKey(KEY))?.openDecision).toEqual(decision);
     const other = { pluginPath: OTHER_PLUGIN, jobId: 'job-1' };
     expect(applyPush(held, { type: 'decision', key: other, decision })).toBe(held);
+  });
+
+  describe('the open decision', () => {
+    const waiting = runReplied(initialJobsState, { ok: true, jobId: 'job-1', job: record({ state: 'waiting' }) });
+    const newer: PluginDecision = { ...decision, id: 'gate-2', title: 'Merge again?' };
+    const open = (state: ReturnType<typeof applyPush>) => state.jobs.get(jobKey(KEY))?.openDecision ?? null;
+    const decisionEvent = (seq: number, value: unknown) => event(seq, 'decision', { decision: value });
+
+    it('comes from a decision event, and a newer decision event replaces it', () => {
+      const first = applyPush(waiting, { type: 'events', key: KEY, events: [decisionEvent(1, decision)], state: 'waiting' });
+      expect(open(first)).toEqual(decision);
+      expect(latestOpenDecisionId(first, KEY)).toBe('gate');
+      const second = applyPush(first, { type: 'events', key: KEY, events: [decisionEvent(2, newer)], state: 'waiting' });
+      expect(open(second)).toEqual(newer);
+    });
+
+    it('is replaced by a newer decision push', () => {
+      const first = applyPush(waiting, { type: 'decision', key: KEY, decision });
+      expect(open(applyPush(first, { type: 'decision', key: KEY, decision: newer }))).toEqual(newer);
+    });
+
+    it('is cleared by a done event, and set by a decision event that comes after one', () => {
+      const decided = applyPush(waiting, { type: 'decision', key: KEY, decision });
+      const done = event(1, 'done', { outcome: 'done', summary: 'Built' });
+      expect(open(applyPush(decided, { type: 'events', key: KEY, events: [done], state: 'waiting' }))).toBeNull();
+      const reopened = applyPush(decided, { type: 'events', key: KEY, events: [done, decisionEvent(2, newer)], state: 'waiting' });
+      expect(open(reopened)).toEqual(newer);
+    });
+
+    it.each<PluginJobState>(['running', 'cancelling', 'done', 'failed', 'cancelled'])(
+      'is cleared when a push reports the job %s',
+      (state) => {
+        const decided = applyPush(waiting, { type: 'decision', key: KEY, decision });
+        expect(open(applyPush(decided, { type: 'state', key: KEY, state }))).toBeNull();
+        expect(open(applyPush(decided, { type: 'events', key: KEY, events: [event(1)], state }))).toBeNull();
+      },
+    );
+
+    it('is not set by a decision event in a push that reports the job running', () => {
+      expect(open(applyPush(waiting, { type: 'events', key: KEY, events: [decisionEvent(1, decision)], state: 'running' }))).toBeNull();
+    });
+
+    it('is cleared by an events push with no new events that reports the job still running', () => {
+      // A decision push may reach a job the store still holds as running.
+      const decided = applyPush(held, { type: 'decision', key: KEY, decision });
+      expect(open(decided)).toEqual(decision);
+      expect(open(applyPush(decided, { type: 'events', key: KEY, events: [], state: 'running' }))).toBeNull();
+    });
+
+    it.each<[string, unknown]>([
+      ['null', null],
+      ['no id', { ...decision, id: undefined }],
+      ['no title', { ...decision, title: undefined }],
+      ['no summary', { ...decision, summary: undefined }],
+      ['options that are not an array', { ...decision, options: 'merge' }],
+    ])('skips a decision event whose decision is %s', (_name, value) => {
+      const decided = applyPush(waiting, { type: 'decision', key: KEY, decision });
+      expect(open(applyPush(decided, { type: 'events', key: KEY, events: [decisionEvent(1, value)], state: 'waiting' }))).toEqual(
+        decision,
+      );
+    });
+
+    it('has no id for a job the store does not hold', () => {
+      expect(latestOpenDecisionId(initialJobsState, KEY)).toBeNull();
+      expect(latestOpenDecisionId(waiting, KEY)).toBeNull();
+    });
+  });
+
+  it('reports an answer pending only for the decision it was sent to', () => {
+    const sent = answerSent(held, KEY, 'gate');
+    expect(isAnswerPending(sent, KEY, 'gate')).toBe(true);
+    expect(isAnswerPending(sent, KEY, 'other')).toBe(false);
+    expect(isAnswerPending(held, KEY, 'gate')).toBe(false);
+    expect(isAnswerPending(initialJobsState, KEY, 'gate')).toBe(false);
   });
 
   it('holds a poll error until the next event', () => {
