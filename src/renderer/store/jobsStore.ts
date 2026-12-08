@@ -9,6 +9,7 @@
 import { createContext, useContext, useEffect } from 'react';
 import type {
   JobCallReply,
+  PluginDecision,
   PluginJobEvent,
   PluginJobFailure,
   PluginJobKey,
@@ -45,6 +46,11 @@ export interface JobEntry {
   error: PluginJobFailure | null;
   /** The failure of main's latest `events` poll; cleared by the next event. */
   pollError: Extract<PluginJobUpdate, { type: 'error' }>['error'] | null;
+  /**
+   * The open decision from the job's latest `decision` push, which main sends
+   * after a version 1 `status` result names it. `null` until one arrives.
+   */
+  openDecision: PluginDecision | null;
 }
 
 export interface JobsState {
@@ -60,7 +66,7 @@ export const initialJobsState: JobsState = { jobs: new Map() };
 export const jobKey = ({ pluginPath, jobId }: PluginJobKey): string => `${pluginPath}\0${jobId}`;
 
 function newEntry(job: PluginJobRecord): JobEntry {
-  return { job, events: [], sentAnswer: null, cancelling: false, error: null, pollError: null };
+  return { job, events: [], sentAnswer: null, cancelling: false, error: null, pollError: null, openDecision: null };
 }
 
 function withEntry(state: JobsState, key: string, entry: JobEntry): JobsState {
@@ -129,29 +135,43 @@ export function applyPush(state: JobsState, push: JobPush): JobsState {
     return state;
   }
 
-  if (push.type === 'error') return withEntry(state, key, { ...entry, pollError: push.error });
-  if (push.type === 'state') return withEntry(state, key, withState(entry, push.state));
+  let next: JobEntry;
+  switch (push.type) {
+    case 'error':
+      next = { ...entry, pollError: push.error };
+      break;
+    case 'state':
+      next = withState(entry, push.state);
+      break;
+    case 'decision':
+      next = { ...entry, openDecision: push.decision };
+      break;
+    case 'events':
+      next = withEvents(entry, push);
+      break;
+  }
+  return next === state.jobs.get(key) ? state : withEntry(state, key, next);
+}
 
+function withEvents(entry: JobEntry, push: Extract<JobPush, { type: 'events' }>): JobEntry {
   // Main drops stale events too; this keeps a repeated push from doubling them.
   const lastSeq = entry.events.at(-1)?.seq ?? -Infinity;
   const fresh = push.events.filter((event) => event.jobId === push.key.jobId && event.seq > lastSeq);
-  let next = withState(entry, push.state);
-  if (fresh.length > 0) {
-    const done = fresh.findLast((event) => event.kind === 'done');
-    const job =
-      done !== undefined && typeof done.outcome === 'string' && typeof done.summary === 'string'
-        ? { ...next.job, outcome: done.outcome, summary: done.summary }
-        : next.job;
-    next = {
-      ...next,
-      job,
-      events: keepLogs([...entry.events, ...fresh]),
-      sentAnswer: null,
-      error: null,
-      pollError: null,
-    };
-  }
-  return next === state.jobs.get(key) ? state : withEntry(state, key, next);
+  const next = withState(entry, push.state);
+  if (fresh.length === 0) return next;
+  const done = fresh.findLast((event) => event.kind === 'done');
+  const job =
+    done !== undefined && typeof done.outcome === 'string' && typeof done.summary === 'string'
+      ? { ...next.job, outcome: done.outcome, summary: done.summary }
+      : next.job;
+  return {
+    ...next,
+    job,
+    events: keepLogs([...entry.events, ...fresh]),
+    sentAnswer: null,
+    error: null,
+    pollError: null,
+  };
 }
 
 function updateEntry(state: JobsState, key: PluginJobKey, change: (entry: JobEntry) => JobEntry): JobsState {
