@@ -8,6 +8,8 @@
 //
 // A sent answer lives in the jobs store, so the buttons stay disabled from
 // the click until the job's next event, even across a remount (clause 7).
+// Once main accepts the answer, the store also keeps the choice and notes, so
+// the job's thread page can show them under the decision.
 
 import { useId, useState, useSyncExternalStore } from 'react';
 import type { JobCallReply, PluginDecision, PluginJobsApi, PluginsApi } from '../../shared/types';
@@ -69,9 +71,13 @@ export function DecisionBlock({ pluginPath, jobId, decision, answer, openLink }:
     if (store === null) return;
     store.markAnswerSent(pluginPath, jobId, decision.id);
     setConfirming(null);
+    const time = new Date().toISOString();
     // A rejected call leaves the buttons disabled until the job's next event.
     answer({ pluginPath, jobId, decisionId: decision.id, choice, notes }).then(
-      (reply) => store.callReplied(pluginPath, jobId, reply),
+      (reply) => {
+        store.callReplied(pluginPath, jobId, reply);
+        if (reply.ok) store.answerAccepted(pluginPath, jobId, decision.id, { choice, notes, time });
+      },
       () => {},
     );
   };

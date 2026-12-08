@@ -2,7 +2,8 @@
 // plugin that applies to the repo, in settings order: its badge, at most two
 // actions, and a +N button that lists the other plugins in a dialog. An action
 // opens one of that plugin's pages, or, with a `{ run }` target, starts one of
-// its declared actions through `PluginActionButton` (ADR-0058 clause 3). The
+// its declared actions through `PluginActionButton` (ADR-0058 clause 3). A
+// repo with a job record also gets a Jobs control that opens its job list. The
 // slot's height comes from `--plugin-card-slot-height` in every state, and
 // every dialog is an overlay, so nothing in the slot changes the card's
 // height. Every plugin string renders as a React text child or a `title` or
@@ -10,7 +11,7 @@
 
 import * as Dialog from '@radix-ui/react-dialog';
 import * as stylex from '@stylexjs/stylex';
-import { createContext, Fragment, useContext, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, useSyncExternalStore, type ReactNode } from 'react';
 import type { BadgePrimitive } from '../../shared/pluginViews';
 import type { PluginJobsApi, PluginStatus } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
@@ -18,6 +19,7 @@ import { dialogStyles } from '../components/dialogStyles';
 import { formatRelative } from '../components/repoCard/format';
 import { rowStyles } from '../components/rowLayout';
 import { PluginCardSlotSkeleton } from '../components/skeletons/PluginCardSlotSkeleton';
+import { initialJobsState, useJobsStore, type JobsState } from '../store/jobsStore';
 import { hasCardSlot, resultKey, type IncomingCardResult, type PluginState } from '../store/pluginStore';
 import { Badge } from './Badge';
 import { PluginActionButton } from './PluginActionButton';
@@ -40,6 +42,11 @@ export interface PluginCardContextValue {
   runAction?: PluginJobsApi['runAction'];
   /** Opens the job `jobId` of the plugin at `pluginPath`, from an action's Open control. */
   openJob?(pluginPath: string, jobId: string): void;
+  /**
+   * Opens the repo's job list. With it, a repo that has a job record in the
+   * jobs store gets a Jobs control in its slot.
+   */
+  openJobList?(repoRealpath: string): void;
 }
 
 const PluginCardContext = createContext<PluginCardContextValue | null>(null);
@@ -172,17 +179,39 @@ export interface PluginCardSlotProps {
   now: Date;
 }
 
+const noSubscribe = (): (() => void) => () => {};
+const noJobs = (): JobsState => initialJobsState;
+
+/** Whether the jobs store holds a record on the repo, from any plugin, enabled or not. */
+function repoHasJobs(jobs: JobsState, repoRealpath: string): boolean {
+  for (const { job } of jobs.jobs.values()) if (job.repo === repoRealpath) return true;
+  return false;
+}
+
 /**
- * Renders nothing unless an enabled plugin declares `repo.card` or a plugin
- * with one awaits review after a hash change (ADR-0049 clauses 9 and 10).
+ * Renders nothing unless an enabled plugin declares `repo.card`, a plugin
+ * with one awaits review after a hash change (ADR-0049 clauses 9 and 10), or
+ * the repo has a job record. A record keeps the slot even when its plugin is
+ * disabled, so the job stays reachable and shows as needing review (ADR-0057
+ * clause 15).
  */
 export function PluginCardSlot(props: PluginCardSlotProps) {
   const context = useContext(PluginCardContext);
-  if (context === null || !hasCardSlot(context.state)) return null;
-  return <SlotContent {...props} context={context} />;
+  const store = useJobsStore();
+  const jobs = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getState ?? noJobs);
+  if (context === null) return null;
+  const showJobs = context.openJobList !== undefined && repoHasJobs(jobs, props.repoRealpath);
+  if (!showJobs && !hasCardSlot(context.state)) return null;
+  return <SlotContent {...props} context={context} showJobs={showJobs} />;
 }
 
-function SlotContent({ repoRealpath, loading, now, context }: PluginCardSlotProps & { context: PluginCardContextValue }) {
+function SlotContent({
+  repoRealpath,
+  loading,
+  now,
+  context,
+  showJobs,
+}: PluginCardSlotProps & { context: PluginCardContextValue; showJobs: boolean }) {
   const plugins = applicablePlugins(context.state, repoRealpath);
   const [first, ...others] = plugins;
 
@@ -227,6 +256,15 @@ function SlotContent({ repoRealpath, loading, now, context }: PluginCardSlotProp
     <div data-testid="plugin-card-slot" {...stylex.props(styles.slot)}>
       <div {...stylex.props(styles.main)}>{content}</div>
       {others.length > 0 && <MorePlugins plugins={others} />}
+      {showJobs && (
+        <button
+          type="button"
+          onClick={() => context.openJobList?.(repoRealpath)}
+          {...stylex.props(controlStyles.quiet, controlStyles.link, controlStyles.focusRing, styles.more)}
+        >
+          Jobs
+        </button>
+      )}
     </div>
   );
 }

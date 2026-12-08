@@ -9,6 +9,7 @@
 import { createContext, useContext, useEffect } from 'react';
 import type {
   JobCallReply,
+  OpenJobResult,
   PluginDecision,
   PluginJobEvent,
   PluginJobFailure,
@@ -54,6 +55,48 @@ export interface JobEntry {
    * event or push replaces it.
    */
   openDecision: PluginDecision | null;
+  /**
+   * The answers main accepted this session, so the job's thread can show each
+   * one under the decision it answered. Memory only (ADR-0057 clause 5).
+   */
+  answers: readonly AnsweredDecision[];
+}
+
+/**
+ * An accepted answer and the decision occurrence it answered. A plugin may
+ * ask the same decision id more than once, so the decision id alone can't
+ * place the answer.
+ */
+export interface AnsweredDecision {
+  decisionId: string;
+  /**
+   * The `seq` of the newest `decision` event with that id when main accepted
+   * the answer, or `null` when the store held no such event, that is, the
+   * user answered the decision main recovered from a `status` result.
+   */
+  seq: number | null;
+  /**
+   * The `seq` of the newest event the store held when main accepted the
+   * answer, or `null` when it held none. The thread draws a `seq: null` answer
+   * before every later event, since a later decision event with the same id
+   * may be a new ask.
+   */
+  afterSeq: number | null;
+  /**
+   * The chosen option's label, or its id when the decision lacks the option.
+   * Kept here because the recovered decision is cleared once the job stops
+   * waiting.
+   */
+  label: string;
+  answer: AcceptedAnswer;
+}
+
+/** An answer main accepted: the option id the user chose, their notes, and when the renderer sent it. */
+export interface AcceptedAnswer {
+  choice: string;
+  notes: string;
+  /** ISO 8601, from the renderer's clock. */
+  time: string;
 }
 
 export interface JobsState {
@@ -69,7 +112,16 @@ export const initialJobsState: JobsState = { jobs: new Map() };
 export const jobKey = ({ pluginPath, jobId }: PluginJobKey): string => `${pluginPath}\0${jobId}`;
 
 function newEntry(job: PluginJobRecord): JobEntry {
-  return { job, events: [], sentAnswer: null, cancelling: false, error: null, pollError: null, openDecision: null };
+  return {
+    job,
+    events: [],
+    sentAnswer: null,
+    cancelling: false,
+    error: null,
+    pollError: null,
+    openDecision: null,
+    answers: [],
+  };
 }
 
 function withEntry(state: JobsState, key: string, entry: JobEntry): JobsState {
@@ -109,6 +161,27 @@ export function runReplied(state: JobsState, reply: RunActionResult): JobsState 
   const key = jobKey(reply.job);
   if (state.jobs.has(key)) return state;
   return withEntry(state, key, newEntry(reply.job));
+}
+
+/**
+ * Applies a successful `openJob` reply as if main had pushed its events, with
+ * the record's state. Adds the job when the store does not hold it yet. A
+ * failed reply changes nothing.
+ *
+ * A push may finish the job while the call is in flight, so a reply never
+ * turns a finished state the store holds back into an unfinished one. Any
+ * other reply state applies, since the held entry may come from an older
+ * `listJobs` record.
+ */
+export function jobOpened(state: JobsState, reply: OpenJobResult): JobsState {
+  if (!reply.ok) return state;
+  const key = jobKey(reply.job);
+  const held = state.jobs.get(key);
+  const entry = held ?? newEntry(reply.job);
+  const jobState =
+    isFinishedState(entry.job.state) && !isFinishedState(reply.job.state) ? entry.job.state : reply.job.state;
+  const next = withEvents(entry, { type: 'events', key: reply.job, events: reply.events, state: jobState });
+  return next === held ? state : withEntry(state, key, next);
 }
 
 function keepLogs(events: PluginJobEvent[]): PluginJobEvent[] {
@@ -193,7 +266,7 @@ function openDecisionAfter(current: PluginDecision | null, events: readonly Plug
 // Main checked the event against the version 1 schema. This shallow check
 // only skips a `decision` that lacks a string id, title or summary, or an
 // options array.
-function isDecision(value: unknown): value is PluginDecision {
+export function isDecision(value: unknown): value is PluginDecision {
   if (typeof value !== 'object' || value === null) return false;
   const { id, title, summary, options } = value as Record<string, unknown>;
   return typeof id === 'string' && typeof title === 'string' && typeof summary === 'string' && Array.isArray(options);
@@ -218,6 +291,28 @@ function updateEntry(state: JobsState, key: PluginJobKey, change: (entry: JobEnt
 
 export function answerSent(state: JobsState, key: PluginJobKey, decisionId: string): JobsState {
   return updateEntry(state, key, (entry) => ({ ...entry, sentAnswer: { decisionId } }));
+}
+
+/**
+ * Keeps the answer main accepted for `decisionId`, tied to the newest
+ * `decision` event with that id, the one the user answered. It replaces an
+ * earlier answer only to that same occurrence.
+ */
+export function answerAccepted(state: JobsState, key: PluginJobKey, decisionId: string, answer: AcceptedAnswer): JobsState {
+  return updateEntry(state, key, (entry) => {
+    const asked = entry.events.findLast(
+      (event) => event.kind === 'decision' && isDecision(event.decision) && event.decision.id === decisionId,
+    );
+    const seq = asked?.seq ?? null;
+    const decision = asked !== undefined ? (asked.decision as PluginDecision) : entry.openDecision;
+    const label =
+      decision?.id === decisionId
+        ? (decision.options.find((option) => option.id === answer.choice)?.label ?? answer.choice)
+        : answer.choice;
+    const afterSeq = entry.events.at(-1)?.seq ?? null;
+    const others = entry.answers.filter((held) => held.decisionId !== decisionId || held.seq !== seq);
+    return { ...entry, answers: [...others, { decisionId, seq, afterSeq, label, answer }] };
+  });
 }
 
 /** Marks the job as cancelling, unless it already finished: nothing would clear the flag then. */
@@ -247,6 +342,10 @@ export interface JobsStore {
   start(): () => void;
   runReplied(reply: RunActionResult): void;
   markAnswerSent(pluginPath: string, jobId: string, decisionId: string): void;
+  /** Call it after main accepted the answer, so the thread can show it. */
+  answerAccepted(pluginPath: string, jobId: string, decisionId: string, answer: AcceptedAnswer): void;
+  /** Applies a reply from `openJob`. */
+  jobOpened(reply: OpenJobResult): void;
   markCancelling(pluginPath: string, jobId: string): void;
   callReplied(pluginPath: string, jobId: string, reply: JobCallReply): void;
   /**
@@ -321,6 +420,9 @@ export function createJobsStore(
     },
     runReplied: (reply) => update(runReplied(state, reply)),
     markAnswerSent: (pluginPath, jobId, decisionId) => update(answerSent(state, { pluginPath, jobId }, decisionId)),
+    answerAccepted: (pluginPath, jobId, decisionId, answer) =>
+      update(answerAccepted(state, { pluginPath, jobId }, decisionId, answer)),
+    jobOpened: (reply) => update(jobOpened(state, reply)),
     markCancelling: (pluginPath, jobId) => update(cancelSent(state, { pluginPath, jobId })),
     callReplied: (pluginPath, jobId, reply) => update(callReplied(state, { pluginPath, jobId }, reply)),
     reportVisible(key) {

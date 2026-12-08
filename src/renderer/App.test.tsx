@@ -68,6 +68,18 @@ const basePlugins: PluginsApi = {
   onCardResult: () => () => {},
 };
 
+// App's jobs store listens for pushes and lists the records on mount.
+const baseJobs: PluginJobsApi = {
+  runAction: pending,
+  answer: pending,
+  cancel: pending,
+  message: pending,
+  openJob: pending,
+  listJobs: pending,
+  setVisibleJobs: async () => undefined,
+  onJobUpdate: () => () => {},
+};
+
 // Every async call stays pending, so the test sees only the first render. The
 // counts setting answers, because the list waits for it.
 const api = new Proxy({} as RepoDashboardApi, {
@@ -76,6 +88,7 @@ const api = new Proxy({} as RepoDashboardApi, {
     if (name === 'startScan') return () => {};
     if (name === 'getShowHostCounts') return async () => false;
     if (name === 'plugins') return basePlugins;
+    if (name === 'jobs') return baseJobs;
     return pending;
   },
 });
@@ -970,7 +983,7 @@ describe('App plugin repo pages', () => {
   ) {
     let send: (event: ScanEvent) => void = () => {};
     const answers: Partial<RepoDashboardApi> = {
-      ...(jobs === undefined ? {} : { jobs: jobs as PluginJobsApi }),
+      ...(jobs === undefined ? {} : { jobs: { ...baseJobs, ...jobs } }),
       onScanEvent: (listener) => {
         send = listener;
         return () => {};

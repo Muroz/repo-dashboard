@@ -73,6 +73,12 @@ function fakeApi() {
           },
         });
       }
+      // App's jobs store listens for pushes and lists the records, which stay pending.
+      if (name === 'jobs') {
+        return new Proxy({} as RepoDashboardApi['jobs'], {
+          get: (_jobs, call) => (call === 'onJobUpdate' ? () => () => {} : () => new Promise(() => {})),
+        });
+      }
       return () => new Promise(() => {});
     },
   });

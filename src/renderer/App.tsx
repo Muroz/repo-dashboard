@@ -19,9 +19,13 @@ import { useGroups } from './hooks/useGroups';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';
+import { JobListPage, scopeActions } from './plugins/JobListPage';
+import { JobThreadPage } from './plugins/JobThreadPage';
 import { PluginCardProvider } from './plugins/PluginCardSlot';
 import { PluginNavPage } from './plugins/PluginNavPage';
 import { PluginRepoPage } from './plugins/PluginRepoPage';
+import { isPluginEnabled, selectJobList } from './selectors/jobList';
+import { createJobsStore, JobsStoreProvider, type JobsStore } from './store/jobsStore';
 import {
   createPluginStore,
   navPages,
@@ -105,7 +109,15 @@ const styles = stylex.create({
   },
 });
 
-type View = 'repos' | 'orphans' | 'settings' | 'pluginPage' | 'repoPage';
+type View = 'repos' | 'orphans' | 'settings' | 'pluginPage' | 'repoPage' | 'jobs' | 'repoJobs' | 'job';
+
+/** Which job's thread is open, and the job list Back returns to: a repo's, the no-repo one, or none. */
+interface OpenJob {
+  pluginPath: string;
+  jobId: string;
+  /** `undefined` when the job opened from a card, so Back returns to the repo list. */
+  fromList: { repo: string | null } | undefined;
+}
 
 /** Which `nav.page` is open: the plugin's stored path and the page id (ADR-0049 clause 14). */
 interface OpenNavPage {
@@ -151,14 +163,25 @@ export interface AppProps {
    * `nav.page` entries, and each card's slot shows their `repo.card` results.
    */
   plugins?: PluginStore;
+  /** The jobs the user started. App starts it on mount, so pass one that is not started yet. */
+  jobs?: JobsStore;
 }
 
-export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps) {
+export function App({ api, store: givenStore, plugins: givenPlugins, jobs: givenJobs }: AppProps) {
   const store = useMemo(() => givenStore ?? createScanStore(), [givenStore]);
   const state = useSyncExternalStore(store.subscribe, store.getState);
   const pluginStore = useMemo(() => givenPlugins ?? createPluginStore(), [givenPlugins]);
   const pluginState = useSyncExternalStore(pluginStore.subscribe, pluginStore.getState);
   const pageEntries = useMemo(() => navPages(pluginState), [pluginState]);
+  const jobsStore = useMemo(() => givenJobs ?? createJobsStore(api.jobs), [givenJobs, api]);
+  const jobsState = useSyncExternalStore(jobsStore.subscribe, jobsStore.getState);
+  useEffect(() => jobsStore.start(), [jobsStore]);
+  // The Jobs entry shows while an enabled plugin declares a no-repo action or
+  // any no-repo record exists, its plugin enabled or not (ADR-0057 clause 15).
+  const showJobsNav = useMemo(
+    () => scopeActions(pluginState, null).length > 0 || selectJobList(jobsState, pluginState, null).length > 0,
+    [pluginState, jobsState],
+  );
 
   // Main reconciles notes before it sends `scanFinished`, so notes reload then.
   const [scansFinished, setScansFinished] = useState(0);
@@ -271,14 +294,38 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
   // is no longer enabled, stops rendering (ADR-0047 clause 16). The repo list
   // shows instead, and the effect below forgets the page, so listing it again
   // doesn't reopen it.
-  const pageGone = (chosenView === 'pluginPage' && navPage === undefined) || (chosenView === 'repoPage' && !repoPageShown);
+  const [jobsRepo, setJobsRepo] = useState<string | null>(null);
+  const [openJob, setOpenJob] = useState<OpenJob | null>(null);
+  const pageGone =
+    (chosenView === 'pluginPage' && navPage === undefined) ||
+    (chosenView === 'repoPage' && !repoPageShown) ||
+    (chosenView === 'jobs' && !showJobsNav) ||
+    (chosenView === 'repoJobs' && jobsRepo === null) ||
+    (chosenView === 'job' && openJob === null);
   const view: View = pageGone ? 'repos' : chosenView;
   useEffect(() => {
     if (!pageGone) return;
     setView('repos');
     setOpenNavPage(null);
     setOpenRepoPage(null);
+    setJobsRepo(null);
+    setOpenJob(null);
   }, [pageGone]);
+  const showJob = useCallback((pluginPath: string, jobId: string, fromList: OpenJob['fromList']) => {
+    setOpenJob({ pluginPath, jobId, fromList });
+    setView('job');
+  }, []);
+  const showRepoJobs = useCallback((repoRealpath: string) => {
+    setJobsRepo(repoRealpath);
+    setView('repoJobs');
+  }, []);
+  const backFromJob = useCallback(() => {
+    const list = openJob?.fromList;
+    setOpenJob(null);
+    if (list === undefined) setView('repos');
+    else if (list.repo === null) setView('jobs');
+    else showRepoJobs(list.repo);
+  }, [openJob, showRepoJobs]);
   // A `nav.page` takes no repo, so this never passes one (ADR-0049 clause 14).
   const openNavPageView = useCallback(
     (pluginPath: string, pageId: string) => api.plugins.openPage(pluginPath, pageId),
@@ -310,8 +357,10 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
         setView('repoPage');
       },
       runAction: (request: RunActionRequest) => api.jobs.runAction(request),
+      openJob: (pluginPath: string, jobId: string) => showJob(pluginPath, jobId, undefined),
+      openJobList: showRepoJobs,
     }),
-    [pluginState, pageEntries, api],
+    [pluginState, pageEntries, api, showJob, showRepoJobs],
   );
 
   // Settings reads the roots only on mount. Bump `rootsAdded` after a picker
@@ -383,6 +432,16 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
               {label}
             </button>
           ))}
+          {showJobsNav && (
+            <button
+              type="button"
+              aria-current={view === 'jobs' ? 'page' : undefined}
+              onClick={() => setView('jobs')}
+              {...stylex.props(styles.navButton, controlStyles.focusRing, view === 'jobs' && styles.navButtonCurrent)}
+            >
+              Jobs
+            </button>
+          )}
           <IconButton
             icon={GearIcon}
             size="md"
@@ -497,6 +556,38 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
           onBack={backToRepos}
         />
       )}
+      {view === 'jobs' && (
+        <JobListPage
+          scope={{ repo: null }}
+          plugins={pluginState}
+          runAction={api.jobs.runAction}
+          onOpenJob={(pluginPath, jobId) => showJob(pluginPath, jobId, { repo: null })}
+        />
+      )}
+      {view === 'repoJobs' && jobsRepo !== null && (
+        <JobListPage
+          key={jobsRepo}
+          scope={{ repo: jobsRepo }}
+          repoName={state.entries.get(jobsRepo)?.name ?? jobsRepo}
+          plugins={pluginState}
+          runAction={api.jobs.runAction}
+          onOpenJob={(pluginPath, jobId) => showJob(pluginPath, jobId, { repo: jobsRepo })}
+          onBack={backToRepos}
+        />
+      )}
+      {view === 'job' && openJob !== null && (
+        <JobThreadPage
+          // A new key for another job, so its openJob call and reply start fresh (ADR-0056 clause 8).
+          key={`${openJob.pluginPath}\0${openJob.jobId}`}
+          pluginPath={openJob.pluginPath}
+          jobId={openJob.jobId}
+          actions={pluginState.actions.get(openJob.pluginPath)}
+          needsReview={!isPluginEnabled(pluginState, openJob.pluginPath)}
+          jobs={api.jobs}
+          openLink={api.plugins.openLink}
+          onBack={backFromJob}
+        />
+      )}
       <div hidden={view !== 'settings'}>
         <SettingsView
           api={api}
@@ -511,5 +602,9 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
   );
 
   // One help dialog for the whole app, opened by every FetchHelpLink (ADR-0038 clause 3).
-  return <FetchHelpProvider>{content}</FetchHelpProvider>;
+  return (
+    <FetchHelpProvider>
+      <JobsStoreProvider value={jobsStore}>{content}</JobsStoreProvider>
+    </FetchHelpProvider>
+  );
 }

@@ -7390,7 +7390,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-138
-    status: todo
+    status: done
     title: Repo jobs page, no-repo Jobs nav page and the job thread page, reporting
       visible jobs
     description: "Adds app-owned pages that list a repo's jobs and the no-repo jobs
