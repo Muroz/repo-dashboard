@@ -3,15 +3,17 @@
 // nothing. Every value in it came from a plugin, so components must render it
 // as text (ADR-0049 clauses 3 and 16).
 
-import type { PluginCardResult, PluginDescribe } from '../../shared/types';
+import type { PluginAction, PluginCardResult, PluginDescribe } from '../../shared/types';
 
 /** One contribution from a plugin's latest valid `describe`. */
 export type PluginContribution = PluginDescribe['contributions'][number];
 
-/** An enabled plugin, identified by its stored path (ADR-0047 clause 8), with its contributions. */
+/** An enabled plugin, identified by its stored path (ADR-0047 clause 8), with its contributions and actions. */
 export interface EnabledPlugin {
   path: string;
   contributions: readonly PluginContribution[];
+  /** The actions of a version 1 `describe`. */
+  actions?: readonly PluginAction[];
 }
 
 /**
@@ -46,9 +48,12 @@ export interface PluginState {
    * clause 10).
    */
   needsReview: ReadonlySet<string>;
+  /** The declared actions of each enabled plugin that has any, keyed by plugin path. */
+  actions: ReadonlyMap<string, readonly PluginAction[]>;
 }
 
 export const initialPluginState: PluginState = {
+  actions: new Map(),
   contributions: new Map(),
   results: new Map(),
   latestScanId: null,
@@ -80,16 +85,18 @@ function cardsNeedingReview(contributions: readonly PluginContribution[]): HeldC
  */
 export function setContributions(state: PluginState, enabled: readonly EnabledPlugin[]): PluginState {
   const contributions = new Map<string, readonly HeldContribution[]>();
+  const actions = new Map<string, readonly PluginAction[]>();
   for (const plugin of enabled) {
     contributions.set(
       plugin.path,
       plugin.contributions.map((c) => ({ ...c, needsReview: false })),
     );
+    if (plugin.actions !== undefined && plugin.actions.length > 0) actions.set(plugin.path, plugin.actions);
   }
   const needsReview = new Set([...state.needsReview].filter((path) => !contributions.has(path)));
   for (const path of needsReview) contributions.set(path, state.contributions.get(path) ?? []);
   const results = keepResults(state.results, (result) => contributions.has(result.pluginPath));
-  return { ...state, contributions, results, needsReview };
+  return { ...state, contributions, results, needsReview, actions };
 }
 
 export function scanStarted(state: PluginState, scanId: number): PluginState {
@@ -135,7 +142,9 @@ export function pluginDisabledInSettings(state: PluginState, path: string): Plug
   const needsReview = new Set(state.needsReview);
   needsReview.delete(path);
   const results = keepResults(state.results, (result) => result.pluginPath !== path);
-  return { ...state, contributions, results, needsReview };
+  const actions = new Map(state.actions);
+  actions.delete(path);
+  return { ...state, contributions, results, needsReview, actions };
 }
 
 function allContributions(state: PluginState): HeldContribution[] {

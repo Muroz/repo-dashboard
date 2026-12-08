@@ -205,7 +205,7 @@ export interface ContributionsDeps {
 }
 
 /**
- * The contributions of each stored plugin that is enabled and approved, in
+ * The contributions, and any version 1 actions, of each stored plugin that is enabled and approved, in
  * stored order, from a `describe` main validated (ADR-0047 clause 18). For each
  * plugin it takes the runner's latest `describe`, else the one the user
  * approved at the same hashes. Failing both, while a scan runs, it waits for
@@ -219,10 +219,16 @@ export async function pluginContributions(deps: ContributionsDeps): Promise<Plug
   const plugins = deps.listPlugins().flatMap((record) =>
     record.enabled && record.approvedHashes !== null ? [{ path: record.path, hashes: record.approvedHashes }] : [],
   );
+  const entry = (pluginPath: string, describe: PluginDescribe): PluginContributions => {
+    const actions = declaredActions(describe);
+    return actions.length === 0
+      ? { path: pluginPath, contributions: describe.contributions }
+      : { path: pluginPath, contributions: describe.contributions, actions };
+  };
   const found = await Promise.all(
     plugins.map(async ({ path: pluginPath, hashes }): Promise<PluginContributions | null> => {
       const known = deps.runner.latestDescribe(pluginPath) ?? deps.registry.reviewedDescribe(pluginPath, hashes);
-      if (known !== null) return { path: pluginPath, contributions: known.contributions };
+      if (known !== null) return entry(pluginPath, known);
       const scan = deps.runningScan();
       if (scan === null) return null;
       const wait = deps.runner.nextDescribe(pluginPath);
@@ -232,7 +238,7 @@ export async function pluginContributions(deps: ContributionsDeps): Promise<Plug
       );
       try {
         const describe = await Promise.race([wait.settled, scanEnded]);
-        return describe === null ? null : { path: pluginPath, contributions: describe.contributions };
+        return describe === null ? null : entry(pluginPath, describe);
       } finally {
         wait.cancel();
       }

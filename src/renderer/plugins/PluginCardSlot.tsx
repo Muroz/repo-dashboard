@@ -1,17 +1,18 @@
 // A card's `repo.card` slot (ADR-0049 clauses 9 and 10). It shows the first
 // plugin that applies to the repo, in settings order: its badge, at most two
-// actions that open that plugin's pages, and a +N button that lists the other
-// plugins in a dialog. The slot's height comes from
-// `--plugin-card-slot-height` in every state, and the dialog is an overlay, so
-// nothing in the slot changes the card's height. Every plugin string renders
-// as a React text child or a `title` attribute, never as markup (ADR-0049
-// clauses 2, 3 and 16).
+// actions, and a +N button that lists the other plugins in a dialog. An action
+// opens one of that plugin's pages, or, with a `{ run }` target, starts one of
+// its declared actions through `PluginActionButton` (ADR-0058 clause 3). The
+// slot's height comes from `--plugin-card-slot-height` in every state, and
+// every dialog is an overlay, so nothing in the slot changes the card's
+// height. Every plugin string renders as a React text child or a `title` or
+// `aria-label` attribute, never as markup (ADR-0049 clauses 2, 3 and 16).
 
 import * as Dialog from '@radix-ui/react-dialog';
 import * as stylex from '@stylexjs/stylex';
-import { createContext, useContext } from 'react';
+import { createContext, Fragment, useContext, type ReactNode } from 'react';
 import type { BadgePrimitive } from '../../shared/pluginViews';
-import type { PluginStatus } from '../../shared/types';
+import type { PluginJobsApi, PluginStatus } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
 import { dialogStyles } from '../components/dialogStyles';
 import { formatRelative } from '../components/repoCard/format';
@@ -19,6 +20,7 @@ import { rowStyles } from '../components/rowLayout';
 import { PluginCardSlotSkeleton } from '../components/skeletons/PluginCardSlotSkeleton';
 import { hasCardSlot, resultKey, type IncomingCardResult, type PluginState } from '../store/pluginStore';
 import { Badge } from './Badge';
+import { PluginActionButton } from './PluginActionButton';
 import { PLUGIN_ERROR_TITLES, PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
 import { PLUGIN_TONE_COLORS } from './tones';
 
@@ -31,6 +33,13 @@ export interface PluginCardContextValue {
    * only names the page; App shows it and calls main.
    */
   openPage(pluginPath: string, pageId: string, repoRealpath: string): void;
+  /**
+   * Starts a `{ run }` card action as a job. Without it, the slot leaves run
+   * actions out.
+   */
+  runAction?: PluginJobsApi['runAction'];
+  /** Opens the job `jobId` of the plugin at `pluginPath`, from an action's Open control. */
+  openJob?(pluginPath: string, jobId: string): void;
 }
 
 const PluginCardContext = createContext<PluginCardContextValue | null>(null);
@@ -152,6 +161,9 @@ const styles = stylex.create({
   },
 });
 
+/** The link look of a slot action, page or run alike. */
+const actionStyle = [controlStyles.link, rowStyles.truncate, styles.action];
+
 export interface PluginCardSlotProps {
   repoRealpath: string;
   /** True while the repo has no details yet. With no plugin result either, the slot shows a skeleton. */
@@ -189,6 +201,24 @@ function SlotContent({ repoRealpath, loading, now, context }: PluginCardSlotProp
         status={first.result.result.value}
         now={now}
         onOpen={(pageId) => context.openPage(pluginPath, pageId, repoRealpath)}
+        runAction={(target, label) => {
+          const { runAction, openJob } = context;
+          const declared = context.state.actions.get(pluginPath)?.find((action) => action.id === target);
+          // Main checked the target against the latest `describe`; a plugin
+          // re-described since then may no longer declare it.
+          if (runAction === undefined || declared === undefined) return null;
+          return (
+            <PluginActionButton
+              pluginPath={pluginPath}
+              action={declared}
+              buttonLabel={label}
+              repo={repoRealpath}
+              runAction={runAction}
+              onOpenJob={(jobId) => openJob?.(pluginPath, jobId)}
+              buttonStyle={actionStyle}
+            />
+          );
+        }}
       />
     );
   }
@@ -206,11 +236,14 @@ function SlotRow({
   status,
   now,
   onOpen,
+  runAction,
 }: {
   result: IncomingCardResult;
   status: PluginStatus;
   now: Date;
   onOpen(pageId: string): void;
+  /** The control for a `{ run }` action, which shows the card action's label, or `null` to leave it out. */
+  runAction(actionId: string, label: string): ReactNode;
 }) {
   const badge = firstBadge(status.primitives);
   const actions = (status.actions ?? []).slice(0, MAX_SLOT_ACTIONS);
@@ -223,18 +256,22 @@ function SlotRow({
           {`Cached ${formatRelative(age.toISOString(), now)}`}
         </span>
       )}
-      {actions.map((action, index) => (
-        <button
-          // Labels may repeat, and the list never reorders while shown.
-          key={index}
-          type="button"
-          title={action.label}
-          onClick={() => onOpen(action.target.page)}
-          {...stylex.props(controlStyles.quiet, controlStyles.link, controlStyles.focusRing, rowStyles.truncate, styles.action)}
-        >
-          {action.label}
-        </button>
-      ))}
+      {actions.map((action, index) => {
+        const { target } = action;
+        // Labels may repeat, and the list never reorders while shown.
+        if ('run' in target) return <Fragment key={index}>{runAction(target.run, action.label)}</Fragment>;
+        return (
+          <button
+            key={index}
+            type="button"
+            title={action.label}
+            onClick={() => onOpen(target.page)}
+            {...stylex.props(controlStyles.quiet, controlStyles.focusRing, actionStyle)}
+          >
+            {action.label}
+          </button>
+        );
+      })}
     </div>
   );
 }

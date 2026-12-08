@@ -1,0 +1,293 @@
+// Starts a version 1 action as a job from the user's press (ADR-0058 clauses 4
+// and 5). The press shows the action's confirmation text first, when it has
+// some, then its input form, when it has fields, built from the same field
+// controls as plugin settings. `runAction` is called once, only after the last
+// step is accepted; cancelling any step calls nothing (ADR-0057 clause 6).
+//
+// Main checks the request again and answers `DUPLICATE` when a running or
+// waiting job with the same input exists (ADR-0057 clause 10). The button then
+// turns into Open for that job. An action with no inputs shows Open in place
+// of its button while the jobs store holds such a job.
+//
+// The confirmation and form open in a modal dialog, so nothing here changes
+// the height of the card slot that holds the button (ADR-0049 clause 9).
+// Labels, confirmation text and field text come from the plugin and are
+// hostile (ADR-0058 clause 16). They render as React text children; the
+// button label also goes in the button's `title`, the declared action label
+// in Open's `title` and `aria-label`, and the field controls put labels where
+// `PluginFields.tsx` says.
+
+import * as Dialog from '@radix-ui/react-dialog';
+import * as stylex from '@stylexjs/stylex';
+import { useRef, useState, useSyncExternalStore } from 'react';
+import { fitsSettingField } from '../../shared/pluginSettings';
+import type {
+  PluginAction,
+  PluginJobsApi,
+  PluginSettingValue,
+  RunActionResult,
+} from '../../shared/types';
+import { controlStyles } from '../components/controlStyles';
+import { dialogStyles } from '../components/dialogStyles';
+import { initialJobsState, isFinishedState, jobKey, useJobsStore, type JobsState, type JobsStore } from '../store/jobsStore';
+import { PluginField, type SaveField } from './PluginFields';
+import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
+
+const styles = stylex.create({
+  fields: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-4)',
+    minHeight: 0,
+    overflowY: 'auto',
+  },
+  text: {
+    overflowWrap: 'anywhere',
+    whiteSpace: 'pre-wrap',
+  },
+});
+
+/** What the button needs from a describe's action. */
+export type PluginActionDescriptor = Pick<PluginAction, 'id' | 'label' | 'confirm' | 'inputs'>;
+
+export interface PluginActionButtonProps {
+  pluginPath: string;
+  action: PluginActionDescriptor;
+  /**
+   * Text for the button itself, such as a `status` card action's label. The
+   * dialog and Open's `aria-label` always use `action.label`, the label the
+   * user saw on the review screen. Defaults to `action.label`.
+   */
+  buttonLabel?: string;
+  /** The repo's realpath for a repo-scope action, `null` for a no-repo one. */
+  repo: string | null;
+  runAction: PluginJobsApi['runAction'];
+  /** Called with a job id when the user presses Open. Open calls nothing else. */
+  onOpenJob(jobId: string): void;
+  /** Extra styles for the trigger and the Open control, such as the card slot's link look. */
+  buttonStyle?: stylex.StyleXStyles;
+}
+
+/**
+ * The id of a `running` or `waiting` job that the user started from this
+ * action on this repo (or on no repo), or `null` when the store holds none.
+ */
+export function activeJobFor(
+  jobs: JobsState,
+  pluginPath: string,
+  actionId: string,
+  repo: string | null,
+): string | null {
+  for (const { job } of jobs.jobs.values()) {
+    if (job.pluginPath !== pluginPath || job.actionId !== actionId || job.repo !== repo) continue;
+    if (job.state === 'running' || job.state === 'waiting') return job.jobId;
+  }
+  return null;
+}
+
+/** The reply to show in the error card, for a failed `runAction` that is not `DUPLICATE`. */
+function failureOf(reply: Exclude<RunActionResult, { ok: true } | { kind: 'DUPLICATE' }>): FailedPluginRunResult {
+  if (reply.kind === 'FAILED') return reply.error;
+  return { ok: false, kind: reply.kind, message: reply.message, stderr: '' };
+}
+
+const RUN_THREW: FailedPluginRunResult = {
+  ok: false,
+  kind: 'SPAWN',
+  message: 'The app could not ask for the action to start. Try again.',
+  stderr: '',
+};
+
+const noJobs = (): JobsState => initialJobsState;
+const noSubscribe = (): (() => void) => () => {};
+
+function useJobsState(store: JobsStore | null): JobsState {
+  return useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getState ?? noJobs);
+}
+
+/**
+ * The form's starting values. Fields declare no default, and an unticked
+ * checkbox reads as `false`, so each boolean input starts as `false` and can
+ * be submitted untouched. Other inputs start unset.
+ */
+function initialValues(fields: NonNullable<PluginActionDescriptor['inputs']>): Record<string, PluginSettingValue> {
+  return Object.fromEntries(fields.filter((field) => field.type === 'boolean').map((field) => [field.id, false]));
+}
+
+type Step = 'idle' | 'confirming' | 'form' | 'failed';
+
+export function PluginActionButton({
+  pluginPath,
+  action,
+  buttonLabel = action.label,
+  repo,
+  runAction,
+  onOpenJob,
+  buttonStyle,
+}: PluginActionButtonProps) {
+  const store = useJobsStore();
+  const jobs = useJobsState(store);
+  const fields = action.inputs ?? [];
+
+  const [step, setStep] = useState<Step>('idle');
+  const [submitting, setSubmitting] = useState(false);
+  const [failure, setFailure] = useState<FailedPluginRunResult | null>(null);
+  const [duplicate, setDuplicate] = useState<string | null>(null);
+  const [values, setValues] = useState(() => initialValues(fields));
+  // The text and number controls hand over their value on blur, just before a
+  // click on Run lands, so Run reads this ref rather than a stale render's
+  // `values`.
+  const valuesRef = useRef<Record<string, PluginSettingValue>>(values);
+  // Set on the press that sends `runAction`, so a second press can't send it
+  // again before the first reply.
+  const sending = useRef(false);
+
+  const save: SaveField = async (fieldId, value) => {
+    valuesRef.current = { ...valuesRef.current, [fieldId]: value };
+    setValues(valuesRef.current);
+    return null;
+  };
+
+  const reset = () => {
+    setStep('idle');
+    setFailure(null);
+    valuesRef.current = initialValues(fields);
+    setValues(valuesRef.current);
+  };
+
+  const submit = async (input: Record<string, PluginSettingValue>) => {
+    if (sending.current) return;
+    sending.current = true;
+    setSubmitting(true);
+    try {
+      const reply = await runAction({ pluginPath, actionId: action.id, repo, input });
+      if (reply.ok) {
+        store?.runReplied(reply);
+        reset();
+      } else if (reply.kind === 'DUPLICATE') {
+        setDuplicate(reply.jobId);
+        reset();
+      } else {
+        setFailure(failureOf(reply));
+        setStep('failed');
+      }
+    } catch (error) {
+      console.error('Could not start a plugin action', error);
+      setFailure(RUN_THREW);
+      setStep('failed');
+    } finally {
+      sending.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const afterConfirm = () => {
+    if (fields.length > 0) setStep('form');
+    else void submit({});
+  };
+
+  const press = () => {
+    if (action.confirm !== undefined) setStep('confirming');
+    else afterConfirm();
+  };
+
+  const runFromForm = () => {
+    const input = valuesRef.current;
+    if (!fields.every((field) => fitsSettingField(field, input[field.id]))) return;
+    // Send every declared input and nothing else, as main requires.
+    void submit(Object.fromEntries(fields.map((field) => [field.id, input[field.id]!])));
+  };
+
+  // A duplicate's job that the store now holds as finished no longer needs Open.
+  const duplicateEntry = duplicate === null ? undefined : jobs.jobs.get(jobKey({ pluginPath, jobId: duplicate }));
+  const shownDuplicate = duplicateEntry !== undefined && isFinishedState(duplicateEntry.job.state) ? null : duplicate;
+  const running = fields.length === 0 ? activeJobFor(jobs, pluginPath, action.id, repo) : null;
+  const openJobId = shownDuplicate ?? running;
+
+  const formReady = fields.every((field) => fitsSettingField(field, values[field.id]));
+  const lastStep = step === 'form' || (step === 'confirming' && fields.length === 0);
+
+  return (
+    <>
+      {openJobId !== null ? (
+        <button
+          type="button"
+          aria-label={`Open ${action.label}`}
+          title={action.label}
+          onClick={() => {
+            if (shownDuplicate !== null) setDuplicate(null);
+            onOpenJob(openJobId);
+          }}
+          {...stylex.props(controlStyles.quiet, controlStyles.focusRing, buttonStyle)}
+        >
+          Open
+        </button>
+      ) : (
+        <button
+          type="button"
+          title={buttonLabel}
+          disabled={submitting}
+          onClick={press}
+          {...stylex.props(controlStyles.quiet, controlStyles.focusRing, buttonStyle)}
+        >
+          {buttonLabel}
+        </button>
+      )}
+      <Dialog.Root
+        open={step !== 'idle'}
+        onOpenChange={(open) => {
+          if (!open && !submitting) reset();
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay {...stylex.props(dialogStyles.overlay)} />
+          <Dialog.Content aria-modal="true" aria-describedby={undefined} {...stylex.props(dialogStyles.panel)}>
+            <Dialog.Title {...stylex.props(dialogStyles.title, styles.text)}>{action.label}</Dialog.Title>
+            {step === 'confirming' && <p {...stylex.props(dialogStyles.text, styles.text)}>{action.confirm}</p>}
+            {step === 'form' && (
+              <div role="group" aria-label="Action input" {...stylex.props(styles.fields)}>
+                {fields.map((field) => (
+                  <PluginField
+                    key={field.id}
+                    field={field}
+                    value={Object.hasOwn(values, field.id) ? values[field.id] : undefined}
+                    save={save}
+                  />
+                ))}
+              </div>
+            )}
+            {step === 'failed' && failure !== null && <PluginErrorCard result={failure} />}
+            <div {...stylex.props(dialogStyles.actions)}>
+              {step === 'failed' ? (
+                <Dialog.Close asChild>
+                  <button type="button" {...stylex.props(controlStyles.button, controlStyles.focusRing, dialogStyles.button)}>
+                    Close
+                  </button>
+                </Dialog.Close>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={reset}
+                    {...stylex.props(controlStyles.button, controlStyles.focusRing, dialogStyles.button)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting || (step === 'form' && !formReady)}
+                    onClick={step === 'form' ? runFromForm : afterConfirm}
+                    {...stylex.props(controlStyles.primary, controlStyles.focusRing, dialogStyles.button)}
+                  >
+                    {lastStep ? 'Run' : 'Continue'}
+                  </button>
+                </>
+              )}
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </>
+  );
+}

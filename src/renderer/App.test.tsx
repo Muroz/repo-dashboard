@@ -10,6 +10,7 @@ import type {
   NoteRecord,
   PluginCardResult,
   PluginContributions,
+  PluginJobsApi,
   PluginRecord,
   PluginRunResult,
   PluginsApi,
@@ -953,17 +954,23 @@ describe('App plugin repo pages', () => {
     ],
   };
 
-  const defaultActions = [
+  const defaultActions: NonNullable<PluginStatus['actions']> = [
     { label: 'Open lint', target: { page: 'detail' } },
     { label: 'Overview', target: { page: 'overview' } },
   ];
 
   function renderApp(
     openPage: (...args: unknown[]) => Promise<PageResult>,
-    { strict = false, plugin = lint, actions = defaultActions } = {},
+    {
+      strict = false,
+      plugin = lint,
+      actions = defaultActions,
+      jobs,
+    }: { strict?: boolean; plugin?: EnabledPlugin; actions?: typeof defaultActions; jobs?: Partial<PluginJobsApi> } = {},
   ) {
     let send: (event: ScanEvent) => void = () => {};
     const answers: Partial<RepoDashboardApi> = {
+      ...(jobs === undefined ? {} : { jobs: jobs as PluginJobsApi }),
       onScanEvent: (listener) => {
         send = listener;
         return () => {};
@@ -1042,6 +1049,18 @@ describe('App plugin repo pages', () => {
     expect(region.getByText('app').getAttribute('title')).toBe(REPO);
     expect(region.getByText('no lint errors')).toBeTruthy();
     expect(listHidden()).toBe(true);
+  });
+
+  it('starts a { run } card action through the preload runAction', async () => {
+    const runAction = vi.fn(pending);
+    const { scan } = renderApp(vi.fn(pending), {
+      plugin: { ...lint, actions: [{ id: 'fix', label: 'Fix', scope: 'repo' }] },
+      actions: [{ label: 'Fix all', target: { run: 'fix' } }],
+      jobs: { runAction },
+    });
+    await scan();
+    await act(async () => void fireEvent.click(slot().getByRole('button', { name: 'Fix all' })));
+    expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'fix', repo: REPO, input: {} }]]);
   });
 
   it.each<[string, string, unknown[][], string | null]>([

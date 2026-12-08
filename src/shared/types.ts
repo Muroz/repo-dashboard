@@ -548,11 +548,17 @@ export interface PluginDescribe {
   [key: string]: unknown;
 }
 
+/**
+ * A card action's target: a page of the same plugin, or, in a version 1
+ * plugin, an action its `describe` declares with repo scope (ADR-0058 clause 3).
+ */
+export type PluginStatusActionTarget = { page: string } | { run: string };
+
 /** A valid `status` output. */
 export interface PluginStatus {
   protocolVersion: 0;
   primitives: unknown[];
-  actions?: { label: string; target: { page: string } }[];
+  actions?: { label: string; target: PluginStatusActionTarget }[];
 }
 
 /** A valid version 1 `run` output. `jobId` matches the `run` schema's pattern. */
@@ -859,6 +865,8 @@ export interface PluginsApi {
 export interface PluginContributions {
   path: string;
   contributions: PluginDescribe['contributions'];
+  /** The actions of a version 1 `describe`; absent when it declares none. */
+  actions?: PluginAction[];
 }
 
 /** The settings the repo list toolbar reads and changes over IPC. */

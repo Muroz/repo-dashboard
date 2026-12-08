@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { PluginRunResult, PluginStatus, RepoDashboardApi, RepoDetails } from '../shared/types';
+import type { PluginRunResult, PluginStatus, RepoDashboardApi, RepoDetails, RunActionRequest } from '../shared/types';
 import { CommitsProvider } from './components/CommitListDisclosure';
 import { controlStyles } from './components/controlStyles';
 import { NotesProvider } from './components/EntryNote';
@@ -309,8 +309,9 @@ export function App({ api, store: givenStore, plugins: givenPlugins }: AppProps)
         setOpenRepoPage({ pluginPath, pageId, repoRealpath, missing });
         setView('repoPage');
       },
+      runAction: (request: RunActionRequest) => api.jobs.runAction(request),
     }),
-    [pluginState, pageEntries],
+    [pluginState, pageEntries, api],
   );
 
   // Settings reads the roots only on mount. Bump `rootsAdded` after a picker

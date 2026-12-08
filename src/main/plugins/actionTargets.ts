@@ -6,8 +6,8 @@ import type { PluginDescribe, PluginStatus } from '../../shared/types';
 
 const PAGE_KINDS = new Set(['repo.page', 'nav.page']);
 
-// The version 1 status schema also allows `{ run }`, which `PluginStatus`
-// doesn't type. The schema allows exactly one of the two keys.
+// The schema allows exactly one of `page` and `run`; this shape lets the code
+// test either key.
 type ActionTarget = { page: string; run?: undefined } | { run: string; page?: undefined };
 
 /**

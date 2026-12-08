@@ -1,0 +1,527 @@
+// @vitest-environment jsdom
+
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { pluginContributions } from '../../src/main/plugins/pluginIpc';
+import { activeJobFor, PluginActionButton, type PluginActionDescriptor } from '../../src/renderer/plugins/PluginActionButton';
+import { PluginCardProvider, PluginCardSlot } from '../../src/renderer/plugins/PluginCardSlot';
+import {
+  createJobsStore,
+  JobsStoreProvider,
+  jobsLoaded,
+  initialJobsState,
+  type JobsStore,
+} from '../../src/renderer/store/jobsStore';
+import {
+  applyResult,
+  initialPluginState,
+  pluginDisabledInSettings,
+  scanStarted,
+  setContributions,
+} from '../../src/renderer/store/pluginStore';
+import type {
+  PluginAction,
+  PluginDescribe,
+  PluginJobRecord,
+  PluginJobState,
+  PluginJobUpdate,
+  PluginRecord,
+  PluginStatus,
+  RunActionRequest,
+  RunActionResult,
+} from '../../src/shared/types';
+
+afterEach(cleanup);
+
+const PLUGIN = '/plugins/deploy';
+const REPO = '/repos/app';
+
+const record = (overrides: Partial<PluginJobRecord> = {}): PluginJobRecord => ({
+  pluginPath: PLUGIN,
+  jobId: 'job-1',
+  actionId: 'ship',
+  input: {},
+  repo: REPO,
+  startedAt: '2026-12-01T00:00:00.000Z',
+  state: 'running',
+  ...overrides,
+});
+
+const started = (jobId = 'job-9'): RunActionResult => ({ ok: true, jobId, job: record({ jobId }) });
+
+const FULL: PluginActionDescriptor = {
+  id: 'ship',
+  label: 'Ship it',
+  confirm: 'Ship the main branch to production?',
+  inputs: [
+    { id: 'note', label: 'Release note', type: 'text' },
+    { id: 'count', label: 'Replicas', type: 'number' },
+    { id: 'dry', label: 'Dry run', type: 'boolean' },
+  ],
+};
+
+function renderButton(
+  action: PluginActionDescriptor,
+  {
+    reply = started(),
+    store = null,
+    repo = REPO,
+  }: { reply?: RunActionResult | Promise<RunActionResult>; store?: JobsStore | null; repo?: string | null } = {},
+) {
+  const runAction = vi.fn(async (_request: RunActionRequest) => reply);
+  const onOpenJob = vi.fn();
+  const button = (
+    <PluginActionButton pluginPath={PLUGIN} action={action} repo={repo} runAction={runAction} onOpenJob={onOpenJob} />
+  );
+  render(store === null ? button : <JobsStoreProvider value={store}>{button}</JobsStoreProvider>);
+  return { runAction, onOpenJob };
+}
+
+const dialog = () => screen.getByRole('dialog');
+const press = (name: string | RegExp) => act(async () => void fireEvent.click(screen.getByRole('button', { name })));
+
+function fillForm() {
+  const form = within(dialog());
+  const note = form.getByRole('textbox', { name: 'Release note' });
+  fireEvent.change(note, { target: { value: 'v2' } });
+  fireEvent.blur(note);
+  const count = form.getByRole('spinbutton', { name: 'Replicas' });
+  fireEvent.change(count, { target: { value: '3' } });
+  fireEvent.blur(count);
+  fireEvent.click(form.getByRole('switch', { name: 'Dry run' }));
+}
+
+describe('pressing an action with a confirmation and inputs', () => {
+  it('shows the confirmation, then the form, and calls runAction once, after submit, with the form values', async () => {
+    const { runAction } = renderButton(FULL);
+    await press('Ship it');
+
+    expect(within(dialog()).getByText('Ship the main branch to production?')).toBeTruthy();
+    expect(within(dialog()).queryByRole('textbox')).toBeNull();
+    expect(runAction).not.toHaveBeenCalled();
+
+    await press('Continue');
+    expect(within(dialog()).queryByText('Ship the main branch to production?')).toBeNull();
+    const run = within(dialog()).getByRole('button', { name: 'Run' }) as HTMLButtonElement;
+    expect(run.disabled).toBe(true);
+    expect(runAction).not.toHaveBeenCalled();
+
+    fillForm();
+    await act(async () => {});
+    expect(run.disabled).toBe(false);
+    expect(runAction).not.toHaveBeenCalled();
+
+    await press('Run');
+    expect(runAction).toHaveBeenCalledTimes(1);
+    expect(runAction).toHaveBeenCalledWith({
+      pluginPath: PLUGIN,
+      actionId: 'ship',
+      repo: REPO,
+      input: { note: 'v2', count: 3, dry: true },
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('calls nothing when the user cancels at the confirmation', async () => {
+    const { runAction } = renderButton(FULL);
+    await press('Ship it');
+    await press('Cancel');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(runAction).not.toHaveBeenCalled();
+  });
+
+  it('calls nothing when the user closes the confirmation with Escape', async () => {
+    const { runAction } = renderButton(FULL);
+    await press('Ship it');
+    await act(async () => void fireEvent.keyDown(dialog(), { key: 'Escape' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(runAction).not.toHaveBeenCalled();
+  });
+
+  it('calls nothing when the user cancels at the form, and starts again from the confirmation with an empty form', async () => {
+    const { runAction } = renderButton(FULL);
+    await press('Ship it');
+    await press('Continue');
+    fillForm();
+    await press('Cancel');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(runAction).not.toHaveBeenCalled();
+
+    await press('Ship it');
+    await press('Continue');
+    expect((within(dialog()).getByRole('textbox', { name: 'Release note' }) as HTMLInputElement).value).toBe('');
+    expect(runAction).not.toHaveBeenCalled();
+  });
+
+  it('sends one request when Run is pressed twice before the reply', async () => {
+    let answer: (reply: RunActionResult) => void = () => {};
+    const { runAction } = renderButton(FULL, { reply: new Promise((resolve) => (answer = resolve)) });
+    await press('Ship it');
+    await press('Continue');
+    fillForm();
+    await act(async () => {});
+    const run = within(dialog()).getByRole('button', { name: 'Run' });
+    await act(async () => {
+      fireEvent.click(run);
+      fireEvent.click(run);
+    });
+    expect(runAction).toHaveBeenCalledTimes(1);
+    await act(async () => answer(started()));
+    expect(runAction).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('form values the user leaves untouched', () => {
+  type Inputs = NonNullable<PluginActionDescriptor['inputs']>;
+  const action = (inputs: Inputs): PluginActionDescriptor => ({ id: 'ship', label: 'Ship it', inputs });
+
+  it.each<[string, Inputs, Record<string, unknown> | null]>([
+    ['a lone boolean', [{ id: 'dry', label: 'Dry run', type: 'boolean' }], { dry: false }],
+    [
+      'two booleans',
+      [
+        { id: 'dry', label: 'Dry run', type: 'boolean' },
+        { id: 'force', label: 'Force', type: 'boolean' },
+      ],
+      { dry: false, force: false },
+    ],
+    // Only booleans get a starting value: text, number and select stay unset, so Run stays disabled.
+    ['a boolean and a text', [{ id: 'dry', label: 'Dry run', type: 'boolean' }, { id: 'note', label: 'Note', type: 'text' }], null],
+    ['a number', [{ id: 'count', label: 'Replicas', type: 'number' }], null],
+    ['a select', [{ id: 'env', label: 'Environment', type: 'select', options: ['prod', 'staging'] }], null],
+  ])('with %s', async (_case, inputs, sent) => {
+    const { runAction } = renderButton(action(inputs));
+    await press('Ship it');
+    const run = within(dialog()).getByRole('button', { name: 'Run' }) as HTMLButtonElement;
+    expect(run.disabled).toBe(sent === null);
+    await press('Run');
+    if (sent === null) expect(runAction).not.toHaveBeenCalled();
+    else expect(runAction).toHaveBeenCalledWith({ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: sent });
+  });
+
+  it('starts a boolean at false again after the user ticks it and cancels', async () => {
+    const { runAction } = renderButton(action([{ id: 'dry', label: 'Dry run', type: 'boolean' }]));
+    await press('Ship it');
+    fireEvent.click(within(dialog()).getByRole('switch', { name: 'Dry run' }));
+    await press('Cancel');
+    await press('Ship it');
+    await press('Run');
+    expect(runAction).toHaveBeenCalledWith({ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: { dry: false } });
+  });
+});
+
+describe('steps an action does not declare', () => {
+  it('goes straight to the form when there is no confirmation', async () => {
+    const { confirm: _confirm, ...noConfirm } = FULL;
+    const { runAction } = renderButton(noConfirm);
+    await press('Ship it');
+    expect(within(dialog()).getByRole('textbox', { name: 'Release note' })).toBeTruthy();
+    expect(runAction).not.toHaveBeenCalled();
+  });
+
+  it('runs after the confirmation when there are no inputs, with an empty input', async () => {
+    const { runAction } = renderButton({ id: 'ship', label: 'Ship it', confirm: 'Sure?' });
+    await press('Ship it');
+    expect(runAction).not.toHaveBeenCalled();
+    await press('Run');
+    expect(runAction).toHaveBeenCalledWith({ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: {} });
+  });
+
+  it('runs on the press when there is neither, passing a null repo through', async () => {
+    const { runAction } = renderButton({ id: 'ship', label: 'Ship it' }, { repo: null });
+    await press('Ship it');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(runAction).toHaveBeenCalledWith({ pluginPath: PLUGIN, actionId: 'ship', repo: null, input: {} });
+  });
+});
+
+describe('replies', () => {
+  const duplicate: RunActionResult = { ok: false, kind: 'DUPLICATE', jobId: 'job-7', message: 'Already running.' };
+
+  it('starts nothing on DUPLICATE and shows Open for the returned job', async () => {
+    const store = createJobsStore(null);
+    const { runAction, onOpenJob } = renderButton(FULL, { reply: duplicate, store });
+    await press('Ship it');
+    await press('Continue');
+    fillForm();
+    await press('Run');
+
+    expect(runAction).toHaveBeenCalledTimes(1);
+    expect(store.getState().jobs.size).toBe(0);
+    expect(screen.queryByRole('button', { name: 'Ship it' })).toBeNull();
+    await press('Open Ship it');
+    expect(onOpenJob).toHaveBeenCalledWith('job-7');
+    expect(runAction).toHaveBeenCalledTimes(1);
+    // Once opened, the action's own button comes back for a run with other input.
+    expect(screen.getByRole('button', { name: 'Ship it' })).toBeTruthy();
+  });
+
+  it('drops the DUPLICATE Open once the store holds that job as finished', async () => {
+    let push: (update: PluginJobUpdate) => void = () => {};
+    const store = createJobsStore(
+      {
+        listJobs: async () => [],
+        setVisibleJobs: async () => {},
+        onJobUpdate: (listener) => {
+          push = listener;
+          return () => {};
+        },
+      },
+      // The job was started with other input, so only the DUPLICATE reply names it.
+      jobsLoaded(initialJobsState, [record({ jobId: 'job-7', input: { note: 'v1' } })]),
+    );
+    store.start();
+    renderButton(FULL, { reply: duplicate, store });
+    await press('Ship it');
+    await press('Continue');
+    fillForm();
+    await press('Run');
+    expect(screen.getByRole('button', { name: 'Open Ship it' })).toBeTruthy();
+
+    await act(async () => push({ type: 'state', key: { pluginPath: PLUGIN, jobId: 'job-7' }, state: 'done' }));
+    expect(screen.queryByRole('button', { name: 'Open Ship it' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Ship it' })).toBeTruthy();
+  });
+
+  it('adds a started job to the jobs store and closes the dialog', async () => {
+    const store = createJobsStore(null);
+    renderButton({ id: 'ship', label: 'Ship it', confirm: 'Sure?' }, { store });
+    await press('Ship it');
+    await press('Run');
+    expect([...store.getState().jobs.values()].map((entry) => entry.job.jobId)).toEqual(['job-9']);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each(['STALE', 'NEEDS_REVIEW', 'REFUSED'] as const)('shows the error card for %s', async (kind) => {
+    renderButton({ id: 'ship', label: 'Ship it' }, { reply: { ok: false, kind, message: `${kind} <b>text</b>` } });
+    await press('Ship it');
+    const card = within(dialog()).getByRole('group', { name: /Plugin/ });
+    expect(card.dataset.kind).toBe(kind);
+    expect(within(card).getByText(`${kind} <b>text</b>`)).toBeTruthy();
+    await press('Close');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Ship it' })).toBeTruthy();
+  });
+
+  it("shows the plugin's own error for FAILED", async () => {
+    renderButton(
+      { id: 'ship', label: 'Ship it' },
+      { reply: { ok: false, kind: 'FAILED', error: { ok: false, kind: 'EXIT', message: 'exit 2', stderr: 'boom' } } },
+    );
+    await press('Ship it');
+    expect(within(dialog()).getByRole('group', { name: 'Plugin exited with an error' }).dataset.kind).toBe('EXIT');
+  });
+
+  it('shows an error card when the request itself fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderButton({ id: 'ship', label: 'Ship it' }, { reply: Promise.reject(new Error('ipc')) });
+    await press('Ship it');
+    expect(within(dialog()).getByText('The app could not ask for the action to start. Try again.')).toBeTruthy();
+    error.mockRestore();
+  });
+});
+
+describe('an action with no inputs that already has a job', () => {
+  const NO_INPUT: PluginActionDescriptor = { id: 'ship', label: 'Ship it', confirm: 'Sure?' };
+  const storeWith = (...records: PluginJobRecord[]) => createJobsStore(null, jobsLoaded(initialJobsState, records));
+
+  it.each<[PluginJobState, string | null]>([
+    ['running', REPO],
+    ['waiting', REPO],
+    ['running', null],
+    ['waiting', null],
+  ])('renders Open in place of its button for a %s job on repo %s', async (state, repo) => {
+    const store = storeWith(record({ state, repo }));
+    const { runAction, onOpenJob } = renderButton(NO_INPUT, { store, repo });
+    expect(screen.queryByRole('button', { name: 'Ship it' })).toBeNull();
+    await press('Open Ship it');
+    expect(onOpenJob).toHaveBeenCalledWith('job-1');
+    expect(runAction).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each<[string, Partial<PluginJobRecord>]>([
+    ['a finished job', { state: 'done' }],
+    ['a cancelling job', { state: 'cancelling' }],
+    ['another repo', { repo: '/repos/other' }],
+    ['no repo', { repo: null }],
+    ['another action', { actionId: 'other' }],
+    ['another plugin', { pluginPath: '/plugins/other' }],
+  ])('keeps its button for a job on %s', (_case, overrides) => {
+    renderButton(NO_INPUT, { store: storeWith(record(overrides)) });
+    expect(screen.getByRole('button', { name: 'Ship it' })).toBeTruthy();
+  });
+
+  it('keeps its button when the action has inputs, even with a running job', () => {
+    renderButton(FULL, { store: storeWith(record()) });
+    expect(screen.getByRole('button', { name: 'Ship it' })).toBeTruthy();
+  });
+
+  it('switches to Open when the store learns of a job, without a provider change', async () => {
+    const store = createJobsStore(null);
+    renderButton(NO_INPUT, { store });
+    await act(async () => store.runReplied(started('job-3')));
+    expect(screen.getByRole('button', { name: 'Open Ship it' })).toBeTruthy();
+  });
+
+  it('activeJobFor finds only running and waiting jobs of the same plugin, action and repo', () => {
+    const jobs = jobsLoaded(initialJobsState, [record({ jobId: 'a', state: 'done' }), record({ jobId: 'b', state: 'waiting' })]);
+    expect(activeJobFor(jobs, PLUGIN, 'ship', REPO)).toBe('b');
+    expect(activeJobFor(jobs, PLUGIN, 'ship', null)).toBeNull();
+  });
+});
+
+describe('the repo.card slot', () => {
+  const SHIP: PluginAction = { id: 'ship', label: 'Declared label', scope: 'repo', confirm: 'Ship <i>now</i>?' };
+  const status = (actions: NonNullable<PluginStatus['actions']>): PluginStatus => ({
+    protocolVersion: 0,
+    primitives: [{ type: 'badge', label: 'OK', tone: 'success' }],
+    actions,
+  });
+
+  function stateWith(actions: NonNullable<PluginStatus['actions']>, declared: PluginAction[] = [SHIP]) {
+    let state = setContributions(initialPluginState, [
+      {
+        path: PLUGIN,
+        contributions: [
+          { kind: 'repo.card', id: 'card', view: 'card' },
+          { kind: 'repo.page', id: 'detail', view: 'detail' },
+        ],
+        actions: declared,
+      },
+    ]);
+    state = scanStarted(state, 1);
+    return applyResult(state, {
+      scanId: 1,
+      pluginPath: PLUGIN,
+      viewId: 'card',
+      repoRealpath: REPO,
+      result: { ok: true, value: status(actions) },
+    });
+  }
+
+  function renderSlot(state: ReturnType<typeof stateWith>, extra: { withRun?: boolean } = {}) {
+    const openPage = vi.fn();
+    const openJob = vi.fn();
+    const runAction = vi.fn(async (_request: RunActionRequest) => started());
+    const wrap = (children: ReactNode) => (
+      <PluginCardProvider
+        value={{ state, openPage, ...(extra.withRun === false ? {} : { runAction, openJob }) }}
+      >
+        {children}
+      </PluginCardProvider>
+    );
+    render(wrap(<PluginCardSlot repoRealpath={REPO} loading={false} now={new Date('2026-12-07T00:00:00Z')} />));
+    return { openPage, openJob, runAction, slot: screen.getByTestId('plugin-card-slot') };
+  }
+
+  it('runs a { run } card action through the action button, and a page action still opens its page', async () => {
+    const { openPage, runAction, slot } = renderSlot(
+      stateWith([
+        { label: 'Details', target: { page: 'detail' } },
+        { label: 'Ship', target: { run: 'ship' } },
+      ]),
+    );
+
+    await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: 'Details' })));
+    expect(openPage).toHaveBeenCalledWith(PLUGIN, 'detail', REPO);
+    expect(runAction).not.toHaveBeenCalled();
+
+    await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: 'Ship' })));
+    expect(openPage).toHaveBeenCalledTimes(1);
+    // The declared confirmation shows first, as text, under the declared label
+    // the user saw on the review screen rather than the card label.
+    expect(within(dialog()).getByText('Ship <i>now</i>?')).toBeTruthy();
+    expect(within(dialog()).getByRole('heading', { name: 'Declared label' })).toBeTruthy();
+    expect(within(dialog()).queryByText('Ship')).toBeNull();
+    expect(runAction).not.toHaveBeenCalled();
+    await press('Run');
+    expect(runAction).toHaveBeenCalledWith({ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: {} });
+  });
+
+  it("passes Open on a running job to openJob with the plugin's path", async () => {
+    const openJob = vi.fn();
+    const store = createJobsStore(null, jobsLoaded(initialJobsState, [record()]));
+    render(
+      <JobsStoreProvider value={store}>
+        <PluginCardProvider
+          value={{
+            state: stateWith([{ label: 'Ship', target: { run: 'ship' } }]),
+            openPage: () => {},
+            runAction: async () => started(),
+            openJob,
+          }}
+        >
+          <PluginCardSlot repoRealpath={REPO} loading={false} now={new Date()} />
+        </PluginCardProvider>
+      </JobsStoreProvider>,
+    );
+    // Open names the declared label, not the status output's card label.
+    expect(screen.queryByRole('button', { name: 'Open Ship' })).toBeNull();
+    await press('Open Declared label');
+    expect(openJob).toHaveBeenCalledWith(PLUGIN, 'job-1');
+  });
+
+  it('leaves out a run action the latest describe no longer declares, or when the slot has no runAction', () => {
+    const actions: NonNullable<PluginStatus['actions']> = [
+      { label: 'Details', target: { page: 'detail' } },
+      { label: 'Ship', target: { run: 'ship' } },
+    ];
+    const { slot } = renderSlot(stateWith(actions, []));
+    expect(within(slot).queryByRole('button', { name: 'Ship' })).toBeNull();
+    expect(within(slot).getByRole('button', { name: 'Details' })).toBeTruthy();
+    cleanup();
+
+    const second = renderSlot(stateWith(actions), { withRun: false });
+    expect(within(second.slot).queryByRole('button', { name: 'Ship' })).toBeNull();
+  });
+
+  it('forgets declared actions when the user disables the plugin', () => {
+    const state = stateWith([]);
+    expect(state.actions.get(PLUGIN)).toEqual([SHIP]);
+    expect(pluginDisabledInSettings(state, PLUGIN).actions.has(PLUGIN)).toBe(false);
+    expect(setContributions(state, [{ path: PLUGIN, contributions: [] }]).actions.has(PLUGIN)).toBe(false);
+  });
+});
+
+describe('plugins:contributions', () => {
+  const plugin: PluginRecord = {
+    path: PLUGIN,
+    kind: 'executable',
+    enabled: true,
+    approvedHashes: { command: 'a'.repeat(64) },
+    protocolVersion: 1,
+  };
+
+  type Source = 'latestDescribe' | 'reviewedDescribe' | 'nextDescribe during a scan';
+
+  // Hands `describe` to pluginContributions through one source; the others hold nothing.
+  const contributionsFor = (describe: PluginDescribe, source: Source = 'latestDescribe') =>
+    pluginContributions({
+      listPlugins: () => [plugin],
+      runner: {
+        latestDescribe: () => (source === 'latestDescribe' ? describe : null),
+        nextDescribe: () => ({
+          settled: source === 'nextDescribe during a scan' ? Promise.resolve(describe) : new Promise(() => {}),
+          cancel: () => {},
+        }),
+      },
+      registry: { reviewedDescribe: () => (source === 'reviewedDescribe' ? describe : null) },
+      runningScan: () => (source === 'nextDescribe during a scan' ? new Promise(() => {}) : null),
+    });
+
+  const contributions = [{ kind: 'repo.card', id: 'card', view: 'card' }];
+  const actions: PluginAction[] = [{ id: 'ship', label: 'Ship', scope: 'repo' }];
+
+  it.each<Source>(['latestDescribe', 'reviewedDescribe', 'nextDescribe during a scan'])(
+    "sends a version 1 describe's actions with its contributions when it comes from %s",
+    async (source) => {
+      await expect(contributionsFor({ contributions, actions }, source)).resolves.toEqual([
+        { path: PLUGIN, contributions, actions },
+      ]);
+      const [withoutActions] = await contributionsFor({ contributions }, source);
+      expect(withoutActions).toEqual({ path: PLUGIN, contributions });
+    },
+  );
+});

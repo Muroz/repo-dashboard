@@ -6682,7 +6682,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-126
-    status: todo
+    status: done
     title: "Action buttons: run target in the card slot, confirmation, input form
       and DUPLICATE handling"
     description: 'Lets a user start a v1 action from a `{ "run": id }` card action
