@@ -262,6 +262,11 @@
    * rows, so a one-line error card's title and message fit, with a little air.
    */
   --plugin-card-slot-height: calc(var(--row-height-sm) * 2 + var(--space-2));
+  /*
+   * A job's progress log box (ADR-0058 clause 9). It scrolls, so its height
+   * never changes as lines arrive.
+   */
+  --progress-log-height: calc(var(--row-height-sm) * 10);
   /* One card in the Settings theme picker. */
   --size-theme-card: 160px;
   /* The most space a dropdown's open list takes; a longer list scrolls. */
