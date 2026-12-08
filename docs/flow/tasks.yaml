@@ -7284,7 +7284,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-136
-    status: todo
+    status: done
     title: Renderer jobs store, visible-job reporting and job list selector
     description: Creates src/renderer/store/jobsStore.ts, which holds for the
       session the job records and events that main pushes, plus sent answers,
