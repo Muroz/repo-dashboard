@@ -6725,7 +6725,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-127
-    status: todo
+    status: done
     title: Recover a waiting job's open decision from a v1 status result's
       openDecisions, without calling events
     description: "After a restart, the app knows about a waiting job only from its

@@ -4,6 +4,7 @@ import { createElement, Fragment, useSyncExternalStore, type ReactNode } from 'r
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   JobCallReply,
+  PluginDecision,
   PluginJobEvent,
   PluginJobRecord,
   PluginJobState,
@@ -22,6 +23,7 @@ import {
   LOG_EVENTS_KEPT,
   runReplied,
   useReportVisibleJob,
+  type JobEntry,
   type JobPush,
   type JobsStore,
 } from './jobsStore';
@@ -229,6 +231,40 @@ describe('applying pushes to a held job', () => {
 
   it('changes nothing for a state push that repeats the state', () => {
     expect(applyPush(held, { type: 'state', key: KEY, state: 'running' })).toBe(held);
+  });
+
+  const decision: PluginDecision = {
+    type: 'decision',
+    id: 'gate',
+    title: 'Merge?',
+    summary: 'Checks passed.',
+    options: [{ id: 'merge', label: 'Merge' }],
+  };
+  const pollError = { ok: false, kind: 'TIMEOUT', message: 'slow', stderr: '' } as const;
+
+  it.each<[string, JobPush, Partial<JobEntry>]>([
+    [
+      'an events push adds its events and state, and leaves the open decision empty',
+      { type: 'events', key: KEY, events: [event(1, 'decision', { id: 'd1' })], state: 'waiting' },
+      { job: record({ state: 'waiting' }), events: [event(1, 'decision', { id: 'd1' })], openDecision: null },
+    ],
+    [
+      'a decision push sets the open decision, and leaves state and events as they were',
+      { type: 'decision', key: KEY, decision },
+      { job: record(), events: [], openDecision: decision },
+    ],
+    ['a state push sets the state', { type: 'state', key: KEY, state: 'cancelling' }, { job: record({ state: 'cancelling' }), openDecision: null }],
+    ['an error push sets the poll error', { type: 'error', key: KEY, error: pollError }, { pollError, openDecision: null }],
+  ])('%s', (_name, push, expected) => {
+    expect(applyPush(held, push).jobs.get(jobKey(KEY))).toMatchObject(expected);
+  });
+
+  it('keeps the open decision through a later events push, and ignores a decision push for a job it does not hold', () => {
+    const decided = applyPush(held, { type: 'decision', key: KEY, decision });
+    const polled = applyPush(decided, { type: 'events', key: KEY, events: [event(1)], state: 'waiting' });
+    expect(polled.jobs.get(jobKey(KEY))?.openDecision).toEqual(decision);
+    const other = { pluginPath: OTHER_PLUGIN, jobId: 'job-1' };
+    expect(applyPush(held, { type: 'decision', key: other, decision })).toBe(held);
   });
 
   it('holds a poll error until the next event', () => {

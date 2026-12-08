@@ -30,7 +30,9 @@ import { normalizeRemoteUrl, toWebPageUrl } from '../git/remoteUrl';
 import { getRepoDetails, getStatusFacts, unwrapGit as unwrap } from '../git/repoDetails';
 import { GitNotFoundError, findFilterNames, locateGit, runGit } from '../git/runGit';
 import { checkWorktreePath, findLinkedWorktree, getWorktrees } from '../git/worktrees';
+import { pluginProtocolVersion } from '../persistence/settingsStore';
 import { contributionApplies } from '../plugins/contributionApplies';
+import { applyOpenDecisions, type OpenDecisionTargets } from '../plugins/jobDecisionRecovery';
 import { detectProjectTypes } from '../project/detectProjectTypes';
 import { createPool, DEFAULT_CONCURRENCY } from './pool';
 import { walkRoots, type FoundRepo, type WalkOptions } from './walker';
@@ -82,6 +84,11 @@ export interface ScanPlugins {
   };
   /** `ensureShellEnv` in `src/main/plugins/shellEnv.ts`. */
   ensureShellEnv(): Promise<unknown>;
+  /**
+   * Where the open decisions of a version 1 card result go, through
+   * `applyOpenDecisions`. Leave out to read no `openDecisions`.
+   */
+  openDecisions?: OpenDecisionTargets;
 }
 
 /** `getHostCounts` in `src/main/hosts/hostCounts.ts`. */
@@ -344,6 +351,20 @@ export async function runScan(
     );
   };
 
+  // Reads the stored plugins this scan started with, so the version is the
+  // approved one (ADR-0055 clause 6). Spawns nothing and holds no pool slot.
+  const recoverDecisions = async (pluginPath: string, repoRealpath: string, result: PluginRunResult<unknown>): Promise<void> => {
+    const targets = plugins?.openDecisions;
+    const record = enabledPlugins.find((plugin) => plugin.path === pluginPath);
+    if (targets === undefined || record === undefined) return;
+    try {
+      await applyOpenDecisions({ ...targets, pluginPath, protocolVersion: pluginProtocolVersion(record), repoRealpath, result });
+    } catch (error) {
+      // An unreadable `jobs.json` only leaves the decision unrecovered.
+      console.error('Could not recover open job decisions from a card result', error);
+    }
+  };
+
   const queueCardViews = (repoRealpath: string, topLevelNames: readonly string[]): void => {
     if (plugins === undefined || enabledPlugins.length === 0) return;
     // Loaded by the first repo, so a scan that finds none spawns nothing.
@@ -363,6 +384,7 @@ export async function runScan(
               .run(() => plugins.runner.runPlugin({ pluginPath, verb: 'status', viewId, repoRealpath }))
               .catch(callFailed);
             plugins.send({ scanId, pluginPath, viewId, repoRealpath, result: result as PluginRunResult<PluginStatus> });
+            await recoverDecisions(pluginPath, repoRealpath, result);
           }),
         );
       }),

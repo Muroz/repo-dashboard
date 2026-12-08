@@ -708,11 +708,14 @@ export type OpenJobResult = { ok: true; job: PluginJobRecord; events: PluginJobE
  * - `events`: a poll returned new events; `state` is the job's state after them.
  * - `error`: an `events` poll failed; main changed no state.
  * - `state`: main set the job's state after a successful `answer` or `cancel`.
+ * - `decision`: a version 1 `status` result named the open decision of a job
+ *   whose record is `waiting`. Main holds it in memory only.
  */
 export type PluginJobUpdate =
   | { type: 'events'; key: PluginJobKey; events: PluginJobEvent[]; state: PluginJobState }
   | { type: 'error'; key: PluginJobKey; error: Extract<PluginRunResult, { ok: false }> }
-  | { type: 'state'; key: PluginJobKey; state: PluginJobState };
+  | { type: 'state'; key: PluginJobKey; state: PluginJobState }
+  | { type: 'decision'; key: PluginJobKey; decision: PluginDecision };
 
 /**
  * The job calls the preload exposes as `window.repoDashboard.jobs`. Main

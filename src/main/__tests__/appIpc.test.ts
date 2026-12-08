@@ -438,6 +438,56 @@ process.stdout.write(args[0] === 'events' ? ${JSON.stringify(JSON.stringify(EVEN
     expect(plugin.calls().filter(([verb]) => verb === 'events')).toHaveLength(pollsBefore);
     app.scan.jobPoller.stop();
   }, 15000);
+
+  it("recovers a waiting job's open decision from the scan's card result and the page result, without calling events", async () => {
+    const repo = path.join(homeDir, 'Coding', 'app');
+    mkdirSync(path.join(repo, '.git'), { recursive: true });
+    const decision = { type: 'decision', id: 'gate', title: 'Merge?', summary: 'Checks passed.', options: [{ id: 'merge', label: 'Merge' }] };
+    const file = path.join(base, 'decision-plugin');
+    const log = `${file}.log`;
+    const output = {
+      describe: { ...DESCRIBE_V1, contributions: [...DESCRIBE_V1.contributions, { kind: 'repo.page', id: 'detail', title: 'Detail', view: 'detail-view' }] },
+      status: { protocolVersion: 1, primitives: [], openDecisions: [{ jobId: 'job-1', decision }] },
+      answer: { protocolVersion: 1 },
+    };
+    writeFileSync(
+      file,
+      `#!/usr/bin/env node
+const args = process.argv.slice(2);
+require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+process.stdout.write(JSON.stringify(${JSON.stringify(output)}[args[0]]));
+`,
+      { mode: 0o755 },
+    );
+    const verbs = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)[0]) : []);
+    vi.mocked(getHostCounts).mockResolvedValue({ kind: 'OFF' });
+    const app = await launch((request, emit, deps) => {
+      runGitMock.mockImplementation(fakeGit());
+      return realRunScan(request, emit, { ...deps, locateGit: () => '/usr/bin/git' });
+    });
+    await app.settings.addPlugin({ path: file, kind: 'executable' });
+    const { command } = await hashPluginFiles({ path: file, kind: 'executable' });
+    await app.settings.updatePlugin(file, { enabled: true, approvedHashes: { command: command! }, protocolVersion: 1 });
+    // A waiting record, as a launch after a restart finds it.
+    const key = { pluginPath: file, jobId: 'job-1' };
+    await app.jobStore.startJob({ pluginPath: file, actionId: 'build', repo, input: {} }, async () => 'job-1');
+    await app.jobStore.setState(key, 'waiting');
+    await app.scan.jobPoller.start();
+
+    app.startScan();
+    await app.scan.idle();
+    const pushed = ['plugin:jobUpdate', { type: 'decision', key, decision }];
+    expect(app.jobUpdates).toEqual([pushed]);
+
+    await app.handlers.get(IPC_CHANNELS.pluginsOpenPage)!({}, file, 'detail', repo);
+    expect(app.jobUpdates).toEqual([pushed, pushed]);
+    expect(verbs()).toEqual(['describe', 'status', 'status']);
+
+    // The recovered decision is the one an answer is checked against.
+    const answer = { ...key, decisionId: 'gate', choice: 'merge' };
+    await expect(app.handlers.get(IPC_CHANNELS.pluginAnswer)!({}, answer)).resolves.toEqual({ ok: true });
+    app.scan.jobPoller.stop();
+  }, 15000);
 });
 
 describe('the issue and pull request counts setting (ADR-0043 clause 1)', () => {

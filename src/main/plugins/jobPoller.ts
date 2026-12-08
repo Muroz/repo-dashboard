@@ -85,6 +85,11 @@ export class JobPoller {
   /** Jobs with a timer chain. A tick that finds its entry replaced or gone drops its result. */
   private readonly polled = new Map<string, Polled>();
   private readonly kept = new Map<string, Kept>();
+  /**
+   * Open decisions taken from `status` results, until an `events` decision or
+   * `done` replaces them or `resume` finds the job no longer `waiting`.
+   */
+  private readonly recovered = new Map<string, PluginDecision>();
   private visible = new Set<string>();
   private visibleCall = 0;
   private stopped = false;
@@ -128,12 +133,15 @@ export class JobPoller {
 
   /**
    * Starts polling `key` again when its record is `running` or `cancelling`
-   * and its plugin qualifies. Does nothing in any other case. Call it after
-   * setting the record through jobStore, for example to `running` after a
-   * successful `answer` or to `cancelling` after a successful `cancel`.
+   * and its plugin qualifies. Call it after setting the record through
+   * jobStore, for example to `running` after a successful `answer` or to
+   * `cancelling` after a successful `cancel`. When the record is no longer
+   * `waiting`, it also drops the open decision `setOpenDecision` held, since
+   * the job has left that decision behind.
    */
   async resume(key: JobKey): Promise<void> {
     const record = await this.deps.jobStore.getJob(key);
+    if (record === 'STALE' || record.state !== 'waiting') this.recovered.delete(keyString(key));
     if (record !== 'STALE') this.track(record);
   }
 
@@ -162,11 +170,32 @@ export class JobPoller {
   }
 
   /**
-   * The decision of the newest `decision` event kept for `key`, or `null` when
-   * there is none or a `done` event came after it. Whether the job still waits
-   * on it is the record's `waiting` state, which the caller checks.
+   * Holds `decision` in memory as the open decision of `key`, a job whose
+   * record is `waiting`. A waiting job is never polled, so this starts no poll
+   * and writes nothing (ADR-0057 clauses 7 and 9). A later `decision` or
+   * `done` event for the job replaces it.
+   *
+   * Recovery is for jobs this session has polled no decision for, such as
+   * after a restart. When a polled `decision` event is already kept for `key`,
+   * the poll has already given the decision the job waits on, and a `status`
+   * result may be older than that poll. So this holds nothing and returns false. Returns true when it holds `decision`.
+   */
+  setOpenDecision(key: JobKey, decision: PluginDecision): boolean {
+    const events = this.kept.get(keyString(key))?.events ?? [];
+    if (events.some((event) => event.kind === 'decision')) return false;
+    this.recovered.set(keyString(key), decision);
+    return true;
+  }
+
+  /**
+   * The decision `setOpenDecision` holds for `key`, else the decision of the
+   * newest `decision` event kept for it. `null` when there is neither or a
+   * `done` event came after the event. Whether the job still waits on it is
+   * the record's `waiting` state, which the caller checks.
    */
   latestDecision(key: JobKey): PluginDecision | null {
+    const recovered = this.recovered.get(keyString(key));
+    if (recovered !== undefined) return recovered;
     const events = this.kept.get(keyString(key))?.events ?? [];
     for (let i = events.length - 1; i >= 0; i--) {
       const event = events[i]!;
@@ -311,13 +340,14 @@ export class JobPoller {
     }
     // Kept only once the state write is done, so a write that throws leaves
     // the seq where it was and the next poll fetches these events again.
-    for (const event of applied) this.keep(kept, event);
+    for (const event of applied) this.keep(id, kept, event);
     if (applied.length > 0) onUpdate({ type: 'events', key, events: applied, state });
     return stopAt === undefined;
   }
 
   /** Adds `event` and drops the oldest log event past LOG_EVENTS_KEPT. */
-  private keep(kept: Kept, event: PluginJobEvent): void {
+  private keep(id: string, kept: Kept, event: PluginJobEvent): void {
+    if (event.kind === 'decision' || event.kind === 'done') this.recovered.delete(id);
     kept.lastSeq = event.seq;
     kept.events.push(event);
     if (event.kind !== 'log') return;
