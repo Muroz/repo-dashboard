@@ -267,6 +267,8 @@
    * never changes as lines arrive.
    */
   --progress-log-height: calc(var(--row-height-sm) * 10);
+  /* The most space a job thread's messages take before they scroll (ADR-0058 clause 10). */
+  --thread-messages-max-height: calc(var(--row-height-sm) * 24);
   /* One card in the Settings theme picker. */
   --size-theme-card: 160px;
   /* The most space a dropdown's open list takes; a longer list scrolls. */

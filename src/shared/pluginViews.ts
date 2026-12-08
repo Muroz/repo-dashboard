@@ -4,7 +4,10 @@
 // `protocol/schemas/primitives/*.schema.json`. These are compile-time shapes
 // only: nothing here checks a value at runtime, so a renderer that receives
 // plugin output must still treat every field as hostile (ADR-0049 clause 16).
-// The document primitive is not typed here yet.
+// The job primitives at the end match `protocol/schemas/v1/`. The document
+// primitive is not typed here yet.
+
+import type { PluginDecision } from './types';
 
 /** The badge schema's `tone` enum. The list schema's item `tone` uses the same five. */
 export type BadgeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'error';
@@ -74,3 +77,34 @@ export type PluginPrimitive =
   | TablePrimitive
   | CodePrimitive
   | DiffPrimitive;
+
+/** `protocol/schemas/v1/progress.schema.json`. `fraction` runs from 0 to 1. */
+export interface ProgressPrimitive {
+  type: 'progress';
+  phase: string;
+  fraction?: number;
+  lines?: string[];
+}
+
+/** One message of a thread. `time` is an ISO 8601 date and time. */
+export interface ThreadMessage {
+  id: string;
+  from: 'plugin' | 'user';
+  time: string;
+  /** Any primitive except another thread (ADR-0058 clause 10). */
+  body: unknown[];
+}
+
+/** `protocol/schemas/v1/thread.schema.json`: a job's conversation, oldest message first. */
+export interface ThreadPrimitive {
+  type: 'thread';
+  id: string;
+  acceptsText: boolean;
+  messages: ThreadMessage[];
+}
+
+/**
+ * The version 1 primitives that belong to one job: `decision` (typed as
+ * `PluginDecision` in `types.ts`), `progress` and `thread`.
+ */
+export type JobPrimitive = PluginDecision | ProgressPrimitive | ThreadPrimitive;

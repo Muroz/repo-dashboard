@@ -7344,7 +7344,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-137
-    status: todo
+    status: done
     title: ThreadBlock component, v1 primitives in PluginView, and a plugin page
       that draws only what the plugin returns
     description: Draws the thread primitive as a timeline of plugin and user

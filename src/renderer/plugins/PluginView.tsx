@@ -4,17 +4,25 @@
 // doesn't draw, or that isn't an object, shows an error card in its place,
 // and each entry renders inside its own error boundary so a malformed field
 // that throws while rendering does the same.
+//
+// The decision, progress and thread primitives belong to one job (ADR-0058
+// clause 1), so the view draws them only when the caller passes that job.
+// Without one, each shows an error card.
 
 import * as stylex from '@stylexjs/stylex';
 import { Component, type ReactNode } from 'react';
-import type { PluginPrimitive } from '../../shared/pluginViews';
+import type { JobPrimitive, PluginPrimitive } from '../../shared/pluginViews';
+import type { PluginJobState, PluginJobsApi, PluginsApi } from '../../shared/types';
 import { Badge } from './Badge';
 import { CodeBlock } from './CodeBlock';
+import { DecisionBlock } from './DecisionBlock';
 import { DiffView } from './DiffView';
 import { List } from './List';
 import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
+import { ProgressBlock } from './ProgressBlock';
 import { Stats } from './Stats';
 import { Table } from './Table';
+import { ThreadBlock } from './ThreadBlock';
 
 const KNOWN_TYPES: ReadonlySet<string> = new Set<PluginPrimitive['type']>([
   'badge',
@@ -25,16 +33,67 @@ const KNOWN_TYPES: ReadonlySet<string> = new Set<PluginPrimitive['type']>([
   'diff',
 ]);
 
-// Fixed messages: neither repeats the entry's `type` or any other plugin text.
+const JOB_TYPES: ReadonlySet<string> = new Set<JobPrimitive['type']>(['decision', 'progress', 'thread']);
+
+// Fixed messages: none repeats the entry's `type` or any other plugin text.
 export const UNKNOWN_PRIMITIVE_MESSAGE = 'This part of the plugin view has a type the app cannot draw.';
 export const BROKEN_PRIMITIVE_MESSAGE = 'This part of the plugin view is malformed, so the app cannot draw it.';
+export const NO_JOB_PRIMITIVE_MESSAGE = 'This part of the plugin view belongs to a job, so the app cannot draw it here.';
 
 const failure = (message: string): FailedPluginRunResult => ({ ok: false, kind: 'SCHEMA', message, stderr: '' });
 
-function isKnownPrimitive(value: unknown): value is PluginPrimitive {
-  if (typeof value !== 'object' || value === null) return false;
+/** The job whose decision, progress and thread primitives the view draws. */
+export interface PluginViewJob {
+  pluginPath: string;
+  jobId: string;
+  /** The job's state as the app last saw it. */
+  state: PluginJobState;
+  /** Whether the job's `done` event has arrived. */
+  done: boolean;
+  /** Whether the job's action is declared `cancellable`. */
+  cancellable: boolean;
+  /** `window.repoDashboard.jobs`. */
+  jobs: Pick<PluginJobsApi, 'answer' | 'cancel' | 'message'>;
+  /** `window.repoDashboard.plugins.openLink`, for links in a decision's summary and detail. */
+  openLink: PluginsApi['openLink'];
+}
+
+function typeOf(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null) return null;
   const { type } = value as { type?: unknown };
-  return typeof type === 'string' && KNOWN_TYPES.has(type);
+  return typeof type === 'string' ? type : null;
+}
+
+function JobPrimitiveView({ primitive, job }: { primitive: JobPrimitive; job: PluginViewJob }) {
+  const { pluginPath, jobId } = job;
+  switch (primitive.type) {
+    case 'decision':
+      return (
+        <DecisionBlock
+          pluginPath={pluginPath}
+          jobId={jobId}
+          decision={primitive}
+          answer={job.jobs.answer}
+          openLink={job.openLink}
+        />
+      );
+    case 'progress':
+      return (
+        <ProgressBlock
+          pluginPath={pluginPath}
+          jobId={jobId}
+          phase={primitive.phase}
+          fraction={typeof primitive.fraction === 'number' ? primitive.fraction : undefined}
+          lines={primitive.lines ?? []}
+          cancellable={job.cancellable}
+          state={job.state}
+          done={job.done}
+          cancel={job.jobs.cancel}
+        />
+      );
+    case 'thread':
+      return <ThreadBlock thread={primitive} job={job} />;
+  }
 }
 
 function Primitive({ primitive }: { primitive: PluginPrimitive }) {
@@ -93,19 +152,27 @@ const styles = stylex.create({
 export interface PluginViewProps {
   /** A plugin's `primitives` array, as the plugin returned it. */
   primitives: readonly unknown[];
+  /** The job the primitives belong to. Leave it out for a plugin page. */
+  job?: PluginViewJob | undefined;
 }
 
-export function PluginView({ primitives }: PluginViewProps) {
+function Entry({ entry, job }: { entry: unknown; job: PluginViewJob | undefined }) {
+  const type = typeOf(entry);
+  if (type !== null && KNOWN_TYPES.has(type)) return <Primitive primitive={entry as PluginPrimitive} />;
+  if (type !== null && JOB_TYPES.has(type)) {
+    if (job === undefined) return <PluginErrorCard result={failure(NO_JOB_PRIMITIVE_MESSAGE)} />;
+    return <JobPrimitiveView primitive={entry as JobPrimitive} job={job} />;
+  }
+  return <PluginErrorCard result={failure(UNKNOWN_PRIMITIVE_MESSAGE)} />;
+}
+
+export function PluginView({ primitives, job }: PluginViewProps) {
   return (
     <div {...stylex.props(styles.root)}>
       {primitives.map((entry, index) => (
         // Entries have no id of their own, so the key is the position.
         <PrimitiveBoundary key={index} entry={entry}>
-          {isKnownPrimitive(entry) ? (
-            <Primitive primitive={entry} />
-          ) : (
-            <PluginErrorCard result={failure(UNKNOWN_PRIMITIVE_MESSAGE)} />
-          )}
+          <Entry entry={entry} job={job} />
         </PrimitiveBoundary>
       ))}
     </div>

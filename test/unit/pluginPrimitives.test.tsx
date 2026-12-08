@@ -21,12 +21,16 @@ import { List } from '../../src/renderer/plugins/List';
 import { PLUGIN_ERROR_TITLES } from '../../src/renderer/plugins/PluginErrorCard';
 import {
   BROKEN_PRIMITIVE_MESSAGE,
+  NO_JOB_PRIMITIVE_MESSAGE,
   PluginView,
   UNKNOWN_PRIMITIVE_MESSAGE,
+  type PluginViewJob,
 } from '../../src/renderer/plugins/PluginView';
 import { Stats } from '../../src/renderer/plugins/Stats';
 import { Table } from '../../src/renderer/plugins/Table';
 import { PLUGIN_TONE_COLORS, toneColors } from '../../src/renderer/plugins/tones';
+import { createJobsStore, JobsStoreProvider, type JobsStore } from '../../src/renderer/store/jobsStore';
+import type { PluginDecision, PluginJobUpdate } from '../../src/shared/types';
 import { readTokenBlocks } from './helpers/parseTokens';
 
 afterEach(() => {
@@ -556,6 +560,126 @@ describe('PluginView', () => {
     expect(screen.getByText('Healthy')).toBeTruthy();
     expect(screen.getByText('cell')).toBeTruthy();
     expect(container.querySelector('img')).toBeNull();
+  });
+
+  describe('job primitives', () => {
+    const job: PluginViewJob = {
+      pluginPath: '/plugins/alpha',
+      jobId: 'job-1',
+      state: 'running',
+      done: false,
+      cancellable: true,
+      jobs: { answer: vi.fn(), cancel: vi.fn(), message: vi.fn() },
+      openLink: vi.fn(),
+    };
+    const decision = {
+      type: 'decision',
+      id: 'gate',
+      title: 'Merge it?',
+      summary: 'Checks passed.',
+      options: [{ id: 'merge', label: 'Merge' }],
+    };
+    const progress = { type: 'progress', phase: 'Building', fraction: 0.5, lines: ['step one'] };
+    const thread = {
+      type: 'thread',
+      id: 't',
+      acceptsText: true,
+      messages: [{ id: 'm', from: 'plugin', time: '2026-12-01T10:00:00Z', body: [badge] }],
+    };
+
+    /** A job whose calls all succeed, with fresh mocks for each test. */
+    const callingJob = (): PluginViewJob => ({
+      ...job,
+      jobs: {
+        answer: vi.fn().mockResolvedValue({ ok: true }),
+        cancel: vi.fn().mockResolvedValue({ ok: true }),
+        message: vi.fn().mockResolvedValue({ ok: true }),
+      },
+    });
+    const KEY = { pluginPath: '/plugins/alpha', jobId: 'job-1' };
+
+    /** A jobs store in which the job waits at `decision`, so its buttons are live. */
+    function waitingStore(): JobsStore {
+      let listener: ((update: PluginJobUpdate) => void) | undefined;
+      const store = createJobsStore({
+        listJobs: async () => [],
+        setVisibleJobs: async () => undefined,
+        onJobUpdate: (next) => {
+          listener = next;
+          return () => {};
+        },
+      });
+      store.start();
+      store.runReplied({
+        ok: true,
+        jobId: KEY.jobId,
+        job: { ...KEY, actionId: 'build', input: {}, repo: '/code/app', startedAt: '2026-12-01T10:00:00.000Z', state: 'waiting' },
+      });
+      listener?.({ type: 'decision', key: KEY, decision: decision as PluginDecision });
+      return store;
+    }
+
+    it('draws a decision with DecisionBlock, which answers through the job', async () => {
+      const calling = callingJob();
+      const { container } = render(
+        <JobsStoreProvider value={waitingStore()}>
+          <PluginView primitives={[decision]} job={calling} />
+        </JobsStoreProvider>,
+      );
+      expect(container.querySelector('section.decision')).not.toBeNull();
+      expect(screen.getByRole('heading', { name: 'Merge it?' })).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+      });
+      expect(calling.jobs.answer).toHaveBeenCalledWith(
+        expect.objectContaining({ ...KEY, decisionId: 'gate', choice: 'merge' }),
+      );
+    });
+
+    it('draws progress with ProgressBlock, whose Cancel goes through the job', async () => {
+      const calling = callingJob();
+      render(<PluginView primitives={[progress]} job={calling} />);
+      expect(screen.getByText('Building')).toBeTruthy();
+      expect(screen.getByText('50%')).toBeTruthy();
+      expect(screen.getByRole('progressbar', { name: 'Progress' })).toBeTruthy();
+      expect(screen.getByLabelText('Log').textContent).toBe('step one');
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
+      });
+      expect(calling.jobs.cancel).toHaveBeenCalledWith(KEY);
+    });
+
+    it('draws progress with no fraction or lines', () => {
+      render(<PluginView primitives={[{ type: 'progress', phase: 'Waiting' }]} job={{ ...job, cancellable: false }} />);
+      expect(screen.getByText('Waiting')).toBeTruthy();
+      expect(screen.queryByRole('progressbar')).toBeNull();
+      expect(screen.getByLabelText('Log').textContent).toBe('');
+      expect(screen.queryByRole('button')).toBeNull();
+    });
+
+    it('draws a thread with ThreadBlock, its message bodies through PluginView, and sends a reply through the job', async () => {
+      const calling = callingJob();
+      render(<PluginView primitives={[thread]} job={calling} />);
+      const messages = screen.getByRole('list', { name: 'Messages' });
+      expect(within(messages).getByText('Healthy')).toBeTruthy();
+      fireEvent.change(screen.getByRole('textbox', { name: 'Reply' }), { target: { value: 'hello' } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      });
+      expect(calling.jobs.message).toHaveBeenCalledWith({ ...KEY, text: 'hello' });
+    });
+
+    it.each([
+      ['a decision', decision],
+      ['progress', progress],
+      ['a thread', thread],
+    ])('draws %s as an error card when the view has no job', (_name, entry) => {
+      render(<PluginView primitives={[badge, entry]} />);
+      const card = screen.getByRole('group', { name: schemaTitle });
+      expect(within(card).getByText(NO_JOB_PRIMITIVE_MESSAGE)).toBeTruthy();
+      expect(screen.getByText('Healthy')).toBeTruthy();
+    });
   });
 
   it('draws an entry again once a later run fixes it', () => {
