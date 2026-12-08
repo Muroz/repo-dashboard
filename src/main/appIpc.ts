@@ -16,6 +16,7 @@ import { registerSettingsIpc } from './persistence/settingsIpc';
 import type { SettingsStore } from './persistence/settingsStore';
 import type { JobStore } from './persistence/jobStore';
 import { JobPoller, type JobPollerDeps } from './plugins/jobPoller';
+import type { OpenDecisionTargets } from './plugins/jobDecisionRecovery';
 import { submitJobCall } from './plugins/jobPool';
 import {
   createScanPlugins,
@@ -53,6 +54,29 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
   // Scans and page opens share one runner, and with it each plugin's latest
   // `describe`.
   const shared: { plugins?: ReturnType<typeof createScanPlugins> } = {};
+
+  // The job store exists only once the stores load, so each call looks it up.
+  const jobStore: PluginJobIpcDeps['jobStore'] & JobPollerDeps['jobStore'] = {
+    listJobs: () => deps.getJobStore().listJobs(),
+    getJob: (key) => deps.getJobStore().getJob(key),
+    startJob: (request, spawnRun) => deps.getJobStore().startJob(request, spawnRun),
+    setState: (key, state) => deps.getJobStore().setState(key, state),
+    setStateIfActive: (key, state) => deps.getJobStore().setStateIfActive(key, state),
+    setDone: (key, state, outcome, summary) => deps.getJobStore().setDone(key, state, outcome, summary),
+  };
+  const sendJobUpdate = jobUpdateSender(deps.jobUpdateTargets);
+  // Callers ask for a describe only on a request or a poll, after the scan
+  // wiring below has built the runner.
+  const latestDescribe = (pluginPath: string) => shared.plugins?.runner.latestDescribe(pluginPath) ?? null;
+  const jobPoller = new JobPoller({
+    jobPool: { submitJobCall },
+    jobStore,
+    plugins: { getStore: deps.getSettingsStore, latestDescribe },
+    onUpdate: sendJobUpdate,
+  });
+  // Card and page `status` results carry the open decisions of waiting jobs.
+  const openDecisions: OpenDecisionTargets = { jobStore, jobPoller, pushJobUpdate: sendJobUpdate };
+
   // The handlers read settings only when a request arrives, and the renderer
   // can only send one after the stores load and the window opens.
   const scan = registerScanAndNotesIpc({
@@ -63,7 +87,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     getHostCounts: (remote) => getHostCounts(remote),
     createPlugins: (scannedRepos) => {
       shared.plugins = createScanPlugins({ getStore: deps.getSettingsStore, scannedRepos });
-      return shared.plugins;
+      return { ...shared.plugins, openDecisions };
     },
     ...(deps.runScan === undefined ? {} : { runScan: deps.runScan }),
   });
@@ -78,7 +102,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     // Electron passes an invoke event whose `sender` is the asking window.
     startScan: (event) => scan.startScan((event as { sender: ScanEventTarget }).sender),
     scannedRepos: scan.scannedRepos,
-    latestDescribe: (pluginPath) => plugins.runner.latestDescribe(pluginPath),
+    latestDescribe,
   });
   registerOpenIpc({
     ipcMain,
@@ -98,23 +122,6 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
   });
   registerWorktreeDetailsIpc({ ipcMain, scannedRepos: scan.scannedRepos });
 
-  // The job store exists only once the stores load, so each call looks it up.
-  const jobStore: PluginJobIpcDeps['jobStore'] & JobPollerDeps['jobStore'] = {
-    listJobs: () => deps.getJobStore().listJobs(),
-    getJob: (key) => deps.getJobStore().getJob(key),
-    startJob: (request, spawnRun) => deps.getJobStore().startJob(request, spawnRun),
-    setState: (key, state) => deps.getJobStore().setState(key, state),
-    setStateIfActive: (key, state) => deps.getJobStore().setStateIfActive(key, state),
-    setDone: (key, state, outcome, summary) => deps.getJobStore().setDone(key, state, outcome, summary),
-  };
-  const sendJobUpdate = jobUpdateSender(deps.jobUpdateTargets);
-  const latestDescribe = (pluginPath: string) => plugins.runner.latestDescribe(pluginPath);
-  const jobPoller = new JobPoller({
-    jobPool: { submitJobCall },
-    jobStore,
-    plugins: { getStore: deps.getSettingsStore, latestDescribe },
-    onUpdate: sendJobUpdate,
-  });
   registerPluginIpc({
     ipcMain,
     showOpenDialog: deps.showOpenDialog,
@@ -124,6 +131,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     scannedRepos: scan.scannedRepos,
     runningScan: scan.running,
     jobPoller,
+    openDecisions,
   });
   registerPluginJobIpc({
     ipcMain,

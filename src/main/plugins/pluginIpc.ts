@@ -35,10 +35,11 @@ import {
 } from '../../shared/types';
 import type { OpenDialogOptions, SettingsHandlersDeps, SettingsHandlersIpcMain } from '../ipc/settingsHandlers';
 import type { JobStore } from '../persistence/jobStore';
-import { SETTINGS_LIST_CAP, SettingsListCapError, type SettingsStore } from '../persistence/settingsStore';
+import { pluginProtocolVersion, SETTINGS_LIST_CAP, SettingsListCapError, type SettingsStore } from '../persistence/settingsStore';
 import type { ScanPlugins } from '../scan/orchestrator';
 import type { ScannedRepos } from '../scannedRepos';
 import type { JobPoller } from './jobPoller';
+import { applyOpenDecisions, type OpenDecisionTargets } from './jobDecisionRecovery';
 import type { JobCall, JobPool } from './jobPool';
 import { openPluginLink } from './openPluginLink';
 import type { PluginRegistry } from './registry';
@@ -68,6 +69,11 @@ export interface OpenPageDeps {
   /** The current or last finished scan. */
   scannedRepos: Pick<ScannedRepos, 'get'>;
   statusCache: Pick<typeof statusCache, 'set'>;
+  /**
+   * Where the open decisions of a version 1 `status` result go, through
+   * `applyOpenDecisions`. Leave out to read no `openDecisions`.
+   */
+  openDecisions?: OpenDecisionTargets;
 }
 
 type PageResult = PluginRunResult<PluginStatus>;
@@ -97,7 +103,10 @@ const callFailed = (error: unknown): PageResult => ({
  * also runs each of the plugin's `repo.card` views marked `statusOnRefresh:
  * false` for that repo, and stores every result, errors too, in `statusCache`.
  * It resolves after those card calls end, so the cache is fresh by then; a
- * card call that fails never changes the page result.
+ * card call that fails never changes the page result. With `openDecisions`
+ * set, each result, page or card, also goes to `applyOpenDecisions` with the
+ * call's repo, or `null` for a `nav.page`, which reads only a successful
+ * version 1 result.
  */
 export async function openPage(
   deps: OpenPageDeps,
@@ -120,18 +129,35 @@ export async function openPage(
     return stalePage("The plugin's latest describe declares no such page.");
   }
 
+  // The version is the stored approved one, never the newest (ADR-0055 clause
+  // 6). Only an `ok` result is read, so STALE, NEEDS_REVIEW and errors are not.
+  const recoverDecisions = async (repo: string | null, result: PageResult): Promise<PageResult> => {
+    if (deps.openDecisions === undefined) return result;
+    try {
+      await applyOpenDecisions({ ...deps.openDecisions, pluginPath, protocolVersion: pluginProtocolVersion(record), repoRealpath: repo, result });
+    } catch (error) {
+      // An unreadable `jobs.json` only leaves the decision unrecovered.
+      console.error('Could not recover open job decisions from a page result', error);
+    }
+    return result;
+  };
+
   if (page.kind === 'nav.page') {
     if (repoRealpath !== undefined) return stalePage('A nav.page takes no repo.');
     return deps.runner
       .runPlugin({ pluginPath, verb: 'status', viewId: page.view })
-      .then((result) => result as PageResult, callFailed);
+      .then((result) => result as PageResult, callFailed)
+      .then((result) => recoverDecisions(null, result));
   }
 
   if (repoRealpath === undefined || deps.scannedRepos.get(repoRealpath) === undefined) {
     return stalePage('The repo is not in the latest scan.');
   }
   const runView = (viewId: string): Promise<PageResult> =>
-    deps.runner.runPlugin({ pluginPath, verb: 'status', viewId, repoRealpath }).then((result) => result as PageResult, callFailed);
+    deps.runner
+      .runPlugin({ pluginPath, verb: 'status', viewId, repoRealpath })
+      .then((result) => result as PageResult, callFailed)
+      .then((result) => recoverDecisions(repoRealpath, result));
 
   const cardViews = new Set(
     describe.contributions
@@ -168,6 +194,7 @@ export interface PluginIpcDeps {
    * its jobs stops or starts again (ADR-0057 clause 12).
    */
   jobPoller?: Pick<JobPoller, 'onPluginDisabled' | 'onPluginEnabled'>;
+  openDecisions?: OpenPageDeps['openDecisions'];
 }
 
 export interface ContributionsDeps {
@@ -299,7 +326,13 @@ export function registerPluginIpc(deps: PluginIpcDeps): void {
 
   ipcMain.handle(IPC_CHANNELS.pluginsOpenLink, (_event, url): Promise<PluginOpenLinkResult> => openPluginLink(url));
 
-  const pageDeps: OpenPageDeps = { listPlugins: deps.listPlugins, runner: deps.runner, scannedRepos: deps.scannedRepos, statusCache };
+  const pageDeps: OpenPageDeps = {
+    listPlugins: deps.listPlugins,
+    runner: deps.runner,
+    scannedRepos: deps.scannedRepos,
+    statusCache,
+    ...(deps.openDecisions === undefined ? {} : { openDecisions: deps.openDecisions }),
+  };
   ipcMain.handle(
     IPC_CHANNELS.pluginsOpenPage,
     (_event, pluginPath, pageId, repoRealpath): Promise<PluginRunResult<PluginStatus>> =>
