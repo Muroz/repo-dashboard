@@ -7200,7 +7200,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-134
-    status: todo
+    status: done
     title: "ProgressBlock component: phase, fraction, fixed-height 200-line log box
       and Cancel"
     description: Draws the progress primitive and a job's log. The phase and
