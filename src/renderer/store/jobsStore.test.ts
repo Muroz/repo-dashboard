@@ -1,0 +1,504 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { createElement, Fragment, useSyncExternalStore, type ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type {
+  JobCallReply,
+  PluginJobEvent,
+  PluginJobRecord,
+  PluginJobState,
+  PluginJobUpdate,
+  PluginJobsApi,
+} from '../../shared/types';
+import { selectJobList } from '../selectors/jobList';
+import {
+  applyPush,
+  cancelSent,
+  createJobsStore,
+  initialJobsState,
+  jobKey,
+  jobsLoaded,
+  JobsStoreProvider,
+  LOG_EVENTS_KEPT,
+  runReplied,
+  useReportVisibleJob,
+  type JobPush,
+  type JobsStore,
+} from './jobsStore';
+import { initialPluginState, setContributions, type PluginState } from './pluginStore';
+
+afterEach(cleanup);
+
+const PLUGIN = '/plugins/alpha';
+const OTHER_PLUGIN = '/plugins/beta';
+const REPO = '/code/app';
+
+const record = (overrides: Partial<PluginJobRecord> = {}): PluginJobRecord => ({
+  pluginPath: PLUGIN,
+  jobId: 'job-1',
+  actionId: 'build',
+  input: {},
+  repo: REPO,
+  startedAt: '2026-12-01T10:00:00.000Z',
+  state: 'running',
+  ...overrides,
+});
+
+const event = (seq: number, kind: PluginJobEvent['kind'] = 'progress', extra: Record<string, unknown> = {}): PluginJobEvent => ({
+  seq,
+  time: '2026-12-01T10:00:01.000Z',
+  jobId: 'job-1',
+  kind,
+  ...extra,
+});
+
+const KEY = { pluginPath: PLUGIN, jobId: 'job-1' };
+const STALE: JobCallReply = { ok: false, kind: 'STALE', message: 'stale' };
+
+function fakeApi(records: PluginJobRecord[] = []) {
+  let listener: ((update: PluginJobUpdate) => void) | undefined;
+  const unsubscribe = vi.fn();
+  const api = {
+    listJobs: vi.fn(async () => records),
+    setVisibleJobs: vi.fn(async () => undefined),
+    onJobUpdate: vi.fn((next: (update: PluginJobUpdate) => void) => {
+      listener = next;
+      return unsubscribe;
+    }),
+  } satisfies Pick<PluginJobsApi, 'listJobs' | 'onJobUpdate' | 'setVisibleJobs'>;
+  const push = (update: JobPush) => listener?.(update);
+  return { api, push, unsubscribe };
+}
+
+const flush = () => act(async () => {});
+
+describe('filling the store', () => {
+  it('fills from listJobs after it starts listening for pushes', async () => {
+    const { api } = fakeApi([record(), record({ jobId: 'job-2', repo: null })]);
+    const store = createJobsStore(api);
+    store.start();
+    expect(api.onJobUpdate.mock.invocationCallOrder[0]).toBeLessThan(api.listJobs.mock.invocationCallOrder[0]!);
+    await flush();
+    expect([...store.getState().jobs.keys()]).toEqual([jobKey(KEY), jobKey({ pluginPath: PLUGIN, jobId: 'job-2' })]);
+  });
+
+  it('keeps an entry it already holds when listJobs returns an older record', () => {
+    const started = runReplied(initialJobsState, { ok: true, jobId: 'job-1', job: record({ state: 'waiting' }) });
+    const loaded = jobsLoaded(started, [record({ state: 'running' })]);
+    expect(loaded.jobs.get(jobKey(KEY))?.job.state).toBe('waiting');
+  });
+
+  it('stays empty when listJobs fails, and ignores a list that arrives after stop', async () => {
+    const failing = fakeApi();
+    failing.api.listJobs.mockRejectedValueOnce(new Error('gone'));
+    const store = createJobsStore(failing.api);
+    store.start();
+    await flush();
+    expect(store.getState().jobs.size).toBe(0);
+
+    const late = fakeApi([record()]);
+    const lateStore = createJobsStore(late.api);
+    const stop = lateStore.start();
+    stop();
+    await flush();
+    expect(lateStore.getState().jobs.size).toBe(0);
+    expect(late.unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it('starts nothing without an API', () => {
+    const store = createJobsStore(null);
+    expect(() => store.start()()).not.toThrow();
+  });
+});
+
+describe('a job started this session', () => {
+  it('is added from the runAction reply, and its later waiting push applies', async () => {
+    const { api, push } = fakeApi();
+    const store = createJobsStore(api);
+    store.start();
+    await flush();
+    store.runReplied({ ok: true, jobId: 'job-1', job: record() });
+    expect(store.getState().jobs.get(jobKey(KEY))?.job.state).toBe('running');
+
+    push({ type: 'events', key: KEY, events: [event(1), event(2, 'decision', { id: 'd1' })], state: 'waiting' });
+    const entry = store.getState().jobs.get(jobKey(KEY));
+    expect(entry?.job.state).toBe('waiting');
+    expect(entry?.events.map((e) => e.seq)).toEqual([1, 2]);
+  });
+
+  it('adds nothing for a failed run reply, and keeps a job it already holds', () => {
+    expect(runReplied(initialJobsState, { ok: false, kind: 'DUPLICATE', jobId: 'job-1', message: 'dup' })).toBe(
+      initialJobsState,
+    );
+    const held = runReplied(initialJobsState, { ok: true, jobId: 'job-1', job: record() });
+    expect(runReplied(held, { ok: true, jobId: 'job-1', job: record({ state: 'done' }) })).toBe(held);
+  });
+});
+
+describe('pushes for a key the store does not hold', () => {
+  it('adds the job when the push carries a full record for that key', () => {
+    const next = applyPush(initialJobsState, {
+      type: 'events',
+      key: KEY,
+      events: [event(1, 'decision', { id: 'd1' })],
+      state: 'waiting',
+      job: record(),
+    });
+    const entry = next.jobs.get(jobKey(KEY));
+    expect(entry?.job.state).toBe('waiting');
+    expect(entry?.events).toHaveLength(1);
+  });
+
+  it('ignores a push without a full record', () => {
+    const pushes: JobPush[] = [
+      { type: 'events', key: KEY, events: [event(1)], state: 'running' },
+      { type: 'state', key: KEY, state: 'running' },
+      { type: 'error', key: KEY, error: { ok: false, kind: 'TIMEOUT', message: 'slow', stderr: '' } },
+    ];
+    for (const push of pushes) expect(applyPush(initialJobsState, push)).toBe(initialJobsState);
+  });
+
+  it.each<[string, unknown]>([
+    ['null', null],
+    ['another job id', record({ jobId: 'job-2' })],
+    ['another plugin', record({ pluginPath: OTHER_PLUGIN })],
+    ['no action id', { ...record(), actionId: undefined }],
+    ['no input', (({ input: _input, ...rest }) => rest)(record())],
+    ['a repo that is not a string or null', { ...record(), repo: 7 }],
+    ['no start time', { ...record(), startedAt: undefined }],
+    ['an unknown state', { ...record(), state: 'paused' }],
+  ])('ignores a push whose record has %s', (_name, job) => {
+    expect(applyPush(initialJobsState, { type: 'state', key: KEY, state: 'running', job })).toBe(initialJobsState);
+  });
+
+  it('adds the job from a state or error push that carries a full record', () => {
+    const fromState = applyPush(initialJobsState, { type: 'state', key: KEY, state: 'cancelling', job: record() });
+    expect(fromState.jobs.get(jobKey(KEY))?.job.state).toBe('cancelling');
+    const error = { ok: false, kind: 'TIMEOUT', message: 'slow', stderr: '' } as const;
+    const fromError = applyPush(initialJobsState, { type: 'error', key: KEY, error, job: record() });
+    expect(fromError.jobs.get(jobKey(KEY))?.pollError).toEqual(error);
+  });
+});
+
+describe('applying pushes to a held job', () => {
+  const held = runReplied(initialJobsState, { ok: true, jobId: 'job-1', job: record() });
+
+  it('drops events whose seq is not higher, or that name another job', () => {
+    const once = applyPush(held, { type: 'events', key: KEY, events: [event(1), event(2)], state: 'running' });
+    const again = applyPush(once, {
+      type: 'events',
+      key: KEY,
+      events: [event(2), { ...event(3), jobId: 'job-9' }, event(4)],
+      state: 'running',
+    });
+    expect(again.jobs.get(jobKey(KEY))?.events.map((e) => e.seq)).toEqual([1, 2, 4]);
+    expect(applyPush(again, { type: 'events', key: KEY, events: [event(4)], state: 'running' })).toBe(again);
+  });
+
+  it('sets the outcome and summary from a done event', () => {
+    const done = applyPush(held, {
+      type: 'events',
+      key: KEY,
+      events: [event(1, 'done', { outcome: 'done', summary: 'Built' })],
+      state: 'done',
+    });
+    expect(done.jobs.get(jobKey(KEY))?.job).toMatchObject({ state: 'done', outcome: 'done', summary: 'Built' });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['no outcome', { summary: 'Built' }],
+    ['no summary', { outcome: 'done' }],
+    ['neither', {}],
+    ['an outcome that is not a string', { outcome: 1, summary: 'Built' }],
+  ])('sets no outcome or summary from a done event with %s', (_name, extra) => {
+    const done = applyPush(held, { type: 'events', key: KEY, events: [event(1, 'done', extra)], state: 'done' });
+    const job = done.jobs.get(jobKey(KEY))?.job;
+    expect(job?.state).toBe('done');
+    expect(job).not.toHaveProperty('outcome');
+    expect(job).not.toHaveProperty('summary');
+  });
+
+  it('keeps only the newest log events', () => {
+    const logs = Array.from({ length: LOG_EVENTS_KEPT + 5 }, (_, i) => event(i + 2, 'log', { line: `l${i}` }));
+    const next = applyPush(held, { type: 'events', key: KEY, events: [event(1), ...logs], state: 'running' });
+    const events = next.jobs.get(jobKey(KEY))!.events;
+    expect(events.filter((e) => e.kind === 'log')).toHaveLength(LOG_EVENTS_KEPT);
+    expect(events[0]?.seq).toBe(1);
+    expect(events[1]?.seq).toBe(7);
+  });
+
+  it('changes nothing for a state push that repeats the state', () => {
+    expect(applyPush(held, { type: 'state', key: KEY, state: 'running' })).toBe(held);
+  });
+
+  it('holds a poll error until the next event', () => {
+    const error = { ok: false, kind: 'TIMEOUT', message: 'slow', stderr: '' } as const;
+    const failed = applyPush(held, { type: 'error', key: KEY, error });
+    expect(failed.jobs.get(jobKey(KEY))?.pollError).toEqual(error);
+    const recovered = applyPush(failed, { type: 'events', key: KEY, events: [event(1)], state: 'running' });
+    expect(recovered.jobs.get(jobKey(KEY))?.pollError).toBeNull();
+  });
+});
+
+function heldStore(): { store: JobsStore; push: (update: JobPush) => void } {
+  const { api, push } = fakeApi();
+  const store = createJobsStore(api);
+  store.start();
+  store.runReplied({ ok: true, jobId: 'job-1', job: record({ state: 'waiting' }) });
+  return { store, push };
+}
+
+describe('a sent answer', () => {
+  it('survives an unmount and remount, and clears only at the next event', () => {
+    const { store, push } = heldStore();
+    const useSent = () => useSyncExternalStore(store.subscribe, () => store.getState().jobs.get(jobKey(KEY))?.sentAnswer);
+
+    const first = renderHook(useSent);
+    act(() => store.markAnswerSent(PLUGIN, 'job-1', 'd1'));
+    expect(first.result.current).toEqual({ decisionId: 'd1' });
+    first.unmount();
+
+    const second = renderHook(useSent);
+    expect(second.result.current).toEqual({ decisionId: 'd1' });
+
+    act(() => push({ type: 'state', key: KEY, state: 'running' }));
+    expect(second.result.current).toEqual({ decisionId: 'd1' });
+
+    act(() => push({ type: 'events', key: KEY, events: [event(5)], state: 'running' }));
+    expect(second.result.current).toBeNull();
+  });
+
+  it('is ignored for a job the store does not hold', () => {
+    const { store } = heldStore();
+    const before = store.getState();
+    store.markAnswerSent(PLUGIN, 'job-404', 'd1');
+    store.markCancelling(PLUGIN, 'job-404');
+    expect(store.getState()).toBe(before);
+  });
+});
+
+describe('a cancel', () => {
+  it('stays cancelling until the job reaches a finished state', () => {
+    const { store, push } = heldStore();
+    store.markCancelling(PLUGIN, 'job-1');
+    push({ type: 'state', key: KEY, state: 'cancelling' });
+    push({ type: 'events', key: KEY, events: [event(1, 'log', { line: 'stopping' })], state: 'cancelling' });
+    expect(store.getState().jobs.get(jobKey(KEY))?.cancelling).toBe(true);
+    push({ type: 'events', key: KEY, events: [event(2, 'done', { outcome: 'cancelled', summary: 'Stopped' })], state: 'cancelled' });
+    expect(store.getState().jobs.get(jobKey(KEY))?.cancelling).toBe(false);
+  });
+
+  it.each<[PluginJobState, boolean]>([
+    ['running', true],
+    ['waiting', true],
+    ['cancelling', true],
+    ['done', false],
+    ['failed', false],
+    ['cancelled', false],
+  ])('for a %s job sets cancelling: %s', (state, expected) => {
+    const held = runReplied(initialJobsState, { ok: true, jobId: 'job-1', job: record({ state }) });
+    const next = cancelSent(held, KEY);
+    expect(next.jobs.get(jobKey(KEY))?.cancelling).toBe(expected);
+    if (!expected) expect(next).toBe(held);
+  });
+
+  it.each<[PluginJobState, boolean]>([
+    ['running', true],
+    ['waiting', true],
+    ['done', false],
+    ['failed', false],
+    ['cancelled', false],
+  ])('after a state push of %s keeps cancelling: %s', (state, expected) => {
+    const held = cancelSent(
+      runReplied(initialJobsState, { ok: true, jobId: 'job-1', job: record({ state: 'cancelling' }) }),
+      KEY,
+    );
+    const next = applyPush(held, { type: 'state', key: KEY, state });
+    expect(next.jobs.get(jobKey(KEY))).toMatchObject({ cancelling: expected, job: { state } });
+  });
+});
+
+describe('a STALE reply', () => {
+  it('is stored as the job error and clears neither the sent answer nor cancelling', () => {
+    const { store } = heldStore();
+    store.markAnswerSent(PLUGIN, 'job-1', 'd1');
+    store.markCancelling(PLUGIN, 'job-1');
+    store.callReplied(PLUGIN, 'job-1', STALE);
+    const entry = store.getState().jobs.get(jobKey(KEY));
+    expect(entry?.error).toEqual(STALE);
+    expect(entry?.sentAnswer).toEqual({ decisionId: 'd1' });
+    expect(entry?.cancelling).toBe(true);
+  });
+
+  it('is replaced by a later success, and cleared by the next event', () => {
+    const { store, push } = heldStore();
+    store.callReplied(PLUGIN, 'job-1', STALE);
+    store.callReplied(PLUGIN, 'job-1', { ok: true });
+    expect(store.getState().jobs.get(jobKey(KEY))?.error).toBeNull();
+    const cleared = store.getState();
+    store.callReplied(PLUGIN, 'job-1', { ok: true });
+    expect(store.getState()).toBe(cleared);
+
+    store.callReplied(PLUGIN, 'job-1', STALE);
+    push({ type: 'events', key: KEY, events: [event(1)], state: 'running' });
+    expect(store.getState().jobs.get(jobKey(KEY))?.error).toBeNull();
+  });
+});
+
+function Reporter({ pluginPath, jobId }: { pluginPath: string; jobId: string }) {
+  useReportVisibleJob(pluginPath, jobId);
+  return null;
+}
+
+function reporters(store: JobsStore, children: ReactNode) {
+  return createElement(JobsStoreProvider, { value: store }, children);
+}
+
+const reporter = (key: string, jobId = 'job-1') => createElement(Reporter, { key, pluginPath: PLUGIN, jobId });
+
+describe('useReportVisibleJob', () => {
+  it('sends the full visible set once per change, and nothing when the set is unchanged', async () => {
+    const { api } = fakeApi();
+    const store = createJobsStore(api);
+
+    const view = render(reporters(store, reporter('a')));
+    await flush();
+    expect(api.setVisibleJobs.mock.calls).toEqual([[{ keys: [KEY] }]]);
+
+    view.rerender(reporters(store, createElement(Fragment, null, reporter('a'), reporter('b'))));
+    await flush();
+    expect(api.setVisibleJobs).toHaveBeenCalledTimes(1);
+
+    view.rerender(reporters(store, createElement(Fragment, null, reporter('a'), reporter('b'), reporter('c', 'job-2'))));
+    await flush();
+    expect(api.setVisibleJobs).toHaveBeenLastCalledWith({ keys: [KEY, { pluginPath: PLUGIN, jobId: 'job-2' }] });
+    expect(api.setVisibleJobs).toHaveBeenCalledTimes(2);
+
+    view.rerender(reporters(store, createElement(Fragment, null, reporter('b'), reporter('c', 'job-2'))));
+    await flush();
+    expect(api.setVisibleJobs).toHaveBeenCalledTimes(2);
+
+    // A different component instance takes over the same jobs in one commit.
+    view.rerender(reporters(store, createElement(Fragment, null, reporter('d'), reporter('e', 'job-2'))));
+    await flush();
+    expect(api.setVisibleJobs).toHaveBeenCalledTimes(2);
+
+    view.rerender(reporters(store, reporter('d')));
+    await flush();
+    expect(api.setVisibleJobs).toHaveBeenLastCalledWith({ keys: [KEY] });
+
+    view.unmount();
+    await flush();
+    expect(api.setVisibleJobs).toHaveBeenLastCalledWith({ keys: [] });
+    expect(api.setVisibleJobs).toHaveBeenCalledTimes(4);
+  });
+
+  it('makes no call for an unmount and remount that leave the set unchanged', async () => {
+    const { api } = fakeApi();
+    const store = createJobsStore(api);
+    const view = render(reporters(store, reporter('a')));
+    await flush();
+    view.rerender(reporters(store, reporter('b')));
+    await flush();
+    expect(api.setVisibleJobs).toHaveBeenCalledOnce();
+  });
+
+  it('counts a release only once', async () => {
+    const { api } = fakeApi();
+    const store = createJobsStore(api);
+    const releaseA = store.reportVisible(KEY);
+    const releaseB = store.reportVisible(KEY);
+    await flush();
+    releaseA();
+    releaseA();
+    await flush();
+    expect(api.setVisibleJobs).toHaveBeenCalledOnce();
+    releaseB();
+    await flush();
+    expect(api.setVisibleJobs).toHaveBeenLastCalledWith({ keys: [] });
+  });
+
+  it.each<[string, () => Promise<undefined>]>([
+    ['rejects', () => Promise.reject(new Error('closed'))],
+    [
+      'throws',
+      () => {
+        throw new Error('closed');
+      },
+    ],
+  ])('sends the unchanged set again at the next report after a call that %s', async (_name, fail) => {
+    const { api } = fakeApi();
+    api.setVisibleJobs.mockImplementationOnce(fail);
+    const store = createJobsStore(api);
+    store.reportVisible(KEY);
+    await flush();
+    store.reportVisible(KEY);
+    await flush();
+    expect(api.setVisibleJobs.mock.calls).toEqual([[{ keys: [KEY] }], [{ keys: [KEY] }]]);
+    store.reportVisible(KEY);
+    await flush();
+    expect(api.setVisibleJobs).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a newer sent set when an older call fails after it', async () => {
+    const { api } = fakeApi();
+    let failFirst: (error: Error) => void = () => {};
+    api.setVisibleJobs.mockImplementationOnce(
+      () => new Promise<undefined>((_resolve, reject) => (failFirst = reject)),
+    );
+    const store = createJobsStore(api);
+    const release = store.reportVisible(KEY);
+    await flush();
+    release();
+    await flush();
+    expect(api.setVisibleJobs).toHaveBeenLastCalledWith({ keys: [] });
+    failFirst(new Error('closed'));
+    await flush();
+    store.reportVisible(KEY)();
+    await flush();
+    expect(api.setVisibleJobs).toHaveBeenCalledTimes(2);
+  });
+
+  it('does nothing without a provider or an API', async () => {
+    expect(() => render(createElement(Reporter, { pluginPath: PLUGIN, jobId: 'job-1' }))).not.toThrow();
+    const store = createJobsStore(null);
+    render(reporters(store, reporter('a')));
+    await flush();
+  });
+});
+
+describe('needing review', () => {
+  const enabled = setContributions(initialPluginState, [{ path: PLUGIN, contributions: [] }]);
+
+  it('comes back from the selector for a plugin that is disabled, awaiting review or gone', () => {
+    const awaitingReview: PluginState = { ...enabled, needsReview: new Set([PLUGIN]) };
+    const state = jobsLoaded(initialJobsState, [record(), record({ pluginPath: OTHER_PLUGIN })]);
+
+    const flags = (plugins: PluginState) =>
+      Object.fromEntries(selectJobList(state, plugins, REPO).map((item) => [item.entry.job.pluginPath, item.needsReview]));
+    expect(flags(enabled)).toEqual({ [PLUGIN]: false, [OTHER_PLUGIN]: true });
+    expect(flags(awaitingReview)).toEqual({ [PLUGIN]: true, [OTHER_PLUGIN]: true });
+    expect(flags(initialPluginState)).toEqual({ [PLUGIN]: true, [OTHER_PLUGIN]: true });
+  });
+
+  it('is never sent to main', async () => {
+    const { api, push } = fakeApi([record({ pluginPath: OTHER_PLUGIN })]);
+    const store = createJobsStore(api);
+    store.start();
+    await flush();
+    push({ type: 'events', key: { pluginPath: OTHER_PLUGIN, jobId: 'job-1' }, events: [event(1)], state: 'running' });
+    const [item] = selectJobList(store.getState(), enabled, REPO);
+    expect(item?.needsReview).toBe(true);
+
+    const view = render(reporters(store, createElement(Reporter, item!.entry.job)));
+    await flush();
+    view.unmount();
+    await flush();
+    const sent = JSON.stringify([api.listJobs.mock.calls, api.onJobUpdate.mock.calls, api.setVisibleJobs.mock.calls]);
+    expect(api.setVisibleJobs).toHaveBeenCalledTimes(2);
+    expect(sent).not.toContain('needsReview');
+    expect(store.getState().jobs.get(jobKey({ pluginPath: OTHER_PLUGIN, jobId: 'job-1' }))).not.toHaveProperty(
+      'needsReview',
+    );
+  });
+});

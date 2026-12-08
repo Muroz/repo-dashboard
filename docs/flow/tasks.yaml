@@ -7284,7 +7284,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-136
-    status: todo
+    status: done
     title: Renderer jobs store, visible-job reporting and job list selector
     description: Creates src/renderer/store/jobsStore.ts, which holds for the
       session the job records and events that main pushes, plus sent answers,
@@ -7699,7 +7699,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-144
-    status: todo
+    status: done
     title: "Main-process test: with only version 0 plugins enabled, nothing touches
       jobs.json, starts a poller timer or spawns a job call"
     description: "Proves the main-process half of R-144 and ADR-0057 clause 15: with

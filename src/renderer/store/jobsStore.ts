@@ -1,0 +1,315 @@
+// Renderer state for jobs the user started: each job's record and the events
+// main pushes, held in memory for the session only (ADR-0056 clause 1,
+// ADR-0057 clause 5). It also holds what the user just did to a job, an answer
+// sent or a cancel asked for, so a remount can't re-enable the controls
+// (ADR-0058 clause 7). Job ids, states, outcomes, summaries and every event
+// came from a plugin, so components must render them as text (ADR-0058
+// clause 16).
+
+import { createContext, useContext, useEffect } from 'react';
+import type {
+  JobCallReply,
+  PluginJobEvent,
+  PluginJobFailure,
+  PluginJobKey,
+  PluginJobRecord,
+  PluginJobState,
+  PluginJobUpdate,
+  PluginJobsApi,
+  RunActionResult,
+} from '../../shared/types';
+
+const FINISHED_STATES: readonly PluginJobState[] = ['done', 'failed', 'cancelled'];
+const ALL_STATES: readonly PluginJobState[] = ['running', 'waiting', 'cancelling', ...FINISHED_STATES];
+
+export const isFinishedState = (state: PluginJobState): boolean => FINISHED_STATES.includes(state);
+
+/** The most `log` events the store keeps per job, the same limit main keeps; older ones drop first. */
+export const LOG_EVENTS_KEPT = 200;
+
+/**
+ * A push as the store accepts it. Main sends no `job` today; when a push
+ * does carry a full record, the store adds a job it does not yet hold.
+ */
+export type JobPush = PluginJobUpdate & { job?: unknown };
+
+export interface JobEntry {
+  job: PluginJobRecord;
+  /** Events main pushed this session, oldest first, in rising `seq` order. */
+  events: readonly PluginJobEvent[];
+  /** The decision the user answered; cleared by the job's next event. */
+  sentAnswer: { decisionId: string } | null;
+  /** Set by `markCancelling`; cleared when a push brings a finished state. */
+  cancelling: boolean;
+  /** The failure main returned for the latest answer, cancel or message; cleared by a success or the next event. */
+  error: PluginJobFailure | null;
+  /** The failure of main's latest `events` poll; cleared by the next event. */
+  pollError: Extract<PluginJobUpdate, { type: 'error' }>['error'] | null;
+}
+
+export interface JobsState {
+  /** Entries keyed by `jobKey`. */
+  jobs: ReadonlyMap<string, JobEntry>;
+}
+
+export const initialJobsState: JobsState = { jobs: new Map() };
+
+// NUL can't appear in a path or in a job id the `run` schema allows, so two
+// different keys never join to the same string. Never key by job id alone
+// (ADR-0056 clause 8).
+export const jobKey = ({ pluginPath, jobId }: PluginJobKey): string => `${pluginPath}\0${jobId}`;
+
+function newEntry(job: PluginJobRecord): JobEntry {
+  return { job, events: [], sentAnswer: null, cancelling: false, error: null, pollError: null };
+}
+
+function withEntry(state: JobsState, key: string, entry: JobEntry): JobsState {
+  return { jobs: new Map(state.jobs).set(key, entry) };
+}
+
+function isFullRecord(value: unknown, key: PluginJobKey): value is PluginJobRecord {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    record.pluginPath === key.pluginPath &&
+    record.jobId === key.jobId &&
+    typeof record.actionId === 'string' &&
+    'input' in record &&
+    (record.repo === null || typeof record.repo === 'string') &&
+    typeof record.startedAt === 'string' &&
+    ALL_STATES.includes(record.state as PluginJobState)
+  );
+}
+
+/**
+ * Adds the records `listJobs` returned. A job the store already holds, from a
+ * run reply or a push that arrived first, keeps its entry and events.
+ */
+export function jobsLoaded(state: JobsState, records: readonly PluginJobRecord[]): JobsState {
+  const jobs = new Map(state.jobs);
+  for (const record of records) {
+    const key = jobKey(record);
+    if (!jobs.has(key)) jobs.set(key, newEntry(record));
+  }
+  return { jobs };
+}
+
+/** Adds the job a successful `runAction` started. Any other reply changes nothing. */
+export function runReplied(state: JobsState, reply: RunActionResult): JobsState {
+  if (!reply.ok) return state;
+  const key = jobKey(reply.job);
+  if (state.jobs.has(key)) return state;
+  return withEntry(state, key, newEntry(reply.job));
+}
+
+function keepLogs(events: PluginJobEvent[]): PluginJobEvent[] {
+  let logs = events.filter((event) => event.kind === 'log').length;
+  if (logs <= LOG_EVENTS_KEPT) return events;
+  return events.filter((event) => event.kind !== 'log' || logs-- <= LOG_EVENTS_KEPT);
+}
+
+function withState(entry: JobEntry, state: PluginJobState): JobEntry {
+  const cancelling = entry.cancelling && !isFinishedState(state);
+  if (entry.job.state === state && cancelling === entry.cancelling) return entry;
+  return { ...entry, job: { ...entry.job, state }, cancelling };
+}
+
+/**
+ * Applies one `plugin:jobUpdate` push. A push for a job the store does not
+ * hold adds the job only when it carries a full record for that key;
+ * otherwise the store ignores it.
+ */
+export function applyPush(state: JobsState, push: JobPush): JobsState {
+  const key = jobKey(push.key);
+  let entry = state.jobs.get(key);
+  if (entry === undefined) {
+    if (!isFullRecord(push.job, push.key)) return state;
+    entry = newEntry(push.job);
+  } else if (push.type === 'state' && entry.job.state === push.state) {
+    return state;
+  }
+
+  if (push.type === 'error') return withEntry(state, key, { ...entry, pollError: push.error });
+  if (push.type === 'state') return withEntry(state, key, withState(entry, push.state));
+
+  // Main drops stale events too; this keeps a repeated push from doubling them.
+  const lastSeq = entry.events.at(-1)?.seq ?? -Infinity;
+  const fresh = push.events.filter((event) => event.jobId === push.key.jobId && event.seq > lastSeq);
+  let next = withState(entry, push.state);
+  if (fresh.length > 0) {
+    const done = fresh.findLast((event) => event.kind === 'done');
+    const job =
+      done !== undefined && typeof done.outcome === 'string' && typeof done.summary === 'string'
+        ? { ...next.job, outcome: done.outcome, summary: done.summary }
+        : next.job;
+    next = {
+      ...next,
+      job,
+      events: keepLogs([...entry.events, ...fresh]),
+      sentAnswer: null,
+      error: null,
+      pollError: null,
+    };
+  }
+  return next === state.jobs.get(key) ? state : withEntry(state, key, next);
+}
+
+function updateEntry(state: JobsState, key: PluginJobKey, change: (entry: JobEntry) => JobEntry): JobsState {
+  const entry = state.jobs.get(jobKey(key));
+  if (entry === undefined) return state;
+  const next = change(entry);
+  return next === entry ? state : withEntry(state, jobKey(key), next);
+}
+
+export function answerSent(state: JobsState, key: PluginJobKey, decisionId: string): JobsState {
+  return updateEntry(state, key, (entry) => ({ ...entry, sentAnswer: { decisionId } }));
+}
+
+/** Marks the job as cancelling, unless it already finished: nothing would clear the flag then. */
+export function cancelSent(state: JobsState, key: PluginJobKey): JobsState {
+  return updateEntry(state, key, (entry) =>
+    isFinishedState(entry.job.state) ? entry : { ...entry, cancelling: true },
+  );
+}
+
+/**
+ * Stores the reply to an answer, cancel or message. A failure, `STALE`
+ * included, becomes the job's error and leaves `sentAnswer` and `cancelling`
+ * as they are, so nothing re-enables (ADR-0058 clause 15).
+ */
+export function callReplied(state: JobsState, key: PluginJobKey, reply: JobCallReply): JobsState {
+  const error = reply.ok ? null : reply;
+  if (state.jobs.get(jobKey(key))?.error === error) return state;
+  return updateEntry(state, key, (entry) => ({ ...entry, error }));
+}
+
+export interface JobsStore {
+  getState(): JobsState;
+  /**
+   * Listens for `plugin:jobUpdate` pushes, then fills the store from
+   * `listJobs`. Returns a function that stops listening.
+   */
+  start(): () => void;
+  runReplied(reply: RunActionResult): void;
+  markAnswerSent(pluginPath: string, jobId: string, decisionId: string): void;
+  markCancelling(pluginPath: string, jobId: string): void;
+  callReplied(pluginPath: string, jobId: string, reply: JobCallReply): void;
+  /**
+   * Counts one more component showing the job. Returns a function that counts
+   * it off again. `useReportVisibleJob` is the usual caller.
+   */
+  reportVisible(key: PluginJobKey): () => void;
+  /** Returns a function that removes the listener. */
+  subscribe(listener: () => void): () => void;
+}
+
+export function createJobsStore(
+  api: Pick<PluginJobsApi, 'listJobs' | 'onJobUpdate' | 'setVisibleJobs'> | null,
+  initial: JobsState = initialJobsState,
+): JobsStore {
+  let state = initial;
+  const listeners = new Set<() => void>();
+  const update = (next: JobsState): void => {
+    if (next === state) return;
+    state = next;
+    for (const listener of listeners) listener();
+  };
+
+  // How many mounted components show each job, keyed by `jobKey`.
+  const visible = new Map<string, { key: PluginJobKey; count: number }>();
+  // The sorted keys of the last set sent, or `null` when the last call failed
+  // and the next flush must send whatever the set is. '' is the empty set.
+  let lastSent: string | null = '';
+  let flushQueued = false;
+  // Runs after the current commit, so an unmount and remount of the same job
+  // in one commit leaves the set as it was and sends nothing.
+  const flushVisible = (): void => {
+    flushQueued = false;
+    const ids = [...visible.keys()].sort();
+    const signature = ids.join('\n');
+    if (signature === lastSent) return;
+    lastSent = signature;
+    const keys = ids.map((id) => {
+      const { pluginPath, jobId } = visible.get(id)!.key;
+      return { pluginPath, jobId };
+    });
+    if (api === null) return;
+    // After a failure the next report or release sends the set again, unless a
+    // newer set went out meanwhile. The executor turns a synchronous throw
+    // into a rejection too.
+    void new Promise<void>((resolve) => resolve(api.setVisibleJobs({ keys }))).catch(() => {
+      if (lastSent === signature) lastSent = null;
+    });
+  };
+  const queueFlush = (): void => {
+    if (flushQueued) return;
+    flushQueued = true;
+    queueMicrotask(flushVisible);
+  };
+
+  return {
+    getState: () => state,
+    start() {
+      if (api === null) return () => {};
+      let stopped = false;
+      const unsubscribe = api.onJobUpdate((push) => update(applyPush(state, push)));
+      api.listJobs().then(
+        (records) => {
+          if (!stopped) update(jobsLoaded(state, records));
+        },
+        () => {},
+      );
+      return () => {
+        stopped = true;
+        unsubscribe();
+      };
+    },
+    runReplied: (reply) => update(runReplied(state, reply)),
+    markAnswerSent: (pluginPath, jobId, decisionId) => update(answerSent(state, { pluginPath, jobId }, decisionId)),
+    markCancelling: (pluginPath, jobId) => update(cancelSent(state, { pluginPath, jobId })),
+    callReplied: (pluginPath, jobId, reply) => update(callReplied(state, { pluginPath, jobId }, reply)),
+    reportVisible(key) {
+      const id = jobKey(key);
+      const held = visible.get(id);
+      if (held === undefined) visible.set(id, { key: { pluginPath: key.pluginPath, jobId: key.jobId }, count: 1 });
+      else held.count += 1;
+      queueFlush();
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const current = visible.get(id);
+        if (current === undefined) return;
+        current.count -= 1;
+        if (current.count === 0) visible.delete(id);
+        queueFlush();
+      };
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+const JobsStoreContext = createContext<JobsStore | null>(null);
+
+/** Gives every component below it the jobs store. */
+export const JobsStoreProvider = JobsStoreContext.Provider;
+
+/** The jobs store from the nearest `JobsStoreProvider`, or `null` without one. */
+export function useJobsStore(): JobsStore | null {
+  return useContext(JobsStoreContext);
+}
+
+/**
+ * Reports the job as on screen while the calling component is mounted, so
+ * main polls it every second while it runs (ADR-0057 clause 9). Without a
+ * provider it does nothing.
+ */
+export function useReportVisibleJob(pluginPath: string, jobId: string): void {
+  const store = useJobsStore();
+  useEffect(() => store?.reportVisible({ pluginPath, jobId }), [store, pluginPath, jobId]);
+}
