@@ -7840,3 +7840,98 @@ tasks:
         thread, where Cancel now shows."
     risk: low
     estimate: S
+  - id: T-147
+    status: todo
+    title: Run the jobs of a plugin approved during this session
+    description: "A plugin approved in Settings while the app runs has no
+      describe in the runner's session cache until a describe runs. The Jobs
+      page and the card slot draw its actions from the describe the user
+      approved (registry.reviewedDescribe, through pluginContributions), but
+      jobs.runAction, answer, cancel and the job poller read only
+      runner.latestDescribe, so pressing the action returns STALE \"The
+      plugin's latest describe declares no such action.\" and no job starts
+      until a relaunch. Found by adding dev-env and flow-engine by hand: the
+      dev-env jobs showed and never ran."
+    requirementIds:
+      - R-123
+      - R-124
+      - R-96
+    adrRefs:
+      - ADR-0047
+      - ADR-0057
+    dependsOn: []
+    acceptanceCriteria:
+      - "Main resolves a plugin's describe through one function: the runner's
+        latest describe, else the describe the user approved at the plugin's
+        current approved hashes. `pluginContributions`, `jobs.runAction`,
+        `jobs.answer`, `jobs.cancel`, `jobs.message` and the job poller all
+        use it, so an action the Jobs page or a card slot draws is one that
+        run accepts."
+      - "A plugin that is disabled, no longer stored, or whose approved hashes
+        differ from the reviewed describe's gets no fallback: its calls are
+        refused as they are today (ADR-0047 clause 8)."
+      - "A unit test approves a plugin through the registry, runs no describe
+        or status, then calls `jobs.runAction` for a declared action and gets
+        a job; the same test with the plugin disabled gets `NEEDS_REVIEW` or
+        `STALE` and spawns nothing."
+      - "`e2e/pluginJobs.spec.ts` gains a case that starts with the example
+        plugin stored but not approved, approves it on the review screen, and
+        without a relaunch or Refresh starts its sample job and drives it to
+        done, with networking blocked."
+      - "`pnpm test` and `pnpm run test:e2e` pass."
+    outOfScope:
+      - "Running describe on approval: the approved describe is already
+        validated at the approved hashes."
+      - "Any protocol change."
+    risk: low
+    estimate: S
+  - id: T-148
+    status: todo
+    title: Name each plugin in Settings and open its details from the list
+    description: "Settings lists each plugin by its absolute path, and the
+      review screen's details are gone once it is enabled. The list should
+      name the plugin and open a card with what the review screen showed."
+    requirementIds:
+      - R-91
+      - R-92
+      - R-94
+    adrRefs:
+      - ADR-0047
+      - ADR-0048
+      - ADR-0049
+    dependsOn:
+      - T-147
+    acceptanceCriteria:
+      - "Each row in Settings' plugin list shows the plugin's name and
+        version, then its status (Enabled, Disabled or Needs review), and not
+        its path. The name and version come from the describe main resolves
+        for it (T-147), else, for a folder plugin, from its
+        `dashboard-plugin.json` read as data and validated as on the add flow
+        (ADR-0047 clause 4), else the file or folder name with no version.
+        Building the list spawns no plugin process."
+      - "Each row is a button, reachable and pressable by keyboard, that opens
+        the plugin's details in place of the list, with Back to return. The
+        details show everything the review screen shows: name, version,
+        protocol version, path, where it appears, its actions and their
+        scope, every declared capability and the full-rights warning. The
+        review screen and the details draw these through one shared
+        component, so the two can't drift."
+      - "The details carry the row's controls: Disable and Remove for an
+        enabled plugin, and Review for a disabled or needs-review one, which
+        runs the existing review flow. When main knows no describe for the
+        plugin, such as a bare executable after a relaunch before its first
+        call, the details show its path and status with Review, and nothing
+        else."
+      - "Every string a plugin or its path shapes renders only as React text
+        children (ADR-0047 clause 18)."
+      - "Unit tests in `src/renderer/views/Settings.test.tsx` cover the list
+        labels for each source of the name, the details for an enabled and a
+        needs-review plugin, keyboard opening and Back, and that the review
+        screen and the details render the same fields."
+      - "`pnpm test` and `pnpm run test:e2e` pass."
+    outOfScope:
+      - "Storing a plugin's name or describe in the settings file."
+      - "Editing a plugin's settings fields from the details: they stay in
+        their settings section."
+    risk: low
+    estimate: M
