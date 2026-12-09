@@ -1,17 +1,22 @@
-# ADR-0043: Issue and pull request counts contact only github.com and gitlab.com, from one main-process module, and only while the off-by-default counts setting is on
+---
+status: accepted
+date: 2026-12-02
+applies-to: [src/main/hosts/**, src/main/network.ts, scripts/check-network-boundaries.mts]
+relations:
+  - kind: amends
+    adr: ADR-0002
+    clauses: [1, 2]
+  - kind: related-to
+    adr: ADR-0042
+  - kind: related-to
+    adr: ADR-0044
+  - kind: related-to
+    adr: ADR-0003
+  - kind: related-to
+    adr: ADR-0048
+---
 
-Date: 2026-12-02
-Applies to: src/main/hosts/**, src/main/network.ts, scripts/check-network-boundaries.mts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0002](0002-the-app-makes-no-network-requests-any-future-fetch.md) clauses 1, 2
-- Related to [ADR-0042](0042-a-card-s-web-page-link-is-built-only-by-remoteurl-.md)
-- Related to [ADR-0044](0044-counts-requests-get-credentials-from-git-credentia.md)
-- Related to [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md)
-- Related to [ADR-0048](0048-the-network-and-read-only-lockdowns-bind-the-app-s.md)
+# Issue and pull request counts contact only github.com and gitlab.com, from one main-process module, and only while the off-by-default counts setting is on
 
 ## Context
 R-81 adds a Show issue and pull request counts setting, off by default and stored with the other settings. It is the only thing that lets the app contact a repo's host for counts, under a new ADR that amends ADR-0002 and names the supported hosts. R-82 shows open issue and open pull request counts on cards whose remote is on a supported host. Each count links to that list on the host. Failures and timeouts show an unavailable label without blocking the scan or other cards. Reworded R-30 makes this setting the second exception to the no-network rule, and says counts show as unavailable when networking is disabled. ADR-0002 clause 1 disables remote content loading, and clause 2 only allows requests behind a setting. Without a decision, a contributor could request counts from the renderer, ask any host the remote names, send credentials to an API host other than the remote's own, read more than a count from a hostile response, or let slow requests hold up the scan.

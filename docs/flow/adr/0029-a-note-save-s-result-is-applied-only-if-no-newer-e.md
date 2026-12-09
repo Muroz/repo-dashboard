@@ -1,13 +1,14 @@
-# ADR-0029: A note save's result is applied only if no newer edit has been confirmed
+---
+status: accepted
+date: 2026-12-01
+applies-to: [src/main/ipc/notesHandlers.ts, src/main/persistence/writeQueue.ts, src/renderer/hooks/useNotes.ts, src/renderer/notes/**]
+relations:
+  - kind: related-to
+    adr: ADR-0004
+    clauses: [2]
+---
 
-Date: 2026-12-01
-Applies to: src/main/ipc/notesHandlers.ts, src/main/persistence/writeQueue.ts, src/renderer/hooks/useNotes.ts, src/renderer/notes/**
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0004](0004-settings-and-notes-live-in-two-atomically-written-.md) clause 2
+# A note save's result is applied only if no newer edit has been confirmed
 
 ## Context
 R-64, feedback items 11 and 12. `src/renderer/hooks/useNotes.ts` sends debounced saves that can complete out of order. Without a rule, a late success for an older edit can overwrite newer confirmed text in the editor. If writes run outside the queue, the same can happen in the notes file, losing what the user typed.

@@ -1,17 +1,23 @@
-# ADR-0011: runGit blocks every transport, so a promisor remote can't make a read-only command fetch
+---
+status: accepted
+date: 2026-11-30
+applies-to: [src/main/git/runGit.ts]
+relations:
+  - kind: amends
+    adr: ADR-0006
+    clauses: [10]
+    note: adds promisor lazy fetch to the list of known paths.
+  - kind: related-to
+    adr: ADR-0008
+  - kind: related-to
+    adr: ADR-0010
+  - kind: related-to
+    adr: ADR-0012
+  - kind: related-to
+    adr: ADR-0013
+---
 
-Date: 2026-11-30
-Applies to: src/main/git/runGit.ts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 10: adds promisor lazy fetch to the list of known paths.
-- Related to [ADR-0008](0008-git-fetch-runs-only-when-the-user-turns-on-fetch-o.md)
-- Related to [ADR-0010](0010-the-read-only-allowlist-accepts-a-capped-log-of-th.md)
-- Related to [ADR-0012](0012-rungit-sets-git-no-lazy-fetch-so-a-remote-helper-c.md)
-- Related to [ADR-0013](0013-a-fetch-sets-git-allow-protocol-and-git-proxy-comma.md)
+# runGit blocks every transport, so a promisor remote can't make a read-only command fetch
 
 ## Context
 A repo's config can set `extensions.partialClone` and `remote.<name>.promisor=true`, which marks it as a partial clone. When any git command needs an object the repo lacks, git then fetches it from that remote on demand. This is a lazy fetch. A hostile repo can delete a commit object that `log -1` or the ranged log of ADR-0010 reads, and point the remote at a transport that runs a program it names: `core.sshCommand` for ssh, the command in an `ext::` URL, or `remote.<name>.uploadpack` for a local path. ADR-0006 clause 10 does not list this path.

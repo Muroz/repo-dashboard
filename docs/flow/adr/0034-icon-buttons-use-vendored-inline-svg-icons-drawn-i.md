@@ -1,15 +1,17 @@
-# ADR-0034: Icon buttons use vendored inline SVG icons drawn in currentColor, with a required accessible label and the shared R-41 tooltip
+---
+status: accepted
+date: 2026-12-01
+applies-to: [src/renderer/**, scripts/check-renderer-boundaries.mts]
+relations:
+  - kind: related-to
+    adr: ADR-0002
+  - kind: related-to
+    adr: ADR-0017
+  - kind: related-to
+    adr: ADR-0018
+---
 
-Date: 2026-12-01
-Applies to: src/renderer/**, scripts/check-renderer-boundaries.mts
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0002](0002-the-app-makes-no-network-requests-any-future-fetch.md)
-- Related to [ADR-0017](0017-every-style-value-comes-from-semantic-tokens-in-on.md)
-- Related to [ADR-0018](0018-inter-ships-as-local-font-files-inside-the-app-bun.md)
+# Icon buttons use vendored inline SVG icons drawn in currentColor, with a required accessible label and the shared R-41 tooltip
 
 ## Context
 R-67 and R-68 (feedback items 1 and 2) turn the repo card, worktree row and header text buttons into icon buttons. R-69, R-30 and R-51 require icons to render offline from the bundle with no icon request, and R-49 requires colours to come from the semantic tokens. The owner chose vendored Lucide-style SVG components (Q1) and the existing R-41 tooltip (Q2). The native title attribute does not appear on keyboard focus, so it falls short of R-53. Without a decision, a contributor could add an icon font, a CDN sprite or an icon npm package. They could also hard-code a fill colour, or ship an icon-only button with no name for screen readers.

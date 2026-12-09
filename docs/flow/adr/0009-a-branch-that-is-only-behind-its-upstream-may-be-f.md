@@ -1,20 +1,36 @@
-# ADR-0009: A branch that is only behind its upstream may be fast-forwarded on the user's click, behind an opt-in setting
+---
+status: accepted
+date: 2026-11-30
+applies-to: [src/main/ipc/fastForward.ts, src/main/git/**]
+relations:
+  - kind: amends
+    adr: ADR-0001
+    clauses: [4]
+    note: allows `git merge --ff-only`, only on an explicit click.
+  - kind: amends
+    adr: ADR-0006
+    clauses: [10]
+    note: adds the paths through which updating the work tree can start a program.
+  - kind: related-to
+    adr: ADR-0008
+  - kind: amended-by
+    adr: ADR-0015
+    clauses: [2]
+  - kind: amended-by
+    adr: ADR-0015
+    clauses: [6]
+  - kind: amended-by
+    adr: ADR-0016
+    clauses: [5]
+  - kind: related-to
+    adr: ADR-0020
+    clauses: [3]
+  - kind: related-to
+    adr: ADR-0032
+    clauses: [3]
+---
 
-Date: 2026-11-30
-Applies to: src/main/ipc/fastForward.ts, src/main/git/**
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md) clause 4: allows `git merge --ff-only`, only on an explicit click.
-- Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 10: adds the paths through which updating the work tree can start a program.
-- Related to [ADR-0008](0008-git-fetch-runs-only-when-the-user-turns-on-fetch-o.md)
-- Amended by [ADR-0015](0015-the-fast-forward-drops-no-recurse-submodules-and-swi.md) clause 2
-- Amended by [ADR-0015](0015-the-fast-forward-drops-no-recurse-submodules-and-swi.md) clause 6
-- Amended by [ADR-0016](0016-the-fast-forward-is-refused-when-the-repo-s-config-could-steer-a-global-filter-or-move-the-work-tree.md) clause 5
-- Related to [ADR-0020](0020-worktree-rows-reuse-the-repo-card-s-detail-pipelin.md) clause 3
-- Related to [ADR-0032](0032-the-fast-forward-is-refused-when-the-work-tree-is-.md) clause 3
+# A branch that is only behind its upstream may be fast-forwarded on the user's click, behind an opt-in setting
 
 ## Context
 QA asked for a way to update a repo that is behind. Until now the app never changed a repo (R-19). A fast-forward is the one update that can't conflict or create a commit: the branch moves to its upstream's commit and the work tree follows. It still writes files, so it runs only when the user asks, and only where git can't lose their work.

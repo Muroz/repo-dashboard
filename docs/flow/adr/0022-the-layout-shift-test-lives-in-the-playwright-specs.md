@@ -1,13 +1,15 @@
-# ADR-0022: The layout-shift test lives in the Playwright specs, at e2e/layoutShift.spec.ts
+---
+status: accepted
+date: 2026-11-30
+applies-to: [e2e/layoutShift.spec.ts, e2e/layoutShift.ts]
+relations:
+  - kind: amends
+    adr: ADR-0019
+    clauses: [8]
+    note: names `e2e/layoutShift.spec.ts` as the layout-shift test, in place of `test/e2e/layoutShift.e2e.test.ts`.
+---
 
-Date: 2026-11-30
-Applies to: e2e/layoutShift.spec.ts, e2e/layoutShift.ts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md) clause 8: names `e2e/layoutShift.spec.ts` as the layout-shift test, in place of `test/e2e/layoutShift.e2e.test.ts`.
+# The layout-shift test lives in the Playwright specs, at e2e/layoutShift.spec.ts
 
 ## Context
 ADR-0019 clause 8 puts the layout-shift test in `test/e2e/layoutShift.e2e.test.ts`. No `test/e2e/` folder exists. The app's end-to-end tests are Playwright specs in `e2e/`, which `pnpm run test:e2e` runs against a fresh build. Vitest runs `test/` and cannot launch the app. Task T-033 names `e2e/layoutShift.spec.ts` in its acceptance criteria, so the test lives there.

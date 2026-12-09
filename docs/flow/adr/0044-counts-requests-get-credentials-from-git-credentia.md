@@ -1,16 +1,20 @@
-# ADR-0044: Counts requests get credentials from `git credential fill` run outside any repo with only the user's own helpers, and never prompt
+---
+status: accepted
+date: 2026-12-02
+applies-to: [src/main/hosts/**, src/main/git/credentialFill.ts]
+relations:
+  - kind: amends
+    adr: ADR-0001
+    clauses: [3]
+  - kind: related-to
+    adr: ADR-0036
+  - kind: related-to
+    adr: ADR-0006
+  - kind: related-to
+    adr: ADR-0043
+---
 
-Date: 2026-12-02
-Applies to: src/main/hosts/**, src/main/git/credentialFill.ts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md) clause 3
-- Related to [ADR-0036](0036-a-fetch-passes-on-the-credential-helpers-username-.md)
-- Related to [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md)
-- Related to [ADR-0043](0043-issue-and-pull-request-counts-contact-only-github-.md)
+# Counts requests get credentials from `git credential fill` run outside any repo with only the user's own helpers, and never prompt
 
 ## Context
 R-81 says each counts request uses the credentials the user's own git config resolves for the remote's URL, as R-71 and ADR-0036 do for fetch, never a repo's config, and never prompts. Getting those credentials means running `git credential fill`, which ADR-0001 clause 3's allowlist does not include, and which runs the helper programs the config names. ADR-0006 treats a scanned repo's config as hostile, and ADR-0036 limits helpers to the user's system and global config. Without a decision, a contributor could run `credential fill` inside the repo so its helpers run, let git prompt on the terminal or in a GUI, store or log the token, or send a GitHub token to GitLab.

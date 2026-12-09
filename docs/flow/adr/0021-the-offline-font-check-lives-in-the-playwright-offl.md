@@ -1,13 +1,15 @@
-# ADR-0021: The offline font check lives in the Playwright offline test, e2e/readonly-offline.spec.ts
+---
+status: accepted
+date: 2026-11-30
+applies-to: [e2e/readonly-offline.spec.ts]
+relations:
+  - kind: amends
+    adr: ADR-0018
+    clauses: [5]
+    note: names `e2e/readonly-offline.spec.ts` as the offline test, in place of `test/integration/offline.integration.test.ts`.
+---
 
-Date: 2026-11-30
-Applies to: e2e/readonly-offline.spec.ts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0018](0018-inter-ships-as-local-font-files-inside-the-app-bun.md) clause 5: names `e2e/readonly-offline.spec.ts` as the offline test, in place of `test/integration/offline.integration.test.ts`.
+# The offline font check lives in the Playwright offline test, e2e/readonly-offline.spec.ts
 
 ## Context
 ADR-0018 clause 5 puts the offline font check in `test/integration/offline.integration.test.ts`. That file does not exist. The offline test is `e2e/readonly-offline.spec.ts` (task T-017 in `docs/flow/tasks.yaml`), a Playwright test that launches the built app with every non-local request blocked and logged. `pnpm run test:e2e` builds the app and runs it. Vitest, which runs `test/integration/`, skips `e2e/` and cannot launch the app. A second launcher under `test/integration/` would copy that harness and run against a build that `pnpm test` never makes.

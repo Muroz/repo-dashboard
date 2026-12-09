@@ -1,14 +1,17 @@
-# ADR-0045: Every dropdown in the renderer uses one shared Select component built on Radix Select, never a native select
+---
+status: accepted
+date: 2026-12-03
+applies-to: [src/renderer/**]
+relations:
+  - kind: related-to
+    adr: ADR-0019
+    clauses: [5, 6]
+  - kind: related-to
+    adr: ADR-0040
+    clauses: [7, 10]
+---
 
-Date: 2026-12-03
-Applies to: src/renderer/**
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md) clauses 5, 6
-- Related to [ADR-0040](0040-repo-groups-live-in-the-settings-file-keyed-by-rea.md) clauses 7, 10
+# Every dropdown in the renderer uses one shared Select component built on Radix Select, never a native select
 
 ## Context
 The Sort control and each card's Group control are native selects, so macOS draws the open list as a system menu that ignores the app's tokens and dark theme (feedback item 1). R-83 to R-86 ask for one shared control with themed options, full keyboard use, typeahead and screen-reader labels, and R-54 forbids the open list from changing a card's height. Without a decision, a contributor could add another native select, wrap Radix a second time with different behaviour, or render the list inside the card and make it grow. ADR-0019 clause 6 bans overlays for expanding sections, so it also needs to be clear that a dropdown list is not one. Radix Select rejects an option whose value is an empty string, which affects the Ungrouped option. Styling follows the existing StyleX controls and token rules and needs no new decision.

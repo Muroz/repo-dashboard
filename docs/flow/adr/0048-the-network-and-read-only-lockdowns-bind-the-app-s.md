@@ -1,16 +1,21 @@
-# ADR-0048: The network and read-only lockdowns bind the app's own processes, and an enabled plugin is a separate program outside them
+---
+status: accepted
+date: 2026-12-05
+applies-to: [src/main/plugins/**, src/main/network.ts, src/main/sessionLockdown.ts, scripts/check-network-boundaries.mts, protocol/examples/**]
+relations:
+  - kind: amends
+    adr: ADR-0002
+    clauses: [1, 2]
+  - kind: amends
+    adr: ADR-0001
+    clauses: [4]
+  - kind: related-to
+    adr: ADR-0043
+  - kind: related-to
+    adr: ADR-0047
+---
 
-Date: 2026-12-05
-Applies to: src/main/plugins/**, src/main/network.ts, src/main/sessionLockdown.ts, scripts/check-network-boundaries.mts, protocol/examples/**
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0002](0002-the-app-makes-no-network-requests-any-future-fetch.md) clauses 1, 2
-- Amends [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md) clause 4
-- Related to [ADR-0043](0043-issue-and-pull-request-counts-contact-only-github-.md)
-- Related to [ADR-0047](0047-plugins-are-added-only-by-hand-start-disabled-run-.md)
+# The network and read-only lockdowns bind the app's own processes, and an enabled plugin is a separate program outside them
 
 ## Context
 R-113 (feedback item 5), reworded R-30 and reworded R-19 keep the existing guarantees but state their scope. A plugin the user enabled may use the network or run its own commands in repos, as its review screen declares (R-92). Without this decision, ADR-0002 and ADR-0001 clause 4 read as if plugins break them. Contributors could then weaken the app's own lockdown to make room for plugins, or promise users an enforcement the app can't deliver.

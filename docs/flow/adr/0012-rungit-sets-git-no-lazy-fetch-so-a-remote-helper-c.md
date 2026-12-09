@@ -1,14 +1,17 @@
-# ADR-0012: runGit sets GIT_NO_LAZY_FETCH, so a remote helper can't serve a promisor lazy fetch
+---
+status: accepted
+date: 2026-11-30
+applies-to: [src/main/git/runGit.ts]
+relations:
+  - kind: amends
+    adr: ADR-0006
+    clauses: [9]
+    note: adds `GIT_NO_LAZY_FETCH=1` to the environment `runGit` sets.
+  - kind: related-to
+    adr: ADR-0011
+---
 
-Date: 2026-11-30
-Applies to: src/main/git/runGit.ts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 9: adds `GIT_NO_LAZY_FETCH=1` to the environment `runGit` sets.
-- Related to [ADR-0011](0011-rungit-blocks-every-transport-so-a-promisor-remote-c.md)
+# runGit sets GIT_NO_LAZY_FETCH, so a remote helper can't serve a promisor lazy fetch
 
 ## Context
 A promisor remote is a remote that git trusts to supply the objects a partial clone lacks. A lazy fetch is the fetch git starts on its own when a command needs one of those objects. ADR-0011 blocks lazy fetch by turning off each built-in transport with `-c protocol.<name>.allow=never`. A hostile repo config (ADR-0006 clause 1) can still point the promisor remote at a remote helper, a `<name>::<url>` URL that git serves through a `git-remote-<name>` program. ADR-0011 does not name those transports, and the repo can turn them on with its own `protocol.<name>.allow`.

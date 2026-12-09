@@ -1,22 +1,36 @@
-# ADR-0017: Every style value comes from semantic tokens in one file, and the theme is picked by nativeTheme.themeSource from a stored Light, Dark or System setting
+---
+status: accepted
+date: 2026-11-30
+applies-to: [src/renderer/**]
+relations:
+  - kind: related-to
+    adr: ADR-0004
+    clauses: [1]
+  - kind: related-to
+    adr: ADR-0018
+  - kind: related-to
+    adr: ADR-0019
+  - kind: related-to
+    adr: ADR-0023
+    clauses: [1]
+  - kind: amended-by
+    adr: ADR-0025
+    clauses: [9]
+  - kind: amended-by
+    adr: ADR-0027
+    clauses: [7]
+  - kind: related-to
+    adr: ADR-0034
+  - kind: amended-by
+    adr: ADR-0035
+    clauses: [4]
+  - kind: related-to
+    adr: ADR-0041
+  - kind: related-to
+    adr: ADR-0049
+---
 
-Date: 2026-11-30
-Applies to: src/renderer/**
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0004](0004-settings-and-notes-live-in-two-atomically-written-.md) clause 1
-- Related to [ADR-0018](0018-inter-ships-as-local-font-files-inside-the-app-bun.md)
-- Related to [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md)
-- Related to [ADR-0023](0023-every-var-name-in-the-renderer-names-a-custom-prop.md) clause 1
-- Amended by [ADR-0025](0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md) clause 9
-- Amended by [ADR-0027](0027-a-stylelint-rule-not-a-unit-test-refuses-any-outli.md) clause 7
-- Related to [ADR-0034](0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md)
-- Amended by [ADR-0035](0035-theme-preview-swatches-read-fixed-theme-preview-to.md) clause 4
-- Related to [ADR-0041](0041-project-types-are-detected-from-a-fixed-marker-fil.md)
-- Related to [ADR-0049](0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)
+# Every style value comes from semantic tokens in one file, and the theme is picked by nativeTheme.themeSource from a stored Light, Dark or System setting
 
 ## Context
 R-49 requires all colours, type sizes, radii, shadows, motion durations and spacing to come from named semantic tokens on an indigo, cyan and slate palette, in every view. R-50 requires light and dark themes that follow macOS appearance live, with a Light, Dark or System override kept across relaunch (R-11). R-52 requires a dedicated token per project type badge (R-40) and per upstream state (R-42), meeting WCAG AA 4.5:1 in both themes. R-53 requires consistent hover and keyboard-focus states. Feedback items 1, 3, 4 and 5 call the styling outdated and inconsistent and point to the owner's portfolio theming. Owner answers Q2 A and Q4 A chose system-following with a toggle and dedicated per-type and per-state tokens. Without one rule, components keep hard-coding hex values and pixel sizes, a theme fixes one view but not the next, and a new badge colour can fail contrast in one theme without anyone noticing.

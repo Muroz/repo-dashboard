@@ -1,22 +1,39 @@
-# ADR-0008: Git fetch runs only when the user turns on Fetch on refresh, with every program a repo names switched off
+---
+status: accepted
+date: 2026-11-30
+applies-to: [src/main/git/fetch.ts, src/main/git/repoFilters.ts, src/main/scan/**]
+relations:
+  - kind: amends
+    adr: ADR-0001
+    clauses: [3, 4]
+    note: allows one shape of `git fetch`, only when the user has turned on Fetch on refresh.
+  - kind: amends
+    adr: ADR-0006
+    clauses: [10]
+    note: adds the paths through which `git fetch` can start a program.
+  - kind: related-to
+    adr: ADR-0002
+  - kind: related-to
+    adr: ADR-0009
+  - kind: amended-by
+    adr: ADR-0013
+    clauses: [6]
+  - kind: amended-by
+    adr: ADR-0013
+    clauses: [7]
+  - kind: amended-by
+    adr: ADR-0014
+    clauses: [2]
+  - kind: related-to
+    adr: ADR-0011
+  - kind: amended-by
+    adr: ADR-0036
+    clauses: [6]
+  - kind: related-to
+    adr: ADR-0037
+---
 
-Date: 2026-11-30
-Applies to: src/main/git/fetch.ts, src/main/git/repoFilters.ts, src/main/scan/**
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md) clauses 3 and 4: allows one shape of `git fetch`, only when the user has turned on Fetch on refresh.
-- Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 10: adds the paths through which `git fetch` can start a program.
-- Related to [ADR-0002](0002-the-app-makes-no-network-requests-any-future-fetch.md)
-- Related to [ADR-0009](0009-a-branch-that-is-only-behind-its-upstream-may-be-f.md)
-- Amended by [ADR-0013](0013-a-fetch-sets-git-allow-protocol-and-git-proxy-comma.md) clause 6
-- Amended by [ADR-0013](0013-a-fetch-sets-git-allow-protocol-and-git-proxy-comma.md) clause 7
-- Amended by [ADR-0014](0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md) clause 2
-- Related to [ADR-0011](0011-rungit-blocks-every-transport-so-a-promisor-remote-c.md)
-- Amended by [ADR-0036](0036-a-fetch-passes-on-the-credential-helpers-username-.md) clause 6
-- Related to [ADR-0037](0037-only-an-ssh-publickey-failure-gets-a-friendly-fetc.md)
+# Git fetch runs only when the user turns on Fetch on refresh, with every program a repo names switched off
 
 ## Context
 Ahead and behind counts come from the last fetch the user ran in a terminal, so they go stale (R-15). QA asked for Refresh to fetch each repo. ADR-0002 clauses 2 to 4 allow a fetch only behind a setting that defaults to off, and only once an ADR amends ADR-0001 clause 4. A fetch reads more of a repo's config than `git status` does, and several of those settings name a program, so ADR-0006's list of closed paths has to grow with it.

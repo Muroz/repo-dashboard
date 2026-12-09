@@ -1,18 +1,28 @@
-# ADR-0020: Worktree rows reuse the repo card's detail pipeline and component, load details only on expand, and treat worktree paths from git as hostile data
+---
+status: accepted
+date: 2026-11-30
+applies-to: [src/renderer/components/WorktreeSection.tsx, src/renderer/components/repoCard/**, src/main/ipc/worktreeDetails.ts, src/main/git/worktrees.ts]
+relations:
+  - kind: related-to
+    adr: ADR-0001
+    clauses: [1, 3]
+  - kind: related-to
+    adr: ADR-0003
+    clauses: [6]
+  - kind: related-to
+    adr: ADR-0006
+    clauses: [1, 2]
+  - kind: related-to
+    adr: ADR-0009
+    clauses: [3]
+  - kind: related-to
+    adr: ADR-0019
+  - kind: related-to
+    adr: ADR-0028
+    clauses: [4]
+---
 
-Date: 2026-11-30
-Applies to: src/renderer/components/WorktreeSection.tsx, src/renderer/components/repoCard/**, src/main/ipc/worktreeDetails.ts, src/main/git/worktrees.ts
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md) clauses 1, 3
-- Related to [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md) clause 6
-- Related to [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clauses 1, 2
-- Related to [ADR-0009](0009-a-branch-that-is-only-behind-its-upstream-may-be-f.md) clause 3
-- Related to [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md)
-- Related to [ADR-0028](0028-when-a-repo-s-last-linked-worktree-goes-away-its-w.md) clause 4
+# Worktree rows reuse the repo card's detail pipeline and component, load details only on expand, and treat worktree paths from git as hostile data
 
 ## Context
 R-56 supersedes R-47: a card's "Current worktrees" section lists each worktree as one aligned row with path, branch or Detached, a change summary, upstream state and Open, Finder and Terminal actions, with prunable or missing worktrees labelled instead. R-57 requires expanding a row to show the same details a card shows for a repo, with at most one row per card expanded. Owner answer Q6 asked for the worktree view to be reworked rather than only restyled. Worktree paths come from `git worktree list --porcelain` output in a scanned repo, which ADR-0006 clause 1 treats as attacker-controlled, and those paths may lie outside any scanned root. Without a decision, contributors write a second detail component that drifts from the card, run git in every worktree during the scan and blow the pool budget, or pass a planted path to a shell.

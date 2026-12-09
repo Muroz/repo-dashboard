@@ -1,16 +1,19 @@
-# ADR-0053: Per-repo git work is cut only by merging or dropping redundant allowlisted read-only calls, and every detail field is read fresh on every refresh
+---
+status: accepted
+date: 2026-12-05
+applies-to: [src/main/git/**, src/main/scan/**]
+relations:
+  - kind: related-to
+    adr: ADR-0001
+  - kind: related-to
+    adr: ADR-0005
+  - kind: related-to
+    adr: ADR-0006
+  - kind: related-to
+    adr: ADR-0052
+---
 
-Date: 2026-12-05
-Applies to: src/main/git/**, src/main/scan/**
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md)
-- Related to [ADR-0005](0005-scaling-upgrades-are-built-only-when-their-documen.md)
-- Related to [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md)
-- Related to [ADR-0052](0052-the-scanner-upgrade-s-acceptance-target-is-scan-en.md)
+# Per-repo git work is cut only by merging or dropping redundant allowlisted read-only calls, and every detail field is read fresh on every refresh
 
 ## Context
 R-119 and feedback item 2 call for fewer git calls per repo, the upgrade that ADR-0005 clause 3 triggers when process spawning dominates refresh time. Owner's answer 6 allows only one way to get there: merge or drop redundant read-only calls. Examples:

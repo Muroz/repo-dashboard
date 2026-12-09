@@ -1,13 +1,14 @@
-# ADR-0031: An unaccepted Xcode licence on the git shim is reported as missing git
+---
+status: accepted
+date: 2026-12-01
+applies-to: [src/main/git/runGit.ts]
+relations:
+  - kind: related-to
+    adr: ADR-0001
+    clauses: [1]
+---
 
-Date: 2026-12-01
-Applies to: src/main/git/runGit.ts
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md) clause 1
+# An unaccepted Xcode licence on the git shim is reported as missing git
 
 ## Context
 R-66, feedback items 15 and 16. On macOS, `/usr/bin/git` can be the Xcode command-line shim. When the Xcode licence has not been accepted, it exits with a licence message instead of running git. `src/main/git/runGit.ts` reports this as an ordinary git error on every repo, while a missing git gets one clear app-level message. Both mean that no usable git is installed.

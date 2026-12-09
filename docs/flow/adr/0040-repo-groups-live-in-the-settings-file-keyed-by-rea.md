@@ -1,16 +1,21 @@
-# ADR-0040: Repo groups live in the settings file, keyed by realpath plus normalized origin URL, and follow a moved repo the way notes do
+---
+status: accepted
+date: 2026-12-02
+applies-to: [src/main/persistence/settingsStore.ts, src/main/notes/**, src/renderer/selectors/**, src/renderer/components/repoCard/**]
+relations:
+  - kind: amends
+    adr: ADR-0004
+    clauses: [4, 5, 6]
+  - kind: related-to
+    adr: ADR-0030
+  - kind: related-to
+    adr: ADR-0026
+  - kind: related-to
+    adr: ADR-0045
+    clauses: [7, 10]
+---
 
-Date: 2026-12-02
-Applies to: src/main/persistence/settingsStore.ts, src/main/notes/**, src/renderer/selectors/**, src/renderer/components/repoCard/**
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0004](0004-settings-and-notes-live-in-two-atomically-written-.md) clauses 4, 5, 6
-- Related to [ADR-0030](0030-the-settings-list-cap-is-checked-inside-the-settin.md)
-- Related to [ADR-0026](0026-the-git-boundary-check-finds-remote-url-parsing-ou.md)
-- Related to [ADR-0045](0045-every-dropdown-in-the-renderer-uses-one-shared-sel.md) clauses 7, 10
+# Repo groups live in the settings file, keyed by realpath plus normalized origin URL, and follow a moved repo the way notes do
 
 ## Context
 R-75, R-76 and R-77 add named groups. A repo belongs to at most one group. Deleting a group moves its repos to Ungrouped. Groups must survive a rescan and a relaunch. The owner chose the notes key, realpath plus normalized origin URL, so a moved repo keeps its group as a note does under R-28 (Q4 option A). Groups live in the settings file, so the owner asked for an amendment to ADR-0004, whose clauses 4 to 6 cover only notes. Reworded R-34 makes groups the only way to group the list, while tags stay a filter (Q3 option A). Without a decision, a contributor could key membership on the list index or on realpath alone. They could add a third JSON file, write groups outside the write queue so that edits race, or store an origin URL with credentials.

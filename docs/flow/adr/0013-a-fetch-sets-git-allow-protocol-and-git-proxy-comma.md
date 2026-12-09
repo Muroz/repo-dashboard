@@ -1,18 +1,29 @@
-# ADR-0013: A fetch sets GIT_ALLOW_PROTOCOL and GIT_PROXY_COMMAND and switches off core.alternateRefsCommand, because ADR-0008's options alone let a repo run a program
+---
+status: accepted
+date: 2026-11-30
+applies-to: [src/main/git/fetch.ts, test/integration/fetch.integration.test.ts]
+relations:
+  - kind: amends
+    adr: ADR-0008
+    clauses: [6]
+    note: adds `-c core.alternateRefsCommand=` to the options every fetch passes.
+  - kind: amends
+    adr: ADR-0008
+    clauses: [7]
+    note: adds `GIT_ALLOW_PROTOCOL=https:ssh:git` and an empty `GIT_PROXY_COMMAND` to a fetch's environment.
+  - kind: amends
+    adr: ADR-0006
+    clauses: [10]
+    note: "adds three paths to the list: a repo's own `protocol.<name>.allow`, which turns `ext::`, `file://` and remote helpers back on; the `core.gitProxy` a repo sets ahead of `-c`; and `core.alternateRefsCommand`."
+  - kind: related-to
+    adr: ADR-0011
+  - kind: related-to
+    adr: ADR-0014
+  - kind: related-to
+    adr: ADR-0036
+---
 
-Date: 2026-11-30
-Applies to: src/main/git/fetch.ts, test/integration/fetch.integration.test.ts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0008](0008-git-fetch-runs-only-when-the-user-turns-on-fetch-o.md) clause 6: adds `-c core.alternateRefsCommand=` to the options every fetch passes.
-- Amends [ADR-0008](0008-git-fetch-runs-only-when-the-user-turns-on-fetch-o.md) clause 7: adds `GIT_ALLOW_PROTOCOL=https:ssh:git` and an empty `GIT_PROXY_COMMAND` to a fetch's environment.
-- Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 10: adds three paths to the list: a repo's own `protocol.<name>.allow`, which turns `ext::`, `file://` and remote helpers back on; the `core.gitProxy` a repo sets ahead of `-c`; and `core.alternateRefsCommand`.
-- Related to [ADR-0011](0011-rungit-blocks-every-transport-so-a-promisor-remote-c.md)
-- Related to [ADR-0014](0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md), which closes the cookie file path the Consequences below leave open.
-- Related to [ADR-0036](0036-a-fetch-passes-on-the-credential-helpers-username-.md)
+# A fetch sets GIT_ALLOW_PROTOCOL and GIT_PROXY_COMMAND and switches off core.alternateRefsCommand, because ADR-0008's options alone let a repo run a program
 
 ## Context
 T-025 built the fetch ADR-0008 allows and tested it against real git 2.39 with repos whose config names a marker script. Plain git ran every marker, which proves each path is real. With only ADR-0008 clause 6's options, a fetch through `runGit` still ran four of them:

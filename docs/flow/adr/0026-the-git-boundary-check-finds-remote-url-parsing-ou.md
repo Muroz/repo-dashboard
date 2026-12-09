@@ -1,15 +1,18 @@
-# ADR-0026: The git boundary check finds remote URL parsing outside remoteUrl.ts, and allows exemptions only for URL constructor calls
+---
+status: accepted
+date: 2026-12-01
+applies-to: [src/main/**, scripts/check-git-boundaries.mts]
+relations:
+  - kind: amends
+    adr: ADR-0004
+    clauses: [7]
+  - kind: related-to
+    adr: ADR-0040
+  - kind: related-to
+    adr: ADR-0042
+---
 
-Date: 2026-12-01
-Applies to: src/main/**, scripts/check-git-boundaries.mts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0004](0004-settings-and-notes-live-in-two-atomically-written-.md) clause 7
-- Related to [ADR-0040](0040-repo-groups-live-in-the-settings-file-keyed-by-rea.md)
-- Related to [ADR-0042](0042-a-card-s-web-page-link-is-built-only-by-remoteurl-.md)
+# The git boundary check finds remote URL parsing outside remoteUrl.ts, and allows exemptions only for URL constructor calls
 
 ## Context
 R-61, feedback item 4, and the owner's note on T-043. ADR-0004 clause 7 makes `src/main/git/remoteUrl.ts` the only module that parses remote URLs, so credential stripping and normalization happen in one place. Nothing checks this. The owner chose option A for question 3. `new URL(` and `url.parse(` are flagged, but some files use them legitimately on non-remote values, such as `src/shared/externalUrl.ts`, so those two forms may be allowlisted. An scp-style `user@host:path` regex has no use except parsing a remote, so it is never exempt.

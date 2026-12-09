@@ -1,17 +1,22 @@
-# ADR-0052: The scanner upgrade's acceptance target is scan end of the 100-repo fixture within 2.5 seconds on a loaded bench:scan run with default settings, and the walk is left as it is
+---
+status: accepted
+date: 2026-12-05
+applies-to: [src/main/scan/**, scripts/bench-scan.mts, docs/perf/**]
+relations:
+  - kind: amends
+    adr: ADR-0051
+    clauses: [1, 3, 4]
+  - kind: related-to
+    adr: ADR-0050
+  - kind: related-to
+    adr: ADR-0005
+  - kind: related-to
+    adr: ADR-0053
+  - kind: related-to
+    adr: ADR-0054
+---
 
-Date: 2026-12-05
-Applies to: src/main/scan/**, scripts/bench-scan.mts, docs/perf/**
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0051](0051-the-scanner-upgrade-is-measured-first-by-a-committ.md) clauses 1, 3, 4
-- Related to [ADR-0050](0050-the-100-repo-listing-e2e-check-fails-only-above-4-.md)
-- Related to [ADR-0005](0005-scaling-upgrades-are-built-only-when-their-documen.md)
-- Related to [ADR-0053](0053-per-repo-git-work-is-cut-only-by-merging-or-droppi.md)
-- Related to [ADR-0054](0054-the-git-detail-pool-size-is-one-constant-from-4-to.md)
+# The scanner upgrade's acceptance target is scan end of the 100-repo fixture within 2.5 seconds on a loaded bench:scan run with default settings, and the walk is left as it is
 
 ## Context
 R-118 supersedes R-115. R-115 set a 2-second target for listing repo names, and ADR-0051 clause 3 records that target. The benchmark in docs/perf/scan-100.md shows the walk is not the slow part. The last repo name arrives at 949 ms, but git details finish at 2,596 ms. The 3-second misses under e2e background load come from the git-details phase, where spawning git dominates. That is the ADR-0005 clause 3 trigger.

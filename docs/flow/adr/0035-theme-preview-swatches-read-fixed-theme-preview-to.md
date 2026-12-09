@@ -1,14 +1,16 @@
-# ADR-0035: Theme preview swatches read fixed --theme-preview-* tokens that hold the same value in both themes
+---
+status: accepted
+date: 2026-12-01
+applies-to: [src/renderer/styles/tokens.css, src/renderer/views/Settings.tsx, src/renderer/theme/**]
+relations:
+  - kind: amends
+    adr: ADR-0017
+    clauses: [4]
+  - kind: related-to
+    adr: ADR-0025
+---
 
-Date: 2026-12-01
-Applies to: src/renderer/styles/tokens.css, src/renderer/views/Settings.tsx, src/renderer/theme/**
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0017](0017-every-style-value-comes-from-semantic-tokens-in-on.md) clause 4
-- Related to [ADR-0025](0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md)
+# Theme preview swatches read fixed --theme-preview-* tokens that hold the same value in both themes
 
 ## Context
 R-70 (feedback item 3) asks for Light, Dark and System cards that each show a swatch of their theme, all at once. ADR-0017 clause 4 has each theme block set every semantic colour token, so only the active theme's values exist at any moment. ADR-0017 clause 9 and ADR-0025 forbid theme detection in the renderer. The owner chose named preview tokens with the same values in both themes (Q3 A). These tokens break the rule that every colour token changes with the theme. Without a decision, a contributor could copy colours into the component, add a forced-theme subtree, or let a preview value drift from the real theme it shows.

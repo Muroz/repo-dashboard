@@ -1,16 +1,20 @@
-# ADR-0058: Decision, progress and thread render as fixed app components, a version 1 card action may run a declared action, and a waiting decision always wins the repo.card slot
+---
+status: proposed
+date: 2026-12-06
+applies-to: [src/renderer/plugins/**, src/renderer/components/repoCard/**, src/renderer/selectors/**, src/renderer/store/**, protocol/schemas/**]
+relations:
+  - kind: amends
+    adr: ADR-0049
+    clauses: [1, 9, 11]
+  - kind: related-to
+    adr: ADR-0019
+  - kind: related-to
+    adr: ADR-0055
+  - kind: related-to
+    adr: ADR-0057
+---
 
-Date: 2026-12-06
-Applies to: src/renderer/plugins/**, src/renderer/components/repoCard/**, src/renderer/selectors/**, src/renderer/store/**, protocol/schemas/**
-
-## Status
-Proposed
-
-## Relations
-- Amends [ADR-0049](0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md) clauses 1, 9, 11
-- Related to [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md)
-- Related to [ADR-0055](0055-protocol-version-1-lives-in-protocol-beside-an-unc.md)
-- Related to [ADR-0057](0057-job-calls-go-through-the-one-runner-in-their-own-s.md)
+# Decision, progress and thread render as fixed app components, a version 1 card action may run a declared action, and a waiting decision always wins the repo.card slot
 
 ## Context
 R-103 (reworded) lets a version 1 plugin's `repo.card` action target `{ "run": "<action id>" }`. ADR-0049 clause 11 allows only page targets. R-102 (reworded) and owner answer 5A let a job waiting at a decision take the fixed-height slot ahead of other plugins' badges, while ADR-0049 clause 9 shows the first applicable plugin. R-124 starts an action only after the user's press, its confirmation and its input form. R-132 and R-133 define the decision primitive and forbid sending an answer twice. R-135 keeps the progress log box at a fixed height (ADR-0019). R-136 and R-137 define the thread and its reply box. R-131 adds cancel. R-134 adds the waiting badge. R-138 adds job lists. R-142 forbids an app-made empty state. Without a decision, plugin text could be rendered as markup, answers could be re-sent after a re-render, logs could shift the layout, and the waiting badge could hide behind +N.

@@ -1,17 +1,22 @@
-# ADR-0054: The git detail pool size is one constant from 4 to 8, chosen by the fastest loaded bench:scan run, and plugin launch and Refresh calls keep sharing it
+---
+status: accepted
+date: 2026-12-05
+applies-to: [src/main/scan/**]
+relations:
+  - kind: related-to
+    adr: ADR-0003
+  - kind: related-to
+    adr: ADR-0047
+  - kind: related-to
+    adr: ADR-0051
+  - kind: related-to
+    adr: ADR-0052
+  - kind: amended-by
+    adr: ADR-0057
+    clauses: [4]
+---
 
-Date: 2026-12-05
-Applies to: src/main/scan/**
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md)
-- Related to [ADR-0047](0047-plugins-are-added-only-by-hand-start-disabled-run-.md)
-- Related to [ADR-0051](0051-the-scanner-upgrade-is-measured-first-by-a-committ.md)
-- Related to [ADR-0052](0052-the-scanner-upgrade-s-acceptance-target-is-scan-en.md)
-- Amended by [ADR-0057](0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clause 4
+# The git detail pool size is one constant from 4 to 8, chosen by the fastest loaded bench:scan run, and plugin launch and Refresh calls keep sharing it
 
 ## Context
 R-120 and owner's answer 5 let the upgrade tune the git detail pool within ADR-0003 clause 6's 'about 8', and only from 4 to 8. The size is the one that gives the fastest `pnpm bench:scan --load` run. Under load, more concurrent git processes can be slower than fewer.

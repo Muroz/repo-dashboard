@@ -1,18 +1,23 @@
-# ADR-0042: A card's web page link is built only by remoteUrl.ts as a credential-free https URL and opened in the default browser by the main process
+---
+status: accepted
+date: 2026-12-02
+applies-to: [src/main/git/remoteUrl.ts, src/main/ipc/openExternal.ts, src/renderer/components/repoCard/**]
+relations:
+  - kind: related-to
+    adr: ADR-0004
+  - kind: related-to
+    adr: ADR-0026
+  - kind: related-to
+    adr: ADR-0002
+  - kind: related-to
+    adr: ADR-0006
+  - kind: related-to
+    adr: ADR-0043
+  - kind: related-to
+    adr: ADR-0049
+---
 
-Date: 2026-12-02
-Applies to: src/main/git/remoteUrl.ts, src/main/ipc/openExternal.ts, src/renderer/components/repoCard/**
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0004](0004-settings-and-notes-live-in-two-atomically-written-.md)
-- Related to [ADR-0026](0026-the-git-boundary-check-finds-remote-url-parsing-ou.md)
-- Related to [ADR-0002](0002-the-app-makes-no-network-requests-any-future-fetch.md)
-- Related to [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md)
-- Related to [ADR-0043](0043-issue-and-pull-request-counts-contact-only-github-.md)
-- Related to [ADR-0049](0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)
+# A card's web page link is built only by remoteUrl.ts as a credential-free https URL and opened in the default browser by the main process
 
 ## Context
 R-80 asks each card whose remote URL (R-17) maps to a web page to link to that page in the user's default browser. The link is built by `src/main/git/remoteUrl.ts` (R-61, ADR-0004 clause 7, ADR-0026). Embedded credentials are removed, and an SSH or scp-style remote opens its https page. Building the link must make no network request (R-30, ADR-0002). The remote URL comes from a hostile repo (ADR-0006 clause 1). Without a decision, a contributor could parse the remote in the renderer, keep the credentials in the link, or pass a `file:`, `ext::` or `javascript:` value to the browser. A link built for one scan could also open after the repo's remote changed.

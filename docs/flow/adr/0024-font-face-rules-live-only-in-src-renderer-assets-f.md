@@ -1,13 +1,14 @@
-# ADR-0024: @font-face rules live only in src/renderer/assets/fonts/, beside the bundled font files
+---
+status: accepted
+date: 2026-12-01
+applies-to: [src/renderer/**/*.css, src/renderer/assets/fonts/**, scripts/check-renderer-boundaries.mts]
+relations:
+  - kind: amends
+    adr: ADR-0018
+    clauses: [2]
+---
 
-Date: 2026-12-01
-Applies to: src/renderer/**/*.css, src/renderer/assets/fonts/**, scripts/check-renderer-boundaries.mts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0018](0018-inter-ships-as-local-font-files-inside-the-app-bun.md) clause 2
+# @font-face rules live only in src/renderer/assets/fonts/, beside the bundled font files
 
 ## Context
 R-59, feedback item 2. The requirement allows `@font-face` only under `src/renderer/assets/fonts/`. ADR-0018 clause 2 puts the rules in `src/renderer/styles/fonts.css`, so a check written to R-59 would fail on the file ADR-0018 requires. Keeping the face declarations next to the `.woff2` files and `OFL.txt` also keeps every relative `src` short and local. Without a check, a component stylesheet could add its own face, or a remote one, unnoticed.

@@ -1,14 +1,16 @@
-# ADR-0027: A stylelint rule, not a unit test, refuses any outline removal that has no matching :focus-visible ring
+---
+status: accepted
+date: 2026-12-01
+applies-to: [src/renderer/**, tools/stylelint/**]
+relations:
+  - kind: amends
+    adr: ADR-0017
+    clauses: [7]
+  - kind: related-to
+    adr: ADR-0023
+---
 
-Date: 2026-12-01
-Applies to: src/renderer/**, tools/stylelint/**
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0017](0017-every-style-value-comes-from-semantic-tokens-in-on.md) clause 7
-- Related to [ADR-0023](0023-every-var-name-in-the-renderer-names-a-custom-prop.md)
+# A stylelint rule, not a unit test, refuses any outline removal that has no matching :focus-visible ring
 
 ## Context
 R-62, feedback items 5 and 32, and the owner's note on T-044. ADR-0017 clause 7 forbids removing a control's focus outline without a `:focus-visible` ring. T-035 enforced this with a checker inside `test/unit/focusRing.static.test.ts`. That checker missed math functions that resolve to zero unless every argument was a literal zero. The owner chose option A for question 2: move the checker into a stylelint rule beside the token rules, delete the unit test, and evaluate math functions.

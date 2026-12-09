@@ -1,20 +1,28 @@
-# ADR-0047: Plugins are added only by hand, start disabled, run only after a review pinned to file hashes, and are spawned only by one main-process runner
+---
+status: accepted
+date: 2026-12-05
+applies-to: [src/main/plugins/**, src/renderer/views/**, src/preload/**, scripts/check-plugin-boundaries.mts]
+relations:
+  - kind: related-to
+    adr: ADR-0003
+  - kind: related-to
+    adr: ADR-0004
+  - kind: related-to
+    adr: ADR-0006
+  - kind: related-to
+    adr: ADR-0046
+  - kind: related-to
+    adr: ADR-0048
+  - kind: related-to
+    adr: ADR-0049
+  - kind: related-to
+    adr: ADR-0054
+  - kind: amended-by
+    adr: ADR-0057
+    clauses: [6, 9, 13, 14, 16]
+---
 
-Date: 2026-12-05
-Applies to: src/main/plugins/**, src/renderer/views/**, src/preload/**, scripts/check-plugin-boundaries.mts
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md)
-- Related to [ADR-0004](0004-settings-and-notes-live-in-two-atomically-written-.md)
-- Related to [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md)
-- Related to [ADR-0046](0046-plugin-protocol-version-0-lives-in-protocol-as-the.md)
-- Related to [ADR-0048](0048-the-network-and-read-only-lockdowns-bind-the-app-s.md)
-- Related to [ADR-0049](0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)
-- Related to [ADR-0054](0054-the-git-detail-pool-size-is-one-constant-from-4-to.md)
-- Amended by [ADR-0057](0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clauses 6, 9, 13, 14, 16
+# Plugins are added only by hand, start disabled, run only after a review pinned to file hashes, and are spawned only by one main-process runner
 
 ## Context
 R-91 to R-99 and R-101 (feedback items 3, 4 and 6, and owner answers 1 to 3) let the user run third-party executables with full user rights. Without a decision, the app could auto-load a `dashboard-plugin.json` that a hostile scanned repo ships, run `describe` from an unreviewed binary before the user agrees, keep running a plugin whose files changed after approval, or spawn plugins from a second code path without a timeout, an output cap or validation. It could also read the login shell for users who have no plugins. Any of these turns a scanned repo, or a swapped file, into code execution.

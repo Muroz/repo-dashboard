@@ -1,14 +1,16 @@
-# ADR-0039: Every fetch error on a card carries the Fetch on refresh help link, while only SSH publickey failures get their own message
+---
+status: accepted
+date: 2026-12-02
+applies-to: [src/main/git/fetch.ts, src/renderer/components/repoCard/**]
+relations:
+  - kind: amends
+    adr: ADR-0037
+    clauses: [1, 2]
+  - kind: related-to
+    adr: ADR-0038
+---
 
-Date: 2026-12-02
-Applies to: src/main/git/fetch.ts, src/renderer/components/repoCard/**
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0037](0037-only-an-ssh-publickey-failure-gets-a-friendly-fetc.md) clauses 1, 2
-- Related to [ADR-0038](0038-fetch-on-refresh-help-opens-the-bundled-readme-sec.md)
+# Every fetch error on a card carries the Fetch on refresh help link, while only SSH publickey failures get their own message
 
 ## Context
 Feedback item 2 and R-74 ask every fetch error a card shows to link to the same help as the Settings hint. Reworded R-72 says the same. ADR-0037 clauses 1 and 2 say that every failure other than `SSH_KEY` keeps its existing error result, and they define `SSH_KEY` without a link. The owner chose to link every fetch error under a new ADR (Q2 option A). That covers SSH publickey failures, other authentication failures including HTTPS, timeouts and other errors. Without this ADR, a contributor could add the link only to the friendly SSH message. Another could use the link as a reason to write new per-error messages, which ADR-0037 clause 3 still forbids.

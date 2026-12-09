@@ -1,17 +1,23 @@
-# ADR-0036: A fetch passes on the credential helpers, username and useHttpPath that the user's own config resolves for the remote's URL, and never a repo's
+---
+status: accepted
+date: 2026-12-01
+applies-to: [src/main/git/fetch.ts, src/main/git/repoFilters.ts]
+relations:
+  - kind: amends
+    adr: ADR-0008
+    clauses: [6]
+  - kind: amends
+    adr: ADR-0014
+    clauses: [1]
+  - kind: related-to
+    adr: ADR-0006
+  - kind: related-to
+    adr: ADR-0013
+  - kind: related-to
+    adr: ADR-0044
+---
 
-Date: 2026-12-01
-Applies to: src/main/git/fetch.ts, src/main/git/repoFilters.ts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0008](0008-git-fetch-runs-only-when-the-user-turns-on-fetch-o.md) clause 6
-- Amends [ADR-0014](0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md) clause 1
-- Related to [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md)
-- Related to [ADR-0013](0013-a-fetch-sets-git-allow-protocol-and-git-proxy-comma.md)
-- Related to [ADR-0044](0044-counts-requests-get-credentials-from-git-credentia.md)
+# A fetch passes on the credential helpers, username and useHttpPath that the user's own config resolves for the remote's URL, and never a repo's
 
 ## Context
 R-71 (feedback item 4) reports a bug: ADR-0008 clause 6 passes on only the unscoped `credential.helper`. As a result, a site-specific helper such as `credential.https://github.com.helper osxkeychain` is dropped, and private HTTPS fetches fail once a cached credential expires. ADR-0006 and ADR-0008 treat the scanned repo's config as hostile, and a URL-matched credential key can also come from that repo's local config. The owner chose `git config --get-urlmatch` against the system, global and XDG config only (Q4 A), passing on the helper list plus `username` and `useHttpPath` (Q5 A). Without a decision, a contributor could use git's full effective config and let a repo choose the program or account that serves the user's credentials.

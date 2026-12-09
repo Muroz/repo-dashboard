@@ -1,15 +1,19 @@
-# ADR-0010: The read-only allowlist accepts a capped log of the commits between HEAD and its upstream
+---
+status: accepted
+date: 2026-11-30
+applies-to: [src/main/git/allowlist.ts, src/main/git/commitsBetween.ts, src/main/git/runGit.ts]
+relations:
+  - kind: amends
+    adr: ADR-0001
+    clauses: [3]
+    note: adds one `log` shape.
+  - kind: related-to
+    adr: ADR-0006
+  - kind: related-to
+    adr: ADR-0011
+---
 
-Date: 2026-11-30
-Applies to: src/main/git/allowlist.ts, src/main/git/commitsBetween.ts, src/main/git/runGit.ts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md) clause 3: adds one `log` shape.
-- Related to [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md)
-- Related to [ADR-0011](0011-rungit-blocks-every-transport-so-a-promisor-remote-c.md)
+# The read-only allowlist accepts a capped log of the commits between HEAD and its upstream
 
 ## Context
 A card shows "1 ahead, 2 behind" but not which commits those are. QA asked to see them. ADR-0001 clause 3 allows only `log -1`.

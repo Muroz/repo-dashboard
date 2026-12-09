@@ -1,15 +1,20 @@
-# ADR-0028: When a repo's last linked worktree goes away, its worktree section and row state is forgotten
+---
+status: accepted
+date: 2026-12-01
+applies-to: [src/renderer/components/WorktreeSection.tsx, src/renderer/store/worktreeRowsStore.ts]
+relations:
+  - kind: related-to
+    adr: ADR-0019
+    clauses: [5]
+  - kind: related-to
+    adr: ADR-0020
+    clauses: [4]
+  - kind: related-to
+    adr: ADR-0028
+    clauses: [3]
+---
 
-Date: 2026-12-01
-Applies to: src/renderer/components/WorktreeSection.tsx, src/renderer/store/worktreeRowsStore.ts
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md) clause 5
-- Related to [ADR-0020](0020-worktree-rows-reuse-the-repo-card-s-detail-pipelin.md) clause 4
-- Related to [ADR-0028](0028-when-a-repo-s-last-linked-worktree-goes-away-its-w.md) clause 3
+# When a repo's last linked worktree goes away, its worktree section and row state is forgotten
 
 ## Context
 R-63, feedback item 6, and the owner's note on T-045. The owner chose option A for question 4. Today the store keeps a card's open worktree section after its worktrees vanish, so when they return the section reopens by itself. That changes the card's height without a user action, which ADR-0019 clause 5 forbids, and the store holds state for rows that no longer exist. While a repo still has a linked worktree, its section stays as the user left it, but an expanded row survives only while its worktree is still listed, as ADR-0028 clause 3 says. The T-033 run declined the fix as beyond its task.

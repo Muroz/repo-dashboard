@@ -1,15 +1,18 @@
-# ADR-0055: Protocol version 1 lives in protocol/ beside an unchanged version 0, and each plugin is validated only against the schemas of the version it declares
+---
+status: proposed
+date: 2026-12-06
+applies-to: [protocol/**, src/main/plugins/**, test/unit/protocolSchemas.test.ts, test/unit/pluginCheck.test.ts, test/unit/pluginRunner.test.ts, e2e/pluginJobs.spec.ts]
+relations:
+  - kind: amends
+    adr: ADR-0046
+    clauses: [1, 2, 7, 9]
+  - kind: related-to
+    adr: ADR-0057
+  - kind: related-to
+    adr: ADR-0058
+---
 
-Date: 2026-12-06
-Applies to: protocol/**, src/main/plugins/**, test/unit/protocolSchemas.test.ts, test/unit/pluginCheck.test.ts, test/unit/pluginRunner.test.ts, e2e/pluginJobs.spec.ts
-
-## Status
-Proposed
-
-## Relations
-- Amends [ADR-0046](0046-plugin-protocol-version-0-lives-in-protocol-as-the.md) clauses 1, 2, 7, 9
-- Related to [ADR-0057](0057-job-calls-go-through-the-one-runner-in-their-own-s.md)
-- Related to [ADR-0058](0058-decision-progress-and-thread-render-as-fixed-app-c.md)
+# Protocol version 1 lives in protocol/ beside an unchanged version 0, and each plugin is validated only against the schemas of the version it declares
 
 ## Context
 R-121 and R-122 add protocol version 1 (verbs `run`, `events`, `cancel`, `answer`, `message`; primitives `decision`, `progress`, `thread`; the `{ "run": "<action id>" }` target; actions in `describe`, R-123) while every version 0 plugin must keep working exactly as today (R-122, R-144). ADR-0046 clause 1 says phase 1 ships version 0, and clause 2 lists only the version 0 verbs and primitives. Feedback item 1 asks for an amendment so both versions sit side by side. R-140 extends `plugin-check` with a job check, and R-141 extends the example plugin with an offline sample job. Without a decision, three things go wrong. Version 1 files could be edited into the version 0 schemas, so a version 0 plugin would start accepting `run` targets or job verbs. Validation could pick the wrong schema set. And a plugin approved as version 0 could start declaring version 1, gaining background processes that the review screen (R-92) never showed.

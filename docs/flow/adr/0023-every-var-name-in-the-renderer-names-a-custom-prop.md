@@ -1,14 +1,16 @@
-# ADR-0023: Every var(--name) in the renderer names a custom property that some stylesheet declares
+---
+status: accepted
+date: 2026-12-01
+applies-to: [src/renderer/**, scripts/check-css-vars.mts]
+relations:
+  - kind: related-to
+    adr: ADR-0017
+    clauses: [1]
+  - kind: related-to
+    adr: ADR-0027
+---
 
-Date: 2026-12-01
-Applies to: src/renderer/**, scripts/check-css-vars.mts
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0017](0017-every-style-value-comes-from-semantic-tokens-in-on.md) clause 1
-- Related to [ADR-0027](0027-a-stylelint-rule-not-a-unit-test-refuses-any-outli.md)
+# Every var(--name) in the renderer names a custom property that some stylesheet declares
 
 ## Context
 R-58, feedback item 1. T-034 renamed `--motion-duration-normal` and missed some of the places that used it. Only review caught them, because a `var()` with an unknown name fails silently: the browser uses the fallback, or the initial value if there is none. The owner chose option A for question 1. Both CSS files and inline style strings in TSX are scanned. Only a stylesheet declaration defines a name. A fallback does not excuse an unknown name, and `style.setProperty` does not define one. Without a check, any later token rename can leave styles that quietly stop working.

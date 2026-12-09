@@ -1,17 +1,23 @@
-# ADR-0057: Job calls go through the one runner in their own small pool, may leave the plugin's own detached process running, and events polling of user-started running jobs is the only timer-driven plugin call
+---
+status: proposed
+date: 2026-12-06
+applies-to: [src/main/plugins/**, src/main/scan/**, src/main/persistence/jobStore.ts, src/renderer/views/Settings.tsx, scripts/check-plugin-boundaries.mts]
+relations:
+  - kind: amends
+    adr: ADR-0047
+    clauses: [6, 9, 13, 14, 16]
+  - kind: amends
+    adr: ADR-0054
+    clauses: [4]
+  - kind: related-to
+    adr: ADR-0055
+  - kind: related-to
+    adr: ADR-0056
+  - kind: related-to
+    adr: ADR-0058
+---
 
-Date: 2026-12-06
-Applies to: src/main/plugins/**, src/main/scan/**, src/main/persistence/jobStore.ts, src/renderer/views/Settings.tsx, scripts/check-plugin-boundaries.mts
-
-## Status
-Proposed
-
-## Relations
-- Amends [ADR-0047](0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clauses 6, 9, 13, 14, 16
-- Amends [ADR-0054](0054-the-git-detail-pool-size-is-one-constant-from-4-to.md) clause 4
-- Related to [ADR-0055](0055-protocol-version-1-lives-in-protocol-beside-an-unc.md)
-- Related to [ADR-0056](0056-records-of-jobs-the-user-started-live-in-a-third-a.md)
-- Related to [ADR-0058](0058-decision-progress-and-thread-render-as-fixed-app-c.md)
+# Job calls go through the one runner in their own small pool, may leave the plugin's own detached process running, and events polling of user-started running jobs is the only timer-driven plugin call
 
 ## Context
 R-96 (reworded) lets a version 1 plugin's `run` and `answer` leave the plugin's own detached process working after the runner's call returns. The app never spawns, tracks or kills that process, and jobs and their events live with the plugin. The requirement asks for an ADR that amends ADR-0047. R-99 (reworded) and R-129 make polling `events` for a job the user started the one exception to the never-on-a-timer rule. That rule is in ADR-0047 clause 13, not ADR-0048. R-130 and owner answer 1A run `events`, `answer`, `cancel` and `message` outside the git pool under their own small cap, while launch and Refresh keep sharing it. This conflicts with ADR-0047 clause 14 and ADR-0054 clause 4. R-127 and owner answer 4 block a second job only for the same action and the same input. R-131 covers cancelling. R-139 and answer 3A say that disabling stops polling and never sends `cancel`. R-92 (reworded) extends the review screen. R-101 (reworded) adds the needing-review job to the no-plugin exceptions. R-143 forbids setup checks at enable. Without this decision a contributor could add a timer for some other verb, put polls behind a scan, kill or track plugin processes, or let a double click start duplicate deliveries.

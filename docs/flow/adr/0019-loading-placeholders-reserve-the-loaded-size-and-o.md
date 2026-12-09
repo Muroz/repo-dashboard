@@ -1,23 +1,37 @@
-# ADR-0019: Loading placeholders reserve the loaded size, and only a user's expand or collapse changes a card's height, inline with a token-timed transition
+---
+status: accepted
+date: 2026-11-30
+applies-to: [src/renderer/components/**, e2e/layoutShift.spec.ts]
+relations:
+  - kind: related-to
+    adr: ADR-0003
+    clauses: [5, 6]
+  - kind: related-to
+    adr: ADR-0017
+  - kind: related-to
+    adr: ADR-0020
+  - kind: amended-by
+    adr: ADR-0022
+    clauses: [8]
+  - kind: related-to
+    adr: ADR-0028
+    clauses: [5]
+  - kind: related-to
+    adr: ADR-0037
+  - kind: related-to
+    adr: ADR-0041
+  - kind: related-to
+    adr: ADR-0045
+    clauses: [5, 6]
+  - kind: related-to
+    adr: ADR-0049
+  - kind: related-to
+    adr: ADR-0051
+  - kind: related-to
+    adr: ADR-0058
+---
 
-Date: 2026-11-30
-Applies to: src/renderer/components/**, e2e/layoutShift.spec.ts
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md) clauses 5, 6
-- Related to [ADR-0017](0017-every-style-value-comes-from-semantic-tokens-in-on.md)
-- Related to [ADR-0020](0020-worktree-rows-reuse-the-repo-card-s-detail-pipelin.md)
-- Amended by [ADR-0022](0022-the-layout-shift-test-lives-in-the-playwright-specs.md) clause 8
-- Related to [ADR-0028](0028-when-a-repo-s-last-linked-worktree-goes-away-its-w.md) clause 5
-- Related to [ADR-0037](0037-only-an-ssh-publickey-failure-gets-a-friendly-fetc.md)
-- Related to [ADR-0041](0041-project-types-are-detected-from-a-fixed-marker-fil.md)
-- Related to [ADR-0045](0045-every-dropdown-in-the-renderer-uses-one-shared-sel.md) clauses 5, 6
-- Related to [ADR-0049](0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)
-- Related to [ADR-0051](0051-the-scanner-upgrade-is-measured-first-by-a-committ.md)
-- Related to [ADR-0058](0058-decision-progress-and-thread-render-as-fixed-app-c.md)
+# Loading placeholders reserve the loaded size, and only a user's expand or collapse changes a card's height, inline with a token-timed transition
 
 ## Context
 R-54 requires placeholders for git details, worktree rows, commit lists and note previews to reserve the size of the content that replaces them, and the Refresh control to keep its size while busy, so nothing moves when content arrives. R-55 requires expanding sections to open inline with a short transition from the motion scale, pushing down only what is below, and to open without animation under macOS Reduce motion. Feedback item 2 says layout shifts a lot as content loads. ADR-0003 clauses 5 and 6 stream names first and details later, so each card fills in after it first appears, which causes the shifting unless placeholders match. Owner answer Q5 A chose reserved-size placeholders and inline expansion over fixed-height cards with dialogs.

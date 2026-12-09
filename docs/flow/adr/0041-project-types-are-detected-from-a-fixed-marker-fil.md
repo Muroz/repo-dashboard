@@ -1,16 +1,19 @@
-# ADR-0041: Project types are detected from a fixed marker-file table, and the type filter lists only detected types, updated when a scan ends
+---
+status: accepted
+date: 2026-12-02
+applies-to: [src/main/project/**, src/renderer/components/TypeFilter.tsx, src/renderer/selectors/**]
+relations:
+  - kind: related-to
+    adr: ADR-0017
+  - kind: related-to
+    adr: ADR-0019
+  - kind: related-to
+    adr: ADR-0006
+  - kind: related-to
+    adr: ADR-0049
+---
 
-Date: 2026-12-02
-Applies to: src/main/project/**, src/renderer/components/TypeFilter.tsx, src/renderer/selectors/**
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0017](0017-every-style-value-comes-from-semantic-tokens-in-on.md)
-- Related to [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md)
-- Related to [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md)
-- Related to [ADR-0049](0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)
+# Project types are detected from a fixed marker-file table, and the type filter lists only detected types, updated when a scan ends
 
 ## Context
 Reworded R-12 adds Swift, Java, Kotlin (its own badge), Ruby, PHP, .NET and Elixir, each detected from fixed marker files (Q5 option A). Reworded R-40 makes the filter list only the types found in scanned repos. That list updates only when a scan ends, because R-54 forbids controls moving while repos stream in (Q6 option A). A saved type that no scanned repo has stays shown as a selected toggle until the user clears it. Each type needs its own badge token (ADR-0017 clause 5, R-52). Without a decision, a contributor could add types to the filter live during a scan. They could silently drop a saved selection, keep a second hard-coded type list that drifts from detection, or read the contents of marker files from a hostile repo.

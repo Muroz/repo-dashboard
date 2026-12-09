@@ -1,18 +1,32 @@
-# ADR-0014: A fetch is refused when the repo's config sets an http or proxy key, so the repo can't reshape the connection that carries the user's credentials
+---
+status: accepted
+date: 2026-11-30
+applies-to: [src/main/git/fetch.ts, src/main/git/repoFilters.ts]
+relations:
+  - kind: amends
+    adr: ADR-0006
+    clauses: [7]
+    note: "`repoFilters.ts` may also read the repo's config files to find the keys in clause 1 below."
+  - kind: amends
+    adr: ADR-0006
+    clauses: [10]
+    note: adds the https connection settings a repo's config names to the list.
+  - kind: amends
+    adr: ADR-0008
+    clauses: [2]
+    note: a repo whose config sets one of these keys gets no fetch.
+  - kind: related-to
+    adr: ADR-0013
+  - kind: amended-by
+    adr: ADR-0033
+    clauses: [2]
+    note: "`rev-parse` still runs before a refused fetch, as ADR-0033 clause 1 records."
+  - kind: amended-by
+    adr: ADR-0036
+    clauses: [1]
+---
 
-Date: 2026-11-30
-Applies to: src/main/git/fetch.ts, src/main/git/repoFilters.ts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 7: `repoFilters.ts` may also read the repo's config files to find the keys in clause 1 below.
-- Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 10: adds the https connection settings a repo's config names to the list.
-- Amends [ADR-0008](0008-git-fetch-runs-only-when-the-user-turns-on-fetch-o.md) clause 2: a repo whose config sets one of these keys gets no fetch.
-- Related to [ADR-0013](0013-a-fetch-sets-git-allow-protocol-and-git-proxy-comma.md), whose Consequences leave the cookie file path open. This ADR closes it.
-- Amended by [ADR-0033](0033-a-refused-fetch-still-runs-rev-parse-and-the-fast-forward-tests-name-their-rows.md) clause 2: `rev-parse` still runs before a refused fetch, as ADR-0033 clause 1 records.
-- Amended by [ADR-0036](0036-a-fetch-passes-on-the-credential-helpers-username-.md) clause 1
+# A fetch is refused when the repo's config sets an http or proxy key, so the repo can't reshape the connection that carries the user's credentials
 
 ## Context
 A fetch over https passes the user's own credential helpers (ADR-0008 clause 6). A scanned repo's config can still change the connection those credentials travel over:

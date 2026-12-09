@@ -1,15 +1,23 @@
-# ADR-0015: The fast-forward drops `--no-recurse-submodules`, which git merge lacks, and switches off signature checks, autostash and submodule recursion with `-c`
+---
+status: accepted
+date: 2026-11-30
+applies-to: [src/main/ipc/fastForward.ts]
+relations:
+  - kind: amends
+    adr: ADR-0009
+    clauses: [2]
+    note: the merge shape loses `--no-recurse-submodules`.
+  - kind: amends
+    adr: ADR-0009
+    clauses: [6]
+    note: every merge passes three more `-c` options.
+  - kind: amends
+    adr: ADR-0006
+    clauses: [10]
+    note: adds `merge.verifySignatures` with `gpg.program` to the list of paths.
+---
 
-Date: 2026-11-30
-Applies to: src/main/ipc/fastForward.ts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0009](0009-a-branch-that-is-only-behind-its-upstream-may-be-f.md) clause 2: the merge shape loses `--no-recurse-submodules`.
-- Amends [ADR-0009](0009-a-branch-that-is-only-behind-its-upstream-may-be-f.md) clause 6: every merge passes three more `-c` options.
-- Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 10: adds `merge.verifySignatures` with `gpg.program` to the list of paths.
+# The fast-forward drops `--no-recurse-submodules`, which git merge lacks, and switches off signature checks, autostash and submodule recursion with `-c`
 
 ## Context
 Building the Update button (ADR-0009) on git 2.39 turned up three gaps.

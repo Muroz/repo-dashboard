@@ -1,20 +1,28 @@
-# ADR-0049: Plugins return data that the app draws as fixed primitives with its own components, as plain text except a restricted Markdown and strict Mermaid document
+---
+status: accepted
+date: 2026-12-05
+applies-to: [src/renderer/plugins/**, src/main/plugins/**, src/renderer/components/fetchHelpBlocks.ts]
+relations:
+  - kind: related-to
+    adr: ADR-0017
+  - kind: related-to
+    adr: ADR-0019
+  - kind: related-to
+    adr: ADR-0038
+  - kind: related-to
+    adr: ADR-0041
+  - kind: related-to
+    adr: ADR-0042
+  - kind: related-to
+    adr: ADR-0046
+  - kind: related-to
+    adr: ADR-0047
+  - kind: amended-by
+    adr: ADR-0058
+    clauses: [1, 9, 11]
+---
 
-Date: 2026-12-05
-Applies to: src/renderer/plugins/**, src/main/plugins/**, src/renderer/components/fetchHelpBlocks.ts
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0017](0017-every-style-value-comes-from-semantic-tokens-in-on.md)
-- Related to [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md)
-- Related to [ADR-0038](0038-fetch-on-refresh-help-opens-the-bundled-readme-sec.md)
-- Related to [ADR-0041](0041-project-types-are-detected-from-a-fixed-marker-fil.md)
-- Related to [ADR-0042](0042-a-card-s-web-page-link-is-built-only-by-remoteurl-.md)
-- Related to [ADR-0046](0046-plugin-protocol-version-0-lives-in-protocol-as-the.md)
-- Related to [ADR-0047](0047-plugins-are-added-only-by-hand-start-disabled-run-.md)
-- Amended by [ADR-0058](0058-decision-progress-and-thread-render-as-fixed-app-c.md) clauses 1, 9, 11
+# Plugins return data that the app draws as fixed primitives with its own components, as plain text except a restricted Markdown and strict Mermaid document
 
 ## Context
 R-102 to R-111 (feedback items 7 to 10, and owner answers 4 to 6) let plugins appear on cards, pages, the nav and Settings. Plugin strings may echo hostile repo content such as commit messages. Without a decision, a contributor could render plugin HTML, use a full Markdown library, open a link straight from the renderer, fetch Mermaid or render HTML labels, or let a plugin's badge resize a card in breach of ADR-0019. Each of these turns plugin output into script injection, network access or layout shift.

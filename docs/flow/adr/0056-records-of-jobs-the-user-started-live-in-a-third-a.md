@@ -1,14 +1,16 @@
-# ADR-0056: Records of jobs the user started live in a third atomically written jobs.json in userData, keeping every running or waiting job plus the last 20 finished per repo
+---
+status: proposed
+date: 2026-12-06
+applies-to: [src/main/persistence/**, src/main/plugins/**, test/unit/jobStore.test.ts]
+relations:
+  - kind: amends
+    adr: ADR-0004
+    clauses: [1]
+  - kind: related-to
+    adr: ADR-0057
+---
 
-Date: 2026-12-06
-Applies to: src/main/persistence/**, src/main/plugins/**, test/unit/jobStore.test.ts
-
-## Status
-Proposed
-
-## Relations
-- Amends [ADR-0004](0004-settings-and-notes-live-in-two-atomically-written-.md) clause 1
-- Related to [ADR-0057](0057-job-calls-go-through-the-one-runner-in-their-own-s.md)
+# Records of jobs the user started live in a third atomically written jobs.json in userData, keeping every running or waiting job plus the last 20 finished per repo
 
 ## Context
 R-126 requires the app to record each job the user started (id, plugin, action, input, repo or none, start time) so that it finds them again after a restart. The owner chose a separate file in userData under an ADR-0004 amendment (answer 2A). ADR-0004 clause 1 says userData holds exactly two files. R-126 caps the records per repo, and for no-repo jobs, at every running or waiting job plus the last 20 finished. R-139 keeps a disabled plugin's job records. R-144 says that with no version 1 plugin enabled nothing changes. R-96 says job events live with the plugin. Without a decision, job data could drift into the settings file, grow without limit, store plugin events or logs, or be written for users who never run a job.

@@ -1,14 +1,16 @@
-# ADR-0025: A lint check keeps theme detection out of the renderer
+---
+status: accepted
+date: 2026-12-01
+applies-to: [src/renderer/**, scripts/check-renderer-boundaries.mts]
+relations:
+  - kind: amends
+    adr: ADR-0017
+    clauses: [9]
+  - kind: related-to
+    adr: ADR-0035
+---
 
-Date: 2026-12-01
-Applies to: src/renderer/**, scripts/check-renderer-boundaries.mts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0017](0017-every-style-value-comes-from-semantic-tokens-in-on.md) clause 9
-- Related to [ADR-0035](0035-theme-preview-swatches-read-fixed-theme-preview-to.md)
+# A lint check keeps theme detection out of the renderer
 
 ## Context
 R-60, feedback item 3. Under ADR-0017 clauses 4 and 9, the main process picks the theme through `nativeTheme.themeSource`, and the renderer adds no listener of its own. T-031 relied on that, but only `test/unit/rendererNoThemeLogic.test.ts` and review guarded it. A `matchMedia('(prefers-color-scheme: dark)')` call or a `nativeTheme` reference in the renderer would split the theme logic between two processes.

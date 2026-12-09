@@ -1,14 +1,16 @@
-# ADR-0030: The settings list cap is checked inside the settings store's write queue
+---
+status: accepted
+date: 2026-12-01
+applies-to: [src/main/persistence/settingsStore.ts, src/main/persistence/writeQueue.ts, src/main/ipc/settingsHandlers.ts]
+relations:
+  - kind: related-to
+    adr: ADR-0004
+    clauses: [1, 2]
+  - kind: related-to
+    adr: ADR-0040
+---
 
-Date: 2026-12-01
-Applies to: src/main/persistence/settingsStore.ts, src/main/persistence/writeQueue.ts, src/main/ipc/settingsHandlers.ts
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0004](0004-settings-and-notes-live-in-two-atomically-written-.md) clauses 1, 2
-- Related to [ADR-0040](0040-repo-groups-live-in-the-settings-file-keyed-by-rea.md)
+# The settings list cap is checked inside the settings store's write queue
 
 ## Context
 R-65, feedback item 9. `src/main/ipc/settingsHandlers.ts` checks the size of the roots and ignore-pattern lists before queuing the write. Two concurrent or rapid adds can both pass that check and store a list longer than the cap.

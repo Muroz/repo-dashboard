@@ -1,18 +1,33 @@
-# ADR-0016: The fast-forward is refused when the repo's config could steer a filter from the user's own config, or puts the work tree outside the scanned folder
+---
+status: accepted
+date: 2026-11-30
+applies-to: [src/main/ipc/fastForward.ts, src/main/git/repoFilters.ts]
+relations:
+  - kind: amends
+    adr: ADR-0006
+    clauses: [7]
+    note: "`repoFilters.ts` also reads the repo's config files to find the update keys in clause 1."
+  - kind: amends
+    adr: ADR-0006
+    clauses: [10]
+    note: adds a filter from the user's own config, such as git-lfs, that reads the repo's config during the fast-forward's checkout.
+  - kind: amends
+    adr: ADR-0009
+    clauses: [5]
+    note: the app also refuses a repo that sets an update key or names another work tree.
+  - kind: amended-by
+    adr: ADR-0032
+    clauses: [3]
+  - kind: amended-by
+    adr: ADR-0033
+    clauses: [4]
+    note: ADR-0033 clause 2 names the filter, work-tree and subfolder rows, and its Consequences list every kind of update key that blocks a fast-forward.
+  - kind: related-to
+    adr: ADR-0033
+    clauses: [1]
+---
 
-Date: 2026-11-30
-Applies to: src/main/ipc/fastForward.ts, src/main/git/repoFilters.ts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 7: `repoFilters.ts` also reads the repo's config files to find the update keys in clause 1.
-- Amends [ADR-0006](0006-scanned-repos-are-untrusted-git-never-runs-a-progra.md) clause 10: adds a filter from the user's own config, such as git-lfs, that reads the repo's config during the fast-forward's checkout.
-- Amends [ADR-0009](0009-a-branch-that-is-only-behind-its-upstream-may-be-f.md) clause 5: the app also refuses a repo that sets an update key or names another work tree.
-- Amended by [ADR-0032](0032-the-fast-forward-is-refused-when-the-work-tree-is-.md) clause 3
-- Amended by [ADR-0033](0033-a-refused-fetch-still-runs-rev-parse-and-the-fast-forward-tests-name-their-rows.md) clause 4: ADR-0033 clause 2 names the filter, work-tree and subfolder rows, and its Consequences list every kind of update key that blocks a fast-forward.
-- Related to [ADR-0033](0033-a-refused-fetch-still-runs-rev-parse-and-the-fast-forward-tests-name-their-rows.md) clause 1
+# The fast-forward is refused when the repo's config could steer a filter from the user's own config, or puts the work tree outside the scanned folder
 
 ## Context
 ADR-0009 clause 5 refuses a repo whose own config defines a filter driver. A filter the user's global config defines still runs on every file the fast-forward checks out. git-lfs is the common one: `git lfs install` adds `filter.lfs.process` to the user's global config, and an upstream commit only needs a `.gitattributes` line to send files through it.

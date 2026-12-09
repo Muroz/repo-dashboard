@@ -1,16 +1,25 @@
-# ADR-0033: A refused fetch still runs `rev-parse` first, and the fast-forward test names its filter, work-tree and subfolder rows
+---
+status: accepted
+date: 2026-12-01
+applies-to: [src/main/ipc/fastForward.ts, src/main/git/fetch.ts, test/integration/fastForward.integration.test.ts]
+relations:
+  - kind: amends
+    adr: ADR-0014
+    clauses: [2]
+    note: "`runGit` runs `rev-parse` to find the repo's config files before it refuses a fetch."
+  - kind: amends
+    adr: ADR-0016
+    clauses: [4]
+    note: names the rows that "a row for each" means.
+  - kind: related-to
+    adr: ADR-0016
+    clauses: [1]
+  - kind: related-to
+    adr: ADR-0032
+    clauses: [2]
+---
 
-Date: 2026-12-01
-Applies to: src/main/ipc/fastForward.ts, src/main/git/fetch.ts, test/integration/fastForward.integration.test.ts
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0014](0014-a-fetch-is-refused-when-the-repo-s-config-sets-an-http.md) clause 2: `runGit` runs `rev-parse` to find the repo's config files before it refuses a fetch.
-- Amends [ADR-0016](0016-the-fast-forward-is-refused-when-the-repo-s-config-could-steer-a-global-filter-or-move-the-work-tree.md) clause 4: names the rows that "a row for each" means.
-- Related to [ADR-0016](0016-the-fast-forward-is-refused-when-the-repo-s-config-could-steer-a-global-filter-or-move-the-work-tree.md) clause 1, whose list of update keys this ADR repeats in full.
-- Related to [ADR-0032](0032-the-fast-forward-is-refused-when-the-work-tree-is-.md) clause 2, which added the subfolder row.
+# A refused fetch still runs `rev-parse` first, and the fast-forward test names its filter, work-tree and subfolder rows
 
 ## Context
 ADR-0014 clause 2 says `runGit` refuses a fetch "before it reads the credential helpers or starts git". To find the repo's `config` and `config.worktree`, `runGit` first runs `rev-parse --git-dir --git-common-dir` in the repo. So git does start once, with the read-only options every command gets, before a refused fetch. A reader who trusts the clause could miss that call when tracing what a hostile repo can reach.

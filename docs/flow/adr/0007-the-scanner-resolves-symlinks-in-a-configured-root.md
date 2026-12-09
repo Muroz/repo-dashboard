@@ -1,13 +1,15 @@
-# ADR-0007: The scanner resolves symlinks in a configured root path, and none below it
+---
+status: accepted
+date: 2026-11-28
+applies-to: [src/main/scan/**]
+relations:
+  - kind: amends
+    adr: ADR-0003
+    clauses: [1]
+    note: the scanner follows symlinks in the root path the user configured, but still follows none below the root.
+---
 
-Date: 2026-11-28
-Applies to: src/main/scan/**
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md) clause 1: the scanner follows symlinks in the root path the user configured, but still follows none below the root.
+# The scanner resolves symlinks in a configured root path, and none below it
 
 ## Context
 ADR-0003 clause 1 says the scanner never follows symbolic links. Read literally, that also covers the root path itself. Many real roots go through a symlink. On macOS, `/tmp` and `/var` are symlinks into `/private`, and users often link a folder such as `~/Coding` to another disk. Refusing those roots would make the scanner fail on common setups.

@@ -1,19 +1,26 @@
-# ADR-0051: The scanner upgrade is measured first by a committed benchmark, must list 100 repo names within 2 seconds, and stays inside ADR-0003's design unless a further ADR amends it
+---
+status: accepted
+date: 2026-12-05
+applies-to: [src/main/scan/**, scripts/bench-scan.mts]
+relations:
+  - kind: related-to
+    adr: ADR-0003
+  - kind: related-to
+    adr: ADR-0005
+  - kind: related-to
+    adr: ADR-0001
+  - kind: related-to
+    adr: ADR-0019
+  - kind: related-to
+    adr: ADR-0050
+  - kind: amended-by
+    adr: ADR-0052
+    clauses: [1, 3, 4]
+  - kind: related-to
+    adr: ADR-0054
+---
 
-Date: 2026-12-05
-Applies to: src/main/scan/**, scripts/bench-scan.mts
-
-## Status
-Accepted
-
-## Relations
-- Related to [ADR-0003](0003-main-process-fs-readdir-scanner-streams-repo-names.md)
-- Related to [ADR-0005](0005-scaling-upgrades-are-built-only-when-their-documen.md)
-- Related to [ADR-0001](0001-read-git-state-only-through-allowlisted-read-only-.md)
-- Related to [ADR-0019](0019-loading-placeholders-reserve-the-loaded-size-and-o.md)
-- Related to [ADR-0050](0050-the-100-repo-listing-e2e-check-fails-only-above-4-.md)
-- Amended by [ADR-0052](0052-the-scanner-upgrade-s-acceptance-target-is-scan-en.md) clauses 1, 3, 4
-- Related to [ADR-0054](0054-the-git-detail-pool-size-is-one-constant-from-4-to.md)
+# The scanner upgrade is measured first by a committed benchmark, must list 100 repo names within 2 seconds, and stays inside ADR-0003's design unless a further ADR amends it
 
 ## Context
 Feedback 1 says the ADR-0005 trigger has been hit, so the scanner upgrade is now due. The owner chose these answers:
