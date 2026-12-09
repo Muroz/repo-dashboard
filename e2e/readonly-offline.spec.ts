@@ -8,6 +8,8 @@
 // The last two cases cover plugins (ADR-0047 clause 16, ADR-0048 clause 4).
 // They also read a third log, named by `E2E_SPAWN_LOG`, with one line per
 // plugin or login shell process the app starts.
+// A final case after them checks that default settings leave out jobs too
+// (ADR-0056 clause 4, ADR-0057 clause 15).
 
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -549,5 +551,35 @@ test.describe('read-only and offline', () => {
     // Read after the app quits, so a process started at any point counts.
     expect(spawnsOf('plugin')).toEqual([]);
     expect(spawnsOf('shellEnv')).toEqual([]);
+  });
+
+  test('default settings: no jobs.json, no job UI, no plugin spawn', async () => {
+    // ADR-0056 clause 4 and ADR-0057 clause 15: with no version 1 plugin
+    // enabled, the app writes no job records, shows no job UI and makes no job
+    // call. Job calls go through the plugin runner, so the spawn log's
+    // `plugin` lines would show them.
+    const root = path.join(ws.base, 'repos');
+    buildFixtureTree(root, ws.configDir);
+    writeFixtureSettings(ws.userDataDir, { roots: [root] });
+    const app = await launchWithSpawnLog(ws);
+    try {
+      const page = await app.firstWindow();
+      await waitForListing(page, Object.values(FIXTURE_REPOS));
+      await refresh(page);
+      await waitForListing(page, Object.values(FIXTURE_REPOS));
+      await expect(page.getByTestId('repo-card')).toHaveCount(Object.values(FIXTURE_REPOS).length);
+      // The header renders, so a zero count below means the Jobs entry is missing.
+      await expect(page.locator('header').getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+      await expect(page.locator('header').getByText('Jobs', { exact: true })).toHaveCount(0);
+      // The slot's Jobs control and a waiting job's Open control.
+      const cards = page.getByTestId('repo-card');
+      await expect(cards.getByRole('button', { name: /Jobs/ })).toHaveCount(0);
+      await expect(cards.getByRole('link', { name: /Jobs/ })).toHaveCount(0);
+      await expect(page.getByTestId('waiting-job')).toHaveCount(0);
+    } finally {
+      await app.close();
+    }
+    expect(existsSync(path.join(ws.userDataDir, 'jobs.json'))).toBe(false);
+    expect(spawnsOf('plugin')).toEqual([]);
   });
 });
