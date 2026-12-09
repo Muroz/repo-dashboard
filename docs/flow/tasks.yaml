@@ -7563,7 +7563,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-141
-    status: todo
+    status: done
     title: "e2e: drive the example sample job through a decision and through a
       cancel, and check that the log box and card slot keep their height"
     description: Creates e2e/pluginJobs.spec.ts. With networking blocked, it runs

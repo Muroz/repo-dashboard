@@ -1,0 +1,134 @@
+// Drives the example plugin's offline sample job from a repo card, with
+// networking blocked: once through its decision and once through a cancel
+// (ADR-0055 clause 10). The job runs for about 2 seconds, then waits at a
+// decision whose options are Merge, Revise (which needs notes) and Discard.
+// Main polls a job's events once a second while the job is on screen
+// (ADR-0057 clause 9), so each step waits on what the page shows, never on a
+// fixed sleep.
+
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import {
+  SAMPLE_LABEL,
+  WAITING_TEXT,
+  buildPluginJobsFixture,
+  jobsSlot,
+  launchPluginJobsApp,
+  readNetLog,
+  startSampleJob,
+  waitForJobsCard,
+  type PluginJobsFixture,
+} from './fixtures/pluginJobsFixture';
+
+const TIMEOUT = 30_000;
+
+/** The job's page, a section named after the action that started the job. */
+const jobPage = (page: Page) => page.getByRole('region', { name: 'Run sample job', exact: true });
+
+test.describe('plugin jobs', () => {
+  let base: string;
+  let fixture: PluginJobsFixture;
+
+  test.beforeEach(async () => {
+    // realpath, because macOS temp folders sit behind a /var symlink.
+    base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-plugin-jobs-')));
+    fixture = await buildPluginJobsFixture(base);
+  });
+
+  test.afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  test('the sample job runs from the card, waits at its decision and finishes on Merge', async () => {
+    const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home'));
+    try {
+      await waitForJobsCard(page);
+      // ADR-0058 clause 4: the confirmation, then the form, then the run.
+      await startSampleJob(page);
+
+      // ADR-0058 clause 12: the waiting job takes the slot as a warning badge.
+      const waiting = jobsSlot(page).getByTestId('waiting-job');
+      await expect(waiting).toContainText('waits at', { timeout: TIMEOUT });
+      await expect(waiting).toContainText(WAITING_TEXT);
+      await waiting.getByRole('button', { name: `Open ${WAITING_TEXT}`, exact: true }).click();
+
+      const job = jobPage(page);
+      const decision = job.getByRole('region', { name: 'Finish the sample job', exact: true });
+      await expect(decision).toBeVisible();
+      const option = (label: string) => decision.getByRole('button', { name: label, exact: true });
+      const notes = decision.getByLabel('Notes', { exact: true });
+
+      // ADR-0058 clause 6: Revise needs notes, and blank notes count as empty.
+      await expect(option('Merge')).toBeEnabled();
+      await expect(option('Revise')).toBeDisabled();
+      await notes.fill('   ');
+      await expect(option('Revise')).toBeDisabled();
+      await notes.fill('one more pass');
+      await expect(option('Revise')).toBeEnabled();
+      await notes.fill('');
+      await expect(option('Revise')).toBeDisabled();
+
+      // ADR-0058 clause 7: a sent answer disables every option.
+      await option('Merge').click();
+      for (const label of ['Merge', 'Revise', 'Discard']) await expect(option(label)).toBeDisabled();
+
+      const outcome = job.getByRole('region', { name: 'Outcome', exact: true });
+      await expect(outcome.locator('p')).toHaveText(['Done', `Merged "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
+      // The plugin's echo of the answer is the thread's last message, and the
+      // outcome comes after the whole thread.
+      await expect(job.getByRole('list', { name: 'Messages' }).locator(':scope > li').last()).toContainText('Your answer');
+      expect(await job.evaluate((section) => section.lastElementChild?.getAttribute('aria-label'))).toBe('Outcome');
+
+      expect(networkUrls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+    expect(readNetLog(fixture)).toEqual([]);
+  });
+
+  test('a cancelled sample job shows Cancelling… and ends as cancelled in the repo job list', async () => {
+    // Five times slower, the job reaches its decision after about 10 seconds,
+    // so Cancel always lands while the job still runs.
+    const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home'), 5);
+    try {
+      await waitForJobsCard(page);
+      await startSampleJob(page);
+
+      // The run's record gives the card its Jobs control.
+      await jobsSlot(page).getByRole('button', { name: 'Jobs', exact: true }).click();
+      const rows = page.getByTestId('job-row');
+      await expect(rows).toHaveCount(1);
+      await rows.getByRole('button').click();
+
+      // ADR-0058 clause 8, on a job that still runs: its progress shows and it
+      // has not reached its decision.
+      const job = jobPage(page);
+      await expect(job.getByLabel('Log', { exact: true })).toBeVisible();
+      await expect(job.getByRole('region', { name: 'Finish the sample job', exact: true })).toHaveCount(0);
+      await job.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(job.getByText('Cancel this job?', { exact: true })).toBeVisible();
+      await job.getByRole('button', { name: 'Cancel job', exact: true }).click();
+      await expect(job.getByRole('status').filter({ hasText: 'Cancelling…' })).toBeVisible();
+
+      const outcome = job.getByRole('region', { name: 'Outcome', exact: true });
+      await expect(outcome.locator('p')).toHaveText(['Cancelled', `Cancelled "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
+      await expect(job.getByText('Cancelling…')).toHaveCount(0);
+
+      // ADR-0058 clause 13: the repo's job list shows the job as finished.
+      await job.getByRole('button', { name: 'Back', exact: true }).click();
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText('Run sample job');
+      await expect(rows).toContainText('Cancelled');
+      // The cancelled job never waits, so the card shows no waiting badge.
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      await expect(jobsSlot(page).getByTestId('waiting-job')).toHaveCount(0);
+
+      expect(networkUrls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+    expect(readNetLog(fixture)).toEqual([]);
+  });
+});

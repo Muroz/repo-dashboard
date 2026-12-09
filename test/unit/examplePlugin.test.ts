@@ -415,6 +415,38 @@ describe('example plugin sample job', () => {
     expect(statSync(join(fakeHome, '.repo-dashboard-example-plugin')).mode & 0o777).toBe(0o700);
   });
 
+  // Each row is an EXAMPLE_PLUGIN_TIME_SCALE value and the scale the plugin
+  // should use. The decision is due at 2000 ms times the scale.
+  it.each([
+    [undefined, 1],
+    ['', 1],
+    ['1', 1],
+    ['3', 3],
+    ['100', 100],
+    ['0.5', 1],
+    ['0', 1],
+    ['-3', 1],
+    ['101', 1],
+    ['slow', 1],
+    ['Infinity', 1],
+  ])('EXAMPLE_PLUGIN_TIME_SCALE=%j stretches the sample job %ix', (scaleEnv, scale) => {
+    const stateDir = tempDir();
+    const env: NodeJS.ProcessEnv = { ...process.env, EXAMPLE_PLUGIN_STATE_DIR: stateDir, EXAMPLE_PLUGIN_TIME_SCALE: scaleEnv };
+    if (scaleEnv === undefined) delete env.EXAMPLE_PLUGIN_TIME_SCALE;
+    const run = (...args: string[]) => {
+      const result = spawnSync(pluginPath, args, { encoding: 'utf8', env });
+      expect(result).toMatchObject({ status: 0, stderr: '' });
+      return result.stdout;
+    };
+    const { jobId } = JSON.parse(run('run', 'sample', '--repo', '/tmp/example-name', '--input', JSON.stringify({ label: 'demo' }))) as { jobId: string };
+    const kinds = () => run('events', '--job', jobId, '--after', '0').trim().split('\n').map((line) => (JSON.parse(line) as JobEvent).kind);
+
+    age(stateDir, jobId, 2000);
+    expect(kinds().includes('decision')).toBe(scale === 1);
+    age(stateDir, jobId, 2000 * (scale - 1));
+    expect(kinds().at(-1)).toBe('decision');
+  });
+
   /** Makes folder `dir` with exactly `mode`, which `mkdirSync` alone can't promise under a umask. */
   const folderWithMode = (mode: number) => (dir: string) => {
     mkdirSync(dir);

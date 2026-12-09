@@ -7,6 +7,9 @@
 // and pull request counts fail (ADR-0043 clause 8). The last two
 // cover the type filter: its toggles stay put through a Refresh (ADR-0041
 // clause 6), and their first appearance at a scan end doesn't move the list.
+// The two plugin job cases run the example plugin's sample job: its progress
+// log box keeps its height as lines arrive (ADR-0058 clause 9), and the card
+// slot keeps its height when the waiting badge takes it (ADR-0058 clause 12).
 // `layoutShift.ts` holds the recorders and the rules.
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,6 +31,13 @@ import {
   writeExamplePluginSettings,
 } from './fixtures/buildFixtures';
 import {
+  buildPluginJobsFixture,
+  jobsSlot,
+  launchPluginJobsApp,
+  startSampleJob,
+  waitForJobsCard,
+} from './fixtures/pluginJobsFixture';
+import {
   findLayoutShifts,
   findToggleChanges,
   recordLayout,
@@ -40,6 +50,11 @@ const APP_DIR = path.resolve(__dirname, '..');
 
 type Recorder = Window & { __layoutSamples?: LayoutSample[]; __layoutPhase?: 'scan' | 'refresh' };
 type ToggleRecorder = Window & { __toggleSamples?: ToggleSample[] };
+interface HeightSample {
+  height: number;
+  children: number;
+}
+type HeightRecorder = Window & { __heightSamples?: HeightSample[] };
 
 /** The types of the toggles the type filter shows, left to right. */
 async function toggleTypes(page: Page): Promise<string[]> {
@@ -373,6 +388,83 @@ test.describe('layout shift', () => {
 
       const tops = samples.map((sample) => sample.entries[0]!.box.y);
       expect(tops.filter((top) => Math.abs(top - tops[0]!) > 0.5)).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  /**
+   * Records the height of the first element matching `selector` after every
+   * DOM change, with the number of child elements it holds, into
+   * `window.__heightSamples`. The callback is an anonymous function, so the
+   * TypeScript transform adds no `__name` call that the page lacks.
+   */
+  async function recordHeights(page: Page, selector: string): Promise<void> {
+    await page.evaluate((watched) => {
+      const samples: HeightSample[] = [];
+      (window as HeightRecorder).__heightSamples = samples;
+      new MutationObserver(function () {
+        const element = document.querySelector(watched);
+        if (element !== null) samples.push({ height: element.getBoundingClientRect().height, children: element.childElementCount });
+      }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+    }, selector);
+  }
+
+  const heightSamples = (page: Page): Promise<HeightSample[]> =>
+    page.evaluate(() => (window as HeightRecorder).__heightSamples ?? []);
+
+  // ADR-0058 clause 9: the log box's height comes from a token, so new lines
+  // scroll inside it.
+  test('the progress log box keeps its height while the sample job writes log lines', async () => {
+    const fixture = await buildPluginJobsFixture(base);
+    // Five times slower, the job writes its log lines about a second apart and
+    // reaches its decision after about 10 seconds, so the job page shows while
+    // lines still arrive even on a loaded machine.
+    const { app, page } = await launchPluginJobsApp(fixture, path.join(base, 'home'), 5);
+    try {
+      await waitForJobsCard(page);
+      await recordHeights(page, 'pre[aria-label="Log"]');
+      await startSampleJob(page);
+      await jobsSlot(page).getByRole('button', { name: 'Jobs', exact: true }).click();
+      await page.getByTestId('job-row').getByRole('button').click();
+      // By the decision, the job has written every log line.
+      await expect(page.getByRole('region', { name: 'Finish the sample job', exact: true })).toBeVisible({ timeout: 60_000 });
+
+      const samples = await heightSamples(page);
+      const lines = samples.map((sample) => sample.children);
+      // The recorder saw the box before and after some lines arrived.
+      expect(new Set(lines).size, `line counts seen: ${lines.join(', ')}`).toBeGreaterThan(1);
+      expect(Math.max(...lines)).toBeGreaterThan(0);
+      const heights = samples.map((sample) => sample.height);
+      expect(Math.min(...heights), 'the box has a height').toBeGreaterThan(0);
+      expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(0.5);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // ADR-0058 clause 12: the waiting badge replaces the plugin's badge and
+  // actions in a slot whose height comes from a token.
+  test('the card slot keeps its height when the waiting badge appears', async () => {
+    const fixture = await buildPluginJobsFixture(base);
+    const { app, page } = await launchPluginJobsApp(fixture, path.join(base, 'home'));
+    try {
+      await waitForJobsCard(page);
+      const slot = jobsSlot(page);
+      const before = await slot.boundingBox();
+      expect(before, 'the slot before the run').not.toBeNull();
+      await recordHeights(page, '[data-testid="plugin-card-slot"]');
+
+      await startSampleJob(page);
+      await expect(slot.getByTestId('waiting-job')).toContainText('waits at', { timeout: 30_000 });
+      const after = await slot.boundingBox();
+      expect(after, 'the slot with the waiting badge').not.toBeNull();
+      expect(Math.abs(after!.height - before!.height)).toBeLessThanOrEqual(0.5);
+
+      // No height in between differed either.
+      const heights = (await heightSamples(page)).map((sample) => sample.height);
+      expect(heights.length, 'samples during the run').toBeGreaterThan(0);
+      expect(heights.filter((height) => Math.abs(height - before!.height) > 0.5)).toEqual([]);
     } finally {
       await app.close();
     }

@@ -236,13 +236,25 @@ function append(state, at, payload) {
   state.events.push(event);
 }
 
+/**
+ * How many times slower than `TIMELINE` the job runs: `EXAMPLE_PLUGIN_TIME_SCALE`
+ * when it is a number from 1 to 100, and 1 otherwise. A test that must see the
+ * job before its decision sets it. Every call of a job must see the same value,
+ * because each call works out the job's events from its start time.
+ */
+function timeScale() {
+  const scale = Number(process.env.EXAMPLE_PLUGIN_TIME_SCALE);
+  return scale >= 1 && scale <= 100 ? scale : 1;
+}
+
 /** Adds the timeline steps, and the `done` that follows an answer, that are due by `until`. */
 function tick(state, until) {
   const { job } = state;
   if (state.finished) return;
-  while (state.step < TIMELINE.length && job.startedAt + TIMELINE[state.step][0] <= until) {
+  const scale = timeScale();
+  while (state.step < TIMELINE.length && job.startedAt + TIMELINE[state.step][0] * scale <= until) {
     const [offset, payload] = TIMELINE[state.step];
-    append(state, job.startedAt + offset, payload(job));
+    append(state, job.startedAt + offset * scale, payload(job));
     state.step += 1;
   }
   if (state.answer !== null && state.answer.at + ANSWER_TO_DONE_MS <= until) {
