@@ -7241,7 +7241,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-135
-    status: todo
+    status: done
     title: A job waiting at a decision takes the repo.card slot as a warning badge
       with Open, and the card reports its running jobs as visible
     description: Makes the fixed-height repo.card slot show a job waiting at a

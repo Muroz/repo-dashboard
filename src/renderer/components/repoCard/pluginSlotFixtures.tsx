@@ -3,8 +3,9 @@
 // would leave in the store.
 
 import { useSyncExternalStore, type ReactNode } from 'react';
-import type { PluginRunResult, PluginStatus } from '../../../shared/types';
+import type { PluginDecision, PluginJobRecord, PluginRunResult, PluginStatus } from '../../../shared/types';
 import { PluginCardProvider, type PluginCardContextValue } from '../../plugins/PluginCardSlot';
+import { applyPush, initialJobsState, jobsLoaded, type JobsState } from '../../store/jobsStore';
 import {
   createPluginStore,
   type EnabledPlugin,
@@ -71,18 +72,63 @@ export function pluginStoreWith(plugins: readonly EnabledPlugin[], results: read
   return store;
 }
 
+/** A job record on `repo`, from the `ship` action of `pluginPath` unless `extra` says otherwise. */
+export const jobRecord = (
+  pluginPath: string,
+  jobId: string,
+  repo: string,
+  extra: Partial<PluginJobRecord> = {},
+): PluginJobRecord => ({
+  pluginPath,
+  jobId,
+  actionId: 'ship',
+  input: {},
+  repo,
+  startedAt: '2026-12-01T09:00:00.000Z',
+  state: 'running',
+  ...extra,
+});
+
+export const decision = (title: string, jobName?: string): PluginDecision => ({
+  type: 'decision',
+  id: 'review',
+  title,
+  summary: 'Look at the diff.',
+  options: [{ id: 'approve', label: 'Approve' }],
+  ...(jobName === undefined ? {} : { jobName }),
+});
+
+/**
+ * The jobs state after main listed `records` and pushed each decision in
+ * `decisions`, keyed by job id, as the open decision of its waiting job.
+ */
+export function jobsWith(records: readonly PluginJobRecord[], decisions: Record<string, PluginDecision> = {}): JobsState {
+  let state = jobsLoaded(initialJobsState, records);
+  for (const record of records) {
+    const open = decisions[record.jobId];
+    if (open !== undefined) state = applyPush(state, { type: 'decision', key: record, decision: open });
+  }
+  return state;
+}
+
 const opensNothing: PluginCardContextValue['openPage'] = () => {};
 
 /** Gives the cards below it the store's live state, as `App` does. */
 export function PluginStoreProvider({
   store,
   openPage = opensNothing,
+  openJob,
   children,
 }: {
   store: PluginStore;
   openPage?: PluginCardContextValue['openPage'] | undefined;
+  openJob?: PluginCardContextValue['openJob'] | undefined;
   children: ReactNode;
 }) {
   const state = useSyncExternalStore(store.subscribe, store.getState);
-  return <PluginCardProvider value={{ state, openPage }}>{children}</PluginCardProvider>;
+  return (
+    <PluginCardProvider value={{ state, openPage, ...(openJob === undefined ? {} : { openJob }) }}>
+      {children}
+    </PluginCardProvider>
+  );
 }

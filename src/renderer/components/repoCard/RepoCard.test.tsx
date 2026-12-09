@@ -11,12 +11,14 @@ import type {
   HostCountsMessage,
   OpenersApi,
   OpenRepoPageResult,
+  PluginJobsApi,
   RepoEntry,
   RepoPageApi,
 } from '../../../shared/types';
 import { useGroups } from '../../hooks/useGroups';
 import type { PluginCardContextValue } from '../../plugins/PluginCardSlot';
 import { PLUGIN_ERROR_TITLES } from '../../plugins/PluginErrorCard';
+import { createJobsStore, JobsStoreProvider, type JobsState } from '../../store/jobsStore';
 import type { PluginStore } from '../../store/pluginStore';
 import type { NotesState } from '../../hooks/useNotes';
 import { UPSTREAM_COLORS } from '../../repo/upstreamColors';
@@ -35,8 +37,11 @@ import {
   PLUGIN_C,
   PluginStoreProvider,
   cardResult,
+  decision,
   enabled,
   failed,
+  jobRecord,
+  jobsWith,
   okStatus,
   pluginStoreWith,
   type PageResult,
@@ -1094,5 +1099,249 @@ describe('RepoCard plugin slot (ADR-0049 clauses 9 and 10)', () => {
     expect([...badge.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
     expect(within(slot).getByRole('button', { name: hostile }).textContent).toBe(hostile);
     expect(slot.querySelector('script')).toBeNull();
+  });
+});
+
+describe('RepoCard waiting jobs and visible jobs (ADR-0058 clause 12, ADR-0057 clause 9)', () => {
+  const repo = fx.cleanWithUpstream.id;
+  const SHIP = { id: 'ship', label: 'Ship it', scope: 'repo' as const };
+  const withShip = (path: string) => ({ ...enabled(path), actions: [SHIP] });
+
+  function renderWithJobs(
+    plugins: PluginStore,
+    jobs: JobsState,
+    {
+      setVisibleJobs = vi.fn(async () => {}),
+      withOpenJob = true,
+    }: { setVisibleJobs?: PluginJobsApi['setVisibleJobs']; withOpenJob?: boolean } = {},
+  ) {
+    const openJob = vi.fn<NonNullable<PluginCardContextValue['openJob']>>();
+    const store = createJobsStore({ listJobs: async () => [], onJobUpdate: () => () => {}, setVisibleJobs }, jobs);
+    const view = renderWithOpeners(
+      <JobsStoreProvider value={store}>
+        <PluginStoreProvider store={plugins} openJob={withOpenJob ? openJob : undefined}>
+          <RepoCard entry={fx.cleanWithUpstream} now={fx.NOW} />
+        </PluginStoreProvider>
+      </JobsStoreProvider>,
+    );
+    return { openJob, view, slot: screen.queryByTestId('plugin-card-slot') };
+  }
+
+  const waitingBadge = (slot: HTMLElement) => within(slot).getByTestId('waiting-job').querySelector('[data-tone]')!;
+
+  it("shows the decision's jobName and title as a warning badge, as text only", () => {
+    const hostile = '<img src=x>';
+    const { slot } = renderWithJobs(
+      pluginStoreWith([withShip(PLUGIN_A)]),
+      jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], {
+        'job-1': decision(`Review ${hostile}`, 'Nightly release'),
+      }),
+    );
+    const badge = waitingBadge(slot!);
+    expect(badge.textContent).toBe(`Nightly release waits at Review ${hostile}`);
+    expect(badge.getAttribute('data-tone')).toBe('warning');
+    expect([...badge.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+    expect(slot!.querySelector('img')).toBeNull();
+  });
+
+  it.each<[string, string | undefined, string]>([
+    ['no jobName', undefined, 'Ship it'],
+    ['an empty jobName', '', 'Ship it'],
+    ['a blank jobName', ' \t\n', 'Ship it'],
+    ['a jobName', 'Nightly', 'Nightly'],
+    ['a jobName with spaces around it', ' Nightly ', ' Nightly '],
+  ])("names the job for a decision with %s, using the action's label when the name is missing or blank", (_case, jobName, name) => {
+    const jobs = jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], { 'job-1': decision('Review', jobName) });
+    const { slot } = renderWithJobs(pluginStoreWith([withShip(PLUGIN_A)]), jobs);
+    expect(waitingBadge(slot!).textContent).toBe(`${name} waits at Review`);
+  });
+
+  it("falls back to the action id when the action is no longer declared and the decision has no jobName", () => {
+    const jobs = jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], { 'job-1': decision('Review') });
+    const { slot } = renderWithJobs(pluginStoreWith([enabled(PLUGIN_A)]), jobs);
+    expect(waitingBadge(slot!).textContent).toBe('ship waits at Review');
+  });
+
+  it("opens that job's thread by plugin path and job id from the badge's Open action", async () => {
+    const { slot, openJob } = renderWithJobs(
+      pluginStoreWith([withShip(PLUGIN_A)]),
+      jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], { 'job-1': decision('Review') }),
+    );
+    await act(async () => void fireEvent.click(within(slot!).getByRole('button', { name: 'Open Ship it waits at Review' })));
+    expect(openJob.mock.calls).toEqual([[PLUGIN_A, 'job-1']]);
+    cleanup();
+
+    // A slot with no way to open a job shows the badge without Open.
+    const { slot: noOpen } = renderWithJobs(
+      pluginStoreWith([withShip(PLUGIN_A)]),
+      jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], { 'job-1': decision('Review') }),
+      { withOpenJob: false },
+    );
+    expect(waitingBadge(noOpen!).textContent).toBe('Ship it waits at Review');
+    expect(within(noOpen!).queryByRole('button', { name: /^Open Ship it/ })).toBeNull();
+  });
+
+  it('takes the slot ahead of two status badges, which both count in +2', async () => {
+    const plugins = pluginStoreWith(
+      [withShip(PLUGIN_A), enabled(PLUGIN_B)],
+      [cardResult(PLUGIN_A, repo, okStatus('Alpha')), cardResult(PLUGIN_B, repo, okStatus('Bravo'))],
+    );
+    const { slot } = renderWithJobs(
+      plugins,
+      jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], { 'job-1': decision('Review') }),
+    );
+    expect(waitingBadge(slot!).textContent).toBe('Ship it waits at Review');
+    expect(within(slot!).queryByText('Alpha')).toBeNull();
+    expect(within(slot!).queryByText('Bravo')).toBeNull();
+    await act(async () => void fireEvent.click(within(slot!).getByRole('button', { name: '+2' })));
+    const items = within(screen.getByRole('dialog', { name: 'More plugins' })).getAllByTestId('more-plugin');
+    expect(items.map((item) => item.firstElementChild?.textContent)).toEqual(['Alpha', 'Bravo']);
+  });
+
+  it('shows the waiting job with the newer startedAt and counts the other in +N', async () => {
+    const plugins = pluginStoreWith([withShip(PLUGIN_A), enabled(PLUGIN_B)], [cardResult(PLUGIN_A, repo, okStatus('Alpha'))]);
+    const { slot, openJob } = renderWithJobs(
+      plugins,
+      jobsWith(
+        [
+          jobRecord(PLUGIN_A, 'older', repo, { state: 'waiting', startedAt: '2026-12-01T08:00:00.000Z' }),
+          jobRecord(PLUGIN_B, 'newer', repo, { state: 'waiting', startedAt: '2026-12-01T10:00:00.000Z' }),
+        ],
+        { older: decision('Old question', 'Older job'), newer: decision('New question', 'Newer job') },
+      ),
+    );
+    expect(waitingBadge(slot!).textContent).toBe('Newer job waits at New question');
+    await act(async () => void fireEvent.click(within(slot!).getByRole('button', { name: '+2' })));
+    const dialog = screen.getByRole('dialog', { name: 'More waiting jobs and plugins' });
+    const waiting = within(dialog).getAllByTestId('more-waiting-job');
+    expect(waiting.map((item) => item.querySelector('[data-tone]')?.textContent)).toEqual(['Older job waits at Old question']);
+    expect(within(dialog).getAllByTestId('more-plugin').map((item) => item.firstElementChild?.textContent)).toEqual(['Alpha']);
+    await act(async () => void fireEvent.click(within(waiting[0]!).getByRole('button', { name: 'Open Older job waits at Old question' })));
+    expect(openJob.mock.calls).toEqual([[PLUGIN_A, 'older']]);
+  });
+
+  it("names the +N dialog after waiting jobs alone when no plugin is behind it", async () => {
+    const { slot } = renderWithJobs(
+      pluginStoreWith([withShip(PLUGIN_A)]),
+      jobsWith(
+        [
+          jobRecord(PLUGIN_A, 'one', repo, { state: 'waiting', startedAt: '2026-12-01T08:00:00.000Z' }),
+          jobRecord(PLUGIN_A, 'two', repo, { state: 'waiting', startedAt: '2026-12-01T10:00:00.000Z' }),
+        ],
+        { one: decision('First'), two: decision('Second') },
+      ),
+    );
+    const more = within(slot!).getByRole('button', { name: '+1' });
+    expect(more.title).toBe('1 more');
+    await act(async () => void fireEvent.click(more));
+    expect(screen.getByRole('dialog', { name: 'More waiting jobs' })).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'More plugins' })).toBeNull();
+  });
+
+  it("doesn't let a disabled or needs-review plugin's waiting job take the slot", () => {
+    const plugins = pluginStoreWith([withShip(PLUGIN_A)], [cardResult(PLUGIN_A, repo, okStatus('Alpha'))]);
+    const jobs = jobsWith(
+      [
+        jobRecord(PLUGIN_A, 'own', repo, { state: 'waiting' }),
+        jobRecord(PLUGIN_C, 'disabled', repo, { state: 'waiting', startedAt: '2026-12-01T10:00:00.000Z' }),
+      ],
+      { own: decision('Mine'), disabled: decision('Not mine', 'Disabled job') },
+    );
+    const { slot } = renderWithJobs(plugins, jobs);
+    expect(waitingBadge(slot!).textContent).toBe('Ship it waits at Mine');
+    // Only Alpha's status badge sits behind +N, not the disabled plugin's job.
+    expect(within(slot!).getByRole('button', { name: '+1' }).title).toBe('1 more plugin');
+    cleanup();
+
+    // A hash change keeps the plugin for review, which is not enabled.
+    plugins.applyResult(cardResult(PLUGIN_A, repo, failed('NEEDS_REVIEW', 'changed')));
+    plugins.setContributions([]);
+    const { slot: reviewSlot } = renderWithJobs(plugins, jobs);
+    expect(within(reviewSlot!).queryByTestId('waiting-job')).toBeNull();
+    expect(reviewSlot!.querySelector('[data-kind]')?.getAttribute('data-kind')).toBe('NEEDS_REVIEW');
+  });
+
+  it("reports the repo's running jobs of enabled plugins as visible while mounted, and drops them on unmount", async () => {
+    const setVisibleJobs = vi.fn<PluginJobsApi['setVisibleJobs']>(async () => {});
+    const jobs = jobsWith([
+      jobRecord(PLUGIN_A, 'running', repo),
+      jobRecord(PLUGIN_A, 'cancelling', repo, { state: 'cancelling' }),
+      jobRecord(PLUGIN_A, 'waiting', repo, { state: 'waiting' }),
+      jobRecord(PLUGIN_A, 'done', repo, { state: 'done' }),
+      jobRecord(PLUGIN_A, 'elsewhere', fx.dirty.id),
+      jobRecord(PLUGIN_C, 'disabled', repo),
+    ]);
+    const { view } = renderWithJobs(pluginStoreWith([withShip(PLUGIN_A)]), jobs, { setVisibleJobs });
+    await act(async () => {});
+    expect(setVisibleJobs.mock.calls).toEqual([
+      [
+        {
+          keys: [
+            { pluginPath: PLUGIN_A, jobId: 'cancelling' },
+            { pluginPath: PLUGIN_A, jobId: 'running' },
+          ],
+        },
+      ],
+    ]);
+    view.unmount();
+    await act(async () => {});
+    expect(setVisibleJobs.mock.calls.at(-1)).toEqual([{ keys: [] }]);
+    expect(setVisibleJobs).toHaveBeenCalledTimes(2);
+  });
+
+  it('updates the reported running jobs while the card stays mounted', async () => {
+    const setVisibleJobs = vi.fn<PluginJobsApi['setVisibleJobs']>(async () => {});
+    const first = jobRecord(PLUGIN_A, 'first', repo);
+    let push: Parameters<PluginJobsApi['onJobUpdate']>[0] = () => {};
+    const store = createJobsStore(
+      {
+        listJobs: async () => [first],
+        onJobUpdate: (listener) => {
+          push = listener;
+          return () => {};
+        },
+        setVisibleJobs,
+      },
+      jobsWith([first]),
+    );
+    store.start();
+    renderWithOpeners(
+      <JobsStoreProvider value={store}>
+        <PluginStoreProvider store={pluginStoreWith([withShip(PLUGIN_A)])}>
+          <RepoCard entry={fx.cleanWithUpstream} now={fx.NOW} />
+        </PluginStoreProvider>
+      </JobsStoreProvider>,
+    );
+    await act(async () => {});
+    expect(setVisibleJobs.mock.calls.at(-1)).toEqual([{ keys: [{ pluginPath: PLUGIN_A, jobId: 'first' }] }]);
+
+    await act(async () => {
+      push({ type: 'state', key: first, state: 'waiting' });
+      store.runReplied({ ok: true, jobId: 'second', job: jobRecord(PLUGIN_A, 'second', repo) });
+    });
+    expect(setVisibleJobs.mock.calls.at(-1)).toEqual([{ keys: [{ pluginPath: PLUGIN_A, jobId: 'second' }] }]);
+
+    await act(async () => void push({ type: 'state', key: { pluginPath: PLUGIN_A, jobId: 'second' }, state: 'done' }));
+    expect(setVisibleJobs.mock.calls.at(-1)).toEqual([{ keys: [] }]);
+  });
+
+  it('shows the slot for a waiting job even when no enabled plugin declares repo.card', () => {
+    const navOnly = { ...enabled(PLUGIN_A, [{ kind: 'nav.page' as const, id: 'overview', title: 'Overview', view: 'overview' }]), actions: [SHIP] };
+    const { slot } = renderWithJobs(
+      pluginStoreWith([navOnly]),
+      jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], { 'job-1': decision('Review') }),
+    );
+    expect(waitingBadge(slot!).textContent).toBe('Ship it waits at Review');
+  });
+
+  it('reports running jobs even when the repo has no slot to show', async () => {
+    const setVisibleJobs = vi.fn<PluginJobsApi['setVisibleJobs']>(async () => {});
+    const navOnly = enabled(PLUGIN_A, [{ kind: 'nav.page', id: 'overview', title: 'Overview', view: 'overview' }]);
+    const { slot } = renderWithJobs(pluginStoreWith([navOnly]), jobsWith([jobRecord(PLUGIN_A, 'running', repo)]), {
+      setVisibleJobs,
+    });
+    await act(async () => {});
+    expect(slot).toBeNull();
+    expect(setVisibleJobs.mock.calls).toEqual([[{ keys: [{ pluginPath: PLUGIN_A, jobId: 'running' }] }]]);
   });
 });

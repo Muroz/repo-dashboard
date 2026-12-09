@@ -118,7 +118,9 @@ export interface RepoCardProps {
  * buttons call the ones from `RepoPageProvider`, only when clicked. Its Group
  * select moves the repo through `GroupsProvider`. Its plugin slot reads the
  * plugin store and opens plugin pages through `PluginCardProvider`, only when
- * an action or a listed page is clicked. A worktree row reads its
+ * an action or a listed page is clicked. While mounted, the card reports the
+ * repo's running jobs of enabled plugins as visible through `JobsStoreProvider`,
+ * even when it shows no plugin slot. A worktree row reads its
  * details through `WorktreeRowsProvider`, only when expanded. The card shows the
  * remote URL as received: the main process strips credentials (ADR-0004 clause 7).
  *

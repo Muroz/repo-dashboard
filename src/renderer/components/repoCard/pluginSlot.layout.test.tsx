@@ -3,8 +3,10 @@
 // card's height (ADR-0049 clause 9, ADR-0019 clauses 1 to 3).
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OpenersApi, RepoEntry } from '../../../shared/types';
+import { createJobsStore, JobsStoreProvider } from '../../store/jobsStore';
 import type { PluginStore } from '../../store/pluginStore';
 import { NotesProvider } from '../EntryNote';
 import { FetchHelpProvider } from '../FetchHelpDialog';
@@ -17,8 +19,11 @@ import {
   PLUGIN_C,
   PluginStoreProvider,
   cardResult,
+  decision,
   enabled,
   failed,
+  jobRecord,
+  jobsWith,
   okStatus,
   pluginStoreWith,
 } from './pluginSlotFixtures';
@@ -89,14 +94,16 @@ const STATES: [string, () => PluginStore, RepoEntry][] = [
   ],
 ];
 
-function renderCard(store: PluginStore, entry: RepoEntry) {
+function renderCard(store: PluginStore, entry: RepoEntry, wrap: (card: ReactElement) => ReactElement = (card) => card) {
   render(
     <FetchHelpProvider>
       <OpenersProvider value={openers}>
         <NotesProvider value={{ status: 'ready', texts: new Map(), save: vi.fn() }}>
-          <PluginStoreProvider store={store}>
-            <RepoCard entry={entry} now={fx.NOW} />
-          </PluginStoreProvider>
+          {wrap(
+            <PluginStoreProvider store={store} openJob={() => {}}>
+              <RepoCard entry={entry} now={fx.NOW} />
+            </PluginStoreProvider>,
+          )}
         </NotesProvider>
       </OpenersProvider>
     </FetchHelpProvider>,
@@ -169,6 +176,34 @@ describe('the plugin card slot', () => {
     const message = screen.getByTitle(long('fatal: exit 1'));
     expect(message.scrollWidth).toBeGreaterThan(message.clientWidth);
     expect(getComputedStyle(message).textOverflow).toBe('ellipsis');
+  });
+
+  it('keeps the slot and the card at the same height with a waiting job ahead of the status badges', () => {
+    const [, data] = STATES.find(([name]) => name === 'data')!;
+    const expected = measure(data(), fx.cleanWithUpstream);
+    const jobs = jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], {
+      'job-1': decision(long('Review the generated diff'), long('Nightly release')),
+    });
+    const store = createJobsStore(null, jobs);
+    const renderWaiting = () =>
+      renderCard(data(), fx.cleanWithUpstream, (card) => <JobsStoreProvider value={store}>{card}</JobsStoreProvider>);
+
+    renderWaiting();
+    const slot = screen.getByTestId('plugin-card-slot');
+    const badge = within(slot).getByTestId('waiting-job').querySelector('[data-tone]') as HTMLElement;
+    expect(badge.textContent).toBe(`${long('Nightly release')} waits at ${long('Review the generated diff')}`);
+    expect(badge.scrollWidth).toBeGreaterThan(badge.clientWidth);
+    expect(getComputedStyle(badge).textOverflow).toBe('ellipsis');
+    expect(within(slot).getByRole('button', { name: '+3' })).toBeTruthy();
+    const sizes = { slot: slot.offsetHeight, card: screen.getByTestId('repo-card').offsetHeight };
+    expect(sizes).toEqual(expected);
+    const box = slot.getBoundingClientRect();
+    for (const child of slot.querySelectorAll('*')) {
+      const { top, bottom, height } = child.getBoundingClientRect();
+      if (height === 0) continue;
+      expect(top).toBeGreaterThanOrEqual(box.top);
+      expect(bottom).toBeLessThanOrEqual(box.bottom);
+    }
   });
 
   it('opens the +N dialog outside the card, so the card keeps its height', async () => {
