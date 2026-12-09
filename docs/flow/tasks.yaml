@@ -7605,7 +7605,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-142
-    status: todo
+    status: done
     title: "New default-settings e2e case: no jobs.json, no job UI and no job calls
       without an enabled v1 plugin"
     description: "Adds one test case with default settings to
