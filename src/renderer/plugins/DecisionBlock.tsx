@@ -10,22 +10,31 @@
 // the click until the job's next event, even across a remount (clause 7).
 // Once main accepts the answer, the store also keeps the choice and notes, so
 // the job's thread page can show them under the decision.
+//
+// When the job's action is cancellable, the decision the job waits on shows
+// the shared Cancel row under its options (ADR-0058 clause 8). The row stays
+// while the cancel runs, even after the job leaves `waiting`, and its fixed
+// height keeps the block the same height from Cancel to Cancelling… to a
+// failure (ADR-0019 clause 5). Once the user confirms, the options and notes
+// stay disabled, also when the cancel fails (clause 15).
 
 import { useId, useState, useSyncExternalStore } from 'react';
-import type { JobCallReply, PluginDecision, PluginJobsApi, PluginsApi } from '../../shared/types';
-import { initialJobsState, isAnswerPending, jobKey, latestOpenDecisionId, useJobsStore, type JobsState } from '../store/jobsStore';
+import type { PluginDecision, PluginJobState, PluginJobsApi, PluginsApi } from '../../shared/types';
+import {
+  initialJobsState,
+  isAnswerPending,
+  jobKey,
+  latestOpenDecisionId,
+  showsDecisionCancel,
+  useJobsStore,
+  type JobsState,
+} from '../store/jobsStore';
+import { CancelControl, useJobCancel } from './CancelControl';
 import { DocumentView } from './DocumentView';
-import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
+import { answerFailureCard, PluginErrorCard } from './PluginErrorCard';
 import './decisionBlock.css';
 
-type Failure = Extract<JobCallReply, { ok: false }>;
-
-/** The card for a failed answer. `answer` never returns `DUPLICATE`; if it did, it shows as refused. */
-export function answerFailureCard(reply: Failure): FailedPluginRunResult {
-  if (reply.kind === 'FAILED') return reply.error;
-  const kind = reply.kind === 'DUPLICATE' ? 'REFUSED' : reply.kind;
-  return { ok: false, kind, message: reply.message, stderr: '' };
-}
+export { answerFailureCard };
 
 /** The decision's `detail`, when it is a document primitive with Markdown. */
 function detailDocument(detail: unknown): { title?: string; markdown: string } | null {
@@ -43,15 +52,34 @@ export interface DecisionBlockProps {
   decision: PluginDecision;
   /** `window.repoDashboard.jobs.answer`. */
   answer: PluginJobsApi['answer'];
+  /** Whether the job's action is declared `cancellable`. Cancel shows only when it is. */
+  cancellable: boolean;
+  /** The job's state as the app last saw it. */
+  jobState: PluginJobState;
+  /** Whether the job's `done` event has arrived. */
+  done: boolean;
+  /** `window.repoDashboard.jobs.cancel`. Called only after the user confirms. */
+  cancel: PluginJobsApi['cancel'];
   /** `window.repoDashboard.plugins.openLink`, for links in the summary and detail. */
   openLink: PluginsApi['openLink'];
 }
 
-export function DecisionBlock({ pluginPath, jobId, decision, answer, openLink }: DecisionBlockProps) {
+export function DecisionBlock({
+  pluginPath,
+  jobId,
+  decision,
+  answer,
+  cancellable,
+  jobState,
+  done,
+  cancel,
+  openLink,
+}: DecisionBlockProps) {
   const store = useJobsStore();
   const state: JobsState = useSyncExternalStore(store?.subscribe ?? noStore, () => store?.getState() ?? initialJobsState);
   const [notes, setNotes] = useState('');
   const [confirming, setConfirming] = useState<string | null>(null);
+  const cancelControl = useJobCancel({ pluginPath, jobId, state: jobState, done, cancel, decisionId: decision.id });
   const titleId = useId();
   const notesId = useId();
 
@@ -60,7 +88,9 @@ export function DecisionBlock({ pluginPath, jobId, decision, answer, openLink }:
   const error = pending ? (state.jobs.get(jobKey(key))?.error ?? null) : null;
   if (error?.kind === 'STALE') return <PluginErrorCard result={answerFailureCard(error)} />;
 
-  const locked = store === null || pending || latestOpenDecisionId(state, key) !== decision.id;
+  const locked =
+    store === null || pending || cancelControl.cancelling || latestOpenDecisionId(state, key) !== decision.id;
+  const showCancel = cancellable && !cancelControl.stopped && showsDecisionCancel(state, key, decision.id);
   const discards = decision.discards ?? [];
   const requiresNotes = decision.requiresNotes ?? [];
   const notesMissing = notes.trim() === '';
@@ -119,13 +149,14 @@ export function DecisionBlock({ pluginPath, jobId, decision, answer, openLink }:
             key={option.id}
             type="button"
             className={index === 0 ? 'decision-main' : 'decision-secondary'}
-            disabled={locked || confirming !== null || blockedByNotes(option.id)}
+            disabled={locked || confirming !== null || cancelControl.confirming || blockedByNotes(option.id)}
             onClick={() => press(option.id)}
           >
             {option.label}
           </button>
         ))}
       </div>
+      {showCancel && <CancelControl control={cancelControl} disabled={locked || confirming !== null} />}
       {confirmOption !== undefined && !locked && (
         <div className="decision-confirm" role="group" aria-label="Confirm discarding work">
           <p className="decision-confirm-text">

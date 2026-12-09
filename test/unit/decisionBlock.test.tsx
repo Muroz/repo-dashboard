@@ -76,7 +76,19 @@ function waitingStore(open: PluginDecision | null = DECISION): { store: JobsStor
 const openLink = vi.fn<PluginsApi['openLink']>().mockResolvedValue({ ok: true });
 
 function show(store: JobsStore | null, answer: PluginJobsApi['answer'], decision: PluginDecision = DECISION) {
-  const block = <DecisionBlock pluginPath={PLUGIN} jobId="job-1" decision={decision} answer={answer} openLink={openLink} />;
+  const block = (
+    <DecisionBlock
+      pluginPath={PLUGIN}
+      jobId="job-1"
+      decision={decision}
+      answer={answer}
+      cancellable={false}
+      jobState="waiting"
+      done={false}
+      cancel={vi.fn<PluginJobsApi['cancel']>()}
+      openLink={openLink}
+    />
+  );
   return render(store === null ? block : <JobsStoreProvider value={store}>{block}</JobsStoreProvider>);
 }
 

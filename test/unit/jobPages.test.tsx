@@ -384,6 +384,28 @@ describe('JobThreadPage with events', () => {
     expect(within(items[2]!).getByText('looks good')).toBeTruthy();
   });
 
+  it("offers Cancel at a waiting cancellable job's decision and sends it through jobs.cancel", async () => {
+    const waiting = record('job-1', { state: 'waiting' });
+    const api = jobsApi();
+    showThread({ state: stateWith(waiting, [event(1, 'decision', { decision: DECISION })]), api });
+    await settle();
+    const decision = screen.getByRole('region', { name: 'Merge the branch?' });
+    fireEvent.click(within(decision).getByRole('button', { name: 'Cancel' }));
+    await act(async () => void fireEvent.click(within(decision).getByRole('button', { name: 'Cancel job' })));
+    expect(api.cancel.mock.calls).toEqual([[KEY]]);
+    expect(within(decision).getByRole('status').textContent).toBe('Cancelling…');
+    expect(within(decision).getByRole<HTMLButtonElement>('button', { name: 'Merge' }).disabled).toBe(true);
+  });
+
+  it("offers no Cancel at the decision of a waiting job whose action is not cancellable", async () => {
+    const waiting = record('job-1', { state: 'waiting', actionId: 'sync' });
+    showThread({ state: stateWith(waiting, [event(1, 'decision', { decision: DECISION })]) });
+    await settle();
+    const decision = screen.getByRole('region', { name: 'Merge the branch?' });
+    expect(within(decision).getByRole<HTMLButtonElement>('button', { name: 'Merge' }).disabled).toBe(false);
+    expect(within(decision).queryByRole('button', { name: 'Cancel' })).toBeNull();
+  });
+
   it('shows no answer when main refuses it', async () => {
     const waiting = record('job-1', { state: 'waiting' });
     const api = jobsApi({ answer: vi.fn(async () => ({ ok: false as const, kind: 'REFUSED' as const, message: 'no' })) });

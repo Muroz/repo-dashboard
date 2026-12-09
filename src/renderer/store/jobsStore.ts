@@ -43,6 +43,13 @@ export interface JobEntry {
   sentAnswer: { decisionId: string } | null;
   /** Set by `markCancelling`; cleared when a push brings a finished state. */
   cancelling: boolean;
+  /**
+   * The id of the decision the user cancelled the job from, or `null` when the
+   * cancel came from elsewhere. The store drops the open decision once the
+   * job leaves `waiting`, so this lets that decision keep showing its cancel
+   * state. Cleared with `cancelling`.
+   */
+  cancelDecisionId: string | null;
   /** The failure main returned for the latest answer, cancel or message; cleared by a success or the next event. */
   error: PluginJobFailure | null;
   /** The failure of main's latest `events` poll; cleared by the next event. */
@@ -117,6 +124,7 @@ function newEntry(job: PluginJobRecord): JobEntry {
     events: [],
     sentAnswer: null,
     cancelling: false,
+    cancelDecisionId: null,
     error: null,
     pollError: null,
     openDecision: null,
@@ -192,10 +200,18 @@ function keepLogs(events: PluginJobEvent[]): PluginJobEvent[] {
 
 function withState(entry: JobEntry, state: PluginJobState): JobEntry {
   const cancelling = entry.cancelling && !isFinishedState(state);
+  const cancelDecisionId = cancelling ? entry.cancelDecisionId : null;
   // A job that no longer waits has no open decision to answer.
   const openDecision = state === 'waiting' ? entry.openDecision : null;
-  if (entry.job.state === state && cancelling === entry.cancelling && openDecision === entry.openDecision) return entry;
-  return { ...entry, job: { ...entry.job, state }, cancelling, openDecision };
+  if (
+    entry.job.state === state &&
+    cancelling === entry.cancelling &&
+    cancelDecisionId === entry.cancelDecisionId &&
+    openDecision === entry.openDecision
+  ) {
+    return entry;
+  }
+  return { ...entry, job: { ...entry.job, state }, cancelling, cancelDecisionId, openDecision };
 }
 
 /**
@@ -315,11 +331,27 @@ export function answerAccepted(state: JobsState, key: PluginJobKey, decisionId: 
   });
 }
 
-/** Marks the job as cancelling, unless it already finished: nothing would clear the flag then. */
-export function cancelSent(state: JobsState, key: PluginJobKey): JobsState {
+/**
+ * Marks the job as cancelling, unless it already finished: nothing would clear
+ * the flag then. `decisionId` names the decision the user cancelled from.
+ */
+export function cancelSent(state: JobsState, key: PluginJobKey, decisionId: string | null = null): JobsState {
   return updateEntry(state, key, (entry) =>
-    isFinishedState(entry.job.state) ? entry : { ...entry, cancelling: true },
+    isFinishedState(entry.job.state) ? entry : { ...entry, cancelling: true, cancelDecisionId: decisionId },
   );
+}
+
+/**
+ * Whether the decision with `decisionId` shows the job's cancel control. While
+ * the job is cancelling, only the decision the user cancelled from shows it,
+ * until the job finishes. Otherwise the decision the waiting job waits on
+ * shows it.
+ */
+export function showsDecisionCancel(state: JobsState, key: PluginJobKey, decisionId: string): boolean {
+  const entry = state.jobs.get(jobKey(key));
+  if (entry === undefined) return false;
+  if (entry.cancelling) return entry.cancelDecisionId === decisionId;
+  return entry.job.state === 'waiting' && entry.openDecision?.id === decisionId;
 }
 
 /**
@@ -346,7 +378,8 @@ export interface JobsStore {
   answerAccepted(pluginPath: string, jobId: string, decisionId: string, answer: AcceptedAnswer): void;
   /** Applies a reply from `openJob`. */
   jobOpened(reply: OpenJobResult): void;
-  markCancelling(pluginPath: string, jobId: string): void;
+  /** `decisionId` names the decision the user cancelled from, when they did. */
+  markCancelling(pluginPath: string, jobId: string, decisionId?: string): void;
   callReplied(pluginPath: string, jobId: string, reply: JobCallReply): void;
   /**
    * Counts one more component showing the job. Returns a function that counts
@@ -423,7 +456,8 @@ export function createJobsStore(
     answerAccepted: (pluginPath, jobId, decisionId, answer) =>
       update(answerAccepted(state, { pluginPath, jobId }, decisionId, answer)),
     jobOpened: (reply) => update(jobOpened(state, reply)),
-    markCancelling: (pluginPath, jobId) => update(cancelSent(state, { pluginPath, jobId })),
+    markCancelling: (pluginPath, jobId, decisionId) =>
+      update(cancelSent(state, { pluginPath, jobId }, decisionId ?? null)),
     callReplied: (pluginPath, jobId, reply) => update(callReplied(state, { pluginPath, jobId }, reply)),
     reportVisible(key) {
       const id = jobKey(key);

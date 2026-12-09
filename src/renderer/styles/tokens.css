@@ -267,6 +267,11 @@
    * never changes as lines arrive.
    */
   --progress-log-height: calc(var(--row-height-sm) * 10);
+  /*
+   * A job's Cancel row in every state, from Cancel to a one-line error card,
+   * so a failed cancel keeps the block's height (ADR-0019 clause 5).
+   */
+  --job-cancel-row-height: var(--plugin-card-slot-height);
   /* The most space a job thread's messages take before they scroll (ADR-0058 clause 10). */
   --thread-messages-max-height: calc(var(--row-height-sm) * 24);
   /* One card in the Settings theme picker. */

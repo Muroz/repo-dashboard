@@ -74,6 +74,10 @@ function JobPrimitiveView({ primitive, job }: { primitive: JobPrimitive; job: Pl
           jobId={jobId}
           decision={primitive}
           answer={job.jobs.answer}
+          cancellable={job.cancellable}
+          jobState={job.state}
+          done={job.done}
+          cancel={job.jobs.cancel}
           openLink={job.openLink}
         />
       );

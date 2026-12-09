@@ -4,10 +4,17 @@
 // the one-line form (ADR-0049 clauses 2 and 3).
 
 import * as stylex from '@stylexjs/stylex';
-import type { PluginRunErrorKind, PluginRunResult } from '../../shared/types';
+import type { PluginJobFailure, PluginRunErrorKind, PluginRunResult } from '../../shared/types';
 import { Disclosure } from '../components/Disclosure';
 
 export type FailedPluginRunResult = Extract<PluginRunResult, { ok: false }>;
+
+/** The card for a failed job call. `answer` and `cancel` never return `DUPLICATE`; if one did, it shows as refused. */
+export function answerFailureCard(reply: PluginJobFailure): FailedPluginRunResult {
+  if (reply.kind === 'FAILED') return reply.error;
+  const kind = reply.kind === 'DUPLICATE' ? 'REFUSED' : reply.kind;
+  return { ok: false, kind, message: reply.message, stderr: '' };
+}
 
 /** The fixed title for each error kind. A `Record` makes a new kind fail the type check until it has a title. */
 export const PLUGIN_ERROR_TITLES: Record<PluginRunErrorKind, string> = {

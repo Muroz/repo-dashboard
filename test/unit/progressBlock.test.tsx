@@ -4,7 +4,7 @@
 // text, and offers Cancel with a confirmation for cancellable actions
 // (ADR-0058 clauses 2, 8, 9, 15 and 16).
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CancelRequest, JobCallReply, PluginJobRecord } from '../../src/shared/types';
@@ -241,27 +241,24 @@ describe('ProgressBlock cancel', () => {
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
   });
 
-  it('shows a failed reply in place and re-enables nothing', async () => {
-    const cancel = vi
-      .fn<(request: CancelRequest) => Promise<JobCallReply>>()
-      .mockResolvedValue({ ok: false, kind: 'STALE', message: '<i>gone</i>' });
+  it.each<[string, JobCallReply, string, string]>([
+    ['STALE', { ok: false, kind: 'STALE', message: '<i>gone</i>' }, 'Plugin view is out of date', '<i>gone</i>'],
+    ['REFUSED', { ok: false, kind: 'REFUSED', message: '<i>no</i>' }, 'Plugin could not be reviewed', '<i>no</i>'],
+    [
+      'FAILED',
+      { ok: false, kind: 'FAILED', error: { ok: false, kind: 'EXIT', message: 'plugin exited 1', stderr: 'x' } },
+      'Plugin exited with an error',
+      'plugin exited 1',
+    ],
+  ])('shows a %s reply as an error card in the Cancel row and re-enables nothing', async (_kind, reply, title, message) => {
+    const cancel = vi.fn<(request: CancelRequest) => Promise<JobCallReply>>().mockResolvedValue(reply);
     const { container } = render(<ProgressBlock {...props({ cancellable: true, cancel })} />);
     await confirm();
 
-    expect(screen.getByRole('alert').textContent).toBe('Cancel failed: <i>gone</i>');
+    const card = within(screen.getByRole('alert')).getByRole('group', { name: title });
+    expect(card.textContent).toBe(`${title}${message}`);
     expect(container.querySelector('i')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
-  });
-
-  it("shows a FAILED reply's error message", async () => {
-    const cancel = vi.fn<(request: CancelRequest) => Promise<JobCallReply>>().mockResolvedValue({
-      ok: false,
-      kind: 'FAILED',
-      error: { ok: false, kind: 'EXIT', message: 'plugin exited 1', stderr: '' },
-    });
-    render(<ProgressBlock {...props({ cancellable: true, cancel })} />);
-    await confirm();
-    expect(screen.getByRole('alert').textContent).toBe('Cancel failed: plugin exited 1');
   });
 
   it('shows a failure when the call itself rejects', async () => {

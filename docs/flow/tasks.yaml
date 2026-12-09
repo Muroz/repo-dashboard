@@ -7796,7 +7796,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-146
-    status: todo
+    status: done
     title: Cancel a job that waits at a decision
     description: "R-131 lets the user cancel a running or waiting job. The app
       draws Cancel only in the ProgressBlock, which JobThreadPage hides once a

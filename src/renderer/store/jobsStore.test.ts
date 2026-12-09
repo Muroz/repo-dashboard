@@ -25,6 +25,7 @@ import {
   latestOpenDecisionId,
   LOG_EVENTS_KEPT,
   runReplied,
+  showsDecisionCancel,
   useReportVisibleJob,
   type JobEntry,
   type JobPush,
@@ -425,9 +426,45 @@ describe('a cancel', () => {
     const held = cancelSent(
       runReplied(initialJobsState, { ok: true, jobId: 'job-1', job: record({ state: 'cancelling' }) }),
       KEY,
+      'gate',
     );
     const next = applyPush(held, { type: 'state', key: KEY, state });
-    expect(next.jobs.get(jobKey(KEY))).toMatchObject({ cancelling: expected, job: { state } });
+    expect(next.jobs.get(jobKey(KEY))).toMatchObject({
+      cancelling: expected,
+      cancelDecisionId: expected ? 'gate' : null,
+      job: { state },
+    });
+  });
+
+  it('records the decision it came from, or none', () => {
+    const { store } = heldStore();
+    store.markCancelling(PLUGIN, 'job-1');
+    expect(store.getState().jobs.get(jobKey(KEY))?.cancelDecisionId).toBeNull();
+    store.markCancelling(PLUGIN, 'job-1', 'gate');
+    expect(store.getState().jobs.get(jobKey(KEY))?.cancelDecisionId).toBe('gate');
+  });
+});
+
+describe('showsDecisionCancel', () => {
+  const GATE: PluginDecision = { type: 'decision', id: 'gate', title: 'Gate', summary: 'S', options: [] };
+  const waiting = () =>
+    applyPush(runReplied(initialJobsState, { ok: true, jobId: 'job-1', job: record({ state: 'waiting' }) }), {
+      type: 'decision',
+      key: KEY,
+      decision: GATE,
+    });
+
+  it.each<[string, () => ReturnType<typeof waiting>, string, boolean]>([
+    ['the open decision of a waiting job', waiting, 'gate', true],
+    ['another decision', waiting, 'other', false],
+    ['a job the store does not hold', () => initialJobsState, 'gate', false],
+    ['a waiting job with no open decision', () => runReplied(initialJobsState, { ok: true, jobId: 'job-1', job: record({ state: 'waiting' }) }), 'gate', false],
+    ['a running job', () => applyPush(waiting(), { type: 'state', key: KEY, state: 'running' }), 'gate', false],
+    ['the decision a cancel came from, after the job left waiting', () => applyPush(cancelSent(waiting(), KEY, 'gate'), { type: 'state', key: KEY, state: 'cancelling' }), 'gate', true],
+    ['the open decision while a cancel from elsewhere runs', () => cancelSent(waiting(), KEY), 'gate', false],
+    ['the decision a cancel came from, once the job finished', () => applyPush(cancelSent(waiting(), KEY, 'gate'), { type: 'state', key: KEY, state: 'cancelled' }), 'gate', false],
+  ])('for %s is %s', (_name, state, decisionId, expected) => {
+    expect(showsDecisionCancel(state(), KEY, decisionId)).toBe(expected);
   });
 });
 

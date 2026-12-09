@@ -1,6 +1,6 @@
 // Drives the example plugin's offline sample job from a repo card, with
-// networking blocked: once through its decision and once through a cancel
-// (ADR-0055 clause 10). The job runs for about 2 seconds, then waits at a
+// networking blocked: once through its decision, once through a cancel while
+// it runs and once through a cancel at its decision (ADR-0055 clause 10). The job runs for about 2 seconds, then waits at a
 // decision whose options are Merge, Revise (which needs notes) and Discard.
 // Main polls a job's events once a second while the job is on screen
 // (ADR-0057 clause 9), so each step waits on what the page shows, never on a
@@ -124,6 +124,65 @@ test.describe('plugin jobs', () => {
       // The cancelled job never waits, so the card shows no waiting badge.
       await page.getByRole('button', { name: 'Back', exact: true }).click();
       await expect(jobsSlot(page).getByTestId('waiting-job')).toHaveCount(0);
+
+      expect(networkUrls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+    expect(readNetLog(fixture)).toEqual([]);
+  });
+
+  test('a sample job cancelled at its decision ends as cancelled in the repo job list', async () => {
+    const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home'));
+    try {
+      await waitForJobsCard(page);
+      await startSampleJob(page);
+
+      const waiting = jobsSlot(page).getByTestId('waiting-job');
+      await expect(waiting).toContainText(WAITING_TEXT, { timeout: TIMEOUT });
+      await waiting.getByRole('button', { name: `Open ${WAITING_TEXT}`, exact: true }).click();
+
+      // ADR-0058 clause 8: the open decision of a waiting job offers Cancel
+      // beside its options, with the same confirmation as the progress block.
+      const job = jobPage(page);
+      const decision = job.getByRole('region', { name: 'Finish the sample job', exact: true });
+      await expect(decision.getByRole('button', { name: 'Merge', exact: true })).toBeEnabled();
+      await decision.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(decision.getByText('Cancel this job?', { exact: true })).toBeVisible();
+
+      // Confirms and measures in one step, before the next poll can finish the
+      // job: Cancelling… takes Cancel's row, so the block keeps its height
+      // (ADR-0019 clause 5).
+      const step = await decision.evaluate(async (block) => {
+        const height = () => block.getBoundingClientRect().height;
+        const before = height();
+        const confirm = [...block.querySelectorAll('button')].find((button) => button.textContent === 'Cancel job');
+        confirm?.click();
+        // React commits the click's update after the event, so wait for the
+        // status to show, at most about 50 frames.
+        for (let frame = 0; frame < 50 && block.querySelector('[role="status"]') === null; frame += 1) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+        const options = [...block.querySelectorAll<HTMLButtonElement>('[aria-label="Options"] button')];
+        return {
+          before,
+          after: height(),
+          status: block.querySelector('[role="status"]')?.textContent ?? null,
+          optionsDisabled: options.length > 0 && options.every((button) => button.disabled),
+        };
+      });
+      expect(step).toEqual({ before: step.before, after: step.before, status: 'Cancelling…', optionsDisabled: true });
+
+      const outcome = job.getByRole('region', { name: 'Outcome', exact: true });
+      await expect(outcome.locator('p')).toHaveText(['Cancelled', `Cancelled "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
+
+      // ADR-0058 clause 13: the repo's job list shows the job as cancelled.
+      await job.getByRole('button', { name: 'Back', exact: true }).click();
+      await jobsSlot(page).getByRole('button', { name: 'Jobs', exact: true }).click();
+      const rows = page.getByTestId('job-row');
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText('Run sample job');
+      await expect(rows).toContainText('Cancelled');
 
       expect(networkUrls).toEqual([]);
     } finally {
