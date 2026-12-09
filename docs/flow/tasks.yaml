@@ -7749,7 +7749,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-145
-    status: todo
+    status: done
     title: "Renderer test: with no plugin or only version 0 plugins, no job UI
       renders and the card slot looks as it does today"
     description: "Proves the renderer half of R-144 and ADR-0057 clause 15: with no

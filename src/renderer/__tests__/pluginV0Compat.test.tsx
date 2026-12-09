@@ -1,0 +1,285 @@
+// @vitest-environment jsdom
+
+// With no plugin enabled, or only version 0 plugins and no job records, the
+// app renders no job UI and never calls the run, answer, cancel or message job
+// IPC methods, and the `repo.card` slot looks
+// as it did before version 1 (ADR-0047 clause 16, ADR-0057 clause 15).
+
+import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  PluginCardResult,
+  PluginContributions,
+  PluginJobsApi,
+  PluginRecord,
+  PluginsApi,
+  RepoDashboardApi,
+  ScanEvent,
+} from '../../shared/types';
+import { App } from '../App';
+
+const pending = () => new Promise<never>(() => {});
+
+const REPO = '/code/app';
+const PLUGIN = '/plugins/lint';
+
+const v0Record: PluginRecord = { path: PLUGIN, kind: 'folder', enabled: true, approvedHashes: { command: 'c1', manifest: 'm1' } };
+const v0Contributions: PluginContributions = {
+  path: PLUGIN,
+  contributions: [
+    { kind: 'repo.card', id: 'card', title: 'Lint', view: 'card' },
+    { kind: 'repo.page', id: 'details', title: 'Lint details', view: 'details' },
+  ],
+};
+
+interface ApiOptions {
+  records?: PluginRecord[];
+  contributions?: PluginContributions[];
+}
+
+/**
+ * A full preload API with no network and no real IPC (ADR-0002 clause 2). Every
+ * call this file doesn't answer stays pending. The four job calls a user's
+ * press starts are spies, so a test can prove nothing called them.
+ */
+function makeApi({ records = [], contributions = [] }: ApiOptions = {}) {
+  let sendScan: (event: ScanEvent) => void = () => {};
+  let sendCard: (result: PluginCardResult) => void = () => {};
+  const jobSpies = {
+    runAction: vi.fn<PluginJobsApi['runAction']>(pending),
+    answer: vi.fn<PluginJobsApi['answer']>(pending),
+    cancel: vi.fn<PluginJobsApi['cancel']>(pending),
+    message: vi.fn<PluginJobsApi['message']>(pending),
+  };
+  const listJobs = vi.fn<PluginJobsApi['listJobs']>(async () => []);
+  const jobs: PluginJobsApi = {
+    ...jobSpies,
+    openJob: pending,
+    listJobs,
+    setVisibleJobs: async () => undefined,
+    onJobUpdate: () => () => {},
+  };
+  const plugins: PluginsApi = {
+    list: async () => records,
+    pick: pending,
+    review: pending,
+    confirmWarning: pending,
+    approve: pending,
+    disable: pending,
+    remove: pending,
+    openLink: pending,
+    openPage: pending,
+    contributions: async () => contributions,
+    onCardResult: (listener) => {
+      sendCard = listener;
+      return () => {};
+    },
+  };
+  const answers: Partial<RepoDashboardApi> = {
+    onScanEvent: (listener) => {
+      sendScan = listener;
+      return () => {};
+    },
+    onHostCounts: () => () => {},
+    startScan: () => {},
+    plugins,
+    jobs,
+    listGroups: async () => ({ groups: [], members: [] }),
+    getScanSettings: async () => ({ roots: ['/code'], ignorePatterns: [], skipList: [] }),
+    getFetchOnRefresh: async () => false,
+    getAllowFastForward: async () => false,
+    getShowHostCounts: async () => false,
+    getTheme: async () => 'system',
+    getPluginSettingsSections: async () => [],
+    getListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
+    updateListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
+  };
+  const api = new Proxy({} as RepoDashboardApi, {
+    get: (_target, name) => Reflect.get(answers, name) ?? pending,
+  });
+  return {
+    api,
+    jobSpies,
+    listJobs,
+    /** Runs one scan that finds `REPO`, sending `card` as its plugin result when given. */
+    scan: async (card?: Omit<PluginCardResult, 'scanId'>) => {
+      // Lets the mount's `list()` and `contributions()` answers reach the plugin
+      // store first, as the store drops a result for a plugin it doesn't hold.
+      await act(async () => {});
+      await act(async () => {
+        sendScan({ type: 'scanStarted', roots: ['/code'], scanId: 1 });
+        sendScan({ type: 'repoFound', id: REPO, name: 'app', path: REPO, realpath: REPO, displayPath: REPO, maybeWorktree: false });
+        sendScan({
+          type: 'repoDetails',
+          scanId: 1,
+          id: REPO,
+          details: {
+            head: { kind: 'branch', name: 'main' },
+            changes: { staged: 0, modified: 0, untracked: 0 },
+            upstream: null,
+            lastCommit: null,
+            remoteUrl: null,
+            webPageUrl: null,
+            normalizedRemoteUrl: null,
+            worktrees: [],
+            projectTypes: [],
+          },
+        });
+        if (card !== undefined) sendCard({ scanId: 1, ...card });
+        sendScan({ type: 'discoveryFinished' });
+        sendScan({ type: 'scanFinished' });
+      });
+    },
+  };
+}
+
+const v0CardResult: Omit<PluginCardResult, 'scanId'> = {
+  pluginPath: PLUGIN,
+  viewId: 'card',
+  repoRealpath: REPO,
+  result: {
+    ok: true,
+    value: {
+      protocolVersion: 0,
+      primitives: [{ type: 'badge', label: 'Lint clean', tone: 'success' }],
+      actions: [{ label: 'Details', target: { page: 'details' } }],
+    },
+  },
+};
+
+/** Puts the API where the preload puts it, then renders `AppComponent` from it as `renderer.ts` does. */
+function renderApp(AppComponent: typeof App, api: RepoDashboardApi) {
+  Object.assign(window, { repoDashboard: api });
+  return render(<AppComponent api={window.repoDashboard} />);
+}
+
+const card = () => screen.getByTestId('repo-card');
+
+const JOBS_NAME_ROLES = ['button', 'link', 'tab', 'menuitem', 'navigation', 'region', 'group', 'list', 'listitem', 'heading'];
+
+/** Throws if `root` holds anything named 'Jobs', a job row, a waiting-job badge or an Open-job control. */
+function expectNoJobUi(root: HTMLElement = document.body) {
+  const q = within(root);
+  for (const role of JOBS_NAME_ROLES) expect(q.queryByRole(role, { name: 'Jobs' }), role).toBeNull();
+  expect(q.queryByLabelText('Jobs')).toBeNull();
+  expect(q.queryByTitle('Jobs')).toBeNull();
+  expect(q.queryByText('Jobs')).toBeNull();
+  expect(q.queryByTestId('job-row')).toBeNull();
+  expect(q.queryByTestId('waiting-job')).toBeNull();
+  expect(q.queryByTestId('more-waiting-job')).toBeNull();
+  // The card's editor opener also reads "Open"; any other Open control is a job's.
+  const openControls = [...q.queryAllByRole('button'), ...q.queryAllByRole('link')].filter(
+    (control) => control.textContent === 'Open' && control.getAttribute('aria-label') !== 'Open app in VS Code',
+  );
+  expect(openControls).toEqual([]);
+}
+
+function expectNoJobCalls(jobSpies: ReturnType<typeof makeApi>['jobSpies']) {
+  for (const spy of Object.values(jobSpies)) expect(spy).toHaveBeenCalledTimes(0);
+}
+
+beforeEach(() => {
+  vi.resetModules();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.doUnmock('../store/jobsStore');
+});
+
+describe('expectNoJobUi', () => {
+  it.each([
+    ['a link', <a href="#jobs">Jobs</a>],
+    ['a tab', <div role="tab">Jobs</div>],
+    ['a navigation landmark', <nav aria-label="Jobs" />],
+    ['a labelled region', <section aria-label="Jobs" />],
+    ['a labelled input', <input aria-label="Jobs" />],
+    ['an aria-labelledby name', <><span id="jobs-name">Jobs</span><div role="group" aria-labelledby="jobs-name" /></>],
+    ['an icon button with only a title', <button type="button" title="Jobs" />],
+    ['an Open-job button', <button type="button" aria-label="Open Needs a decision">Open</button>],
+    ['an Open-job link', <a href="#job" aria-label="Open job 1">Open</a>],
+  ])('catches %s', (_name, markup) => {
+    const { container } = render(markup);
+    expect(() => expectNoJobUi(container)).toThrow();
+  });
+
+  it('passes ordinary card controls, including the editor opener and Open Terminal', () => {
+    const { container } = render(
+      <>
+        <button type="button" aria-label="Open app in VS Code">Open</button>
+        <button type="button" aria-label="Open Terminal" />
+        <button type="button">Details</button>
+        <nav aria-label="Plugin pages" />
+      </>,
+    );
+    expect(() => expectNoJobUi(container)).not.toThrow();
+  });
+});
+
+describe('plugin protocol version 0 compatibility', () => {
+  it('no plugin enabled: renders no Jobs entry, job list or plugin slot, and calls no job IPC', async () => {
+    const { api, jobSpies, listJobs, scan } = makeApi();
+    renderApp(App, api);
+    await scan();
+
+    expect(card()).toBeTruthy();
+    expect(listJobs).toHaveBeenCalledTimes(1);
+    expectNoJobUi();
+    expect(screen.queryByTestId('plugin-card-slot')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Plugin pages' })).toBeNull();
+    expectNoJobCalls(jobSpies);
+  });
+
+  it('only a version 0 plugin enabled: the card shows its badge and page action, and no job UI or job IPC', async () => {
+    const { api, jobSpies, scan } = makeApi({ records: [v0Record], contributions: [v0Contributions] });
+    renderApp(App, api);
+    await scan(v0CardResult);
+
+    const slot = within(card()).getByTestId('plugin-card-slot');
+    expect(within(slot).getByText('Lint clean')).toBeTruthy();
+    expect(within(slot).getAllByRole('button').map((button) => button.textContent)).toEqual(['Details']);
+    expectNoJobUi();
+    expectNoJobCalls(jobSpies);
+  });
+
+  it('version 0 card with a page action: the slot markup is the same with an empty jobs store as with the jobs store module mocked out', async () => {
+    const withStore = makeApi({ records: [v0Record], contributions: [v0Contributions] });
+    renderApp(App, withStore.api);
+    await withStore.scan(v0CardResult);
+    const emptyStoreMarkup = within(card()).getByTestId('plugin-card-slot').outerHTML;
+    cleanup();
+
+    vi.doMock('../store/jobsStore', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('../store/jobsStore')>();
+      const { createContext } = await import('react');
+      const inert: import('../store/jobsStore').JobsStore = {
+        getState: () => actual.initialJobsState,
+        start: () => () => {},
+        runReplied: () => {},
+        markAnswerSent: () => {},
+        answerAccepted: () => {},
+        jobOpened: () => {},
+        markCancelling: () => {},
+        callReplied: () => {},
+        reportVisible: () => () => {},
+        subscribe: () => () => {},
+      };
+      return {
+        ...actual,
+        createJobsStore: () => inert,
+        JobsStoreProvider: createContext<import('../store/jobsStore').JobsStore | null>(null).Provider,
+        useJobsStore: () => null,
+        useReportVisibleJob: () => {},
+      };
+    });
+    const { App: AppWithoutJobs } = await import('../App');
+    const withoutStore = makeApi({ records: [v0Record], contributions: [v0Contributions] });
+    renderApp(AppWithoutJobs, withoutStore.api);
+    await withoutStore.scan(v0CardResult);
+
+    // The stub never asks main for records, which shows the mock took effect.
+    expect(withoutStore.listJobs).toHaveBeenCalledTimes(0);
+    expect(within(card()).getByTestId('plugin-card-slot').outerHTML).toBe(emptyStoreMarkup);
+    expect(emptyStoreMarkup).toContain('Lint clean');
+  });
+});
