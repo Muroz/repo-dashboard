@@ -7795,3 +7795,48 @@ tasks:
         `e2e/layoutShift.spec.ts`.
     risk: low
     estimate: S
+  - id: T-146
+    status: todo
+    title: Cancel a job that waits at a decision
+    description: "R-131 lets the user cancel a running or waiting job. The app
+      draws Cancel only in the ProgressBlock, which JobThreadPage hides once a
+      job waits at a decision, so a waiting job can't be cancelled from the
+      dashboard. Main's cancel handler already accepts a waiting job; this task
+      changes only the renderer. Found by T-141's review, whose cancel case had
+      to slow the sample job to cancel it while running."
+    requirementIds:
+      - R-131
+      - R-125
+    adrRefs:
+      - ADR-0058
+      - ADR-0019
+    dependsOn:
+      - T-138
+      - T-141
+    acceptanceCriteria:
+      - "When a job of a cancellable action is `waiting`, its open decision in
+        JobThreadPage shows a Cancel control next to the decision's options.
+        It uses the same confirmation and the same `jobs.cancel` call as the
+        ProgressBlock's Cancel (ADR-0058 clause 8), so there is one cancel
+        path, not two."
+      - "After a confirmed cancel succeeds, the decision's options and Cancel
+        are disabled and the job shows as cancelling until a `done` event or a
+        stopped state arrives. A `STALE` or `REFUSED` reply shows an error card
+        in place and re-enables nothing (ADR-0058 clause 15)."
+      - "A job of an action not declared cancellable shows no Cancel at its
+        decision, and a decision that is not the job's latest open decision
+        shows none either."
+      - "Adding Cancel doesn't change the decision block's height when the
+        options render or when cancelling starts (ADR-0019)."
+      - "Unit tests in `test/unit/` cover each case above against a mocked
+        preload API. `e2e/pluginJobs.spec.ts` gains a case that starts the
+        sample job, waits for its decision, cancels it there and finds the job
+        cancelled in the repo's job list, with networking blocked."
+      - "`pnpm test` and `pnpm run test:e2e` pass."
+    outOfScope:
+      - "Any change to main's cancel handler or the protocol: both already
+        accept a waiting job."
+      - "Cancel on the repo card's waiting badge: the badge's Open leads to the
+        thread, where Cancel now shows."
+    risk: low
+    estimate: S
