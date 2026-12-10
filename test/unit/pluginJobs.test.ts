@@ -19,7 +19,7 @@ import {
   type PluginIpcDeps,
   type PluginJobIpcDeps,
 } from '../../src/main/plugins/pluginIpc';
-import type { PluginRegistry } from '../../src/main/plugins/registry';
+import type { PluginRegistry, ResolvedDescribe } from '../../src/main/plugins/registry';
 import type { ScannedRepo } from '../../src/main/scannedRepos';
 import {
   IPC_CHANNELS,
@@ -171,14 +171,17 @@ function setup(options: Setup = {}) {
   const store = { get: () => ({ plugins }), updatePlugin: vi.fn() };
   const getStore = (() => store) as unknown as PluginJobIpcDeps['getStore'];
   let describe = options.describe === undefined ? DESCRIBE : options.describe;
-  const latestDescribe = vi.fn((_pluginPath: string) => describe);
+  const resolveDescribe = vi.fn(
+    (_pluginPath: string): ResolvedDescribe =>
+      describe === null ? { ok: false, kind: 'STALE', message: 'No describe this session.' } : { ok: true, describe },
+  );
   const updates: PluginJobUpdate[] = [];
   const order: string[] = [];
   const sendJobUpdate = vi.fn((update: PluginJobUpdate) => {
     order.push(`send:${update.type}`);
     updates.push(update);
   });
-  const poller = new JobPoller({ jobPool, jobStore, plugins: { getStore, latestDescribe }, onUpdate: sendJobUpdate });
+  const poller = new JobPoller({ jobPool, jobStore, plugins: { getStore, resolveDescribe }, onUpdate: sendJobUpdate });
   const resume = vi.spyOn(poller, 'resume');
   const setVisibleJobs = vi.spyOn(poller, 'setVisibleJobs');
   const scannedRepos = { get: vi.fn((realpath: unknown) => (realpath === REPO ? ({} as ScannedRepo) : undefined)) };
@@ -186,7 +189,7 @@ function setup(options: Setup = {}) {
   registerPluginJobIpc({
     ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
     getStore,
-    latestDescribe,
+    resolveDescribe,
     scannedRepos,
     jobStore,
     jobPool,

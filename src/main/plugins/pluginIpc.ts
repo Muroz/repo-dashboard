@@ -199,16 +199,16 @@ export interface PluginIpcDeps {
 
 export interface ContributionsDeps {
   listPlugins(): readonly PluginRecord[];
-  runner: Pick<PluginRunner, 'latestDescribe' | 'nextDescribe'>;
-  registry: Pick<PluginRegistry, 'reviewedDescribe'>;
+  runner: Pick<PluginRunner, 'nextDescribe'>;
+  registry: Pick<PluginRegistry, 'resolveDescribe'>;
   runningScan(): Promise<unknown> | null;
 }
 
 /**
  * The contributions, and any version 1 actions, of each stored plugin that is enabled and approved, in
  * stored order, from a `describe` main validated (ADR-0047 clause 18). For each
- * plugin it takes the runner's latest `describe`, else the one the user
- * approved at the same hashes. Failing both, while a scan runs, it waits for
+ * plugin it takes the describe `registry.resolveDescribe` gives, the same one
+ * the job handlers check actions against. Failing that, while a scan runs, it waits for
  * a valid `describe` of that plugin, for every running one to fail, or for the
  * scan to end, because
  * at launch the scan runs `describe` only once it finds a repo. It never
@@ -216,9 +216,14 @@ export interface ContributionsDeps {
  * with no `describe`, or whose `describe` failed, is left out.
  */
 export async function pluginContributions(deps: ContributionsDeps): Promise<PluginContributions[]> {
-  const plugins = deps.listPlugins().flatMap((record) =>
-    record.enabled && record.approvedHashes !== null ? [{ path: record.path, hashes: record.approvedHashes }] : [],
-  );
+  const plugins = deps
+    .listPlugins()
+    .filter((record) => record.enabled && record.approvedHashes !== null)
+    .map((record) => record.path);
+  const resolved = (pluginPath: string): PluginDescribe | null => {
+    const result = deps.registry.resolveDescribe(pluginPath);
+    return result.ok ? result.describe : null;
+  };
   const entry = (pluginPath: string, describe: PluginDescribe): PluginContributions => {
     const actions = declaredActions(describe);
     return actions.length === 0
@@ -226,15 +231,15 @@ export async function pluginContributions(deps: ContributionsDeps): Promise<Plug
       : { path: pluginPath, contributions: describe.contributions, actions };
   };
   const found = await Promise.all(
-    plugins.map(async ({ path: pluginPath, hashes }): Promise<PluginContributions | null> => {
-      const known = deps.runner.latestDescribe(pluginPath) ?? deps.registry.reviewedDescribe(pluginPath, hashes);
+    plugins.map(async (pluginPath): Promise<PluginContributions | null> => {
+      const known = resolved(pluginPath);
       if (known !== null) return entry(pluginPath, known);
       const scan = deps.runningScan();
       if (scan === null) return null;
       const wait = deps.runner.nextDescribe(pluginPath);
       const scanEnded = scan.then(
-        () => deps.runner.latestDescribe(pluginPath),
-        () => deps.runner.latestDescribe(pluginPath),
+        () => resolved(pluginPath),
+        () => resolved(pluginPath),
       );
       try {
         const describe = await Promise.race([wait.settled, scanEnded]);
@@ -350,8 +355,8 @@ export interface PluginJobIpcDeps {
   ipcMain: SettingsHandlersIpcMain;
   /** Where the stored plugins come from, and where the runner stores `enabled: false` on a hash mismatch. */
   getStore(): Pick<SettingsStore, 'get' | 'updatePlugin'>;
-  /** The runner's latest valid `describe` of the plugin this session. */
-  latestDescribe(pluginPath: string): PluginDescribe | null;
+  /** The registry's `resolveDescribe`, which gives the describe that actions are checked against. */
+  resolveDescribe: PluginRegistry['resolveDescribe'];
   /** The current or last finished scan. */
   scannedRepos: Pick<ScannedRepos, 'get'>;
   jobStore: Pick<JobStore, 'listJobs' | 'getJob' | 'startJob' | 'setStateIfActive'>;
@@ -370,7 +375,7 @@ interface CurrentJob {
   plugin: PluginRecord;
   job: PluginJobRecord;
   action: PluginAction;
-  describe: PluginDescribe | null;
+  describe: PluginDescribe;
 }
 
 const refuse = (kind: 'STALE' | 'NEEDS_REVIEW' | 'REFUSED', message: string): PluginJobFailure => ({ ok: false, kind, message });
@@ -415,9 +420,10 @@ export function jobUpdateSender(
  * untrusted. Before any job pool call, `runAction`, `answer`, `cancel` and
  * `message` need the plugin stored, enabled, approved and protocol version 1,
  * or return `NEEDS_REVIEW`. They return `STALE` when the job key is not in
- * `jobs.json`, the action is not in the latest `describe`, or the repo is not
- * in the latest scan (ADR-0047 clause 8, ADR-0056 clause 8, ADR-0057 clause
- * 16). `openJob` checks only `jobs.json`, and `setVisibleJobs` drops keys not
+ * `jobs.json`, the action is not in the describe `resolveDescribe` gives, or
+ * the repo is not in the latest scan (ADR-0047 clause 8, ADR-0056 clause 8,
+ * ADR-0057 clause 16). With no such describe they return its `STALE` or
+ * `NEEDS_REVIEW`. `openJob` checks only `jobs.json`, and `setVisibleJobs` drops keys not
  * in it. `run`,
  * `answer`, `cancel` and `message` go out only from these handlers, which a
  * user's press starts (ADR-0057 clause 6). The file starts no timer; polling
@@ -432,7 +438,7 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
     return record;
   };
 
-  const context = (describe: PluginDescribe | null) => ({ store: deps.getStore(), describe });
+  const context = (describe: PluginDescribe) => ({ store: deps.getStore(), describe });
 
   const currentJob = async (pluginPath: unknown, jobId: unknown): Promise<CurrentJob | PluginJobFailure> => {
     if (!isText(pluginPath) || !isText(jobId)) return refuse('STALE', 'The request names no job.');
@@ -441,7 +447,9 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
     const key = { pluginPath, jobId };
     const job = await jobStore.getJob(key);
     if (job === 'STALE') return refuse('STALE', 'No job with that key is in jobs.json.');
-    const describe = deps.latestDescribe(pluginPath);
+    const resolved = deps.resolveDescribe(pluginPath);
+    if (!resolved.ok) return refuse(resolved.kind, resolved.message);
+    const { describe } = resolved;
     const action = declaredActions(describe).find((candidate) => candidate.id === job.actionId);
     if (action === undefined) return refuse('STALE', "The plugin's latest describe declares no such action.");
     if (job.repo !== null && deps.scannedRepos.get(job.repo) === undefined) {
@@ -494,7 +502,9 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
     }
     const plugin = approvedPlugin(pluginPath);
     if (plugin === null) return NEEDS_REVIEW;
-    const describe = deps.latestDescribe(pluginPath);
+    const resolved = deps.resolveDescribe(pluginPath);
+    if (!resolved.ok) return refuse(resolved.kind, resolved.message);
+    const { describe } = resolved;
     const action = declaredActions(describe).find((candidate) => candidate.id === actionId);
     if (action === undefined) return refuse('STALE', "The plugin's latest describe declares no such action.");
     if (action.scope === 'repo' && repo === null) return refuse('STALE', 'This action runs on a repo, and the request names none.');

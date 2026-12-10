@@ -29,16 +29,18 @@ import {
   type PluginRegistryDeps,
   type PluginReview,
 } from '../../src/main/plugins/registry';
-import { pluginContributions } from '../../src/main/plugins/pluginIpc';
-// Loaded so its mock below holds spies; the registry itself never imports it.
-import '../../src/main/plugins/jobPool';
+import { createJobStore } from '../../src/main/persistence/jobStore';
+import { pluginContributions, registerPluginJobIpc } from '../../src/main/plugins/pluginIpc';
+// Its mock below wraps each export in a spy; the registry itself never imports it.
+import { submitJobCall } from '../../src/main/plugins/jobPool';
+import type { ScannedRepo } from '../../src/main/scannedRepos';
 import { actionTargetError } from '../../src/main/plugins/actionTargets';
 import { validateProtocol } from '../../src/main/plugins/protocolSchemas';
 import { ensureShellEnv } from '../../src/main/plugins/shellEnv';
 import { detectProjectTypes } from '../../src/main/project/detectProjectTypes';
 import { runScan } from '../../src/main/scan/orchestrator';
 import { walkRoots, type FoundRepo } from '../../src/main/scan/walker';
-import type { PluginRecord, PluginStatus, ScanEvent } from '../../src/shared/types';
+import { IPC_CHANNELS, type PluginRecord, type PluginStatus, type ScanEvent } from '../../src/shared/types';
 import { createFixture } from '../main/scan/fixtures';
 import { SCRIPT_TEST_TIMEOUT_MS } from '../scriptTimeout';
 
@@ -639,7 +641,7 @@ describe('the reviewed describe behind plugins:contributions', () => {
   const contributionsOf = (store: SettingsStore, registry: PluginRegistry) =>
     pluginContributions({
       listPlugins: () => store.get().plugins,
-      runner: { latestDescribe: () => null, nextDescribe: () => ({ settled: new Promise(() => {}), cancel: () => {} }) },
+      runner: { nextDescribe: () => ({ settled: new Promise(() => {}), cancel: () => {} }) },
       registry,
       runningScan: () => null,
     });
@@ -747,6 +749,140 @@ describe('the reviewed describe behind plugins:contributions', () => {
     expect(registry.reviewedDescribe(folder, hashes)?.contributions).toEqual(MANIFEST.contributions);
     expect(registry.reviewedDescribe(folder, { ...hashes, command: sha('other') })).toBeNull();
     expect(registry.reviewedDescribe(folder, { command: hashes.command })).toBeNull();
+  });
+});
+
+// The example plugin's version 1 manifest, with its command swapped for a stub
+// that logs each argv and prints a `run` result, so no detached job starts.
+const EXAMPLE_MANIFEST = JSON.parse(
+  readFileSync(path.join(__dirname, '../../protocol/examples/example-plugin/dashboard-plugin.json'), 'utf8'),
+) as { actions: { id: string }[]; [key: string]: unknown };
+
+function v1FolderPlugin() {
+  const folder = tempDir();
+  mkdirSync(path.join(folder, 'bin'));
+  writeFileSync(path.join(folder, MANIFEST_FILE), JSON.stringify({ ...EXAMPLE_MANIFEST, command: 'bin/plugin' }));
+  const file = path.join(folder, 'bin', 'plugin');
+  const log = `${file}.log`;
+  writeFileSync(
+    file,
+    `#!/usr/bin/env node
+require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n');
+process.stdout.write(JSON.stringify({ protocolVersion: 1, jobId: 'job-1' }));
+`,
+  );
+  chmodSync(file, 0o755);
+  const calls = (): string[][] =>
+    existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string[]) : [];
+  return { folder, calls };
+}
+
+describe('resolveDescribe', () => {
+  async function approvedV1(latestDescribe?: PluginRegistryDeps['latestDescribe']) {
+    const store = await newStore();
+    const registry = createPluginRegistry({ getStore: () => store, ...(latestDescribe === undefined ? {} : { latestDescribe }) });
+    const plugin = v1FolderPlugin();
+    await registry.addPickedPlugin(plugin.folder);
+    await expect(registry.approve(plugin.folder, hashesOf(await registry.getReview(plugin.folder)))).resolves.toEqual({ ok: true });
+    return { store, registry, ...plugin };
+  }
+
+  it('gives the describe the user approved when the runner has none, spawning nothing', async () => {
+    const { registry, folder } = await approvedV1();
+    expect(registry.resolveDescribe(folder)).toMatchObject({ ok: true, describe: { actions: EXAMPLE_MANIFEST.actions } });
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it("prefers the runner's latest describe", async () => {
+    const latest = { contributions: [], protocolVersion: 1, actions: [] };
+    const { registry, folder } = await approvedV1(() => latest);
+    expect(registry.resolveDescribe(folder)).toEqual({ ok: true, describe: latest });
+  });
+
+  it('returns STALE for a path that is not stored', async () => {
+    const { registry, folder } = await approvedV1();
+    expect(registry.resolveDescribe(`${folder}-other`)).toMatchObject({ ok: false, kind: 'STALE' });
+  });
+
+  it.each([
+    ['not enabled', { enabled: false }],
+    ['without approved hashes', { approvedHashes: null }],
+  ])('returns NEEDS_REVIEW for a plugin stored %s, even with a latest describe', async (_case, patch) => {
+    const latest = { contributions: [], protocolVersion: 1 };
+    const { store, registry, folder } = await approvedV1(() => latest);
+    await store.updatePlugin(folder, patch);
+    expect(registry.resolveDescribe(folder)).toMatchObject({ ok: false, kind: 'NEEDS_REVIEW' });
+  });
+
+  it('gives no fallback once the stored approved hashes differ from the reviewed ones', async () => {
+    const { store, registry, folder } = await approvedV1();
+    const approved = recordOf(store, folder)!.approvedHashes!;
+    await store.updatePlugin(folder, { approvedHashes: { ...approved, command: sha('other') } });
+    expect(registry.resolveDescribe(folder)).toMatchObject({ ok: false, kind: 'STALE' });
+  });
+
+  it('gives no fallback once the stored protocol version differs from the reviewed one', async () => {
+    const { store, registry, folder } = await approvedV1();
+    await store.updatePlugin(folder, { protocolVersion: 0 });
+    expect(registry.resolveDescribe(folder)).toMatchObject({ ok: false, kind: 'STALE' });
+  });
+});
+
+describe('running a job of a plugin approved this session', () => {
+  async function jobChannels() {
+    const store = await newStore();
+    const registry = createPluginRegistry({ getStore: () => store, latestDescribe: () => null });
+    const plugin = v1FolderPlugin();
+    await registry.addPickedPlugin(plugin.folder);
+    await registry.approve(plugin.folder, hashesOf(await registry.getReview(plugin.folder)));
+    const repo = tempDir();
+    const jobStore = createJobStore({ userDataDir: path.join(tempDir(), 'userData') });
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
+    const resume = vi.fn(async () => {});
+    registerPluginJobIpc({
+      ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+      getStore: () => store,
+      resolveDescribe: registry.resolveDescribe,
+      scannedRepos: { get: (realpath) => (realpath === repo ? ({} as ScannedRepo) : undefined) },
+      jobStore,
+      jobPool: { submitJobCall },
+      jobPoller: { resume, setVisibleJobs: vi.fn(), getEvents: vi.fn(), latestDecision: vi.fn(), latestThread: vi.fn() },
+      sendJobUpdate: vi.fn(),
+    });
+    const runAction = () =>
+      handlers.get(IPC_CHANNELS.pluginRunAction)!({}, { pluginPath: plugin.folder, actionId: 'sample', repo, input: { label: 'x' } });
+    return { store, registry, jobStore, runAction, resume, repo, ...plugin };
+  }
+
+  it('starts the declared action with no describe or status run first', async () => {
+    const t = await jobChannels();
+    spawnSpy.mockClear();
+    await expect(t.runAction()).resolves.toMatchObject({ ok: true, jobId: 'job-1' });
+    expect(await t.jobStore.listJobs()).toMatchObject([{ pluginPath: t.folder, jobId: 'job-1', actionId: 'sample', state: 'running' }]);
+    expect(spawnSpy).toHaveBeenCalledTimes(1);
+    expect(t.calls()).toEqual([['run', 'sample', '--repo', t.repo, '--input', '{"label":"x"}']]);
+    expect(t.resume).toHaveBeenCalledWith({ pluginPath: t.folder, jobId: 'job-1' });
+  });
+
+  it('refuses and spawns nothing once the plugin is disabled', async () => {
+    const t = await jobChannels();
+    await t.registry.disable(t.folder);
+    spawnSpy.mockClear();
+    await expect(t.runAction()).resolves.toMatchObject({ ok: false, kind: expect.stringMatching(/^(NEEDS_REVIEW|STALE)$/) });
+    expect(spawnSpy).not.toHaveBeenCalled();
+    expect(t.calls()).toEqual([]);
+    expect(await t.jobStore.listJobs()).toEqual([]);
+  });
+
+  it('refuses and spawns nothing once the stored approved hashes differ from the reviewed ones', async () => {
+    const t = await jobChannels();
+    const approved = recordOf(t.store, t.folder)!.approvedHashes!;
+    await t.store.updatePlugin(t.folder, { approvedHashes: { ...approved, command: sha('other') } });
+    spawnSpy.mockClear();
+    await expect(t.runAction()).resolves.toMatchObject({ ok: false, kind: expect.stringMatching(/^(NEEDS_REVIEW|STALE)$/) });
+    expect(spawnSpy).not.toHaveBeenCalled();
+    expect(t.calls()).toEqual([]);
+    expect(await t.jobStore.listJobs()).toEqual([]);
   });
 });
 

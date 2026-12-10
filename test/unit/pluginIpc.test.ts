@@ -39,6 +39,7 @@ function setup(initial: PluginRecord[] = []) {
   const showOpenDialog = vi.fn(
     async (_event: unknown, _options: unknown): Promise<FolderPickResult> => ({ canceled: true, filePaths: [] }),
   );
+  const reviewedDescribe = vi.fn<PluginRegistry['reviewedDescribe']>(() => null);
   const registry = {
     addPickedPlugin: vi.fn<PluginRegistry['addPickedPlugin']>(async (absPath) => {
       plugins.push({ path: absPath, kind: 'folder', enabled: false, approvedHashes: null });
@@ -49,7 +50,16 @@ function setup(initial: PluginRecord[] = []) {
     approve: vi.fn<PluginRegistry['approve']>(),
     disable: vi.fn<PluginRegistry['disable']>(async () => ({ ok: true })),
     remove: vi.fn<PluginRegistry['remove']>(async () => ({ ok: true })),
-    reviewedDescribe: vi.fn<PluginRegistry['reviewedDescribe']>(() => null),
+    reviewedDescribe,
+    // Follows the real rule from the two mocks: the runner's describe, else
+    // the reviewed one at the stored hashes. `pluginRegistry.test.ts` covers
+    // the real one.
+    resolveDescribe: vi.fn<PluginRegistry['resolveDescribe']>((pluginPath) => {
+      const hashes = plugins.find((plugin) => plugin.path === pluginPath)?.approvedHashes ?? null;
+      const describe: PluginDescribe | null =
+        runner.latestDescribe(pluginPath) ?? (hashes === null ? null : reviewedDescribe(pluginPath, hashes));
+      return describe === null ? { ok: false, kind: 'STALE', message: 'No describe.' } : { ok: true, describe };
+    }),
   };
   const runner = {
     runPlugin: vi.fn<OpenPageDeps['runner']['runPlugin']>(async () => PAGE_STATUS),

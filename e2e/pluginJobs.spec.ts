@@ -2,11 +2,13 @@
 // networking blocked: once through its decision, once through a cancel while
 // it runs and once through a cancel at its decision (ADR-0055 clause 10). The job runs for about 2 seconds, then waits at a
 // decision whose options are Merge, Revise (which needs notes) and Discard.
+// One more case approves the plugin on the Settings review screen and runs
+// its no-repo sample job from the Jobs page in the same session.
 // Main polls a job's events once a second while the job is on screen
 // (ADR-0057 clause 9), so each step waits on what the page shows, never on a
 // fixed sleep.
 
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -183,6 +185,47 @@ test.describe('plugin jobs', () => {
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText('Run sample job');
       await expect(rows).toContainText('Cancelled');
+
+      expect(networkUrls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+    expect(readNetLog(fixture)).toEqual([]);
+  });
+
+  test('a plugin approved on the review screen runs its sample job to done with no Refresh or relaunch', async () => {
+    // The example plugin stored as just added: off and never reviewed.
+    const settingsFile = path.join(fixture.userDataDir, 'settings.json');
+    const settings = JSON.parse(readFileSync(settingsFile, 'utf8')) as { plugins: { path: string; kind: string }[] };
+    settings.plugins = settings.plugins.map(({ path: pluginPath, kind }) => ({ path: pluginPath, kind, enabled: false, approvedHashes: null }));
+    writeFileSync(settingsFile, JSON.stringify(settings));
+
+    const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home'));
+    try {
+      const refresh = page.getByRole('button', { name: 'Refresh' });
+      await expect(refresh).toBeEnabled({ timeout: TIMEOUT });
+      const jobsNav = page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Jobs', exact: true });
+      await expect(jobsNav).toHaveCount(0);
+
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      const plugins = page.getByRole('region', { name: 'Plugins', exact: true });
+      await plugins.getByRole('button', { name: 'Review', exact: true }).click();
+      await plugins.getByRole('button', { name: 'Enable', exact: true }).click();
+      await expect(plugins.getByRole('list', { name: 'Plugins' })).toContainText('Enabled');
+
+      // The approved describe declares a no-repo action, so the Jobs page shows.
+      await jobsNav.click();
+      const list = page.getByRole('region', { name: 'Jobs', exact: true });
+      await list.getByRole('button', { name: 'Run sample job without a repo', exact: true }).click();
+      const rows = list.getByTestId('job-row');
+      await expect(rows).toHaveCount(1, { timeout: TIMEOUT });
+      await rows.getByRole('button').click();
+
+      const job = page.getByRole('region', { name: 'Run sample job without a repo', exact: true });
+      const decision = job.getByRole('region', { name: 'Finish the sample job', exact: true });
+      await decision.getByRole('button', { name: 'Merge', exact: true }).click({ timeout: TIMEOUT });
+      const outcome = job.getByRole('region', { name: 'Outcome', exact: true });
+      await expect(outcome.locator('p')).toHaveText(['Done', 'Merged "untitled".'], { timeout: TIMEOUT });
 
       expect(networkUrls).toEqual([]);
     } finally {

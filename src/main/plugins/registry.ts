@@ -24,7 +24,7 @@ import type {
   PluginReview,
   ProtocolVersion,
 } from '../../shared/types';
-import type { SettingsStore } from '../persistence/settingsStore';
+import { pluginProtocolVersion, type SettingsStore } from '../persistence/settingsStore';
 import { hashPluginFile, readPluginFileCapped } from './pluginFiles';
 import { MANIFEST_FILE, MANIFEST_MAX_BYTES } from './pluginHash';
 import { declaredProtocolVersion, validateProtocol, validationErrorText } from './protocolSchemas';
@@ -43,7 +43,18 @@ export type { PluginChangeResult, PluginReview };
 
 export interface PluginRegistryDeps {
   getStore(): Pick<SettingsStore, 'get' | 'addPlugin' | 'updatePlugin' | 'removePlugin'>;
+  /**
+   * The scan runner's latest valid `describe` of the plugin this session, for
+   * `resolveDescribe`. Leave out when no runner exists, as in tests of the
+   * add and review flow.
+   */
+  latestDescribe?(pluginPath: string): PluginDescribe | null;
 }
+
+/** The describe main acts on for a plugin, or why it has none. */
+export type ResolvedDescribe =
+  | { ok: true; describe: PluginDescribe }
+  | { ok: false; kind: 'STALE' | 'NEEDS_REVIEW'; message: string };
 
 export interface PluginRegistry {
   /**
@@ -83,6 +94,17 @@ export interface PluginRegistry {
    * approved with it, else `null`. Held in memory only, and never spawns.
    */
   reviewedDescribe(pluginPath: string, hashes: PluginApprovedHashes): PluginDescribe | null;
+  /**
+   * The describe that contributions and job calls use for a stored, enabled,
+   * approved plugin: the runner's latest describe, else the one the user
+   * approved this session. That fallback holds only while the stored approved
+   * hashes and protocol version are the ones the user approved it at
+   * (ADR-0047 clauses 7 and 8, ADR-0055 clause 11). Returns `STALE` for a path
+   * that is not stored or has no describe, and `NEEDS_REVIEW` for a plugin
+   * that is not enabled and approved. Never spawns and never hashes the files;
+   * the runner checks them before each spawn.
+   */
+  resolveDescribe(pluginPath: string): ResolvedDescribe;
 }
 
 type FolderCheck =
@@ -182,8 +204,8 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
   // An executable's last valid `confirmWarning` output, with the command hash
   // taken before it ran. `approve` keeps it only at that same hash.
   const confirmed = new Map<string, PinnedDescribe>();
-  // The describe the user approved, for `plugins:contributions` before any
-  // scan has run `describe` at these hashes.
+  // The describe the user approved, for `resolveDescribe` before any scan has
+  // run `describe` at these hashes.
   const reviewed = new Map<string, PinnedDescribe>();
   const stored = (pluginPath: string): PluginRecord | undefined =>
     deps.getStore().get().plugins.find((plugin) => plugin.path === pluginPath);
@@ -196,6 +218,11 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
     dropPlugin(pluginPath);
     reviewed.delete(pluginPath);
     confirmed.delete(pluginPath);
+  };
+
+  const reviewedDescribe = (pluginPath: string, hashes: PluginApprovedHashes): PluginDescribe | null => {
+    const pinned = reviewed.get(pluginPath);
+    return pinned !== undefined && sameHashes(pinned.hashes, hashes) ? pinned.describe : null;
   };
 
   const changed = (result: { ok: boolean }): PluginChangeResult =>
@@ -319,9 +346,19 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
       return changed(result);
     },
 
-    reviewedDescribe(pluginPath, hashes) {
-      const pinned = reviewed.get(pluginPath);
-      return pinned !== undefined && sameHashes(pinned.hashes, hashes) ? pinned.describe : null;
+    reviewedDescribe,
+
+    resolveDescribe(pluginPath) {
+      const record = stored(pluginPath);
+      if (record === undefined) return { ok: false, kind: 'STALE', message: STALE_MESSAGE };
+      if (!record.enabled || record.approvedHashes === null) {
+        return { ok: false, kind: 'NEEDS_REVIEW', message: 'The plugin is not enabled. Review it again in Settings.' };
+      }
+      const latest = deps.latestDescribe?.(pluginPath) ?? null;
+      if (latest !== null) return { ok: true, describe: latest };
+      const approved = reviewedDescribe(pluginPath, record.approvedHashes);
+      if (approved !== null && approved.protocolVersion === pluginProtocolVersion(record)) return { ok: true, describe: approved };
+      return { ok: false, kind: 'STALE', message: 'The app has no describe of the plugin at its approved files this session.' };
     },
   };
 }

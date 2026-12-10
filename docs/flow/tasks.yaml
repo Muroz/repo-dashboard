@@ -7841,7 +7841,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-147
-    status: todo
+    status: done
     title: Run the jobs of a plugin approved during this session
     description: "A plugin approved in Settings while the app runs has no
       describe in the runner's session cache until a describe runs. The Jobs

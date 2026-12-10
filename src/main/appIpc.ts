@@ -68,10 +68,14 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
   // Callers ask for a describe only on a request or a poll, after the scan
   // wiring below has built the runner.
   const latestDescribe = (pluginPath: string) => shared.plugins?.runner.latestDescribe(pluginPath) ?? null;
+  // One registry, so the describe a user approves in Settings is the one that
+  // contributions, job calls and polls fall back to.
+  const registry = createPluginRegistry({ getStore: deps.getSettingsStore, latestDescribe });
+  const resolveDescribe = registry.resolveDescribe;
   const jobPoller = new JobPoller({
     jobPool: { submitJobCall },
     jobStore,
-    plugins: { getStore: deps.getSettingsStore, latestDescribe },
+    plugins: { getStore: deps.getSettingsStore, resolveDescribe },
     onUpdate: sendJobUpdate,
   });
   // Card and page `status` results carry the open decisions of waiting jobs.
@@ -125,7 +129,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
   registerPluginIpc({
     ipcMain,
     showOpenDialog: deps.showOpenDialog,
-    registry: createPluginRegistry({ getStore: deps.getSettingsStore }),
+    registry,
     listPlugins: () => deps.getSettingsStore().get().plugins,
     runner: plugins.runner,
     scannedRepos: scan.scannedRepos,
@@ -136,7 +140,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
   registerPluginJobIpc({
     ipcMain,
     getStore: deps.getSettingsStore,
-    latestDescribe,
+    resolveDescribe,
     scannedRepos: scan.scannedRepos,
     jobStore,
     jobPool: { submitJobCall },

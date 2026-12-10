@@ -12,7 +12,16 @@ import {
   type JobPollerDeps,
   type JobPollerUpdate,
 } from '../../src/main/plugins/jobPoller';
+import { createSettingsStore } from '../../src/main/persistence/settingsStore';
+import { MANIFEST_FILE } from '../../src/main/plugins/pluginHash';
+import { createPluginRegistry, type ResolvedDescribe } from '../../src/main/plugins/registry';
 import type { PluginDescribe, PluginJobEvent, PluginRecord, PluginRunResult } from '../../src/shared/types';
+
+// Approving a plugin starts loading the login shell; these tests need no shell.
+vi.mock('../../src/main/plugins/shellEnv', () => ({
+  ensureShellEnv: vi.fn(async () => ({})),
+  getLoadedShellEnv: vi.fn(() => null),
+}));
 
 const PLUGIN = '/plugins/one';
 const OTHER = '/plugins/two';
@@ -82,6 +91,8 @@ interface Setup {
   plugins?: PluginRecord[];
   respond?: Respond;
   jobStore?: JobPollerDeps['jobStore'];
+  resolveDescribe?: JobPollerDeps['plugins']['resolveDescribe'];
+  getStore?: JobPollerDeps['plugins']['getStore'];
 }
 
 function setup(options: Setup = {}) {
@@ -91,12 +102,12 @@ function setup(options: Setup = {}) {
   let respond: Respond = options.respond ?? (() => ({ ok: true, value: [] }));
   const submitJobCall = vi.fn(async (_record: PluginRecord, call: JobCall, _context: JobCallContext) => respond(call));
   const settings = { get: () => ({ plugins }), updatePlugin: vi.fn() };
-  const latestDescribe = vi.fn((_pluginPath: string) => DESCRIBE);
+  const resolveDescribe = options.resolveDescribe ?? ((): ResolvedDescribe => ({ ok: true, describe: DESCRIBE }));
   const updates: JobPollerUpdate[] = [];
   const poller = new JobPoller({
     jobPool: { submitJobCall } as unknown as JobPollerDeps['jobPool'],
     jobStore,
-    plugins: { getStore: () => settings, latestDescribe } as unknown as JobPollerDeps['plugins'],
+    plugins: { getStore: options.getStore ?? (() => settings), resolveDescribe } as unknown as JobPollerDeps['plugins'],
     onUpdate: (update) => updates.push(update),
   });
   const calls = (jobId?: string) =>
@@ -615,5 +626,56 @@ describe('disabling and approving a plugin (ADR-0057 clause 12)', () => {
     expect(t.memory.setDone).not.toHaveBeenCalled();
     expect(t.poller.getEvents(KEY)).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('the describe each poll sends', () => {
+  let base: string;
+
+  beforeEach(() => {
+    base = mkdtempSync(path.join(os.tmpdir(), 'job-poller-describe-'));
+  });
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it('polls a job whose plugin has only the describe the user approved this session, and sends that describe', async () => {
+    const folder = path.join(base, 'plugin');
+    mkdirSync(folder);
+    const manifest = {
+      ...JSON.parse(readFileSync(path.join(import.meta.dirname, '../../protocol/examples/example-plugin/dashboard-plugin.json'), 'utf8')),
+      command: 'plugin.mjs',
+    };
+    writeFileSync(path.join(folder, MANIFEST_FILE), JSON.stringify(manifest));
+    writeFileSync(path.join(folder, 'plugin.mjs'), '');
+    const store = createSettingsStore({ userDataDir: path.join(base, 'userData'), homeDir: base });
+    await store.load();
+    // No runner: the registry has no latest describe to prefer.
+    const registry = createPluginRegistry({ getStore: () => store });
+    await store.addPlugin({ path: folder, kind: 'folder' });
+    const review = await registry.getReview(folder);
+    if (review.stage !== 'review') throw new Error(`expected a review, got ${review.stage}`);
+    await expect(registry.approve(folder, review.hashes)).resolves.toEqual({ ok: true });
+
+    const t = setup({
+      records: [job('job-1', 'running', folder)],
+      getStore: () => store,
+      resolveDescribe: registry.resolveDescribe,
+    });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls()).toEqual([{ verb: 'events', jobId: 'job-1', after: 0 }]);
+    const [record, , context] = t.submitJobCall.mock.calls[0]!;
+    expect(record).toMatchObject({ path: folder, enabled: true, protocolVersion: 1 });
+    expect(context.describe).toMatchObject({ actions: manifest.actions, settingsFields: manifest.settingsFields });
+  });
+
+  it('still polls, with no describe, when the plugin has none this session', async () => {
+    const t = setup({ resolveDescribe: () => ({ ok: false, kind: 'STALE', message: 'No describe this session.' }) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls()).toEqual([{ verb: 'events', jobId: 'job-1', after: 0 }]);
+    expect(t.submitJobCall.mock.calls[0]![2]).toEqual({ store: t.settings, describe: null });
   });
 });

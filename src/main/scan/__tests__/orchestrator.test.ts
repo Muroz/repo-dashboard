@@ -1794,7 +1794,9 @@ describe('timer-driven job polling (ADR-0057 clause 7)', () => {
     const poller = new JobPoller({
       jobPool: createJobPool(spawn),
       jobStore: createJobStore({ userDataDir }),
-      plugins: { getStore: () => ({ get: () => ({ ...defaultSettings('/nonexistent-home'), plugins }), updatePlugin: vi.fn() }), latestDescribe: () => null },
+      plugins: { getStore: () => ({ get: () => ({ ...defaultSettings('/nonexistent-home'), plugins }), updatePlugin: vi.fn() }),
+        resolveDescribe: () => ({ ok: false, kind: 'STALE', message: 'No describe this session.' }),
+      },
       onUpdate: () => undefined,
     });
     await poller.start();

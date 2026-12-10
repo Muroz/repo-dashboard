@@ -196,6 +196,41 @@ describe('the plugin channels', () => {
     await expect(app.handlers.get(IPC_CHANNELS.pluginsRemove)!({ sender }, plugin)).resolves.toEqual({ ok: true });
     expect(app.settings.get().plugins).toEqual([]);
   });
+
+  it('runs an action of a plugin approved on the review screen this session, with no describe run first', async () => {
+    const app = await launch();
+    const folder = path.join(base, 'jobs-plugin');
+    mkdirSync(folder);
+    const manifest = {
+      ...JSON.parse(readFileSync(path.join(import.meta.dirname, '../../../protocol/examples/example-plugin/dashboard-plugin.json'), 'utf8')),
+      command: 'plugin',
+    };
+    writeFileSync(path.join(folder, 'dashboard-plugin.json'), JSON.stringify(manifest));
+    const log = path.join(base, 'jobs-plugin.log');
+    writeFileSync(
+      path.join(folder, 'plugin'),
+      `#!/usr/bin/env node
+require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n');
+process.stdout.write(JSON.stringify({ protocolVersion: 1, jobId: 'job-1' }));
+`,
+      { mode: 0o755 },
+    );
+    await app.settings.addPlugin({ path: folder, kind: 'folder' });
+    const invoke = (channel: string, ...args: unknown[]) => app.handlers.get(channel)!({}, ...args);
+
+    const review = (await invoke(IPC_CHANNELS.pluginsReview, folder)) as { stage: string; hashes: unknown };
+    expect(review.stage).toBe('review');
+    await expect(invoke(IPC_CHANNELS.pluginsApprove, folder, review.hashes)).resolves.toEqual({ ok: true });
+    await expect(invoke(IPC_CHANNELS.pluginsContributions)).resolves.toMatchObject([{ path: folder, actions: manifest.actions }]);
+
+    const request = { pluginPath: folder, actionId: 'sample-global', repo: null, input: {} };
+    await expect(invoke(IPC_CHANNELS.pluginRunAction, request)).resolves.toMatchObject({ ok: true, jobId: 'job-1' });
+    app.scan.jobPoller.stop();
+    expect(readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line))).toEqual([
+      ['run', 'sample-global', '--input', '{}'],
+    ]);
+    expect(await app.jobStore.listJobs()).toMatchObject([{ pluginPath: folder, jobId: 'job-1', state: 'running' }]);
+  });
 });
 
 describe('plugin card views during a scan', () => {

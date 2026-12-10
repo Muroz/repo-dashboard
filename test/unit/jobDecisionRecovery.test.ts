@@ -85,7 +85,7 @@ function setup(records: JobRecord[]) {
     },
     plugins: {
       getStore: () => ({ get: () => ({ ...defaultSettings('/nonexistent-home'), plugins: [v1Plugin()] }), updatePlugin: vi.fn() }),
-      latestDescribe: () => null,
+      resolveDescribe: () => ({ ok: false, kind: 'STALE', message: 'No describe this session.' }),
     },
     onUpdate: vi.fn(),
   });

@@ -15,7 +15,7 @@
 // that the runner has already checked against the version 1 schema
 // (ADR-0057 clause 17).
 
-import type { PluginDecision, PluginDescribe, PluginJobEvent, PluginRecord, PluginRunResult } from '../../shared/types';
+import type { PluginDecision, PluginJobEvent, PluginRecord, PluginRunResult } from '../../shared/types';
 import {
   FINISHED_JOB_STATES,
   type FinishedJobState,
@@ -26,6 +26,7 @@ import {
 } from '../persistence/jobStore';
 import type { SettingsStore } from '../persistence/settingsStore';
 import type { JobPool } from './jobPool';
+import type { PluginRegistry } from './registry';
 
 /** Poll interval while the job's page or card is visible (ADR-0057 clause 9). */
 export const VISIBLE_POLL_MS = 1000;
@@ -53,8 +54,13 @@ export interface JobPollerDeps {
   plugins: {
     /** Where the stored plugins come from, and where the runner stores `enabled: false` on a hash mismatch. */
     getStore(): Pick<SettingsStore, 'get' | 'updatePlugin'>;
-    /** The plugin's latest valid `describe` this session, which picks the settings values sent. */
-    latestDescribe(pluginPath: string): PluginDescribe | null;
+    /**
+     * The registry's `resolveDescribe`, which picks the settings values sent.
+     * With no describe the poll still runs and sends no settings values, as a
+     * job started in an earlier session needs polling before any scan runs
+     * `describe`.
+     */
+    resolveDescribe: PluginRegistry['resolveDescribe'];
   };
   /** Receives every update. An `events` update goes out after its jobStore write has finished. */
   onUpdate(update: JobPollerUpdate): void;
@@ -290,10 +296,11 @@ export class JobPoller {
     const kept = this.kept.get(id) ?? { lastSeq: 0, events: [], logCount: 0 };
     this.kept.set(id, kept);
     const after = kept.lastSeq;
+    const resolved = plugins.resolveDescribe(key.pluginPath);
     const result = await jobPool.submitJobCall(
       plugin,
       { verb: 'events', jobId: key.jobId, after },
-      { store: plugins.getStore(), describe: plugins.latestDescribe(key.pluginPath) },
+      { store: plugins.getStore(), describe: resolved.ok ? resolved.describe : null },
     );
     // Disabled, resumed afresh or stopped while the call ran. The seq is not
     // advanced, so a later poll asks for these events again.

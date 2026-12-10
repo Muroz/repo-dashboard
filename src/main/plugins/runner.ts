@@ -306,7 +306,7 @@ export type JobCallResult<V extends JobVerb = JobVerb> = PluginRunResult<JobCall
 export interface JobCallContext {
   /** Where a hash mismatch stores `enabled: false`. */
   store: Pick<SettingsStore, 'updatePlugin'>;
-  /** The plugin's latest valid `describe` this session, which picks the settings values sent. */
+  /** The `describe` the registry's `resolveDescribe` gave, which picks the settings values sent. */
   describe: PluginDescribe | null;
 }
 

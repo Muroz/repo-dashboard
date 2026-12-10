@@ -494,27 +494,29 @@ describe('plugins:contributions', () => {
     protocolVersion: 1,
   };
 
-  type Source = 'latestDescribe' | 'reviewedDescribe' | 'nextDescribe during a scan';
+  type Source = 'resolveDescribe' | 'nextDescribe during a scan';
 
-  // Hands `describe` to pluginContributions through one source; the others hold nothing.
-  const contributionsFor = (describe: PluginDescribe, source: Source = 'latestDescribe') =>
+  // Hands `describe` to pluginContributions through one source; the other holds nothing.
+  const contributionsFor = (describe: PluginDescribe, source: Source = 'resolveDescribe') =>
     pluginContributions({
       listPlugins: () => [plugin],
       runner: {
-        latestDescribe: () => (source === 'latestDescribe' ? describe : null),
         nextDescribe: () => ({
           settled: source === 'nextDescribe during a scan' ? Promise.resolve(describe) : new Promise(() => {}),
           cancel: () => {},
         }),
       },
-      registry: { reviewedDescribe: () => (source === 'reviewedDescribe' ? describe : null) },
+      registry: {
+        resolveDescribe: () =>
+          source === 'resolveDescribe' ? { ok: true, describe } : { ok: false, kind: 'STALE', message: 'No describe.' },
+      },
       runningScan: () => (source === 'nextDescribe during a scan' ? new Promise(() => {}) : null),
     });
 
   const contributions = [{ kind: 'repo.card', id: 'card', view: 'card' }];
   const actions: PluginAction[] = [{ id: 'ship', label: 'Ship', scope: 'repo' }];
 
-  it.each<Source>(['latestDescribe', 'reviewedDescribe', 'nextDescribe during a scan'])(
+  it.each<Source>(['resolveDescribe', 'nextDescribe during a scan'])(
     "sends a version 1 describe's actions with its contributions when it comes from %s",
     async (source) => {
       await expect(contributionsFor({ contributions, actions }, source)).resolves.toEqual([
