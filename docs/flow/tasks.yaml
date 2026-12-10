@@ -7935,3 +7935,38 @@ tasks:
         their settings section."
     risk: low
     estimate: M
+  - id: T-149
+    status: todo
+    title: Make the job poller's disable test pass under load
+    description: "\"stops all its jobs before the next tick with no cancel and
+      the same jobs.json bytes, then resumes them on approval\" in
+      `test/unit/jobPoller.test.ts` fails about one full `pnpm test` run in
+      three and passes alone. It failed in T-148's checks and in one of three
+      full runs on T-148's branch, and passed six runs of the file alone. Its
+      `until` helper waits a fixed 1000 setImmediate turns rather than for
+      the work it waits on, which is the likely cause under load."
+    requirementIds:
+      - R-129
+      - R-131
+      - R-136
+    adrRefs:
+      - ADR-0057
+    dependsOn: []
+    acceptanceCriteria:
+      - "The task names the cause in the commit message, with the failing
+        assertion and how it was reproduced, such as running the file with
+        other test files in parallel or with the CPU loaded."
+      - "The test waits for the condition it needs, not for a count of event
+        loop turns or a wall-clock delay, and keeps every assertion it has
+        now: the calls made after a disable and after an approval, no cancel,
+        and the same jobs.json bytes."
+      - "Any other test in `test/unit/jobPoller.test.ts` that uses the same
+        helper waits the same way."
+      - "`pnpm test` passes ten times in a row, and the reproduction from the
+        first criterion passes."
+      - "`pnpm test` and `pnpm run test:e2e` pass."
+    outOfScope:
+      - "Changing the poller's behaviour in `src/main/plugins/jobPoller.ts`,
+        unless the cause is there."
+    risk: low
+    estimate: S
