@@ -1,22 +1,19 @@
-// The Settings section where you add a plugin by hand, review it and enable or
-// disable it (ADR-0047 clauses 1, 5 and 6). Enable exists only on the review
-// screen. Every string a plugin or its path can shape, such as the path, name,
-// version, contribution titles and error messages, renders only as React text
-// children: never in an attribute and never as HTML (ADR-0047 clause 18). The section
-// says nothing about what the app restricts, because it restricts nothing a
-// plugin does (ADR-0048 clause 5).
+// The Settings section where you add a plugin by hand, review it, open its
+// details and disable or remove it (ADR-0047 clauses 1, 5 and 6). Enable
+// exists only on the review screen. Each list row names the plugin from the
+// summary main builds, and opens the plugin's details. Every string a plugin
+// or its path can shape, such as the path, name, version, contribution titles
+// and error messages, renders only as React text children: never in an
+// attribute and never as HTML (ADR-0047 clause 18). The section says nothing
+// about what the app restricts, because it restricts nothing a plugin does
+// (ADR-0048 clause 5).
 
 import * as stylex from '@stylexjs/stylex';
-import { useCallback, useEffect, useId, useState } from 'react';
-import type { PluginRecord, PluginReview, PluginsApi } from '../../../shared/types';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { PluginReview, PluginsApi, PluginSummary } from '../../../shared/types';
 import { controlStyles } from '../../components/controlStyles';
+import { FULL_RIGHTS_WARNING, PluginDetails } from '../../components/PluginDetails';
 import { PluginErrorCard, type FailedPluginRunResult } from '../../plugins/PluginErrorCard';
-
-export const FULL_RIGHTS_WARNING =
-  "This plugin runs with your full user rights. Repo Dashboard can't enforce anything it claims.";
-
-/** The review screen shows this whatever the plugin declares (ADR-0048 clause 2). */
-export const RUNS_COMMANDS_NOTE = 'It may run commands in your repos, whatever it says below.';
 
 /** Says what the approval hashes cover, as `protocol/SPEC.md` does under "What the approval hashes cover". */
 export const HASHES_NOTE =
@@ -63,13 +60,6 @@ const styles = stylex.create({
     paddingBlock: 'var(--space-3)',
     paddingInline: 'var(--space-5)',
   },
-  row: {
-    alignItems: 'center',
-    display: 'flex',
-    gap: 'var(--space-4)',
-    justifyContent: 'space-between',
-    minHeight: 'var(--row-height-md)',
-  },
   path: {
     flexGrow: 1,
     fontFamily: 'var(--font-family-mono)',
@@ -102,8 +92,27 @@ const styles = stylex.create({
     margin: 0,
     padding: 'var(--space-4)',
   },
-  warningLine: {
-    margin: 0,
+  rowButton: {
+    alignItems: 'center',
+    display: 'flex',
+    fontSize: 'var(--font-size-md)',
+    gap: 'var(--space-4)',
+    minHeight: 'var(--row-height-md)',
+    paddingBlock: 'var(--space-2)',
+    paddingInline: 'var(--space-4)',
+    textAlign: 'start',
+    width: '100%',
+  },
+  name: {
+    flexGrow: 1,
+    minWidth: 0,
+    overflowWrap: 'anywhere',
+  },
+  version: {
+    color: 'var(--color-text-muted)',
+    fontFamily: 'var(--font-family-mono)',
+    fontSize: 'var(--font-size-sm)',
+    overflowWrap: 'anywhere',
   },
   facts: {
     columnGap: 'var(--space-5)',
@@ -113,24 +122,12 @@ const styles = stylex.create({
     margin: 0,
     rowGap: 'var(--space-2)',
   },
-  factRow: {
-    display: 'contents',
-  },
   term: {
     color: 'var(--color-text-muted)',
   },
   detail: {
     margin: 0,
     overflowWrap: 'anywhere',
-  },
-  plainList: {
-    display: 'flex',
-    flexDirection: 'column',
-    fontSize: 'var(--font-size-md)',
-    gap: 'var(--space-1)',
-    margin: 0,
-    overflowWrap: 'anywhere',
-    paddingInlineStart: 'var(--space-6)',
   },
   actions: {
     display: 'flex',
@@ -154,66 +151,13 @@ const primaryButton = [...button, controlStyles.primary] as const;
 
 type ReviewStage = Extract<PluginReview, { stage: 'review' }>;
 
-/** One screen of the add and review flow. Each screen past `list` belongs to one plugin path. */
+/** One screen of the section. Each screen past `list` belongs to one plugin path. */
 type Screen =
   | { name: 'list' }
+  | { name: 'details'; path: string }
   | { name: 'warning'; path: string }
   | { name: 'review'; review: ReviewStage }
   | { name: 'failed'; path: string; failure: FailedPluginRunResult | { message: string } };
-
-/**
- * A never-approved plugin needs a review before it can run. An approved one
- * that is off shows Disabled, whether the user turned it off or a hash
- * mismatch did: the stored record doesn't say which.
- */
-export function pluginStatus(record: PluginRecord): 'Enabled' | 'Disabled' | 'Needs review' {
-  if (record.enabled) return 'Enabled';
-  return record.approvedHashes === null ? 'Needs review' : 'Disabled';
-}
-
-/** Main validated the describe output, but a missing or odd field still shows as blank, never as markup. */
-const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-
-function contributionsOf(value: Record<string, unknown>): { kind: string; title: string }[] {
-  const list = value.contributions;
-  if (!Array.isArray(list)) return [];
-  return list.map((entry: unknown) => {
-    const fields = typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : {};
-    return { kind: text(fields.kind), title: text(fields.title) };
-  });
-}
-
-function capabilityOf(value: Record<string, unknown>, key: string): 'Yes' | 'No' {
-  const caps = value.capabilities;
-  if (typeof caps !== 'object' || caps === null) return 'No';
-  return (caps as Record<string, unknown>)[key] === true ? 'Yes' : 'No';
-}
-
-/** Shown on the review screen of a version 1 plugin only (ADR-0057 clause 14). */
-export const BACKGROUND_PROCESSES_NOTE =
-  "This plugin starts background processes that keep running after the app's call returns.";
-
-/** Maps a version 1 action's `scope` to the words the review screen shows. Any other value shows blank. */
-export function actionScopeLabel(scope: unknown): 'One repo' | 'No repo' | '' {
-  if (scope === 'repo') return 'One repo';
-  if (scope === 'none') return 'No repo';
-  return '';
-}
-
-function actionsOf(value: Record<string, unknown>): { id: string; label: string; scope: string }[] {
-  const list = value.actions;
-  if (!Array.isArray(list)) return [];
-  return list.map((entry: unknown) => {
-    const fields = typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : {};
-    return { id: text(fields.id), label: text(fields.label), scope: actionScopeLabel(fields.scope) };
-  });
-}
-
-const CAPABILITIES = [
-  { key: 'writesFiles', label: 'Writes files' },
-  { key: 'usesNetwork', label: 'Uses the network' },
-  { key: 'runsCommandsInRepos', label: 'Runs commands in your repos' },
-] as const;
 
 function Failure({ failure }: { failure: FailedPluginRunResult | { message: string } }) {
   if ('kind' in failure) return <PluginErrorCard result={failure} />;
@@ -235,76 +179,12 @@ function ReviewScreen({ review, busy, onEnable, onCancel }: ReviewScreenProps) {
   const headingId = useId();
   // The review stage with a failed describe goes to the `failed` screen, so this is always a success.
   if (!review.result.ok) return null;
-  const value = review.result.value as Record<string, unknown>;
-  const contributions = contributionsOf(value);
-  // Main validated the describe against the version it declares, so this is the version it was checked as.
-  const isVersion1 = value.protocolVersion === 1;
-  const actions = isVersion1 ? actionsOf(value) : [];
   return (
     <div role="group" aria-labelledby={headingId} {...stylex.props(styles.panel)}>
       <h3 id={headingId} {...stylex.props(styles.subheading)}>
         Review plugin
       </h3>
-      <dl {...stylex.props(styles.facts)}>
-        <dt {...stylex.props(styles.term)}>Path</dt>
-        <dd data-testid="plugin-review-path" {...stylex.props(styles.detail, styles.path)}>
-          {review.path}
-        </dd>
-        <dt {...stylex.props(styles.term)}>Name</dt>
-        <dd data-testid="plugin-review-name" {...stylex.props(styles.detail)}>
-          {text(value.name)}
-        </dd>
-        <dt {...stylex.props(styles.term)}>Version</dt>
-        <dd data-testid="plugin-review-version" {...stylex.props(styles.detail)}>
-          {text(value.version)}
-        </dd>
-      </dl>
-      <h4 {...stylex.props(styles.subheading)}>Where it appears</h4>
-      {contributions.length === 0 ? (
-        <p {...stylex.props(styles.help)}>Nothing.</p>
-      ) : (
-        <ul aria-label="Where it appears" {...stylex.props(styles.plainList)}>
-          {contributions.map((contribution, index) => (
-            // Contributions from a hostile plugin may repeat, so the key is the position.
-            <li key={index}>
-              <code>{contribution.kind}</code>: {contribution.title}
-            </li>
-          ))}
-        </ul>
-      )}
-      <div {...stylex.props(styles.warning)}>
-        <p {...stylex.props(styles.warningLine)}>{FULL_RIGHTS_WARNING}</p>
-        <p {...stylex.props(styles.warningLine)}>{RUNS_COMMANDS_NOTE}</p>
-        {isVersion1 && <p {...stylex.props(styles.warningLine)}>{BACKGROUND_PROCESSES_NOTE}</p>}
-      </div>
-      {isVersion1 && (
-        <>
-          <h4 {...stylex.props(styles.subheading)}>Actions</h4>
-          {actions.length === 0 ? (
-            <p {...stylex.props(styles.help)}>None.</p>
-          ) : (
-            <ul aria-label="Actions" {...stylex.props(styles.plainList)}>
-              {actions.map((action) => (
-                // The version 1 schema requires unique action ids, so the id is a stable key.
-                <li key={action.id}>
-                  <span>{action.label}</span>: <span {...stylex.props(styles.term)}>{action.scope}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      )}
-      <h4 {...stylex.props(styles.subheading)}>What the plugin says it does</h4>
-      <dl aria-label="What the plugin says it does" {...stylex.props(styles.facts)}>
-        {CAPABILITIES.map(({ key, label }) => (
-          <div key={key} {...stylex.props(styles.factRow)}>
-            <dt {...stylex.props(styles.term)}>{label}</dt>
-            <dd data-testid={`plugin-capability-${key}`} {...stylex.props(styles.detail)}>
-              {capabilityOf(value, key)}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <PluginDetails path={review.path} describe={review.result.value} />
       <p {...stylex.props(styles.help)}>{HASHES_NOTE}</p>
       <div {...stylex.props(styles.actions)}>
         <button type="button" disabled={busy} onClick={onEnable} {...stylex.props(...primaryButton)}>
@@ -320,21 +200,25 @@ function ReviewScreen({ review, busy, onEnable, onCancel }: ReviewScreenProps) {
 
 export interface PluginsSectionProps {
   api: PluginsApi;
-  /** Runs after an enable or disable call returns, whatever its result, once the list is read again. */
+  /** Runs after an enable, disable or remove call returns, whatever its result, once the list is read again. */
   onPluginsChanged?: () => void;
 }
 
 export function PluginsSection({ api, onPluginsChanged }: PluginsSectionProps) {
-  const [records, setRecords] = useState<PluginRecord[] | null>(null);
+  const [summaries, setSummaries] = useState<PluginSummary[] | null>(null);
   const [screen, setScreen] = useState<Screen>({ name: 'list' });
   const [listError, setListError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const pathIdPrefix = useId();
   const warningId = useId();
+  const detailsId = useId();
+  const rowButtons = useRef(new Map<string, HTMLButtonElement>());
+  const detailsHeading = useRef<HTMLHeadingElement>(null);
+  // The row whose button takes focus when Back returns to the list.
+  const [focusRow, setFocusRow] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
-      setRecords(await api.list());
+      setSummaries(await api.summaries());
       setListError(null);
     } catch (error) {
       console.error('Could not list plugins', error);
@@ -421,10 +305,48 @@ export function PluginsSection({ api, onPluginsChanged }: PluginsSectionProps) {
       if (!result.ok) setListError(result.message);
     });
 
+  const remove = (path: string) =>
+    run(null, async () => {
+      const result = await api.remove(path);
+      await reload();
+      onPluginsChanged?.();
+      if (result.ok) setScreen({ name: 'list' });
+      else setListError(result.message);
+    });
+
   const backToList = () => {
     setScreen({ name: 'list' });
     void reload();
   };
+
+  const openDetails = (path: string) => {
+    setListError(null);
+    setScreen({ name: 'details', path });
+  };
+
+  const closeDetails = (path: string) => {
+    setListError(null);
+    setScreen({ name: 'list' });
+    setFocusRow(path);
+  };
+
+  // A details screen whose plugin left the list, after a remove or a reload,
+  // shows the list instead.
+  const details = screen.name === 'details' ? summaries?.find((summary) => summary.path === screen.path) : undefined;
+  const showList = screen.name === 'list' || (screen.name === 'details' && details === undefined);
+
+  // Opening the details moves focus to their heading, so a keyboard user
+  // starts there and not on a button the list took away.
+  const detailsPath = details?.path;
+  useEffect(() => {
+    if (detailsPath !== undefined) detailsHeading.current?.focus();
+  }, [detailsPath]);
+
+  useEffect(() => {
+    if (!showList || focusRow === null) return;
+    rowButtons.current.get(focusRow)?.focus();
+    setFocusRow(null);
+  }, [showList, focusRow]);
 
   return (
     <section aria-labelledby="settings-plugins" {...stylex.props(styles.section)}>
@@ -432,47 +354,37 @@ export function PluginsSection({ api, onPluginsChanged }: PluginsSectionProps) {
         Plugins
       </h2>
 
-      {screen.name === 'list' && (
+      {showList && (
         <>
           <p {...stylex.props(styles.help)}>
             A plugin is a program you add here. It stays off until you review it and choose Enable.
           </p>
-          {records !== null && records.length === 0 && <p {...stylex.props(styles.help)}>No plugins yet.</p>}
-          {records !== null && records.length > 0 && (
+          {summaries !== null && summaries.length === 0 && <p {...stylex.props(styles.help)}>No plugins yet.</p>}
+          {summaries !== null && summaries.length > 0 && (
             <ul aria-label="Plugins" {...stylex.props(styles.list)}>
-              {records.map((record, index) => {
-                const pathId = `${pathIdPrefix}-${index}`;
-                const status = pluginStatus(record);
-                return (
-                  <li key={record.path} {...stylex.props(styles.row)}>
-                    <span id={pathId} {...stylex.props(styles.path)}>
-                      {record.path}
-                    </span>
-                    <span {...stylex.props(styles.status)}>{status}</span>
-                    {record.enabled ? (
-                      <button
-                        type="button"
-                        aria-describedby={pathId}
-                        disabled={busy}
-                        onClick={() => void disable(record.path)}
-                        {...stylex.props(...button)}
-                      >
-                        Disable
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-describedby={pathId}
-                        disabled={busy}
-                        onClick={() => void openReview(record.path)}
-                        {...stylex.props(...button)}
-                      >
-                        Review
-                      </button>
-                    )}
-                  </li>
-                );
-              })}
+              {summaries.map((summary) => (
+                <li key={summary.path}>
+                  {/* The text children give the button its name: name, version, then status. */}
+                  <button
+                    type="button"
+                    ref={(element) => {
+                      if (element === null) rowButtons.current.delete(summary.path);
+                      else rowButtons.current.set(summary.path, element);
+                    }}
+                    onClick={() => openDetails(summary.path)}
+                    {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.rowButton)}
+                  >
+                    <span {...stylex.props(styles.name)}>{summary.name}</span>
+                    {summary.version !== null && (
+                      <>
+                        {' '}
+                        <span {...stylex.props(styles.version)}>{summary.version}</span>
+                      </>
+                    )}{' '}
+                    <span {...stylex.props(styles.status)}>{summary.status}</span>
+                  </button>
+                </li>
+              ))}
             </ul>
           )}
           <div {...stylex.props(styles.actions)}>
@@ -486,6 +398,53 @@ export function PluginsSection({ api, onPluginsChanged }: PluginsSectionProps) {
             </p>
           )}
         </>
+      )}
+
+      {details !== undefined && (
+        <div role="group" aria-labelledby={detailsId} {...stylex.props(styles.panel)}>
+          <h3 id={detailsId} ref={detailsHeading} tabIndex={-1} {...stylex.props(styles.subheading)}>
+            Plugin details
+          </h3>
+          <dl {...stylex.props(styles.facts)}>
+            <dt {...stylex.props(styles.term)}>Status</dt>
+            <dd data-testid="plugin-details-status" {...stylex.props(styles.detail)}>
+              {details.status}
+            </dd>
+            {details.describe === null && (
+              <>
+                <dt {...stylex.props(styles.term)}>Path</dt>
+                <dd data-testid="plugin-review-path" {...stylex.props(styles.detail, styles.path)}>
+                  {details.path}
+                </dd>
+              </>
+            )}
+          </dl>
+          {details.describe !== null && <PluginDetails path={details.path} describe={details.describe} />}
+          <div {...stylex.props(styles.actions)}>
+            {details.enabled && details.describe !== null ? (
+              <>
+                <button type="button" disabled={busy} onClick={() => void disable(details.path)} {...stylex.props(...button)}>
+                  Disable
+                </button>
+                <button type="button" disabled={busy} onClick={() => void remove(details.path)} {...stylex.props(...button)}>
+                  Remove
+                </button>
+              </>
+            ) : (
+              <button type="button" disabled={busy} onClick={() => void openReview(details.path)} {...stylex.props(...button)}>
+                Review
+              </button>
+            )}
+            <button type="button" disabled={busy} onClick={() => closeDetails(details.path)} {...stylex.props(...button)}>
+              Back
+            </button>
+          </div>
+          {listError !== null && (
+            <p role="alert" {...stylex.props(styles.error)}>
+              {listError}
+            </p>
+          )}
+        </div>
       )}
 
       {screen.name === 'warning' && (

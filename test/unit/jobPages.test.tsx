@@ -526,6 +526,7 @@ describe('JobThreadPage visible-job report', () => {
 describe('App job entry points', () => {
   const basePlugins: PluginsApi = {
     list: async () => [],
+    summaries: async () => [],
     pick: pending,
     review: pending,
     confirmWarning: pending,

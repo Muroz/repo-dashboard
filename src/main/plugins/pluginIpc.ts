@@ -31,6 +31,7 @@ import {
   type PluginRunResult,
   type PluginSettingValue,
   type PluginStatus,
+  type PluginSummary,
   type RunActionResult,
 } from '../../shared/types';
 import type { OpenDialogOptions, SettingsHandlersDeps, SettingsHandlersIpcMain } from '../ipc/settingsHandlers';
@@ -270,6 +271,8 @@ export function registerPluginIpc(deps: PluginIpcDeps): void {
   // Settings values go to the renderer only through `settings:getPluginSections`,
   // which leaves out the ones the plugin no longer declares.
   ipcMain.handle(IPC_CHANNELS.pluginsList, () => deps.listPlugins().map(({ settings: _settings, ...record }) => record));
+
+  ipcMain.handle(IPC_CHANNELS.pluginsSummaries, (): Promise<PluginSummary[]> => registry.listSummaries());
 
   ipcMain.handle(IPC_CHANNELS.pluginsPick, async (event): Promise<PluginPickResult> => {
     const picked = await deps.showOpenDialog(event, PLUGIN_PICKER_OPTIONS);

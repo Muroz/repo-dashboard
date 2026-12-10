@@ -797,6 +797,30 @@ export type PluginReview =
     }
   | { stage: 'refused'; path: string; error: 'STALE' | 'REFUSED'; message: string };
 
+/**
+ * A stored plugin's state as Settings shows it. A never-approved plugin needs
+ * a review. An approved one that is off shows Disabled, whether the user or a
+ * hash mismatch turned it off: the stored record doesn't say which.
+ */
+export type PluginStatusLabel = 'Enabled' | 'Disabled' | 'Needs review';
+
+/**
+ * One row of Settings' plugin list, from `plugins:summaries`. `describe` is
+ * the describe main resolves for an enabled plugin, else a folder plugin's
+ * `dashboard-plugin.json` after the add flow's checks, else `null`. `name` and
+ * `version` are its non-empty string fields. Without one, `name` is the path's
+ * last segment and `version` is `null`. Render every string here only as text.
+ */
+export interface PluginSummary {
+  path: string;
+  kind: PluginKind;
+  enabled: boolean;
+  status: PluginStatusLabel;
+  name: string;
+  version: string | null;
+  describe: PluginDescribe | null;
+}
+
 /** The result of approving, disabling or removing a plugin. Main changed nothing when `ok` is `false`. */
 export type PluginChangeResult = { ok: true } | { ok: false; error: 'STALE' | 'NEEDS_REVIEW'; message: string };
 
@@ -822,6 +846,8 @@ export type PluginOpenLinkResult = { ok: true } | { ok: false; reason: 'REFUSED'
 export interface PluginsApi {
   /** Every stored plugin. */
   list(): Promise<PluginRecord[]>;
+  /** Every stored plugin with its name, version, status and known describe. Never runs a plugin. */
+  summaries(): Promise<PluginSummary[]>;
   /** Opens a file-or-folder picker and stores the chosen path as a disabled plugin. */
   pick(): Promise<PluginPickResult>;
   /** The review data for a folder, or the warning stage for an executable. Never runs the plugin. */
@@ -1139,6 +1165,8 @@ export const IPC_CHANNELS = {
   repoOpenHostList: 'repo:openHostList',
   /** Renderer to main, invoke. Resolves to the stored `PluginRecord`s. */
   pluginsList: 'plugins:list',
+  /** Renderer to main, invoke. Resolves to a `PluginSummary` per stored plugin, in stored order. */
+  pluginsSummaries: 'plugins:summaries',
   /**
    * Renderer to main, invoke. Opens main's file-or-folder picker; resolves to
    * a `PluginPickResult`. The only channel that adds a plugin path (ADR-0047

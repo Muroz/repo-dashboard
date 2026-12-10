@@ -22,6 +22,8 @@ import type {
   PluginKind,
   PluginRecord,
   PluginReview,
+  PluginStatusLabel,
+  PluginSummary,
   ProtocolVersion,
 } from '../../shared/types';
 import { pluginProtocolVersion, type SettingsStore } from '../persistence/settingsStore';
@@ -105,6 +107,27 @@ export interface PluginRegistry {
    * the runner checks them before each spawn.
    */
   resolveDescribe(pluginPath: string): ResolvedDescribe;
+  /**
+   * A `PluginSummary` per stored plugin, in stored order. The describe is the
+   * one `resolveDescribe` gives, else, for a folder, its manifest when it
+   * passes the add flow's checks (ADR-0047 clause 4) and, for an enabled
+   * plugin, still has the approved hashes, else `null`. The name and version
+   * come from that describe, else from any manifest that passes the checks,
+   * else the name is the path's last segment. Never
+   * spawns: the list may hold plugins the user has not reviewed.
+   */
+  listSummaries(): Promise<PluginSummary[]>;
+}
+
+function pluginStatusLabel(record: Pick<PluginRecord, 'enabled' | 'approvedHashes'>): PluginStatusLabel {
+  if (record.enabled) return 'Enabled';
+  return record.approvedHashes === null ? 'Needs review' : 'Disabled';
+}
+
+/** The non-empty string at `key` of a describe, else `null`. */
+function describedText(describe: PluginDescribe | null, key: 'name' | 'version'): string | null {
+  const value = describe?.[key];
+  return typeof value === 'string' && value !== '' ? value : null;
 }
 
 type FolderCheck =
@@ -223,6 +246,19 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
   const reviewedDescribe = (pluginPath: string, hashes: PluginApprovedHashes): PluginDescribe | null => {
     const pinned = reviewed.get(pluginPath);
     return pinned !== undefined && sameHashes(pinned.hashes, hashes) ? pinned.describe : null;
+  };
+
+  const resolveDescribe = (pluginPath: string): ResolvedDescribe => {
+    const record = stored(pluginPath);
+    if (record === undefined) return { ok: false, kind: 'STALE', message: STALE_MESSAGE };
+    if (!record.enabled || record.approvedHashes === null) {
+      return { ok: false, kind: 'NEEDS_REVIEW', message: 'The plugin is not enabled. Review it again in Settings.' };
+    }
+    const latest = deps.latestDescribe?.(pluginPath) ?? null;
+    if (latest !== null) return { ok: true, describe: latest };
+    const approved = reviewedDescribe(pluginPath, record.approvedHashes);
+    if (approved !== null && approved.protocolVersion === pluginProtocolVersion(record)) return { ok: true, describe: approved };
+    return { ok: false, kind: 'STALE', message: 'The app has no describe of the plugin at its approved files this session.' };
   };
 
   const changed = (result: { ok: boolean }): PluginChangeResult =>
@@ -348,17 +384,36 @@ export function createPluginRegistry(deps: PluginRegistryDeps): PluginRegistry {
 
     reviewedDescribe,
 
-    resolveDescribe(pluginPath) {
-      const record = stored(pluginPath);
-      if (record === undefined) return { ok: false, kind: 'STALE', message: STALE_MESSAGE };
-      if (!record.enabled || record.approvedHashes === null) {
-        return { ok: false, kind: 'NEEDS_REVIEW', message: 'The plugin is not enabled. Review it again in Settings.' };
-      }
-      const latest = deps.latestDescribe?.(pluginPath) ?? null;
-      if (latest !== null) return { ok: true, describe: latest };
-      const approved = reviewedDescribe(pluginPath, record.approvedHashes);
-      if (approved !== null && approved.protocolVersion === pluginProtocolVersion(record)) return { ok: true, describe: approved };
-      return { ok: false, kind: 'STALE', message: 'The app has no describe of the plugin at its approved files this session.' };
+    resolveDescribe,
+
+    async listSummaries() {
+      const records = deps.getStore().get().plugins;
+      return Promise.all(
+        records.map(async (record): Promise<PluginSummary> => {
+          const resolved = resolveDescribe(record.path);
+          let describe: PluginDescribe | null = resolved.ok ? resolved.describe : null;
+          let named = describe;
+          if (describe === null && record.kind === 'folder') {
+            const check = await checkFolder(record.path);
+            if (check.ok) {
+              named = check.describe;
+              // An enabled plugin's details show what the user approved, so a
+              // manifest edited since then names the row but fills no details.
+              const approved = record.approvedHashes;
+              if (!record.enabled || (approved !== null && sameHashes(approved, check.hashes))) describe = check.describe;
+            }
+          }
+          return {
+            path: record.path,
+            kind: record.kind,
+            enabled: record.enabled,
+            status: pluginStatusLabel(record),
+            name: describedText(named, 'name') ?? path.basename(record.path),
+            version: describedText(named, 'version'),
+            describe,
+          };
+        }),
+      );
     },
   };
 }

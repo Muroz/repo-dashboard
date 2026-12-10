@@ -92,6 +92,10 @@ function settingsApi(): SettingsApi {
         { path: '/p/on', kind: 'executable' as const, enabled: true, approvedHashes: { command: 'a' } },
         { path: '/p/off', kind: 'folder' as const, enabled: false, approvedHashes: null },
       ]),
+      summaries: vi.fn(async () => [
+        { path: '/p/on', kind: 'executable' as const, enabled: true, status: 'Enabled' as const, name: 'On', version: '1.0.0', describe: { contributions: [] } },
+        { path: '/p/off', kind: 'folder' as const, enabled: false, status: 'Needs review' as const, name: 'off', version: null, describe: null },
+      ]),
       pick: vi.fn(async () => ({ canceled: true as const })),
       review: vi.fn(async (path: string) => ({
         stage: 'review' as const,
@@ -195,8 +199,8 @@ describe('hover and focus ring on every control in Settings, Orphaned notes, the
       'Remove node_modules',
       'New skip list entry',
       'Reset to defaults',
-      'Disable',
-      'Review',
+      'On 1.0.0 Enabled',
+      'off Needs review',
       'Add plugin…',
     ]);
     // `expectStyled` checks every control, these unnamed ones included: the
@@ -205,7 +209,16 @@ describe('hover and focus ring on every control in Settings, Orphaned notes, the
     expect(screen.getAllByRole('switch')).toHaveLength(3);
     expect(screen.getAllByRole('radio')).toHaveLength(3);
 
+    // An enabled plugin's details and their Disable, Remove and Back buttons.
+    fireEvent.click(screen.getByRole('button', { name: 'On 1.0.0 Enabled' }));
+    await settle();
+    expectStyled(['Disable', 'Remove', 'Back']);
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await settle();
+
     // The plugin review screen and its Enable button, filled with the accent.
+    fireEvent.click(screen.getByRole('button', { name: 'off Needs review' }));
+    await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     await settle();
     expectStyled(['Enable', 'Cancel']);

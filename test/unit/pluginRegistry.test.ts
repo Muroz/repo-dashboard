@@ -828,6 +828,119 @@ describe('resolveDescribe', () => {
   });
 });
 
+describe('listSummaries', () => {
+  const NAMED = { ...DESCRIBE, name: 'Named by describe', version: '9.9.9' };
+
+  async function summariesOf(latestDescribe: NonNullable<PluginRegistryDeps['latestDescribe']>, arrange: (store: SettingsStore) => Promise<void>) {
+    const store = await newStore();
+    const registry = createPluginRegistry({ getStore: () => store, latestDescribe });
+    await arrange(store);
+    spawnSpy.mockClear();
+    clearCalls();
+    const summaries = await registry.listSummaries();
+    expect(spawnSpy).not.toHaveBeenCalled();
+    expect(callsTo(pluginCalls.runner)).toBe(0);
+    return summaries;
+  }
+
+  it('names each row from the resolved describe, else a valid folder manifest, else the path, and spawns nothing', async () => {
+    const enabledFolder = folderPlugin();
+    const reviewFolder = folderPlugin();
+    const brokenFolder = folderPlugin();
+    writeFileSync(brokenFolder.manifestFile, '{ not json');
+    const outsideFolder = folderPlugin();
+    const outside = writeStub(path.join(tempDir(), 'outside'));
+    symlinkSync(outside.file, path.join(outsideFolder.folder, 'bin', 'link'));
+    writeFileSync(outsideFolder.manifestFile, JSON.stringify({ ...MANIFEST, command: 'bin/link' }));
+    const enabledExe = writeStub(path.join(tempDir(), 'enabled-tool'));
+    const bareExe = writeStub(path.join(tempDir(), 'bare-tool'));
+
+    const summaries = await summariesOf(
+      (pluginPath) => (pluginPath === enabledFolder.folder || pluginPath === enabledExe.file ? NAMED : null),
+      async (store) => {
+        for (const [pluginPath, kind] of [
+          [enabledFolder.folder, 'folder'],
+          [reviewFolder.folder, 'folder'],
+          [brokenFolder.folder, 'folder'],
+          [outsideFolder.folder, 'folder'],
+          [enabledExe.file, 'executable'],
+          [bareExe.file, 'executable'],
+        ] as const) {
+          await store.addPlugin({ path: pluginPath, kind });
+        }
+        await store.updatePlugin(enabledFolder.folder, { enabled: true, approvedHashes: { command: 'c', manifest: 'm' } });
+        await store.updatePlugin(enabledExe.file, { enabled: true, approvedHashes: { command: 'e' } });
+      },
+    );
+
+    expect(summaries.map(({ path: p, describe, ...rest }) => [p, rest, describe === null ? null : describe.name])).toEqual([
+      [enabledFolder.folder, { kind: 'folder', enabled: true, status: 'Enabled', name: 'Named by describe', version: '9.9.9' }, 'Named by describe'],
+      [reviewFolder.folder, { kind: 'folder', enabled: false, status: 'Needs review', name: 'Stub', version: '1.0.0' }, 'Stub'],
+      [brokenFolder.folder, { kind: 'folder', enabled: false, status: 'Needs review', name: path.basename(brokenFolder.folder), version: null }, null],
+      [outsideFolder.folder, { kind: 'folder', enabled: false, status: 'Needs review', name: path.basename(outsideFolder.folder), version: null }, null],
+      [enabledExe.file, { kind: 'executable', enabled: true, status: 'Enabled', name: 'Named by describe', version: '9.9.9' }, 'Named by describe'],
+      [bareExe.file, { kind: 'executable', enabled: false, status: 'Needs review', name: 'bare-tool', version: null }, null],
+    ]);
+    expect(outside.runs()).toBe(0);
+    for (const stub of [enabledFolder.stub, reviewFolder.stub, brokenFolder.stub, enabledExe, bareExe]) expect(stub.runs()).toBe(0);
+  });
+
+  it('reads a disabled folder from its manifest, since main resolves no describe for it, and shows it as Disabled', async () => {
+    const plugin = folderPlugin();
+    const summaries = await summariesOf(
+      () => NAMED,
+      async (store) => {
+        await store.addPlugin({ path: plugin.folder, kind: 'folder' });
+        await store.updatePlugin(plugin.folder, { approvedHashes: { command: 'c', manifest: 'm' } });
+      },
+    );
+    expect(summaries).toEqual([
+      { path: plugin.folder, kind: 'folder', enabled: false, status: 'Disabled', name: 'Stub', version: '1.0.0', describe: MANIFEST },
+    ]);
+  });
+
+  it.each([
+    ['an enabled folder at its approved hashes', true, 'approved', 'Enabled', MANIFEST],
+    ['an enabled folder whose manifest changed since approval', true, 'manifest changed', 'Enabled', null],
+    ['an enabled folder whose command changed since approval', true, 'command changed', 'Enabled', null],
+    ['a disabled folder whose files changed since approval', false, 'command changed', 'Disabled', MANIFEST],
+    ['a folder never approved', false, 'none', 'Needs review', MANIFEST],
+  ] as const)(
+    'with no describe this session, names %s from its manifest and gives details only when they are what was approved',
+    async (_case, enabled, approval, status, describe) => {
+      const plugin = folderPlugin();
+      const actual = { command: shaOf(plugin.stub.file), manifest: shaOf(plugin.manifestFile) };
+      const approvedHashes = {
+        approved: actual,
+        'manifest changed': { ...actual, manifest: sha('older manifest') },
+        'command changed': { ...actual, command: sha('older command') },
+        none: null,
+      }[approval];
+      const summaries = await summariesOf(
+        () => null,
+        async (store) => {
+          await store.addPlugin({ path: plugin.folder, kind: 'folder' });
+          await store.updatePlugin(plugin.folder, { enabled, approvedHashes });
+        },
+      );
+      expect(summaries).toEqual([{ path: plugin.folder, kind: 'folder', enabled, status, name: 'Stub', version: '1.0.0', describe }]);
+      expect(plugin.stub.runs()).toBe(0);
+    },
+  );
+
+  it('falls back to the path for a describe with an empty or non-string name, and leaves out a non-string version', async () => {
+    const exe = writeStub(path.join(tempDir(), 'odd-tool'));
+    const summaries = await summariesOf(
+      () => ({ ...DESCRIBE, name: '', version: 3 }),
+      async (store) => {
+        await store.addPlugin({ path: exe.file, kind: 'executable' });
+        await store.updatePlugin(exe.file, { enabled: true, approvedHashes: { command: 'e' } });
+      },
+    );
+    expect(summaries).toMatchObject([{ name: 'odd-tool', version: null, status: 'Enabled' }]);
+  });
+});
+
 describe('running a job of a plugin approved this session', () => {
   async function jobChannels() {
     const store = await newStore();

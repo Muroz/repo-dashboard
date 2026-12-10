@@ -7886,7 +7886,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-148
-    status: todo
+    status: done
     title: Name each plugin in Settings and open its details from the list
     description: "Settings lists each plugin by its absolute path, and the
       review screen's details are gone once it is enabled. The list should

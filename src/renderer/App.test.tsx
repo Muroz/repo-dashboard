@@ -56,6 +56,7 @@ const pending = () => new Promise<never>(() => {});
 // stays pending.
 const basePlugins: PluginsApi = {
   list: async () => [],
+  summaries: async () => [],
   pick: pending,
   review: pending,
   confirmWarning: pending,
@@ -629,6 +630,17 @@ describe('App plugin store wiring', () => {
     const pluginsApi: PluginsApi = {
       ...basePlugins,
       list,
+      // Main knows a describe only for the enabled lint plugin.
+      summaries: async () =>
+        records.map((record) => ({
+          path: record.path,
+          kind: record.kind,
+          enabled: record.enabled,
+          status: record.enabled ? 'Enabled' : 'Needs review',
+          name: record.enabled ? 'Lint' : record.path.slice(record.path.lastIndexOf('/') + 1),
+          version: null,
+          describe: record.enabled ? { name: 'Lint', contributions: lint.contributions } : null,
+        })),
       contributions: () => {
         order.push('contributions');
         return contributions();
@@ -731,6 +743,11 @@ describe('App plugin store wiring', () => {
     const button = await screen.findByRole('button', { name });
     await act(async () => void fireEvent.click(button));
   };
+  /** Opens the lint plugin's details in Settings and disables it there. */
+  const disableLint = async () => {
+    await click('Lint Enabled');
+    await click('Disable');
+  };
 
   it('subscribes to scan events and card results before it starts the scan, asks for contributions after, and unsubscribes on unmount', async () => {
     const { order, unmount, unsubscribeScan, unsubscribeCards } = renderWired();
@@ -760,12 +777,13 @@ describe('App plugin store wiring', () => {
     expect(slots()).toHaveLength(1);
 
     await openSettings();
+    await click('size Needs review');
     await click('Review');
     await click('Enable');
     expect(pluginsApi.approve).toHaveBeenCalledTimes(1);
     expect(spies.setContributions.mock.calls).toEqual([[[lint]], [[lint, { path: SIZE, contributions: [] }]]]);
 
-    await click('Disable');
+    await disableLint();
     expect(pluginsApi.disable).toHaveBeenCalledWith(PLUGIN);
     expect(spies.setContributions.mock.calls).toHaveLength(3);
     expect(spies.setContributions.mock.calls[2]).toEqual([[]]);
@@ -780,7 +798,7 @@ describe('App plugin store wiring', () => {
       .mockResolvedValueOnce([]);
     const { spies } = renderWired({ records: [lintOn], contributions });
     await openSettings();
-    await click('Disable');
+    await disableLint();
     await act(async () => answerFirst([lint]));
     expect(spies.setContributions.mock.calls).toEqual([[[]]]);
   });
@@ -798,7 +816,7 @@ describe('App plugin store wiring', () => {
     contributions.mockResolvedValueOnce([]);
     const { spies } = renderWired({ records: [lintOn], contributions });
     await openSettings();
-    await click('Disable');
+    await disableLint();
     await act(async () => answerFirst([lint]));
     expect(contributions).toHaveBeenCalledTimes(3);
     expect(error.mock.calls.filter(([message]) => message === 'Could not read plugin contributions')).toHaveLength(failures);
@@ -869,7 +887,7 @@ describe('App plugin store wiring', () => {
     await startScan(1);
     await card(1, REPO, { ok: false, kind: 'NEEDS_REVIEW', message: 'The plugin changed.', stderr: '' });
     await openSettings();
-    await click('Disable');
+    await disableLint();
     expect(contributions).toHaveBeenCalledTimes(2);
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name: 'Repos' }));
     expect(within(slots()[0]!).getByRole('group', { name: 'Plugin changed — review it in Settings' })).toBeTruthy();

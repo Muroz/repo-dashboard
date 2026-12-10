@@ -171,6 +171,9 @@ const api: RepoDashboardApi = {
     list() {
       return ipcRenderer.invoke(IPC_CHANNELS.pluginsList);
     },
+    summaries() {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginsSummaries);
+    },
     pick() {
       return ipcRenderer.invoke(IPC_CHANNELS.pluginsPick);
     },

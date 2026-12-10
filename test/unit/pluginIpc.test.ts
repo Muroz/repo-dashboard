@@ -50,6 +50,7 @@ function setup(initial: PluginRecord[] = []) {
     approve: vi.fn<PluginRegistry['approve']>(),
     disable: vi.fn<PluginRegistry['disable']>(async () => ({ ok: true })),
     remove: vi.fn<PluginRegistry['remove']>(async () => ({ ok: true })),
+    listSummaries: vi.fn<PluginRegistry['listSummaries']>(async () => []),
     reviewedDescribe,
     // Follows the real rule from the two mocks: the runner's describe, else
     // the reviewed one at the stored hashes. `pluginRegistry.test.ts` covers

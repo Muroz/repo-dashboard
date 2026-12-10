@@ -161,6 +161,7 @@ describe('the plugin channels', () => {
         'plugins:pick',
         'plugins:remove',
         'plugins:review',
+        'plugins:summaries',
       ].sort(),
     );
   });
@@ -187,6 +188,10 @@ describe('the plugin channels', () => {
     expect(app.showOpenDialog.mock.calls).toEqual([[{ sender }, { properties: ['openFile', 'openDirectory'] }]]);
     expect(app.settings.get().plugins).toEqual([record]);
     expect(await app.handlers.get(IPC_CHANNELS.pluginsList)!({ sender })).toEqual([record]);
+    // No describe has run, so the row is named by the file.
+    expect(await app.handlers.get(IPC_CHANNELS.pluginsSummaries)!({ sender })).toEqual([
+      { path: plugin, kind: 'executable', enabled: false, status: 'Needs review', name: 'size-plugin', version: null, describe: null },
+    ]);
     // An executable's review stops at the warning, so nothing runs here.
     await expect(app.handlers.get(IPC_CHANNELS.pluginsReview)!({ sender }, plugin)).resolves.toEqual({
       stage: 'warning',
@@ -222,6 +227,10 @@ process.stdout.write(JSON.stringify({ protocolVersion: 1, jobId: 'job-1' }));
     expect(review.stage).toBe('review');
     await expect(invoke(IPC_CHANNELS.pluginsApprove, folder, review.hashes)).resolves.toEqual({ ok: true });
     await expect(invoke(IPC_CHANNELS.pluginsContributions)).resolves.toMatchObject([{ path: folder, actions: manifest.actions }]);
+    // Settings names the row from the describe the user approved.
+    await expect(invoke(IPC_CHANNELS.pluginsSummaries)).resolves.toMatchObject([
+      { path: folder, status: 'Enabled', name: manifest.name, version: manifest.version, describe: { actions: manifest.actions } },
+    ]);
 
     const request = { pluginPath: folder, actionId: 'sample-global', repo: null, input: {} };
     await expect(invoke(IPC_CHANNELS.pluginRunAction, request)).resolves.toMatchObject({ ok: true, jobId: 'job-1' });

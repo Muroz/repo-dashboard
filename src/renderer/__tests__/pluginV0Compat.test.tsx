@@ -61,6 +61,7 @@ function makeApi({ records = [], contributions = [] }: ApiOptions = {}) {
   };
   const plugins: PluginsApi = {
     list: async () => records,
+    summaries: pending,
     pick: pending,
     review: pending,
     confirmWarning: pending,

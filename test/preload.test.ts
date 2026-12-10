@@ -335,6 +335,7 @@ describe('preload repo page bridge (ADR-0042 clause 6)', () => {
 describe('preload plugins bridge', () => {
   it.each([
     { method: 'list', call: () => api.plugins.list(), args: ['plugins:list'] },
+    { method: 'summaries', call: () => api.plugins.summaries(), args: ['plugins:summaries'] },
     { method: 'pick', call: () => api.plugins.pick(), args: ['plugins:pick'] },
     { method: 'review', call: () => api.plugins.review('/p/lint'), args: ['plugins:review', '/p/lint'] },
     {
@@ -399,7 +400,7 @@ describe('preload plugins bridge', () => {
     expect(electron.removeListener.mock.calls[0]![1]).not.toBe(electron.on.mock.calls[1]![1]);
   });
 
-  it('exposes exactly the eleven plugin calls', () => {
+  it('exposes exactly the twelve plugin calls', () => {
     expect(Object.keys(api.plugins).sort()).toEqual(
       [
         'approve',
@@ -413,6 +414,7 @@ describe('preload plugins bridge', () => {
         'pick',
         'remove',
         'review',
+        'summaries',
       ].sort(),
     );
   });

@@ -75,6 +75,7 @@ function fakeApi() {
     setPluginSettingValue: vi.fn(async () => ({ ok: false as const, error: 'STALE' as const })),
     plugins: {
       list: vi.fn(async () => []),
+      summaries: vi.fn(async () => []),
       pick: vi.fn(async () => ({ canceled: true as const })),
       review: vi.fn(async (path: string) => ({ stage: 'warning' as const, path })),
       confirmWarning: vi.fn(async (path: string) => ({ stage: 'warning' as const, path })),
