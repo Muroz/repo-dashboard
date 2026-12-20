@@ -7968,3 +7968,52 @@ tasks:
         unless the cause is there."
     risk: low
     estimate: S
+  - id: T-150
+    status: todo
+    title: Fill the card slots of a plugin the moment it is enabled
+    description: "A plugin enabled in Settings while the app runs shows
+      nothing on the cards until the next Refresh, because card views run
+      only in a scan. With a plugin like flow-engine, which has no nav page
+      and only repo-scoped actions, the app then shows no sign of it at
+      all. Enabling a plugin is the user's own action, so its card views
+      should run at once for the repos already listed."
+    requirementIds:
+      - R-99
+      - R-100
+      - R-102
+    adrRefs:
+      - ADR-0047
+      - ADR-0049
+    dependsOn: []
+    acceptanceCriteria:
+      - "When an approval on the review screen succeeds, main runs the
+        plugin's `repo.card` views, except `statusOnRefresh: false` ones,
+        for every repo in the last finished scan that each view applies to,
+        and sends each result over the same channel a scan uses. The calls
+        share the scan's concurrency limit and start no scan, walk or git
+        call."
+      - "A result belongs to the current scan, so the renderer shows it on
+        the card at once, and a scan that starts while these calls run
+        replaces them as a scan's own results do. A result that arrives
+        after the plugin was disabled or removed is dropped."
+      - "Disabling or removing a plugin clears its card slots at once, with
+        no Refresh."
+      - "With no finished scan yet, an approval runs no card view; the next
+        scan fills the slots as now."
+      - "Unit tests cover the calls an approval makes, the results it sends,
+        that a disable during the calls drops their results, and that no
+        scan or git call runs."
+      - "An e2e case launches the app with the example plugin added but not
+        approved and a finished scan, opens Settings, opens the plugin's
+        row, presses Review and Enable, returns to the list with the Repos
+        tab and, with no Refresh, finds the plugin's badge on the cards.
+        It then disables the plugin in Settings, returns to the list and
+        finds the badges gone, again with no Refresh. Every step goes
+        through the visible UI, not the preload API."
+      - "`pnpm test` and `pnpm run test:e2e` pass."
+    outOfScope:
+      - "Running a plugin's `statusOnRefresh: false` views on approval: they
+        keep waiting for their page to open (R-100)."
+      - "Re-running card views on any other settings change."
+    risk: low
+    estimate: S

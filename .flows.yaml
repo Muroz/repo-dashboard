@@ -56,7 +56,7 @@ conventions:
   - In scripts/check-git-boundaries.mts, node_modules and .git are skipped at any depth, and dist, out and coverage only at the repo root. The app's scanner follows ADR-0003 and the user's skip list instead.
 
 experiments:
-  enabled: true
+  enabled: false
   styles: [current, ste, gwt]
   auto: true
   sample: 0.3
