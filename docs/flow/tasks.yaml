@@ -8063,3 +8063,75 @@ tasks:
         last scan.
     risk: medium
     estimate: S
+  - id: T-151
+    status: ready
+    title: Finish a job answered after a restart, and refresh its card when a job ends
+    description: "Two faults make a finished job look stuck. First, after a
+      restart the poller reads a job's events from seq 0. When the user answers
+      the job's open decision, the next poll returns that answered decision and
+      then the job's later events, such as `done`. The poller stops at the
+      decision, sets the record back to `waiting` and stops polling, so it never
+      reads `done`. The job page keeps showing the decision with live buttons,
+      and a second press answers a job that has already ended. Second, a job that
+      changes the repo, such as flow-engine's Set up flows writing `.flows.yaml`,
+      leaves the repo card as it was until the next Refresh, so the card still
+      offers the action the job just did. This task fixes both: a decision with
+      later events in the same batch counts as answered, and when a job ends main
+      runs that plugin's `repo.card` views once for the job's repo."
+    requirementIds:
+      - R-99
+      - R-129
+      - R-133
+      - R-134
+    adrRefs:
+      - ADR-0047
+      - ADR-0057
+      - ADR-0059
+    dependsOn: []
+    acceptanceCriteria:
+      - "In src/main/plugins/jobPoller.ts, a `decision` event followed in the same
+        `events` batch by any later event of the same job counts as answered. The
+        poller keeps it in the job's events, does not set the record to
+        `waiting`, and goes on through the batch. It stops only at the last
+        `decision` with no later event, or at `done`. A unit test in
+        src/main/plugins/__tests__/jobPoller.test.ts starts with no kept events,
+        stubs `events` to return `log`, `decision` and `done`, and asserts that
+        the record ends `done` with the event's outcome and summary, that every
+        event reaches `onUpdate`, and that no write sets `waiting`. A second test
+        returns `decision` then `log` and asserts the record stays `running` and
+        polling continues."
+      - "A unit test reproduces the restart case with stubs only: a `waiting`
+        record whose decision came from `status` recovery, an accepted answer,
+        then an `events` reply that holds the answered decision and `done`. The
+        record ends `done`, and the renderer's jobs store marks the job finished
+        so the decision's buttons stay disabled."
+      - "The task creates docs/flow/adr/0060-a-finished-job-runs-its-plugins-card-views-once.md.
+        It amends ADR-0047 clauses 13 and 14 and ADR-0059 so that a job reaching
+        `done`, `failed` or `cancelled` runs its plugin's `repo.card` views once
+        for the job's repo only. The calls use the shared app-wide pool and the
+        scan id of the last finished scan. Main re-reads that one repo's top-level
+        names with one `readdir`, runs no git command and starts no scan."
+      - "When the poller applies a `done` event for a job with a repo, main calls
+        the T-150 card-view helper for that plugin and that repo only, with the
+        repo's fresh top-level names. It skips `statusOnRefresh: false` views,
+        checks before each send that the plugin is still enabled at the same
+        hashes, and sends each result on the `pluginCardResult` channel. It does
+        nothing for a job with no repo, a repo missing from the last finished
+        scan, or when no scan has finished. Unit tests cover each case with a
+        stubbed runner and `readdir`, and assert no git stub is called."
+      - "e2e/pluginJobs.spec.ts gains a case with the example plugin, using page
+        clicks only: start the sample job, answer its decision, and when the job
+        ends the repo card's slot shows the plugin's fresh card result with no
+        Refresh. Emulate the job's timing with the example plugin's
+        `EXAMPLE_PLUGIN_TIME_SCALE` or its state file. Never load the machine."
+      - "e2e/pluginJobs.spec.ts gains a restart case: start the sample job, wait
+        for its decision, close the app, launch it again on the same userData,
+        open the job, answer it, and the job page shows Done with the decision's
+        buttons disabled."
+      - pnpm run typecheck, pnpm test and pnpm run test:e2e pass.
+    outOfScope:
+      - Any change to the card, job page or navigation layout. A separate UX task
+        covers those.
+      - Changes to the plugin protocol or its schemas.
+    risk: medium
+    estimate: S
