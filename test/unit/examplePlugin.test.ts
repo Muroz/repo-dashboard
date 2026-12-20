@@ -722,6 +722,50 @@ describe('example plugin sample job', () => {
     expect(events(stateDir, jobId, all.length)).toEqual([]);
   });
 
+  it("lists the open decision of each job on the repo that waits, in the jobs view's openDecisions", () => {
+    const stateDir = tempDir();
+    const jobsView = (...extra: string[]) => jsonVerb(stateDir, 'status.schema.json', 'status', '--view', 'jobs', ...extra);
+    const jobId = start(stateDir);
+    // Still running, so nothing waits.
+    expect(jobsView('--repo', '/tmp/example-name')).not.toHaveProperty('openDecisions');
+
+    age(stateDir, jobId, 2000);
+    const decision = events(stateDir, jobId).at(-1)?.decision;
+    expect(jobsView('--repo', '/tmp/example-name').openDecisions).toEqual([{ jobId, decision }]);
+    // Only jobs on the repo the call names.
+    expect(jobsView('--repo', '/tmp/other')).not.toHaveProperty('openDecisions');
+    expect(jobsView()).not.toHaveProperty('openDecisions');
+
+    answer(stateDir, jobId, '--choice', 'merge');
+    expect(jobsView('--repo', '/tmp/example-name')).not.toHaveProperty('openDecisions');
+  });
+
+  it.each([
+    ['nothing else in the folder', () => {}, true],
+    ['a state folder open to group and others', (dir: string) => chmodSync(dir, 0o755), false],
+    ['a stray action file', (dir: string, jobId: string) => writeFileSync(join(dir, `${jobId}.99.json`), '{}\n'), true],
+    ['a file whose name is not a job id', (dir: string, jobId: string) => writeFileSync(join(dir, '-bad.json'), readFileSync(join(dir, `${jobId}.json`))), true],
+    ['a corrupt job file', (dir: string) => writeFileSync(join(dir, 'job-corrupt.json'), 'not json'), true],
+    ['a job file whose id is not its name', (dir: string, jobId: string) => writeFileSync(join(dir, 'job-copy.json'), readFileSync(join(dir, `${jobId}.json`))), true],
+  ] as const)('lists only the valid waiting job in openDecisions with %s', (_name, prepare, listed) => {
+    const stateDir = tempDir();
+    const jobId = start(stateDir);
+    age(stateDir, jobId, 2000);
+    const decision = events(stateDir, jobId).at(-1)?.decision;
+    prepare(stateDir, jobId);
+
+    const output = jsonVerb(stateDir, 'status.schema.json', 'status', '--view', 'jobs', '--repo', '/tmp/example-name');
+    if (listed) expect(output.openDecisions).toEqual([{ jobId, decision }]);
+    else expect(output).not.toHaveProperty('openDecisions');
+  });
+
+  it('reads no state and creates no folder for the jobs view when the state folder is missing', () => {
+    const stateDir = join(tempDir(), 'missing');
+    const output = jsonVerb(stateDir, 'status.schema.json', 'status', '--view', 'jobs', '--repo', '/tmp/example-name');
+    expect(output).not.toHaveProperty('openDecisions');
+    expect(existsSync(stateDir)).toBe(false);
+  });
+
   it('prints only the events after --after, with the same seq on every call', () => {
     const stateDir = tempDir();
     const { jobId, seen } = toDecision(stateDir);

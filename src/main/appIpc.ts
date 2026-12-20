@@ -23,6 +23,7 @@ import {
   jobUpdateSender,
   registerPluginIpc,
   registerPluginJobIpc,
+  type PluginIpc,
   type PluginJobIpcDeps,
 } from './plugins/pluginIpc';
 import { createPluginRegistry } from './plugins/registry';
@@ -49,7 +50,9 @@ export interface AppIpcDeps {
  * Registers every handler. Also returns the job poller without starting it:
  * `main.ts` hands its `start` to `startup.ts`, which calls it at launch.
  */
-export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScanAndNotesIpc> & { jobPoller: JobPoller } {
+export function registerAppIpc(
+  deps: AppIpcDeps,
+): ReturnType<typeof registerScanAndNotesIpc> & { jobPoller: JobPoller; jobEndCardsIdle: PluginIpc['jobEndCardsIdle'] } {
   const { ipcMain } = deps;
   // Scans and page opens share one runner, and with it each plugin's latest
   // `describe`.
@@ -72,11 +75,15 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
   // contributions, job calls and polls fall back to.
   const registry = createPluginRegistry({ getStore: deps.getSettingsStore, latestDescribe });
   const resolveDescribe = registry.resolveDescribe;
+  // Set once the plugin channels are registered below. The poller only calls
+  // it after a poll, and polling starts at launch, after this function returns.
+  let onJobEnded: PluginIpc['onJobEnded'] | null = null;
   const jobPoller = new JobPoller({
     jobPool: { submitJobCall },
     jobStore,
     plugins: { getStore: deps.getSettingsStore, resolveDescribe },
     onUpdate: sendJobUpdate,
+    onJobEnded: (job) => onJobEnded?.(job),
   });
   // Card and page `status` results carry the open decisions of waiting jobs.
   const openDecisions: OpenDecisionTargets = { jobStore, jobPoller, pushJobUpdate: sendJobUpdate };
@@ -126,7 +133,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
   });
   registerWorktreeDetailsIpc({ ipcMain, scannedRepos: scan.scannedRepos });
 
-  registerPluginIpc({
+  const pluginIpc = registerPluginIpc({
     ipcMain,
     showOpenDialog: deps.showOpenDialog,
     registry,
@@ -139,6 +146,7 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     jobPoller,
     openDecisions,
   });
+  onJobEnded = pluginIpc.onJobEnded;
   registerPluginJobIpc({
     ipcMain,
     getStore: deps.getSettingsStore,
@@ -149,5 +157,5 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     jobPoller,
     sendJobUpdate,
   });
-  return { ...scan, jobPoller };
+  return { ...scan, jobPoller, jobEndCardsIdle: pluginIpc.jobEndCardsIdle };
 }

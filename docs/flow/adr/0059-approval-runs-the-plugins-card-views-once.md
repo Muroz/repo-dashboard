@@ -17,6 +17,9 @@ relations:
     adr: ADR-0054
   - kind: related-to
     adr: ADR-0057
+  - kind: amended-by
+    adr: ADR-0060
+    clauses: [1, 3, 10]
 ---
 
 # Approval runs the plugin's card views once

@@ -959,7 +959,7 @@ describe('running a job of a plugin approved this session', () => {
       scannedRepos: { get: (realpath) => (realpath === repo ? ({} as ScannedRepo) : undefined) },
       jobStore,
       jobPool: { submitJobCall },
-      jobPoller: { resume, setVisibleJobs: vi.fn(), getEvents: vi.fn(), latestDecision: vi.fn(), latestThread: vi.fn() },
+      jobPoller: { resume, setVisibleJobs: vi.fn(), getEvents: vi.fn(), latestDecision: vi.fn(), latestThread: vi.fn(), readAnsweredSeq: vi.fn(async () => null) },
       sendJobUpdate: vi.fn(),
     });
     const runAction = () =>

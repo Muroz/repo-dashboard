@@ -483,6 +483,68 @@ process.stdout.write(args[0] === 'events' ? ${JSON.stringify(JSON.stringify(EVEN
     app.scan.jobPoller.stop();
   }, 15000);
 
+  it("runs the plugin's card views for the job's repo when the poller sees the job end, with fresh names and no git", async () => {
+    const repo = path.join(homeDir, 'Coding', 'app');
+    mkdirSync(path.join(repo, '.git'), { recursive: true });
+    const file = path.join(base, 'setup-plugin');
+    const log = `${file}.log`;
+    const describe = {
+      ...DESCRIBE_V1,
+      contributions: [{ kind: 'repo.card', id: 'card', title: 'Card', view: 'summary', when: { files: ['.flows.yaml'] } }],
+      actions: [{ id: 'setup', label: 'Set up', scope: 'repo' }],
+    };
+    const output = {
+      describe,
+      status: { protocolVersion: 1, primitives: [] },
+      run: { protocolVersion: 1, jobId: 'job-1' },
+    };
+    const done = { seq: 1, time: '2026-12-20T10:00:00Z', jobId: 'job-1', kind: 'done', outcome: 'done', summary: 'Set up.' };
+    // `events` writes the file the card's `when` rule names, as a setup job would.
+    writeFileSync(
+      file,
+      `#!/usr/bin/env node
+const fs = require('fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+if (args[0] === 'events') {
+  fs.writeFileSync(${JSON.stringify(path.join(repo, '.flows.yaml'))}, '');
+  process.stdout.write(${JSON.stringify(JSON.stringify(done))} + '\\n');
+} else process.stdout.write(JSON.stringify(${JSON.stringify(output)}[args[0]]));
+`,
+      { mode: 0o755 },
+    );
+    const calls = () => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as string[]);
+    vi.mocked(getHostCounts).mockResolvedValue({ kind: 'OFF' });
+    const app = await launch((request, emit, deps) => {
+      runGitMock.mockImplementation(fakeGit());
+      return realRunScan(request, emit, { ...deps, locateGit: () => '/usr/bin/git' });
+    });
+    await app.settings.addPlugin({ path: file, kind: 'executable' });
+    const { command } = await hashPluginFiles({ path: file, kind: 'executable' });
+    await app.settings.updatePlugin(file, { enabled: true, approvedHashes: { command: command! }, protocolVersion: 1 });
+    app.startScan();
+    await app.scan.idle();
+    const { scanId } = app.sent.find((event) => event.type === 'scanStarted') as { scanId: number };
+    // The scan saw no `.flows.yaml`, so it called no card view.
+    expect(app.sentCards).toEqual([]);
+    runGitMock.mockClear();
+
+    const invoke = (channel: string, request?: unknown) => app.handlers.get(channel)!({}, request);
+    const key = { pluginPath: file, jobId: 'job-1' };
+    await expect(invoke(IPC_CHANNELS.pluginRunAction, { pluginPath: file, actionId: 'setup', repo, input: {} })).resolves.toMatchObject({ ok: true });
+    await invoke(IPC_CHANNELS.pluginSetVisibleJobs, { keys: [key] });
+    await vi.waitFor(() => expect(app.sentCards).toHaveLength(1), { timeout: 5000 });
+    await app.scan.jobEndCardsIdle();
+
+    expect(app.sentCards).toEqual([
+      { scanId, pluginPath: file, viewId: 'summary', repoRealpath: repo, result: { ok: true, value: output.status } },
+    ]);
+    expect(await app.jobStore.listJobs()).toMatchObject([{ ...key, state: 'done', outcome: 'done', summary: 'Set up.' }]);
+    expect(calls().map(([verb]) => verb)).toEqual(['describe', 'run', 'events', 'status']);
+    expect(runGitMock).not.toHaveBeenCalled();
+    app.scan.jobPoller.stop();
+  }, 15000);
+
   it("recovers a waiting job's open decision from the scan's card result and the page result, without calling events", async () => {
     const repo = path.join(homeDir, 'Coding', 'app');
     mkdirSync(path.join(repo, '.git'), { recursive: true });
@@ -494,12 +556,13 @@ process.stdout.write(args[0] === 'events' ? ${JSON.stringify(JSON.stringify(EVEN
       status: { protocolVersion: 1, primitives: [], openDecisions: [{ jobId: 'job-1', decision }] },
       answer: { protocolVersion: 1 },
     };
+    const decisionEvent = { seq: 3, time: '2026-12-07T10:00:00Z', jobId: 'job-1', kind: 'decision', decision };
     writeFileSync(
       file,
       `#!/usr/bin/env node
 const args = process.argv.slice(2);
 require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
-process.stdout.write(JSON.stringify(${JSON.stringify(output)}[args[0]]));
+process.stdout.write(args[0] === 'events' ? ${JSON.stringify(JSON.stringify(decisionEvent))} + '\\n' : JSON.stringify(${JSON.stringify(output)}[args[0]]));
 `,
       { mode: 0o755 },
     );
@@ -527,9 +590,11 @@ process.stdout.write(JSON.stringify(${JSON.stringify(output)}[args[0]]));
     expect(app.jobUpdates).toEqual([pushed, pushed]);
     expect(verbs()).toEqual(['describe', 'status', 'status']);
 
-    // The recovered decision is the one an answer is checked against.
+    // The recovered decision is the one an answer is checked against. The
+    // answer first reads the job's events once, to learn the decision's seq.
     const answer = { ...key, decisionId: 'gate', choice: 'merge' };
     await expect(app.handlers.get(IPC_CHANNELS.pluginAnswer)!({}, answer)).resolves.toEqual({ ok: true });
+    expect(verbs()).toEqual(['describe', 'status', 'status', 'events', 'answer']);
     app.scan.jobPoller.stop();
   }, 15000);
 });

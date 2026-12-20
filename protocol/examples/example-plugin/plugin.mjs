@@ -10,10 +10,12 @@
 // messages, and its one decision, cover the version 1 primitives.
 // `jobState.mjs` keeps each job in files between calls.
 //
-// `status` and `describe` never touch the file system: `--repo` is read as a
-// string, and the folder need not exist. No verb reads the repo folder.
+// `describe` never touches the file system. `status` reads only the job state
+// folder, for the `jobs` view's `openDecisions`, and never creates it. `--repo`
+// is read as a string, and the folder need not exist. No verb reads the repo
+// folder.
 
-import { BadJobIdError, JobStateError, addAction, createJob, loadJob, newJobId } from './jobState.mjs';
+import { BadJobIdError, JobStateError, addAction, createJob, listJobs, loadJob, newJobId } from './jobState.mjs';
 
 const SAMPLE_INPUTS = [
   { id: 'label', label: 'Label', type: 'text', description: 'A name for this run. The job shows it in its log and its final summary.' },
@@ -97,14 +99,18 @@ const VIEWS = {
       { type: 'document', title: 'About', markdown: '# Example\n\nA plugin that returns **fixed** data.\n' },
     ],
   }),
-  jobs: () => ({
-    protocolVersion: 1,
-    primitives: [{ type: 'badge', label: 'Example jobs', tone: 'accent' }],
-    actions: [
-      { label: 'Run sample', target: { run: 'sample' } },
-      { label: 'Open detail', target: { page: 'example-page' } },
-    ],
-  }),
+  jobs: (repo) => {
+    const open = repo === undefined ? [] : openDecisions(repo);
+    return {
+      protocolVersion: 1,
+      primitives: [{ type: 'badge', label: 'Example jobs', tone: 'accent' }],
+      actions: [
+        { label: 'Run sample', target: { run: 'sample' } },
+        { label: 'Open detail', target: { page: 'example-page' } },
+      ],
+      ...(open.length === 0 ? {} : { openDecisions: open }),
+    };
+  },
 };
 
 /**
@@ -306,7 +312,19 @@ function replay(job, actions, now) {
     return apply(state, action);
   });
   tick(state, now);
-  return { events: state.events, refusals };
+  return { events: state.events, refusals, waiting: !state.finished && state.step === TIMELINE.length && state.answer === null };
+}
+
+/**
+ * The decision of each stored job on `repo` that waits for an answer now, as
+ * the `openDecisions` of a `status` result. An app that restarted knows a
+ * waiting job only from its own record, so this is how it learns the decision.
+ */
+function openDecisions(repo) {
+  const now = Date.now();
+  return listJobs()
+    .filter(({ job, actions }) => job.repo === repo && replay(job, actions, now).waiting)
+    .map(({ job }) => ({ jobId: job.jobId, decision: DECISION }));
 }
 
 /**

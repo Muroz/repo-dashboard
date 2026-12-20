@@ -15,6 +15,9 @@ relations:
     adr: ADR-0056
   - kind: related-to
     adr: ADR-0058
+  - kind: amended-by
+    adr: ADR-0060
+    clauses: [7, 9]
 ---
 
 # Job calls go through the one runner in their own small pool, may leave the plugin's own detached process running, and events polling of user-started running jobs is the only timer-driven plugin call

@@ -2,8 +2,10 @@
 // networking blocked: once through its decision, once through a cancel while
 // it runs and once through a cancel at its decision (ADR-0055 clause 10). The job runs for about 2 seconds, then waits at a
 // decision whose options are Merge, Revise (which needs notes) and Discard.
-// One more case approves the plugin on the Settings review screen and runs
-// its no-repo sample job from the Jobs page in the same session.
+// Two cases follow a job to its end: one checks that the repo card shows the
+// plugin's fresh result with no Refresh, and one answers the job after the app
+// restarts. One more case approves the plugin on the Settings review screen and
+// runs its no-repo sample job from the Jobs page in the same session.
 // Main polls a job's events once a second while the job is on screen
 // (ADR-0057 clause 9), so each step waits on what the page shows, never on a
 // fixed sleep.
@@ -13,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import {
+  JOB_STEP_TIMEOUT,
   SAMPLE_LABEL,
   WAITING_TEXT,
   buildPluginJobsFixture,
@@ -24,7 +27,7 @@ import {
   type PluginJobsFixture,
 } from './fixtures/pluginJobsFixture';
 
-const TIMEOUT = 30_000;
+const TIMEOUT = JOB_STEP_TIMEOUT;
 
 /** The job's page, a section named after the action that started the job. */
 const jobPage = (page: Page) => page.getByRole('region', { name: 'Run sample job', exact: true });
@@ -185,6 +188,77 @@ test.describe('plugin jobs', () => {
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText('Run sample job');
       await expect(rows).toContainText('Cancelled');
+
+      expect(networkUrls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+    expect(readNetLog(fixture)).toEqual([]);
+  });
+
+  test("a job that ends refreshes its repo card with the plugin's fresh result, with no Refresh", async () => {
+    const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home'));
+    try {
+      await waitForJobsCard(page);
+      await startSampleJob(page);
+      const waiting = jobsSlot(page).getByTestId('waiting-job');
+      await expect(waiting).toContainText(WAITING_TEXT, { timeout: TIMEOUT });
+
+      // A setup job writes the file the plugin's first card looks for. The
+      // example plugin never touches a repo, so the test writes it while the
+      // job waits, before the job ends.
+      writeFileSync(path.join(fixture.repoDir, '.flows.yaml'), '');
+
+      await waiting.getByRole('button', { name: `Open ${WAITING_TEXT}`, exact: true }).click();
+      const job = jobPage(page);
+      await job.getByRole('region', { name: 'Finish the sample job', exact: true }).getByRole('button', { name: 'Merge', exact: true }).click();
+      const outcome = job.getByRole('region', { name: 'Outcome', exact: true });
+      await expect(outcome.locator('p')).toHaveText(['Done', `Merged "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
+      await job.getByRole('button', { name: 'Back', exact: true }).click();
+
+      // ADR-0060: the job's end ran the plugin's card views for this repo with
+      // its fresh names, so the `.flows.yaml` card now applies and its Example
+      // badge, first in the plugin's describe, takes the slot.
+      await expect(jobsSlot(page).getByText('Example', { exact: true })).toBeVisible({ timeout: TIMEOUT });
+      await expect(jobsSlot(page).getByText('Example jobs', { exact: true })).toHaveCount(0);
+
+      expect(networkUrls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+    expect(readNetLog(fixture)).toEqual([]);
+  });
+
+  test('a job answered after a restart ends as Done with its decision disabled', async () => {
+    const first = await launchPluginJobsApp(fixture, path.join(base, 'home'));
+    try {
+      await waitForJobsCard(first.page);
+      await startSampleJob(first.page);
+      await expect(jobsSlot(first.page).getByTestId('waiting-job')).toContainText(WAITING_TEXT, { timeout: TIMEOUT });
+      expect(first.networkUrls).toEqual([]);
+    } finally {
+      await first.app.close();
+    }
+
+    // The same userData and plugin state, so the job is a waiting record that
+    // main has never polled in this session.
+    const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home-2'));
+    try {
+      // The scan's card result names the decision the job waits on.
+      const waiting = jobsSlot(page).getByTestId('waiting-job');
+      await expect(waiting).toContainText(WAITING_TEXT, { timeout: TIMEOUT });
+      await waiting.getByRole('button', { name: `Open ${WAITING_TEXT}`, exact: true }).click();
+
+      const job = jobPage(page);
+      const decision = job.getByRole('region', { name: 'Finish the sample job', exact: true });
+      const option = (label: string) => decision.getByRole('button', { name: label, exact: true });
+      await option('Merge').click({ timeout: TIMEOUT });
+
+      // The first poll reads from seq 0, so its batch holds the answered
+      // decision and the events after it.
+      const outcome = job.getByRole('region', { name: 'Outcome', exact: true });
+      await expect(outcome.locator('p')).toHaveText(['Done', `Merged "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
+      for (const label of ['Merge', 'Revise', 'Discard']) await expect(option(label)).toBeDisabled();
 
       expect(networkUrls).toEqual([]);
     } finally {

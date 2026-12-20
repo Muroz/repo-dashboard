@@ -5,12 +5,15 @@
 // `plugins:openLink` takes a URL instead, and `openPluginLink.ts` checks it
 // (ADR-0049 clause 6). `plugins:openPage` also checks the page id and the repo
 // (ADR-0049 clause 14). A successful `plugins:approve` also runs the plugin's
-// `repo.card` views once for the last finished scan (ADR-0059). This file takes its Electron objects as arguments so a
+// `repo.card` views once for the last finished scan (ADR-0059), and a job the
+// poller sees end runs its plugin's `repo.card` views once for the job's repo
+// (ADR-0060). This file takes its Electron objects as arguments so a
 // test can drive it without Electron, except that `openPluginLink.ts` imports
 // Electron itself. `registerPluginJobIpc` wires the `plugin:*` job channels,
 // which start, answer, cancel, reply to, open and list a version 1 plugin's
 // jobs.
 
+import { readdir } from 'node:fs/promises';
 import { fitsSettingField } from '../../shared/pluginSettings';
 import {
   IPC_CHANNELS,
@@ -40,7 +43,7 @@ import type { OpenDialogOptions, SettingsHandlersDeps, SettingsHandlersIpcMain }
 import type { JobStore } from '../persistence/jobStore';
 import { pluginProtocolVersion, SETTINGS_LIST_CAP, SettingsListCapError, type SettingsStore } from '../persistence/settingsStore';
 import type { FinishedScan } from '../scan/ipc';
-import { runCardViewsForPlugin, type ScanPlugins } from '../scan/orchestrator';
+import { refreshCardViews, runCardViewsForPlugin, type ScanPlugins } from '../scan/orchestrator';
 import type { Pool } from '../scan/pool';
 import type { ScannedRepos } from '../scannedRepos';
 import type { JobPoller } from './jobPoller';
@@ -204,6 +207,8 @@ export interface PluginIpcDeps {
   pool: Pool;
   /** The last scan that returned a result, or `null` before the first. */
   lastFinishedScan(): FinishedScan | null;
+  /** Lists a repo's top folder when a job ends. Leave out for `fs.promises.readdir`. */
+  readdir?: JobEndCardViewsDeps['readdir'];
 }
 
 export interface ApprovalCardViewsDeps {
@@ -250,6 +255,66 @@ export async function runCardViewsOnApproval(deps: ApprovalCardViewsDeps, plugin
   const scan = deps.lastFinishedScan();
   if (scan === null || !stillApproved()) return;
   await runCardViewsForPlugin(pluginPath, resolved.describe, scan.repos, deps.pool, scan.scanId, {
+    runner: deps.runner,
+    protocolVersion: pluginProtocolVersion(record),
+    send: scan.sendCardResult,
+    keepResult: stillApproved,
+    ...(deps.openDecisions === undefined ? {} : { openDecisions: deps.openDecisions }),
+  });
+}
+
+export interface JobEndCardViewsDeps {
+  listPlugins(): readonly PluginRecord[];
+  resolveDescribe: PluginRegistry['resolveDescribe'];
+  runner: Pick<PluginRunner, 'runPlugin'>;
+  pool: Pool;
+  lastFinishedScan(): FinishedScan | null;
+  /** Lists the entry names of one folder, as `fs.promises.readdir` does. */
+  readdir(folder: string): Promise<string[]>;
+  openDecisions?: OpenDecisionTargets;
+}
+
+/**
+ * Runs the `repo.card` views of the plugin whose job just ended, once, for
+ * the job's repo only, and sends each result to the window that started the
+ * last finished scan, tagged with that scan's id (ADR-0060). It does nothing
+ * for a job with no repo, a repo missing from the last finished scan, no
+ * finished scan, a plugin no longer enabled and approved, a plugin with no
+ * describe, or a plugin with no card view a launch or Refresh would call. The
+ * job may have changed the repo's files, so `when` rules match against the
+ * names of one fresh `readdir` of the repo's top folder; a failed `readdir`
+ * calls nothing. It runs no git command and starts no scan. A result that ends
+ * after the plugin was removed, disabled or approved at other hashes is
+ * dropped.
+ */
+export async function runCardViewsOnJobEnd(
+  deps: JobEndCardViewsDeps,
+  job: { key: { pluginPath: string }; repo: string | null },
+): Promise<void> {
+  if (job.repo === null) return;
+  const scan = deps.lastFinishedScan();
+  const repo = scan?.repos.find((candidate) => candidate.realpath === job.repo);
+  if (scan === null || repo === undefined) return;
+  const { pluginPath } = job.key;
+  const stored = (): PluginRecord | undefined => deps.listPlugins().find((plugin) => plugin.path === pluginPath);
+  const record = stored();
+  if (record === undefined || !record.enabled || record.approvedHashes === null) return;
+  const approved = record.approvedHashes;
+  const resolved = deps.resolveDescribe(pluginPath);
+  if (!resolved.ok || refreshCardViews(resolved.describe).size === 0) return;
+  const stillApproved = (): boolean => {
+    const now = stored();
+    return now !== undefined && now.enabled && now.approvedHashes !== null && sameHashes(now.approvedHashes, approved);
+  };
+
+  let topLevelNames: string[];
+  try {
+    topLevelNames = await deps.readdir(repo.realpath);
+  } catch {
+    return;
+  }
+  if (!stillApproved()) return;
+  await runCardViewsForPlugin(pluginPath, resolved.describe, [{ realpath: repo.realpath, topLevelNames }], deps.pool, scan.scanId, {
     runner: deps.runner,
     protocolVersion: pluginProtocolVersion(record),
     send: scan.sendCardResult,
@@ -316,6 +381,13 @@ export async function pluginContributions(deps: ContributionsDeps): Promise<Plug
 export interface PluginIpc {
   /** Resolves once every approval card call started so far has ended. */
   approvalCardsIdle(): Promise<void>;
+  /**
+   * Starts `runCardViewsOnJobEnd` for a job the poller saw end, without
+   * waiting for it, and logs a failure. The job poller's `onJobEnded`.
+   */
+  onJobEnded(job: { key: { pluginPath: string }; repo: string | null }): void;
+  /** Resolves once every card call `onJobEnded` started so far has ended. */
+  jobEndCardsIdle(): Promise<void>;
 }
 
 export function registerPluginIpc(deps: PluginIpcDeps): PluginIpc {
@@ -434,9 +506,30 @@ export function registerPluginIpc(deps: PluginIpcDeps): PluginIpc {
       openPage(pageDeps, pluginPath, pageId, repoRealpath),
   );
 
+  const jobEndDeps: JobEndCardViewsDeps = {
+    listPlugins: deps.listPlugins,
+    resolveDescribe: (pluginPath) => registry.resolveDescribe(pluginPath),
+    runner: deps.runner,
+    pool: deps.pool,
+    lastFinishedScan: deps.lastFinishedScan,
+    readdir: deps.readdir ?? ((folder) => readdir(folder)),
+    ...(deps.openDecisions === undefined ? {} : { openDecisions: deps.openDecisions }),
+  };
+  const jobEndCalls = new Set<Promise<void>>();
+
   return {
     approvalCardsIdle: async () => {
       await Promise.all(approvalCalls);
+    },
+    onJobEnded: (job) => {
+      const cards = runCardViewsOnJobEnd(jobEndDeps, job).catch((error: unknown) => {
+        console.error('Could not run the card views of a finished job', error);
+      });
+      jobEndCalls.add(cards);
+      void cards.finally(() => jobEndCalls.delete(cards));
+    },
+    jobEndCardsIdle: async () => {
+      await Promise.all(jobEndCalls);
     },
   };
 }
@@ -451,7 +544,7 @@ export interface PluginJobIpcDeps {
   scannedRepos: Pick<ScannedRepos, 'get'>;
   jobStore: Pick<JobStore, 'listJobs' | 'getJob' | 'startJob' | 'setStateIfActive'>;
   jobPool: Pick<JobPool, 'submitJobCall'>;
-  jobPoller: Pick<JobPoller, 'resume' | 'setVisibleJobs' | 'getEvents' | 'latestDecision' | 'latestThread'>;
+  jobPoller: Pick<JobPoller, 'resume' | 'setVisibleJobs' | 'getEvents' | 'latestDecision' | 'latestThread' | 'readAnsweredSeq'>;
   /** Pushes an update on `plugin:jobUpdate`. */
   sendJobUpdate(update: PluginJobUpdate): void;
 }
@@ -639,6 +732,8 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
       if ((decision.requiresNotes ?? []).includes(choice) && (notes ?? '').trim() === '') {
         return refuse('REFUSED', 'This choice needs notes.');
       }
+      const read = await jobPoller.readAnsweredSeq(current.key);
+      if (read !== null) return failed(read);
       const answer: JobCall = { verb: 'answer', jobId: current.key.jobId, decisionId, choice, ...(notes === undefined ? {} : { notes }) };
       const result = await jobPool.submitJobCall(current.plugin, answer, context(current.describe));
       return result.ok ? setStateAndResume(current.key, 'running') : failed(result);
@@ -650,6 +745,8 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
     return onePerJob(request.pluginPath, request.jobId, async (current) => {
       if (current.action.cancellable !== true) return refuse('REFUSED', 'This action is not declared cancellable.');
       if (FINISHED_STATES.includes(current.job.state)) return refuse('STALE', 'The job has already finished.');
+      const read = await jobPoller.readAnsweredSeq(current.key);
+      if (read !== null) return failed(read);
       const result = await jobPool.submitJobCall(current.plugin, { verb: 'cancel', jobId: current.key.jobId }, context(current.describe));
       return result.ok ? setStateAndResume(current.key, 'cancelling') : failed(result);
     });

@@ -8064,7 +8064,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-151
-    status: ready
+    status: done
     title: Finish a job answered after a restart, and refresh its card when a job ends
     description: "Two faults make a finished job look stuck. First, after a
       restart the poller reads a job's events from seq 0. When the user answers

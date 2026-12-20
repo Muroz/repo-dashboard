@@ -23,6 +23,13 @@ export interface PluginJobsFixture {
   userDataDir: string;
   /** The request log the app writes for blocked requests, named by `E2E_NET_LOG`. */
   netLog: string;
+  /**
+   * The example plugin's job state folder, named by `EXAMPLE_PLUGIN_STATE_DIR`.
+   * It sits outside `HOME`, so a relaunch with a new `HOME` sees the same jobs.
+   */
+  stateDir: string;
+  /** The realpath of `JOBS_REPO`. */
+  repoDir: string;
 }
 
 /**
@@ -37,7 +44,12 @@ export async function buildPluginJobsFixture(base: string): Promise<PluginJobsFi
   mkdirSync(userDataDir);
   buildTypedRepos(root, configDir, { [JOBS_REPO]: [JOBS_MARKER] });
   await writeExamplePluginSettings(userDataDir, { roots: [root] });
-  return { userDataDir, netLog: path.join(base, 'net.jsonl') };
+  return {
+    userDataDir,
+    netLog: path.join(base, 'net.jsonl'),
+    stateDir: path.join(base, 'plugin-state'),
+    repoDir: path.join(root, JOBS_REPO),
+  };
 }
 
 export interface LaunchedApp {
@@ -50,7 +62,9 @@ export interface LaunchedApp {
 /**
  * Launches the built app on the fixture with networking blocked. `HOME`
  * points at `homeDir`, a new folder that `blockNetwork` makes, so the app's
- * git reads no real user config.
+ * git reads no real user config. `blockNetwork` creates `homeDir` with a
+ * `mkdirSync` that fails when the folder exists, so a relaunch needs another
+ * `homeDir`.
  *
  * `timeScale` makes the sample job run that many times slower, through the
  * plugin's `EXAMPLE_PLUGIN_TIME_SCALE`. Pass it when a case must reach the job
@@ -59,13 +73,14 @@ export interface LaunchedApp {
  */
 export async function launchPluginJobsApp(fixture: PluginJobsFixture, homeDir: string, timeScale?: number): Promise<LaunchedApp> {
   const blocked = blockNetwork(homeDir);
-  const { EXAMPLE_PLUGIN_TIME_SCALE: _inherited, ...inherited } = process.env;
+  const { EXAMPLE_PLUGIN_TIME_SCALE: _scale, EXAMPLE_PLUGIN_STATE_DIR: _state, ...inherited } = process.env;
   const app = await _electron.launch({
     args: [APP_DIR, `--user-data-dir=${fixture.userDataDir}`, ...blocked.args],
     cwd: APP_DIR,
     env: {
       ...inherited,
       E2E_NET_LOG: fixture.netLog,
+      EXAMPLE_PLUGIN_STATE_DIR: fixture.stateDir,
       ...blocked.env,
       ...(timeScale === undefined ? {} : { EXAMPLE_PLUGIN_TIME_SCALE: String(timeScale) }),
     },
@@ -104,6 +119,15 @@ export async function waitForJobsCard(page: Page, timeout = 30_000): Promise<voi
   await expect(page.getByRole('button', { name: 'Refresh' })).toBeEnabled({ timeout });
   await expect(jobsSlot(page).getByText('Example jobs', { exact: true })).toBeVisible({ timeout });
 }
+
+/**
+ * How long a case waits for the sample job to reach a step, such as its
+ * decision or its end, which the app learns only from a poll. Until the
+ * renderer reports the job as shown, the poller waits `HIDDEN_POLL_MS`
+ * (15 seconds) between polls, and each poll spawns the plugin. A slow machine
+ * stretches both, so the budget is well above one hidden interval.
+ */
+export const JOB_STEP_TIMEOUT = 60_000;
 
 /** The label the user types in the sample job's input form. */
 export const SAMPLE_LABEL = 'demo';

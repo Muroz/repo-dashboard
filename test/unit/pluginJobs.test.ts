@@ -581,6 +581,41 @@ const PRESSES = {
 } as const;
 const press = (t: T, verb: keyof typeof PRESSES) => t.invoke(PRESSES[verb][0], PRESSES[verb][1]);
 
+describe('answer and cancel of a decision recovered from status', () => {
+  const answered = event(1, 'decision', { decision: DECISION });
+
+  /** A waiting job, as after a restart, whose open decision came from `status`. */
+  function recovered(respond: Respond) {
+    const t = setup({ records: [job('job-1', 'waiting')], respond });
+    expect(t.poller.setOpenDecision(KEY, DECISION as never)).toBe(true);
+    return t;
+  }
+
+  it.each([
+    { verb: 'answer', call: { verb: 'answer', jobId: 'job-1', decisionId: 'gate', choice: 'merge' }, state: 'running' },
+    { verb: 'cancel', call: { verb: 'cancel', jobId: 'job-1' }, state: 'cancelling' },
+  ] as const)('$verb reads the events once first, so the next poll counts the decision as answered', async ({ verb, call, state }) => {
+    const t = recovered((next) => (next.verb === 'events' ? { ok: true, value: [answered] } : defaultRespond(next)));
+    await expect(press(t, verb)).resolves.toEqual({ ok: true });
+    expect(t.calls()).toEqual([{ verb: 'events', jobId: 'job-1', after: 0 }, call]);
+
+    // The poll reads the same decision, last in its batch, and keeps polling.
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.memory.stored.get(k(KEY))?.state).toBe(state);
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls('events').at(-1)).toEqual({ verb: 'events', jobId: 'job-1', after: 1 });
+  });
+
+  it.each(['answer', 'cancel'] as const)('%s returns a failed read and sends nothing', async (verb) => {
+    const failure = { ok: false as const, kind: 'TIMEOUT' as const, message: 'timed out', stderr: '' };
+    const t = recovered((next) => (next.verb === 'events' ? failure : defaultRespond(next)));
+    await expect(press(t, verb)).resolves.toEqual({ ok: false, kind: 'FAILED', error: failure });
+    expect(t.calls()).toEqual([{ verb: 'events', jobId: 'job-1', after: 0 }]);
+    expect(t.memory.stored.get(k(KEY))?.state).toBe('waiting');
+    expect(t.resume).not.toHaveBeenCalled();
+  });
+});
+
 describe('answer and cancel after the poller stored a finished state', () => {
   it.each<['answer' | 'cancel', JobState | null, JobState]>([
     ['answer', null, 'running'],

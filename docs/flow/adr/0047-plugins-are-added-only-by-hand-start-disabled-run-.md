@@ -23,6 +23,9 @@ relations:
   - kind: amended-by
     adr: ADR-0059
     clauses: [13, 14]
+  - kind: amended-by
+    adr: ADR-0060
+    clauses: [13, 14]
 ---
 
 # Plugins are added only by hand, start disabled, run only after a review pinned to file hashes, and are spawned only by one main-process runner

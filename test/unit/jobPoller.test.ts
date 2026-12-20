@@ -315,16 +315,15 @@ describe('each poll', () => {
     expect(t.memory.setState).not.toHaveBeenCalled();
   });
 
-  it('sets the record to waiting on a decision and stops polling', async () => {
+  it('sets the record to waiting on a decision that ends its batch and stops polling', async () => {
     const decision = event(2, 'decision', { decision: { id: 'd1' } });
-    const t = setup({ respond: () => ({ ok: true, value: [event(1), decision, event(3)] }) });
+    const t = setup({ respond: () => ({ ok: true, value: [event(1), decision] }) });
     await t.poller.start();
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
 
     expect(t.memory.setState).toHaveBeenCalledWith(KEY, 'waiting');
     expect(t.memory.stored.get(k(KEY))!.state).toBe('waiting');
     expect(t.updates).toEqual([{ type: 'events', key: KEY, events: [event(1), decision], state: 'waiting' }]);
-    // The line after the decision waits for the next poll after a resume.
     expect(t.poller.getEvents(KEY).map((e) => e.seq)).toEqual([1, 2]);
 
     await vi.advanceTimersByTimeAsync(60_000);

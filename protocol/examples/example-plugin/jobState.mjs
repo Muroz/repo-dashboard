@@ -181,6 +181,37 @@ export function loadJob(id) {
 }
 
 /**
+ * Returns every stored job with its actions, as `loadJob` does, skipping any
+ * job that can't be read. Returns an empty list, and creates nothing, when the
+ * state folder is missing or fails the checks `openStateDir` makes. Only ids
+ * with no dot are read, as `newJobId` makes, so an action file is never taken
+ * for a job file.
+ */
+export function listJobs() {
+  const dir = stateDir();
+  let names;
+  try {
+    const info = lstatSync(dir);
+    if (!info.isDirectory() || (process.platform !== 'win32' && (info.mode & 0o077) !== 0)) return [];
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const jobs = [];
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    const id = name.slice(0, -'.json'.length);
+    if (id.includes('.') || !JOB_ID_PATTERN.test(id)) continue;
+    try {
+      jobs.push(readJob(dir, id));
+    } catch {
+      // A job file that vanished or can't be read is left out.
+    }
+  }
+  return jobs;
+}
+
+/**
  * Adds `action` to job `id` as its next action file, with `at` set to the time
  * the file was created, and never earlier than the previous action's `at`.
  * Returns the job and every action up to and including the new one. When

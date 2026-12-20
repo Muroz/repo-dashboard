@@ -9,9 +9,12 @@
 // clauses 1 and 2).
 //
 // Events, log lines and decisions stay in memory for the session. The only
-// writes go through jobStore: a `decision` sets the state to `waiting`, and a
-// `done` event sets the finished state with its outcome and summary (ADR-0056
-// clauses 3 and 4, ADR-0057 clause 5). Event contents are hostile plugin output
+// writes go through jobStore: a `decision` that is the last event of its batch
+// sets the state to `waiting`, and a `done` event sets the finished state with
+// its outcome and summary (ADR-0056 clauses 3 and 4, ADR-0057 clause 5). A
+// decision with a later event in the same batch was already answered, so the
+// poller keeps it and reads on. So does a recovered decision the user answered
+// or cancelled, even when it ends the batch (ADR-0060). Event contents are hostile plugin output
 // that the runner has already checked against the version 1 schema
 // (ADR-0057 clause 17).
 
@@ -64,6 +67,13 @@ export interface JobPollerDeps {
   };
   /** Receives every update. An `events` update goes out after its jobStore write has finished. */
   onUpdate(update: JobPollerUpdate): void;
+  /**
+   * Told after a `done` event's jobStore write succeeds and its `events`
+   * update has gone out, with the job's key and the record's repo realpath or
+   * `null`. The poller doesn't wait on it and logs a throw. `appIpc.ts` passes
+   * a step that runs the plugin's card views for that repo (ADR-0060).
+   */
+  onJobEnded?(job: { key: JobKey; repo: string | null }): void;
 }
 
 interface Polled {
@@ -79,6 +89,15 @@ interface Kept {
   events: PluginJobEvent[];
   logCount: number;
 }
+
+/** A recovered decision the user answered or cancelled, and the seq of its event. */
+interface Answered {
+  decisionId: string;
+  /** The seq of the newest `decision` event with that id, read before the answer or cancel went out. */
+  seq: number;
+}
+
+type RunFailure = Extract<PluginRunResult, { ok: false }>;
 
 const keyString = (key: JobKey): string => JSON.stringify([key.pluginPath, key.jobId]);
 
@@ -96,6 +115,17 @@ export class JobPoller {
    * `done` replaces them or `resume` finds the job no longer `waiting`.
    */
   private readonly recovered = new Map<string, PluginDecision>();
+  /** What `readAnsweredSeq` read, until `resume` moves it to `leftBehind`. */
+  private readonly answered = new Map<string, Answered>();
+  /**
+   * A recovered decision the job left behind, by an answer or a cancel, before
+   * any poll read it. A poll from seq 0 reads that decision again and may find
+   * it last in its batch, as when the job has printed nothing since the
+   * answer. The entry stays until a poll applies events up to its seq, or a
+   * `done`. A poll whose state write throws or finds the record gone applies
+   * nothing, so the entry stays.
+   */
+  private readonly leftBehind = new Map<string, Answered>();
   private visible = new Set<string>();
   private visibleCall = 0;
   private stopped = false;
@@ -143,11 +173,19 @@ export class JobPoller {
    * jobStore, for example to `running` after a successful `answer` or to
    * `cancelling` after a successful `cancel`. When the record is no longer
    * `waiting`, it also drops the open decision `setOpenDecision` held, since
-   * the job has left that decision behind.
+   * the job has left that decision behind. When `readAnsweredSeq` found that
+   * decision's event, a later poll treats every `decision` event with its id
+   * and a seq at or below that event's as answered, even when it ends the batch.
    */
   async resume(key: JobKey): Promise<void> {
+    const id = keyString(key);
     const record = await this.deps.jobStore.getJob(key);
-    if (record === 'STALE' || record.state !== 'waiting') this.recovered.delete(keyString(key));
+    if (record === 'STALE' || record.state !== 'waiting') {
+      const answered = this.answered.get(id);
+      if (record !== 'STALE' && answered !== undefined) this.leftBehind.set(id, answered);
+      this.answered.delete(id);
+      this.recovered.delete(id);
+    }
     if (record !== 'STALE') this.track(record);
   }
 
@@ -191,6 +229,41 @@ export class JobPoller {
     if (events.some((event) => event.kind === 'decision')) return false;
     this.recovered.set(keyString(key), decision);
     return true;
+  }
+
+  /**
+   * Call before sending an `answer` or `cancel` for `key`. When the job's open
+   * decision came from `setOpenDecision`, the poller has no seq for it, so this
+   * reads the job's events once from seq 0 through the job pool and notes the
+   * seq of the newest `decision` event with that decision's id. A user's press
+   * starts this call, not a timer. The job still waits on the decision, so no
+   * later round of it can be in this read. Does nothing for any other job, and
+   * notes nothing when no such event is found.
+   *
+   * Returns the failed `events` result, or null. On a failure the caller
+   * should send nothing, since a later poll could not tell the answered
+   * decision from an open one.
+   */
+  async readAnsweredSeq(key: JobKey): Promise<RunFailure | null> {
+    const id = keyString(key);
+    const decision = this.recovered.get(id);
+    const plugin = this.plugin(key.pluginPath);
+    if (decision === undefined || plugin === null) return null;
+    const { plugins, jobPool } = this.deps;
+    const resolved = plugins.resolveDescribe(key.pluginPath);
+    const result = await jobPool.submitJobCall(
+      plugin,
+      { verb: 'events', jobId: key.jobId, after: 0 },
+      { store: plugins.getStore(), describe: resolved.ok ? resolved.describe : null },
+    );
+    if (!result.ok) return result;
+    const match = result.value.findLast(
+      (event) =>
+        event.jobId === key.jobId && event.kind === 'decision' && (event.decision as PluginDecision | undefined)?.id === decision.id,
+    );
+    if (match === undefined) this.answered.delete(id);
+    else this.answered.set(id, { decisionId: decision.id, seq: match.seq });
+    return null;
   }
 
   /**
@@ -316,18 +389,35 @@ export class JobPoller {
       return true;
     }
 
-    const applied: PluginJobEvent[] = [];
-    let stopAt: PluginJobEvent | undefined;
+    const fresh: PluginJobEvent[] = [];
     let lastSeq = after;
     for (const event of result.value) {
       if (event.jobId !== key.jobId || event.seq <= lastSeq) continue;
       lastSeq = event.seq;
+      fresh.push(event);
+    }
+    const applied: PluginJobEvent[] = [];
+    let stopAt: PluginJobEvent | undefined;
+    // A poll from seq 0 may read the left-behind decision and earlier rounds of
+    // it, all answered. The job may also ask the same id again after the
+    // answer, with a higher seq, and that one may be open.
+    const leftBehind = this.leftBehind.get(id);
+    const answeredEarlier = (event: PluginJobEvent): boolean =>
+      leftBehind !== undefined &&
+      event.seq <= leftBehind.seq &&
+      (event.decision as PluginDecision | undefined)?.id === leftBehind.decisionId;
+    for (const [index, event] of fresh.entries()) {
       applied.push(event);
-      if (event.kind === 'decision' || event.kind === 'done') {
-        // Later lines in this batch wait for the next poll after a resume.
+      if (event.kind === 'done') {
+        // Events after `done` are dropped: the job has ended.
         stopAt = event;
         break;
       }
+      if (event.kind !== 'decision' || answeredEarlier(event)) continue;
+      // A decision with a later event in the batch was answered before this
+      // poll, for example after a restart, when the poller reads from seq 0.
+      // Only the last one can still be open.
+      if (index === fresh.length - 1) stopAt = event;
     }
 
     // The call can take up to the runner's timeout, and a `cancel` may have
@@ -348,7 +438,17 @@ export class JobPoller {
     // Kept only once the state write is done, so a write that throws leaves
     // the seq where it was and the next poll fetches these events again.
     for (const event of applied) this.keep(id, kept, event);
+    // Later polls ask only for events above `kept.lastSeq`.
+    if (leftBehind !== undefined && (kept.lastSeq >= leftBehind.seq || stopAt?.kind === 'done')) this.leftBehind.delete(id);
     if (applied.length > 0) onUpdate({ type: 'events', key, events: applied, state });
+    if (stopAt?.kind === 'done') {
+      try {
+        this.deps.onJobEnded?.({ key, repo: latest.repo });
+      } catch (error) {
+        // The job's state is stored and pushed; only the card refresh is lost.
+        console.error('Could not run the card views of a finished job', error);
+      }
+    }
     return stopAt === undefined;
   }
 

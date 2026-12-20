@@ -31,6 +31,7 @@ import {
   writeExamplePluginSettings,
 } from './fixtures/buildFixtures';
 import {
+  JOB_STEP_TIMEOUT,
   buildPluginJobsFixture,
   jobsSlot,
   launchPluginJobsApp,
@@ -428,7 +429,7 @@ test.describe('layout shift', () => {
       await jobsSlot(page).getByRole('button', { name: 'Jobs', exact: true }).click();
       await page.getByTestId('job-row').getByRole('button').click();
       // By the decision, the job has written every log line.
-      await expect(page.getByRole('region', { name: 'Finish the sample job', exact: true })).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByRole('region', { name: 'Finish the sample job', exact: true })).toBeVisible({ timeout: JOB_STEP_TIMEOUT });
 
       const samples = await heightSamples(page);
       const lines = samples.map((sample) => sample.children);
@@ -456,7 +457,7 @@ test.describe('layout shift', () => {
       await recordHeights(page, '[data-testid="plugin-card-slot"]');
 
       await startSampleJob(page);
-      await expect(slot.getByTestId('waiting-job')).toContainText('waits at', { timeout: 30_000 });
+      await expect(slot.getByTestId('waiting-job')).toContainText('waits at', { timeout: JOB_STEP_TIMEOUT });
       const after = await slot.boundingBox();
       expect(after, 'the slot with the waiting badge').not.toBeNull();
       expect(Math.abs(after!.height - before!.height)).toBeLessThanOrEqual(0.5);
