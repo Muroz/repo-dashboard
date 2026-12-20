@@ -25,6 +25,7 @@ import { registerScanIpc, type ScanEventTarget } from '../ipc';
 import {
   readRepoDetails,
   refreshCardViews,
+  runCardViewsForPlugin,
   runScan,
   toDisplayPath,
   type GetHostCounts,
@@ -1246,6 +1247,8 @@ describe('plugin card views at launch and on Refresh (ADR-0047 clauses 13 and 14
     concurrency?: number;
     roots?: string[];
     isDestroyed?: () => boolean;
+    /** Makes a scan fail: its settings read throws, or its walk throws. */
+    failScan?: () => 'settings' | 'scan' | null;
   }
 
   /** Starts scans through the real scan IPC, so each test sees what the renderer is sent, and on which channel. */
@@ -1261,8 +1264,24 @@ describe('plugin card views at launch and on Refresh (ADR-0047 clauses 13 and 14
     let start!: (event: { sender: ScanEventTarget }) => void;
     const ipc = registerScanIpc({
       ipcMain: { on: (_channel, listener) => (start = listener) },
-      getSettings: () => ({ roots: options.roots ?? [fx.base], skipList: [], ignorePatterns: [] }),
-      runScan: (req, emit, deps) => runScan(req, emit, { ...deps, ...(concurrency === undefined ? {} : { concurrency }) }),
+      getSettings: () => {
+        if (options.failScan?.() === 'settings') throw new Error('settings unreadable');
+        return { roots: options.roots ?? [fx.base], skipList: [], ignorePatterns: [] };
+      },
+      runScan: (req, emit, deps) =>
+        runScan(
+          req,
+          emit,
+          options.failScan?.() === 'scan'
+            ? {
+                ...deps,
+                walk: async () => {
+                  throw new Error('walk failed');
+                },
+              }
+            : deps,
+        ),
+      ...(concurrency === undefined ? {} : { pool: createPool(concurrency) }),
       onScanResult: async () => undefined,
       plugins: { listPlugins: () => options.plugins ?? [record(PLUGIN)], runner: { runPlugin, latestDescribe }, ensureShellEnv },
     });
@@ -1289,7 +1308,7 @@ describe('plugin card views at launch and on Refresh (ADR-0047 clauses 13 and 14
     };
     const statusCalls = () =>
       runPlugin.mock.calls.map(([req]) => req).filter((req) => req.verb === 'status');
-    return { events, cards, log, scan: scanOnce, runPlugin, latestDescribe, ensureShellEnv, statusCalls };
+    return { ipc, sender, events, cards, log, scan: scanOnce, start: () => start({ sender }), runPlugin, latestDescribe, ensureShellEnv, statusCalls };
   }
 
   const callKeys = (calls: { pluginPath: string; viewId?: string; repoRealpath?: string }[]) =>
@@ -1439,6 +1458,120 @@ describe('plugin card views at launch and on Refresh (ADR-0047 clauses 13 and 14
     expect(t.statusCalls()).toHaveLength(20);
     expect(eventsOfType(t.events, 'repoDetails')).toHaveLength(20);
     expect(probe.peak()).toBe(DEFAULT_CONCURRENCY);
+  });
+
+  describe('approval card calls (ADR-0059)', () => {
+    const SUMMARY_ONLY: PluginDescribe = { contributions: [{ kind: 'repo.card', id: 'card', view: 'summary' }] };
+
+    it(`keep git jobs and approval card calls together within ${DEFAULT_CONCURRENCY} while a scan and approval calls overlap`, async () => {
+      for (let i = 0; i < 20; i++) await fx.repo(`r${i}`);
+      const git = fakeGit({ delayMs: 2 });
+      const PLUGIN_JOB = '<plugin>';
+      let gitInFlight = 0;
+      let pluginInFlight = 0;
+      let overlapped = false;
+      const probe = poolProbe(DEFAULT_CONCURRENCY, async (repoPath, args) => {
+        const plugin = args[0] === PLUGIN_JOB;
+        if (plugin) pluginInFlight++;
+        else gitInFlight++;
+        overlapped ||= gitInFlight > 0 && pluginInFlight > 0;
+        try {
+          if (!plugin) return await git(repoPath, args);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return { ok: true, stdout: '' };
+        } finally {
+          if (plugin) pluginInFlight--;
+          else gitInFlight--;
+        }
+      });
+      runGitMock.mockImplementation(probe.run);
+      // No plugin is enabled when the scans start, as before an approval.
+      const t = app({ plugins: [] });
+      await t.scan();
+      const finished = t.ipc.lastFinished()!;
+      expect(finished.repos).toHaveLength(20);
+      const runPlugin = vi.fn<RunPlugin>(async (req) => {
+        await probe.run(req.pluginPath, [PLUGIN_JOB]);
+        return STATUS;
+      });
+
+      // A Refresh and the approval calls run at once, in the scan IPC's one pool.
+      t.start();
+      const approval = runCardViewsForPlugin(PLUGIN, SUMMARY_ONLY, finished.repos, t.ipc.pool, finished.scanId, {
+        runner: { runPlugin },
+        protocolVersion: 0,
+        send: finished.sendCardResult,
+      });
+      await Promise.all([approval, t.ipc.idle()]);
+
+      expect(runPlugin).toHaveBeenCalledTimes(20);
+      expect(t.cards).toHaveLength(20);
+      expect(eventsOfType(t.events, 'repoDetails')).toHaveLength(40);
+      expect(overlapped).toBe(true);
+      expect(probe.peak()).toBe(DEFAULT_CONCURRENCY);
+    });
+
+    it('keep the last finished scan\'s id, its repos without grouped worktrees and their top-folder names, and send to its window', async () => {
+      const main = await fx.repo('main');
+      await writeFile(`${main}/.flows.yaml`, '');
+      const worktree = await fx.repo('a-worktree', 'file');
+      const submodule = await fx.repo('main/sub', 'file');
+      runGitMock.mockImplementation(fakeGit({ linked: new Map([[worktree, main]]) }));
+      let closed = false;
+      const t = app({ plugins: [], isDestroyed: () => closed });
+      expect(t.ipc.lastFinished()).toBeNull();
+
+      await t.scan();
+
+      const finished = t.ipc.lastFinished()!;
+      expect(finished.scanId).toBe(eventsOfType(t.events, 'scanStarted')[0]!.scanId);
+      expect([...finished.repos].sort((a, b) => a.realpath.localeCompare(b.realpath))).toEqual(
+        [
+          { realpath: main, topLevelNames: expect.arrayContaining(['.flows.yaml']) },
+          { realpath: submodule, topLevelNames: expect.any(Array) },
+        ].sort((a, b) => a.realpath.localeCompare(b.realpath)),
+      );
+      const message: PluginCardResult = { scanId: finished.scanId, pluginPath: PLUGIN, viewId: 'summary', repoRealpath: main, result: STATUS };
+      finished.sendCardResult(message);
+      closed = true;
+      finished.sendCardResult(message);
+      expect(t.cards).toEqual([message]);
+    });
+
+    it('replace the last finished scan only when the next scan returns', async () => {
+      await fx.repo('a');
+      const t = app({ plugins: [] });
+      await t.scan();
+      const first = t.ipc.lastFinished()!;
+      t.start();
+      expect(t.ipc.lastFinished()).toBe(first);
+      await t.ipc.idle();
+      expect(t.ipc.lastFinished()!.scanId).toBeGreaterThan(first.scanId);
+    });
+
+    it.each(['settings', 'scan'] as const)('keep the previous finished scan when the next scan fails on %s', async (failure) => {
+      await fx.repo('a');
+      let fail: 'settings' | 'scan' | null = null;
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const t = app({ plugins: [], failScan: () => fail });
+        await t.scan();
+        const first = t.ipc.lastFinished()!;
+        expect(first.repos).toHaveLength(1);
+
+        fail = failure;
+        await t.scan();
+        expect(errors).toHaveBeenCalled();
+        expect(t.ipc.lastFinished()).toBe(first);
+
+        // A scan that works again still replaces it.
+        fail = null;
+        await t.scan();
+        expect(t.ipc.lastFinished()!.scanId).toBeGreaterThan(first.scanId);
+      } finally {
+        errors.mockRestore();
+      }
+    });
   });
 
   describe('job calls run in their own pool (ADR-0057 clause 3)', () => {
@@ -1820,6 +1953,107 @@ describe('timer-driven job polling (ADR-0057 clause 7)', () => {
       expect(spawn).not.toHaveBeenCalled();
       expect(vi.getTimerCount()).toBe(0);
     }
+  });
+});
+
+describe('runCardViewsForPlugin', () => {
+  const PLUGIN = '/plugins/one';
+  const FLOWS = '/code/flows';
+  const PLAIN = '/code/plain';
+  const REPOS = [
+    { realpath: FLOWS, topLevelNames: ['.git', '.flows.yaml'] },
+    { realpath: PLAIN, topLevelNames: ['.git'] },
+  ];
+  const DESCRIBE: PluginDescribe = {
+    contributions: [
+      { kind: 'repo.card', id: 'flows', view: 'flows', when: { files: ['.flows.yaml'] } },
+      { kind: 'repo.card', id: 'lazy', view: 'lazy', statusOnRefresh: false },
+    ],
+  };
+  const STATUS: PluginRunResult<PluginStatus> = { ok: true, value: { protocolVersion: 0, primitives: [] } };
+  type RunPlugin = ScanPlugins['runner']['runPlugin'];
+
+  it('calls only views whose when rule matches each repo, never a statusOnRefresh: false view, and sends each result with the scan id', async () => {
+    const runPlugin = vi.fn<RunPlugin>(async () => STATUS);
+    const send = vi.fn();
+    await runCardViewsForPlugin(PLUGIN, DESCRIBE, REPOS, createPool(2), 7, { runner: { runPlugin }, protocolVersion: 0, send });
+    expect(runPlugin.mock.calls).toEqual([[{ pluginPath: PLUGIN, verb: 'status', viewId: 'flows', repoRealpath: FLOWS }]]);
+    expect(send.mock.calls).toEqual([[{ scanId: 7, pluginPath: PLUGIN, viewId: 'flows', repoRealpath: FLOWS, result: STATUS }]]);
+  });
+
+  it('sends a SPAWN error result for a call that rejects', async () => {
+    const send = vi.fn();
+    const runPlugin = vi.fn<RunPlugin>(async () => Promise.reject(new Error('boom')));
+    await runCardViewsForPlugin(PLUGIN, DESCRIBE, REPOS, createPool(2), 1, { runner: { runPlugin }, protocolVersion: 0, send });
+    expect(send.mock.calls).toEqual([
+      [
+        {
+          scanId: 1,
+          pluginPath: PLUGIN,
+          viewId: 'flows',
+          repoRealpath: FLOWS,
+          result: { ok: false, kind: 'SPAWN', message: 'The plugin call failed: boom', stderr: '' },
+        },
+      ],
+    ]);
+  });
+
+  describe('open decisions and keepResult', () => {
+    const v1Status: PluginRunResult<PluginStatus> = {
+      ok: true,
+      value: {
+        protocolVersion: 1,
+        primitives: [],
+        openDecisions: [{ jobId: 'job-1', decision: { type: 'decision', id: 'd1', title: 'Pick', options: [{ id: 'a', label: 'A' }] } }],
+      } as unknown as PluginStatus,
+    };
+    const targets = (listJobs: () => Promise<JobRecord[]>) => ({
+      jobStore: { listJobs: vi.fn(listJobs) },
+      jobPoller: { setOpenDecision: vi.fn(() => true) },
+      pushJobUpdate: vi.fn(),
+    });
+
+    it('reads the open decisions of a kept result', async () => {
+      const send = vi.fn();
+      const openDecisions = targets(async () => []);
+      await runCardViewsForPlugin(PLUGIN, DESCRIBE, REPOS, createPool(2), 1, {
+        runner: { runPlugin: async () => v1Status },
+        protocolVersion: 1,
+        send,
+        openDecisions,
+        keepResult: () => true,
+      });
+      expect(send).toHaveBeenCalledOnce();
+      expect(openDecisions.jobStore.listJobs).toHaveBeenCalledOnce();
+    });
+
+    it('neither sends nor reads a result that keepResult refuses', async () => {
+      const send = vi.fn();
+      const openDecisions = targets(async () => []);
+      await runCardViewsForPlugin(PLUGIN, DESCRIBE, REPOS, createPool(2), 1, {
+        runner: { runPlugin: async () => v1Status },
+        protocolVersion: 1,
+        send,
+        openDecisions,
+        keepResult: () => false,
+      });
+      expect(send).not.toHaveBeenCalled();
+      expect(openDecisions.jobStore.listJobs).not.toHaveBeenCalled();
+    });
+
+    it('logs and still resolves when jobs.json cannot be read', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const send = vi.fn();
+      await runCardViewsForPlugin(PLUGIN, DESCRIBE, REPOS, createPool(2), 1, {
+        runner: { runPlugin: async () => v1Status },
+        protocolVersion: 1,
+        send,
+        openDecisions: targets(async () => Promise.reject(new Error('EACCES'))),
+      });
+      expect(send).toHaveBeenCalledOnce();
+      expect(error).toHaveBeenCalledWith('Could not recover open job decisions from a card result', expect.any(Error));
+      error.mockRestore();
+    });
   });
 });
 

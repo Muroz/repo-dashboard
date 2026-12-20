@@ -21,6 +21,7 @@ import {
 } from '../../src/main/plugins/pluginIpc';
 import type { PluginRegistry, ResolvedDescribe } from '../../src/main/plugins/registry';
 import type { ScannedRepo } from '../../src/main/scannedRepos';
+import { createPool } from '../../src/main/scan/pool';
 import {
   IPC_CHANNELS,
   type PluginAction,
@@ -824,6 +825,7 @@ describe('the plugin disable, remove and approve paths (ADR-0057 clause 12)', ()
       approve: vi.fn<PluginRegistry['approve']>(async () => result),
       disable: vi.fn<PluginRegistry['disable']>(async () => result),
       remove: vi.fn<PluginRegistry['remove']>(async () => result),
+      resolveDescribe: vi.fn<PluginRegistry['resolveDescribe']>(() => ({ ok: true, describe: { contributions: [] } })),
     };
     const jobPoller = { onPluginDisabled: vi.fn(), onPluginEnabled: vi.fn(async () => undefined) };
     registerPluginIpc({
@@ -834,6 +836,8 @@ describe('the plugin disable, remove and approve paths (ADR-0057 clause 12)', ()
       runner: {} as PluginIpcDeps['runner'],
       scannedRepos: { get: () => undefined },
       runningScan: () => null,
+      pool: createPool(),
+      lastFinishedScan: () => null,
       jobPoller,
     });
     const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args);
@@ -883,6 +887,8 @@ describe('the plugin disable, remove and approve paths (ADR-0057 clause 12)', ()
       runner: {} as PluginIpcDeps['runner'],
       scannedRepos: { get: () => undefined },
       runningScan: () => null,
+      pool: createPool(),
+      lastFinishedScan: () => null,
       jobPoller: t.poller,
     });
     await handlers.get(IPC_CHANNELS.pluginsDisable)!({}, PLUGIN);

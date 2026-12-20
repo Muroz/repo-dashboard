@@ -4,7 +4,8 @@
 // untrusted, act only when that path is a stored plugin (ADR-0047 clause 8).
 // `plugins:openLink` takes a URL instead, and `openPluginLink.ts` checks it
 // (ADR-0049 clause 6). `plugins:openPage` also checks the page id and the repo
-// (ADR-0049 clause 14). This file takes its Electron objects as arguments so a
+// (ADR-0049 clause 14). A successful `plugins:approve` also runs the plugin's
+// `repo.card` views once for the last finished scan (ADR-0059). This file takes its Electron objects as arguments so a
 // test can drive it without Electron, except that `openPluginLink.ts` imports
 // Electron itself. `registerPluginJobIpc` wires the `plugin:*` job channels,
 // which start, answer, cancel, reply to, open and list a version 1 plugin's
@@ -16,6 +17,7 @@ import {
   type JobCallReply,
   type OpenJobResult,
   type PluginAction,
+  type PluginApprovedHashes,
   type PluginChangeResult,
   type PluginContributions,
   type PluginDescribe,
@@ -37,7 +39,9 @@ import {
 import type { OpenDialogOptions, SettingsHandlersDeps, SettingsHandlersIpcMain } from '../ipc/settingsHandlers';
 import type { JobStore } from '../persistence/jobStore';
 import { pluginProtocolVersion, SETTINGS_LIST_CAP, SettingsListCapError, type SettingsStore } from '../persistence/settingsStore';
-import type { ScanPlugins } from '../scan/orchestrator';
+import type { FinishedScan } from '../scan/ipc';
+import { runCardViewsForPlugin, type ScanPlugins } from '../scan/orchestrator';
+import type { Pool } from '../scan/pool';
 import type { ScannedRepos } from '../scannedRepos';
 import type { JobPoller } from './jobPoller';
 import { applyOpenDecisions, type OpenDecisionTargets } from './jobDecisionRecovery';
@@ -196,6 +200,62 @@ export interface PluginIpcDeps {
    */
   jobPoller?: Pick<JobPoller, 'onPluginDisabled' | 'onPluginEnabled'>;
   openDecisions?: OpenPageDeps['openDecisions'];
+  /** The pool every scan uses, which approval card calls share (ADR-0059). */
+  pool: Pool;
+  /** The last scan that returned a result, or `null` before the first. */
+  lastFinishedScan(): FinishedScan | null;
+}
+
+export interface ApprovalCardViewsDeps {
+  listPlugins(): readonly PluginRecord[];
+  resolveDescribe: PluginRegistry['resolveDescribe'];
+  runner: Pick<PluginRunner, 'runPlugin'>;
+  pool: Pool;
+  runningScan(): Promise<unknown> | null;
+  lastFinishedScan(): FinishedScan | null;
+  openDecisions?: OpenDecisionTargets;
+}
+
+const sameHashes = (a: PluginApprovedHashes, b: PluginApprovedHashes): boolean =>
+  a.command === b.command && a.manifest === b.manifest;
+
+/**
+ * Runs the `repo.card` views of a plugin the user just approved, once, for the
+ * repos of the last finished scan, and sends each result to the window that
+ * started that scan (ADR-0059). Call it only after `registry.approve` returns
+ * `ok: true`. It reads the describe `resolveDescribe` gives and the hashes
+ * stored now. If a scan is running, it waits for that scan to end and uses its
+ * repos and id. It returns without a call when the stored plugin is not
+ * enabled and approved, when `resolveDescribe` gives no describe, when no scan
+ * has finished, or when the plugin is no longer enabled at the hashes it had
+ * at the start. It starts no scan and runs no walk, no `readdir` and no git.
+ * A result that ends after the plugin was removed, disabled or approved at
+ * other hashes is dropped.
+ */
+export async function runCardViewsOnApproval(deps: ApprovalCardViewsDeps, pluginPath: string): Promise<void> {
+  const stored = (): PluginRecord | undefined => deps.listPlugins().find((plugin) => plugin.path === pluginPath);
+  const record = stored();
+  if (record === undefined || !record.enabled || record.approvedHashes === null) return;
+  const approved = record.approvedHashes;
+  const resolved = deps.resolveDescribe(pluginPath);
+  if (!resolved.ok) return;
+  const stillApproved = (): boolean => {
+    const now = stored();
+    return now !== undefined && now.enabled && now.approvedHashes !== null && sameHashes(now.approvedHashes, approved);
+  };
+
+  // A running scan may have read the plugin list before the approval and so
+  // call nothing for this plugin. Its repos will be the newest, so wait.
+  await deps.runningScan()?.catch(() => undefined);
+  const scan = deps.lastFinishedScan();
+  if (scan === null || !stillApproved()) return;
+  await runCardViewsForPlugin(pluginPath, resolved.describe, scan.repos, deps.pool, scan.scanId, {
+    runner: deps.runner,
+    protocolVersion: pluginProtocolVersion(record),
+    send: scan.sendCardResult,
+    keepResult: stillApproved,
+    ...(deps.openDecisions === undefined ? {} : { openDecisions: deps.openDecisions }),
+  });
 }
 
 export interface ContributionsDeps {
@@ -253,8 +313,23 @@ export async function pluginContributions(deps: ContributionsDeps): Promise<Plug
   return found.filter((entry): entry is PluginContributions => entry !== null);
 }
 
-export function registerPluginIpc(deps: PluginIpcDeps): void {
+export interface PluginIpc {
+  /** Resolves once every approval card call started so far has ended. */
+  approvalCardsIdle(): Promise<void>;
+}
+
+export function registerPluginIpc(deps: PluginIpcDeps): PluginIpc {
   const { ipcMain, registry } = deps;
+  const approvalDeps: ApprovalCardViewsDeps = {
+    listPlugins: deps.listPlugins,
+    resolveDescribe: (pluginPath) => registry.resolveDescribe(pluginPath),
+    runner: deps.runner,
+    pool: deps.pool,
+    runningScan: deps.runningScan,
+    lastFinishedScan: deps.lastFinishedScan,
+    ...(deps.openDecisions === undefined ? {} : { openDecisions: deps.openDecisions }),
+  };
+  const approvalCalls = new Set<Promise<void>>();
 
   // Strict equality with a stored path also refuses every non-string value.
   const storedPath = (value: unknown): string | null =>
@@ -308,13 +383,19 @@ export function registerPluginIpc(deps: PluginIpcDeps): void {
     const pluginPath = storedPath(value);
     if (pluginPath === null) return staleChange;
     const result = await registry.approve(pluginPath, hashes);
+    if (!result.ok) return result;
+    // Not awaited, so the reply doesn't wait on the plugin. The renderer holds
+    // results that arrive before it reloads the plugin's contributions.
+    const cards = runCardViewsOnApproval(approvalDeps, pluginPath).catch((error: unknown) => {
+      console.error('Could not run the card views of an approved plugin', error);
+    });
+    approvalCalls.add(cards);
+    void cards.finally(() => approvalCalls.delete(cards));
     // The plugin is approved even when `jobs.json` can't be read; its jobs
     // then wait for the next launch.
-    if (result.ok) {
-      await deps.jobPoller?.onPluginEnabled(pluginPath).catch((error: unknown) => {
-        console.error('Could not resume polling the jobs of an approved plugin', error);
-      });
-    }
+    await deps.jobPoller?.onPluginEnabled(pluginPath).catch((error: unknown) => {
+      console.error('Could not resume polling the jobs of an approved plugin', error);
+    });
     return result;
   });
 
@@ -352,6 +433,12 @@ export function registerPluginIpc(deps: PluginIpcDeps): void {
     (_event, pluginPath, pageId, repoRealpath): Promise<PluginRunResult<PluginStatus>> =>
       openPage(pageDeps, pluginPath, pageId, repoRealpath),
   );
+
+  return {
+    approvalCardsIdle: async () => {
+      await Promise.all(approvalCalls);
+    },
+  };
 }
 
 export interface PluginJobIpcDeps {

@@ -24,6 +24,7 @@ import { SETTINGS_LIST_CAP, SettingsListCapError } from '../../src/main/persiste
 import { registerPluginIpc, type OpenPageDeps, type PluginIpcDeps } from '../../src/main/plugins/pluginIpc';
 import type { PluginRegistry } from '../../src/main/plugins/registry';
 import type { ScannedRepo } from '../../src/main/scannedRepos';
+import { createPool } from '../../src/main/scan/pool';
 import * as statusCache from '../../src/main/plugins/statusCache';
 import { IPC_CHANNELS, type PluginDescribe, type PluginRecord, type PluginReview } from '../../src/shared/types';
 
@@ -77,6 +78,8 @@ function setup(initial: PluginRecord[] = []) {
     runner,
     scannedRepos,
     runningScan,
+    pool: createPool(),
+    lastFinishedScan: () => null,
   });
   const event = { sender: 'window' };
   const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!(event, ...args);

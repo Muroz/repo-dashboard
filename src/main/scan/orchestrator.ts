@@ -5,7 +5,8 @@
 // (ADR-0005 clauses 1 and 7), and its result holds only the repos this scan
 // found. With Fetch on refresh on, it fetches each repo first (ADR-0008). With
 // a plugin enabled, it also calls that plugin's `repo.card` views for each repo
-// through the runner (ADR-0047 clause 14).
+// through the runner (ADR-0047 clause 14). `runCardViewsForPlugin` makes those
+// calls, for a scan and for an approval (ADR-0059).
 
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +21,7 @@ import {
   type PluginRunResult,
   type PluginStatus,
   type ProjectType,
+  type ProtocolVersion,
   type RepoDetails,
   type ScanEvent,
   type WorktreeInfo,
@@ -34,7 +36,7 @@ import { pluginProtocolVersion } from '../persistence/settingsStore';
 import { contributionApplies } from '../plugins/contributionApplies';
 import { applyOpenDecisions, type OpenDecisionTargets } from '../plugins/jobDecisionRecovery';
 import { detectProjectTypes } from '../project/detectProjectTypes';
-import { createPool, DEFAULT_CONCURRENCY } from './pool';
+import { createPool, DEFAULT_CONCURRENCY, type Pool } from './pool';
 import { walkRoots, type FoundRepo, type WalkOptions } from './walker';
 
 export interface ScanRequest extends WalkOptions {
@@ -45,6 +47,13 @@ export interface ScanRequest extends WalkOptions {
 
 export interface ScanDeps {
   walk?: typeof walkRoots;
+  /**
+   * The pool every git and plugin job of the scan runs in. `scan/ipc.ts`
+   * passes its one pool to every scan, and `pluginIpc.ts` runs approval card
+   * calls in the same pool, so together they stay under its limit (ADR-0054
+   * clause 4, ADR-0059). Leave out for a new pool of `concurrency`.
+   */
+  pool?: Pool;
   concurrency?: number;
   homeDir?: string;
   /** Finds the git binary before any job is queued. */
@@ -64,6 +73,17 @@ export interface ScanDeps {
    * (ADR-0047 clauses 13 and 14). Leave out for no plugin calls.
    */
   plugins?: ScanPlugins & { send(message: PluginCardResult): void };
+  /**
+   * Told, when the scan returns, its id and the realpath and top-folder names
+   * of each repo in `ScanResult.repos`. Not called when the scan throws.
+   */
+  onCardRepos?(scan: { scanId: number; repos: CardRepo[] }): void;
+}
+
+/** A repo a card view may be called for, with the names a `when` rule matches against (ADR-0049 clause 13). */
+export interface CardRepo {
+  realpath: string;
+  topLevelNames: readonly string[];
 }
 
 /** What a scan needs to call plugins. `pluginIpc.ts` builds the real one. */
@@ -233,6 +253,63 @@ const callFailed = (error: unknown): PluginRunResult<never> => ({
   stderr: '',
 });
 
+/** What `runCardViewsForPlugin` calls and where its results go. */
+export interface CardViewCalls {
+  runner: Pick<ScanPlugins['runner'], 'runPlugin'>;
+  /** The plugin's approved protocol version, from its stored record (ADR-0055 clause 6). */
+  protocolVersion: ProtocolVersion;
+  send(message: PluginCardResult): void;
+  /** Where the open decisions of a version 1 result go. Leave out to read no `openDecisions`. */
+  openDecisions?: OpenDecisionTargets;
+  /**
+   * Asked after each call ends. When it returns false, the result is neither
+   * sent nor read for open decisions. Leave out to keep every result.
+   */
+  keepResult?(): boolean;
+}
+
+/**
+ * Calls each `repo.card` view of `describe` that `refreshCardViews` keeps, for
+ * each repo one of the view's contributions applies to, through `pool`. Sends
+ * each result, tagged with `scanId`, as its call ends, then gives it to
+ * `applyOpenDecisions`. A call that rejects becomes a `SPAWN` error result.
+ * Resolves once every call and decision step has ended. It rejects only if
+ * `send` throws.
+ */
+export async function runCardViewsForPlugin(
+  pluginPath: string,
+  describe: PluginDescribe,
+  repos: readonly CardRepo[],
+  pool: Pool,
+  scanId: number,
+  calls: CardViewCalls,
+): Promise<void> {
+  const views = [...refreshCardViews(describe)];
+  const recoverDecisions = async (repoRealpath: string, result: PluginRunResult<unknown>): Promise<void> => {
+    if (calls.openDecisions === undefined) return;
+    try {
+      await applyOpenDecisions({ ...calls.openDecisions, pluginPath, protocolVersion: calls.protocolVersion, repoRealpath, result });
+    } catch (error) {
+      // An unreadable `jobs.json` only leaves the decision unrecovered.
+      console.error('Could not recover open job decisions from a card result', error);
+    }
+  };
+  await Promise.all(
+    repos.flatMap(({ realpath: repoRealpath, topLevelNames }) =>
+      views
+        .filter(([, contributions]) => contributions.some((c) => contributionApplies(c, topLevelNames)))
+        .map(async ([viewId]) => {
+          const result = await pool
+            .run(() => calls.runner.runPlugin({ pluginPath, verb: 'status', viewId, repoRealpath }))
+            .catch(callFailed);
+          if (calls.keepResult?.() === false) return;
+          calls.send({ scanId, pluginPath, viewId, repoRealpath, result: result as PluginRunResult<PluginStatus> });
+          await recoverDecisions(repoRealpath, result);
+        }),
+    ),
+  );
+}
+
 // Counts can arrive after their scan ends, so each scan needs an id that
 // outlives it to tell whether a newer scan has started.
 let latestScanId = 0;
@@ -249,7 +326,7 @@ export async function runScan(
 ): Promise<ScanResult> {
   const walk = deps.walk ?? walkRoots;
   const homeDir = deps.homeDir ?? os.homedir();
-  const pool = createPool(deps.concurrency ?? DEFAULT_CONCURRENCY);
+  const pool = deps.pool ?? createPool(deps.concurrency ?? DEFAULT_CONCURRENCY);
   const fetchOnRefresh = request.fetchOnRefresh === true;
 
   const scanId = ++latestScanId;
@@ -270,6 +347,8 @@ export async function runScan(
     pool.run(() => (gitMissing ? Promise.reject(new GitNotFoundError()) : job()));
 
   const entries = new Map<string, ScannedRepo>();
+  // Each found repo's top-folder names, for `onCardRepos`.
+  const topLevel = new Map<string, readonly string[]>();
   const grouped: string[] = [];
   const rootErrors: string[] = [];
   const dirErrors: string[] = [];
@@ -330,62 +409,46 @@ export async function runScan(
   const { plugins } = deps;
   const enabledPlugins = plugins?.listPlugins().filter((plugin) => plugin.enabled) ?? [];
   const cardJobs: Promise<void>[] = [];
-  let pluginViews: Promise<{ pluginPath: string; views: Map<string, CardContribution[]> }[]> | undefined;
+  let pluginDescribes: Promise<{ record: PluginRecord; describe: PluginDescribe | null }[]> | undefined;
 
-  const loadPluginViews = async (scanPlugins: ScanPlugins) => {
+  const loadDescribes = async (scanPlugins: ScanPlugins) => {
     // Plugins need the login shell's PATH. Every call shares one shell run. If
     // it fails, the runner falls back to `process.env`.
     await scanPlugins.ensureShellEnv().catch(() => undefined);
     return Promise.all(
-      enabledPlugins.map(async ({ path: pluginPath }) => {
-        let describe = scanPlugins.runner.latestDescribe(pluginPath);
-        if (describe === null) {
-          const result = await pool
-            .run(() => scanPlugins.runner.runPlugin({ pluginPath, verb: 'describe' }))
-            .catch(callFailed);
-          // A failed describe leaves the plugin with no views for this scan.
-          describe = result.ok ? (result.value as PluginDescribe) : null;
-        }
-        return { pluginPath, views: describe === null ? new Map<string, CardContribution[]>() : refreshCardViews(describe) };
+      enabledPlugins.map(async (record) => {
+        const pluginPath = record.path;
+        const latest = scanPlugins.runner.latestDescribe(pluginPath);
+        if (latest !== null) return { record, describe: latest };
+        const result = await pool
+          .run(() => scanPlugins.runner.runPlugin({ pluginPath, verb: 'describe' }))
+          .catch(callFailed);
+        // A failed describe leaves the plugin with no views for this scan.
+        return { record, describe: result.ok ? (result.value as PluginDescribe) : null };
       }),
     );
-  };
-
-  // Reads the stored plugins this scan started with, so the version is the
-  // approved one (ADR-0055 clause 6). Spawns nothing and holds no pool slot.
-  const recoverDecisions = async (pluginPath: string, repoRealpath: string, result: PluginRunResult<unknown>): Promise<void> => {
-    const targets = plugins?.openDecisions;
-    const record = enabledPlugins.find((plugin) => plugin.path === pluginPath);
-    if (targets === undefined || record === undefined) return;
-    try {
-      await applyOpenDecisions({ ...targets, pluginPath, protocolVersion: pluginProtocolVersion(record), repoRealpath, result });
-    } catch (error) {
-      // An unreadable `jobs.json` only leaves the decision unrecovered.
-      console.error('Could not recover open job decisions from a card result', error);
-    }
   };
 
   const queueCardViews = (repoRealpath: string, topLevelNames: readonly string[]): void => {
     if (plugins === undefined || enabledPlugins.length === 0) return;
     // Loaded by the first repo, so a scan that finds none spawns nothing.
-    pluginViews ??= loadPluginViews(plugins);
-    const calls = pluginViews.then((list) =>
-      list.flatMap(({ pluginPath, views }) =>
-        [...views]
-          .filter(([, contributions]) => contributions.some((c) => contributionApplies(c, topLevelNames)))
-          .map(([viewId]) => ({ pluginPath, viewId })),
-      ),
-    );
+    pluginDescribes ??= loadDescribes(plugins);
+    const repo = [{ realpath: repoRealpath, topLevelNames }];
     cardJobs.push(
-      calls.then(async (list) => {
+      pluginDescribes.then(async (list) => {
         await Promise.all(
-          list.map(async ({ pluginPath, viewId }) => {
-            const result = await pool
-              .run(() => plugins.runner.runPlugin({ pluginPath, verb: 'status', viewId, repoRealpath }))
-              .catch(callFailed);
-            plugins.send({ scanId, pluginPath, viewId, repoRealpath, result: result as PluginRunResult<PluginStatus> });
-            await recoverDecisions(pluginPath, repoRealpath, result);
-          }),
+          list.map(({ record, describe }) =>
+            describe === null
+              ? undefined
+              : runCardViewsForPlugin(record.path, describe, repo, pool, scanId, {
+                  runner: plugins.runner,
+                  // The record this scan started with, so the version is the
+                  // approved one (ADR-0055 clause 6).
+                  protocolVersion: pluginProtocolVersion(record),
+                  send: plugins.send,
+                  ...(plugins.openDecisions === undefined ? {} : { openDecisions: plugins.openDecisions }),
+                }),
+          ),
         );
       }),
     );
@@ -510,6 +573,7 @@ export async function runScan(
     // Queue only after `repoFound`, so no git command runs before the UI
     // knows the repo (ADR-0003 clause 5).
     const { types: projectTypes, topLevelNames } = detectProjectTypes(repo.entryNames);
+    topLevel.set(id, topLevelNames);
     if (repo.gitKind === 'file') {
       jobs.set(id, groupOrFill(id, repo.path, projectTypes, topLevelNames));
     } else {
@@ -536,11 +600,16 @@ export async function runScan(
     // Every repo job has ended, so every summary job and card view job is in
     // these lists.
     await Promise.all(summaries);
-    // Waited for, so the next scan, and with it a second pool, can't start
-    // while this scan's plugin processes still run (ADR-0003 clause 7).
+    // Waited for, so the next scan can't start while this scan's plugin
+    // processes still run (ADR-0003 clause 7).
     await Promise.all(cardJobs);
     // Even if the walk throws, so the renderer never waits on a scan forever.
     emit({ type: 'scanFinished' });
   }
-  return { roots: [...request.roots], repos: [...entries.values()], grouped, rootErrors, dirErrors };
+  const repos = [...entries.values()];
+  deps.onCardRepos?.({
+    scanId,
+    repos: repos.map(({ realpath }) => ({ realpath, topLevelNames: topLevel.get(realpath) ?? [] })),
+  });
+  return { roots: [...request.roots], repos, grouped, rootErrors, dirErrors };
 }

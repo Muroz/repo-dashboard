@@ -45,6 +45,73 @@ const card = (overrides: Partial<IncomingCardResult> = {}): IncomingCardResult =
   ...overrides,
 });
 
+describe('results for a plugin pending approval (ADR-0059)', () => {
+  it('holds a result that arrives before its contributions, then applies it when setContributions lists the plugin', () => {
+    const store = createPluginStore();
+    store.scanStarted(1);
+    store.markPendingApproval(ALPHA);
+    store.applyResult(card());
+    expect(cardResults(store.getState(), REPO)).toEqual([]);
+    store.setContributions([alpha]);
+    expect(cardResults(store.getState(), REPO)).toEqual([card()]);
+    expect(store.getState().pendingApproval.size).toBe(0);
+  });
+
+  it('ignores a result for a plugin that is neither held nor pending', () => {
+    const store = createPluginStore();
+    store.scanStarted(1);
+    store.applyResult(card());
+    store.setContributions([alpha]);
+    expect(cardResults(store.getState(), REPO)).toEqual([]);
+  });
+
+  it('discards held results when setContributions does not list the plugin, and stops holding', () => {
+    const store = createPluginStore();
+    store.scanStarted(1);
+    store.markPendingApproval(ALPHA);
+    store.applyResult(card());
+    store.setContributions([beta]);
+    expect(store.getState().pendingApproval.size).toBe(0);
+    store.applyResult(card({ repoRealpath: OTHER_REPO }));
+    store.setContributions([alpha, beta]);
+    expect(store.getState().results.size).toBe(0);
+  });
+
+  it('discards held results and clears the slots when the plugin is disabled', () => {
+    const store = createPluginStore();
+    store.setContributions([alpha]);
+    store.scanStarted(1);
+    store.applyResult(card());
+    store.pluginDisabledInSettings(ALPHA);
+    store.markPendingApproval(ALPHA);
+    store.applyResult(card({ repoRealpath: OTHER_REPO }));
+    store.pluginDisabledInSettings(ALPHA);
+    store.setContributions([alpha]);
+    expect(store.getState().results.size).toBe(0);
+  });
+
+  it('still drops a held result whose scan id is older than the latest', () => {
+    const store = createPluginStore();
+    store.scanStarted(1);
+    store.markPendingApproval(ALPHA);
+    store.applyResult(card({ scanId: 1 }));
+    // A newer scan starts while the result is held.
+    store.scanStarted(2);
+    store.applyResult(card({ scanId: 1, repoRealpath: OTHER_REPO }));
+    store.setContributions([alpha]);
+    expect(store.getState().results.size).toBe(0);
+  });
+
+  it('keeps a result that arrives after setContributions listed the plugin', () => {
+    const store = createPluginStore();
+    store.scanStarted(1);
+    store.markPendingApproval(ALPHA);
+    store.setContributions([alpha]);
+    store.applyResult(card());
+    expect(cardResults(store.getState(), REPO)).toEqual([card()]);
+  });
+});
+
 describe('plugin store', () => {
   it('ignores a result tagged with a scan id older than the latest', () => {
     const store = createPluginStore();

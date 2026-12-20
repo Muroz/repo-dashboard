@@ -50,10 +50,16 @@ export interface PluginState {
   needsReview: ReadonlySet<string>;
   /** The declared actions of each enabled plugin that has any, keyed by plugin path. */
   actions: ReadonlyMap<string, readonly PluginAction[]>;
+  /**
+   * Plugins the user is approving, keyed by path, with the card results that
+   * arrived before `setContributions` listed the plugin (ADR-0059).
+   */
+  pendingApproval: ReadonlyMap<string, readonly IncomingCardResult[]>;
 }
 
 export const initialPluginState: PluginState = {
   actions: new Map(),
+  pendingApproval: new Map(),
   contributions: new Map(),
   results: new Map(),
   latestScanId: null,
@@ -81,9 +87,22 @@ function cardsNeedingReview(contributions: readonly PluginContribution[]): HeldC
  * Replaces the contributions with those of `enabled`. A plugin that a
  * `NEEDS_REVIEW` result disabled keeps its `repo.card` contributions, unless
  * `enabled` lists it again because the user approved it anew. Results of any
- * other plugin missing from `enabled` are dropped.
+ * other plugin missing from `enabled` are dropped. Each plugin pending
+ * approval stops pending: its held results are applied, oldest first, when
+ * `enabled` lists it, and discarded when not.
  */
 export function setContributions(state: PluginState, enabled: readonly EnabledPlugin[]): PluginState {
+  let next = replaceContributions(state, enabled);
+  if (state.pendingApproval.size === 0) return next;
+  next = { ...next, pendingApproval: new Map() };
+  for (const [path, held] of state.pendingApproval) {
+    if (!next.contributions.has(path)) continue;
+    for (const result of held) next = applyResult(next, result);
+  }
+  return next;
+}
+
+function replaceContributions(state: PluginState, enabled: readonly EnabledPlugin[]): PluginState {
   const contributions = new Map<string, readonly HeldContribution[]>();
   const actions = new Map<string, readonly PluginAction[]>();
   for (const plugin of enabled) {
@@ -106,13 +125,18 @@ export function scanStarted(state: PluginState, scanId: number): PluginState {
 
 /**
  * Stores one card result. It ignores a result from a scan older than the
- * latest, and one for a plugin the store doesn't hold, such as a plugin the
+ * latest. For a plugin the store doesn't hold, it holds the result while the
+ * plugin is pending approval, and otherwise ignores it, as for a plugin the
  * user disabled while its call ran.
  */
 export function applyResult(state: PluginState, incoming: IncomingCardResult): PluginState {
   if (state.latestScanId !== null && incoming.scanId < state.latestScanId) return state;
   const held = state.contributions.get(incoming.pluginPath);
-  if (held === undefined) return state;
+  if (held === undefined) {
+    const pending = state.pendingApproval.get(incoming.pluginPath);
+    if (pending === undefined) return state;
+    return { ...state, pendingApproval: new Map(state.pendingApproval).set(incoming.pluginPath, [...pending, incoming]) };
+  }
   const { cachedAt, ...fresh } = incoming;
   const stored: IncomingCardResult = cachedAt === undefined ? fresh : { ...fresh, cachedAt };
   const next: PluginState = {
@@ -135,7 +159,10 @@ export function scanFinished(state: PluginState, scanId: number, repoRealpaths: 
   return { ...state, results: keepResults(state.results, (result) => found.has(result.repoRealpath)) };
 }
 
-/** Forgets a plugin the user disabled or removed in Settings, including any needs-review mark. */
+/**
+ * Forgets a plugin the user disabled or removed in Settings, including any
+ * needs-review mark, its slot results and any results held for its approval.
+ */
 export function pluginDisabledInSettings(state: PluginState, path: string): PluginState {
   const contributions = new Map(state.contributions);
   contributions.delete(path);
@@ -144,7 +171,18 @@ export function pluginDisabledInSettings(state: PluginState, path: string): Plug
   const results = keepResults(state.results, (result) => result.pluginPath !== path);
   const actions = new Map(state.actions);
   actions.delete(path);
-  return { ...state, contributions, results, needsReview, actions };
+  const pendingApproval = new Map(state.pendingApproval);
+  pendingApproval.delete(path);
+  return { ...state, contributions, results, needsReview, actions, pendingApproval };
+}
+
+/**
+ * Marks a plugin the user is approving, so its card results that arrive
+ * before `setContributions` lists it are held, not dropped. Starts with no
+ * held results.
+ */
+export function markPendingApproval(state: PluginState, path: string): PluginState {
+  return { ...state, pendingApproval: new Map(state.pendingApproval).set(path, []) };
 }
 
 function allContributions(state: PluginState): HeldContribution[] {
@@ -198,6 +236,7 @@ export interface PluginStore {
   applyResult(result: IncomingCardResult): void;
   scanFinished(scanId: number, repoRealpaths: Iterable<string>): void;
   pluginDisabledInSettings(path: string): void;
+  markPendingApproval(path: string): void;
   /** Returns a function that removes the listener. */
   subscribe(listener: () => void): () => void;
 }
@@ -217,6 +256,7 @@ export function createPluginStore(initial: PluginState = initialPluginState): Pl
     applyResult: (result) => update(applyResult(state, result)),
     scanFinished: (scanId, repoRealpaths) => update(scanFinished(state, scanId, repoRealpaths)),
     pluginDisabledInSettings: (path) => update(pluginDisabledInSettings(state, path)),
+    markPendingApproval: (path) => update(markPendingApproval(state, path)),
     subscribe(listener) {
       listeners.add(listener);
       return () => {

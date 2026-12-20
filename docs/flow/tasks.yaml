@@ -7969,14 +7969,16 @@ tasks:
     risk: low
     estimate: S
   - id: T-150
-    status: todo
-    title: Fill the card slots of a plugin the moment it is enabled
-    description: "A plugin enabled in Settings while the app runs shows
-      nothing on the cards until the next Refresh, because card views run
-      only in a scan. With a plugin like flow-engine, which has no nav page
-      and only repo-scoped actions, the app then shows no sign of it at
-      all. Enabling a plugin is the user's own action, so its card views
-      should run at once for the repos already listed."
+    status: done
+    title: Run a plugin's card views on approval, clear slots on disable
+    description: "When a plugin is approved on the review screen, main runs its
+      `repo.card` views (except `statusOnRefresh: false`) for the repos of the
+      last finished scan. The calls go through the scan's pool, and each result
+      goes out on the `pluginCardResult` channel, so the slots fill without a
+      Refresh. Disabling or removing a plugin clears its slots in the renderer at
+      once, without waiting for a contributions reload. The approval path is built
+      in pluginIpc.ts on top of the orchestrator's existing card-view logic, and a
+      new ADR amends ADR-0047 clauses 13 and 14 to allow this one trigger."
     requirementIds:
       - R-99
       - R-100
@@ -7986,34 +7988,78 @@ tasks:
       - ADR-0049
     dependsOn: []
     acceptanceCriteria:
-      - "When an approval on the review screen succeeds, main runs the
-        plugin's `repo.card` views, except `statusOnRefresh: false` ones,
-        for every repo in the last finished scan that each view applies to,
-        and sends each result over the same channel a scan uses. The calls
-        share the scan's concurrency limit and start no scan, walk or git
-        call."
-      - "A result belongs to the current scan, so the renderer shows it on
-        the card at once, and a scan that starts while these calls run
-        replaces them as a scan's own results do. A result that arrives
-        after the plugin was disabled or removed is dropped."
-      - "Disabling or removing a plugin clears its card slots at once, with
-        no Refresh."
-      - "With no finished scan yet, an approval runs no card view; the next
-        scan fills the slots as now."
-      - "Unit tests cover the calls an approval makes, the results it sends,
-        that a disable during the calls drops their results, and that no
-        scan or git call runs."
-      - "An e2e case launches the app with the example plugin added but not
-        approved and a finished scan, opens Settings, opens the plugin's
-        row, presses Review and Enable, returns to the list with the Repos
-        tab and, with no Refresh, finds the plugin's badge on the cards.
-        It then disables the plugin in Settings, returns to the list and
-        finds the badges gone, again with no Refresh. Every step goes
-        through the visible UI, not the preload API."
-      - "`pnpm test` and `pnpm run test:e2e` pass."
+      - The task creates
+        docs/flow/adr/0059-approval-runs-the-plugins-card-views-once.md. It amends
+        ADR-0047 clauses 13 and 14 so that a successful approval on the review
+        screen runs the plugin's `repo.card` views once, in the git pool, for the
+        repos of the last finished scan.
+      - "src/main/scan/orchestrator.ts exports a function, reused by `runScan`'s
+        `queueCardViews`, that takes a plugin path, its describe, a list of `{
+        realpath, topLevelNames }`, a pool and a scan id. It uses
+        `refreshCardViews` and `contributionApplies`, and for each match calls
+        `runner.runPlugin({ verb: 'status', ... })` through the pool, applies
+        `callFailed` on rejection, sends `{ scanId, pluginPath, viewId,
+        repoRealpath, result }`, and runs `recoverDecisions`/`applyOpenDecisions`
+        as a scan does."
+      - "`ScanDeps` accepts a `Pool`. src/main/scanAndNotesIpc.ts (or
+        src/main/scan/ipc.ts) creates one pool of `DEFAULT_CONCURRENCY` and passes
+        it to every scan and to the approval calls. A unit test in
+        src/main/scan/__tests__/orchestrator.test.ts shows that git jobs plus
+        approval plugin calls never exceed the limit while a scan and approval
+        calls overlap."
+      - Main keeps each repo's realpath, `topLevelNames` and the scan id of the
+        last finished scan in memory (grouped worktrees excluded, as in
+        `ScanResult.repos`). An approval reads these and runs no walk, no
+        `readdir` and no git command. A unit test asserts that the walk and git
+        stubs are not called.
+      - "The `pluginsApprove` handler in src/main/plugins/pluginIpc.ts starts the
+        calls only after `registry.approve` returns `ok: true`, using the describe
+        from `registry.resolveDescribe`. If a scan is running, it waits for that
+        scan to finish and uses its repos and id. With no finished scan it runs no
+        plugin call. Neither case starts a scan. Unit tests cover all three
+        cases."
+      - Before sending each result, main checks that the plugin is still stored,
+        enabled and at the hashes approved when the calls started, and drops the
+        result otherwise. A unit test disables the plugin while a stubbed
+        `runPlugin` is pending and asserts that nothing is sent for the calls that
+        finish after the disable.
+      - "No `statusOnRefresh: false` view is called on approval (unit test with a
+        describe that declares one)."
+      - src/renderer/store/pluginStore.ts holds results that arrive for a plugin
+        marked as pending approval until `setContributions` lists that plugin,
+        then applies them. It discards them when the plugin is not listed, and on
+        disable or remove. src/renderer/store/pluginStore.test.ts covers a result
+        that arrives before its contributions, a result discarded after disable,
+        and a result with an older `scanId` still being dropped.
+      - On a successful disable or remove, PluginsSection.tsx (through a callback
+        from App.tsx) calls `pluginStore.pluginDisabledInSettings(path)` before
+        any `contributions()` reload. A renderer test asserts that the plugin's
+        slot results are gone even when `api.plugins.contributions` rejects.
+      - "e2e/fixtures/buildFixtures.ts gains a helper that writes the example
+        plugin record with `enabled: false` and `approvedHashes: null`."
+      - A new e2e spec, e2e/pluginEnableFillsCards.spec.ts, builds a repo with
+        `.flows.yaml` and launches the app with the example plugin added but not
+        approved. It waits for the launch scan to finish (Refresh enabled), opens
+        Settings, opens the plugin's row, presses Review and then Enable, and
+        returns to the repo list on the Repos tab. Without pressing Refresh, it
+        checks that `plugin-card-slot` on the card contains 'Example'. It then
+        disables the plugin in Settings, returns to the list and checks that the
+        badge is gone, again without Refresh. Every step uses page clicks, never
+        `window.api`.
+      - No new file imports src/main/plugins/runner.ts, and orchestrator.ts still
+        doesn't import it (guarded by `pnpm run lint:plugins` inside `pnpm test`).
+        No file added under src/main/plugins/ uses `setTimeout` or `setInterval`.
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` pass."
     outOfScope:
-      - "Running a plugin's `statusOnRefresh: false` views on approval: they
-        keep waiting for their page to open (R-100)."
-      - "Re-running card views on any other settings change."
-    risk: low
+      - "Calling `statusOnRefresh: false` views on approval; they still wait for
+        their page to open (R-100)."
+      - Re-running card views on any other settings change, including plugin
+        settings fields, roots or skip list.
+      - Running `describe` or any setup or health check on approval (ADR-0057
+        clause 13).
+      - Changing how launch and Refresh scans call plugins, other than reusing the
+        shared helper and pool.
+      - Sending approval results to windows other than the one that started the
+        last scan.
+    risk: medium
     estimate: S

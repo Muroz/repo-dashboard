@@ -134,6 +134,8 @@ export function registerAppIpc(deps: AppIpcDeps): ReturnType<typeof registerScan
     runner: plugins.runner,
     scannedRepos: scan.scannedRepos,
     runningScan: scan.running,
+    pool: scan.pool,
+    lastFinishedScan: scan.lastFinished,
     jobPoller,
     openDecisions,
   });

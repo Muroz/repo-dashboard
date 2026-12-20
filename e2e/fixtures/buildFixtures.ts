@@ -323,6 +323,19 @@ export async function writeExamplePluginSettings(userDataDir: string, settings: 
 }
 
 /**
+ * Writes `settings.json` in `userDataDir` with `settings` and the example
+ * plugin added but never approved: `enabled: false` and `approvedHashes:
+ * null`, as the Settings add flow stores it (ADR-0047 clause 1). It replaces
+ * any `plugins` field in `settings`, and sets `EXAMPLE_PLUGIN_STATE_DIR` as
+ * `writeExamplePluginSettings` does, for the time the user approves it.
+ */
+export function writeUnapprovedExamplePluginSettings(userDataDir: string, settings: FixtureSettings): void {
+  const record: PluginRecord = { path: EXAMPLE_PLUGIN_DIR, kind: 'folder', enabled: false, approvedHashes: null };
+  writeFixtureSettings(userDataDir, { ...settings, plugins: [record] });
+  process.env[EXAMPLE_PLUGIN_STATE_ENV] = path.join(path.dirname(userDataDir), 'example-plugin-state');
+}
+
+/**
  * `git status --porcelain` for `dir`. By default it runs so it never writes
  * the index; pass `optionalLocks: true` to let git refresh it as usual.
  */

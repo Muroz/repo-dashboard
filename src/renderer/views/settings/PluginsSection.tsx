@@ -202,9 +202,13 @@ export interface PluginsSectionProps {
   api: PluginsApi;
   /** Runs after an enable, disable or remove call returns, whatever its result, once the list is read again. */
   onPluginsChanged?: () => void;
+  /** Runs just before an approve call, so card results that arrive before the contributions reload are held. */
+  onPluginApproving?: (path: string) => void;
+  /** Runs as soon as a disable or remove succeeds, before the list is read again and before `onPluginsChanged`. */
+  onPluginDisabled?: (path: string) => void;
 }
 
-export function PluginsSection({ api, onPluginsChanged }: PluginsSectionProps) {
+export function PluginsSection({ api, onPluginsChanged, onPluginApproving, onPluginDisabled }: PluginsSectionProps) {
   const [summaries, setSummaries] = useState<PluginSummary[] | null>(null);
   const [screen, setScreen] = useState<Screen>({ name: 'list' });
   const [listError, setListError] = useState<string | null>(null);
@@ -284,6 +288,7 @@ export function PluginsSection({ api, onPluginsChanged }: PluginsSectionProps) {
 
   const enable = (review: ReviewStage) =>
     run(review.path, async () => {
+      onPluginApproving?.(review.path);
       const result = await api.approve(review.path, review.hashes);
       await reload();
       onPluginsChanged?.();
@@ -299,6 +304,8 @@ export function PluginsSection({ api, onPluginsChanged }: PluginsSectionProps) {
   const disable = (path: string) =>
     run(null, async () => {
       const result = await api.disable(path);
+      // The slots empty at once, even if the contributions reload fails.
+      if (result.ok) onPluginDisabled?.(path);
       // Reload first, so a successful reload doesn't clear the refusal message.
       await reload();
       onPluginsChanged?.();
@@ -308,6 +315,7 @@ export function PluginsSection({ api, onPluginsChanged }: PluginsSectionProps) {
   const remove = (path: string) =>
     run(null, async () => {
       const result = await api.remove(path);
+      if (result.ok) onPluginDisabled?.(path);
       await reload();
       onPluginsChanged?.();
       if (result.ok) setScreen({ name: 'list' });

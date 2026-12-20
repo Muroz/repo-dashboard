@@ -220,6 +220,17 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
     setPluginsReady(true);
   }, [api, pluginStore]);
 
+  // An answer to a call made before the approval can't list the plugin, and
+  // `setContributions` would discard the results held for it. Dropping that
+  // answer leaves them for the reload that follows the approve reply.
+  const pluginApproving = useCallback(
+    (path: string) => {
+      contributionsCall.current += 1;
+      pluginStore.markPendingApproval(path);
+    },
+    [pluginStore],
+  );
+
   useEffect(() => {
     // The id of the newest `scanStarted`, as `scanFinished` carries none.
     let scanId: number | null = null;
@@ -596,6 +607,8 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
           onAllowFastForwardChange={setAllowFastForward}
           onShowHostCountsChange={setShowHostCounts}
           onPluginsChanged={loadContributions}
+          onPluginApproving={pluginApproving}
+          onPluginDisabled={pluginStore.pluginDisabledInSettings}
         />
       </div>
     </main>

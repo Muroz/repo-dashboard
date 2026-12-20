@@ -214,6 +214,10 @@ export interface SettingsViewProps {
   onShowHostCountsChange?(on: boolean): void;
   /** Called after each plugin enable or disable returns, whatever its result, so the plugin slots can follow. */
   onPluginsChanged?(): void;
+  /** Called just before a plugin approve call. */
+  onPluginApproving?(path: string): void;
+  /** Called as soon as a plugin disable or remove succeeds, before `onPluginsChanged`. */
+  onPluginDisabled?(path: string): void;
 }
 
 interface SettingSwitchProps {
@@ -336,6 +340,8 @@ export function SettingsView({
   onAllowFastForwardChange,
   onShowHostCountsChange,
   onPluginsChanged,
+  onPluginApproving,
+  onPluginDisabled,
 }: SettingsViewProps) {
   const [settings, setSettings] = useState<ScanSettings | null>(null);
   const [fetchOnRefresh, setFetchOnRefresh] = useState(false);
@@ -560,6 +566,8 @@ export function SettingsView({
           setPluginChanges((count) => count + 1);
           onPluginsChanged?.();
         }}
+        {...(onPluginApproving === undefined ? {} : { onPluginApproving })}
+        {...(onPluginDisabled === undefined ? {} : { onPluginDisabled })}
       />
 
       <PluginSettingsSections api={api} reloadKey={`${reloadKey}:${pluginChanges}`} />

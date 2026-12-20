@@ -19,6 +19,7 @@ import {
   porcelainStatus,
   writeExamplePluginSettings,
   writeFixtureSettings,
+  writeUnapprovedExamplePluginSettings,
 } from '../e2e/fixtures/buildFixtures';
 import { pluginsFromFile } from '../src/main/persistence/settingsStore';
 import { MANIFEST_FILE, hashPluginFiles } from '../src/main/plugins/pluginHash';
@@ -159,6 +160,18 @@ describe('plugin settings fixtures', () => {
     const plugins = written().plugins as { path: string }[];
     expect(plugins.length).toBeGreaterThan(0);
     for (const plugin of plugins) expect(plugin.path.startsWith(examplesDir + path.sep)).toBe(true);
+  });
+
+  it('writes the example plugin as just added: off, never approved, in place of any plugins passed in', () => {
+    const other = { path: '/elsewhere/plugin', kind: 'executable', enabled: true, approvedHashes: { command: 'x' } } as const;
+    writeUnapprovedExamplePluginSettings(userDataDir, { roots: ['/repos'], plugins: [other] });
+
+    const settings = written();
+    expect(settings.roots).toEqual(['/repos']);
+    expect(settings.plugins).toEqual([{ path: exampleDir, kind: 'folder', enabled: false, approvedHashes: null }]);
+    // The settings store loads the record unchanged, so the app shows it as needing review.
+    expect(pluginsFromFile(settings.plugins)).toEqual(settings.plugins);
+    expect(process.env[EXAMPLE_PLUGIN_STATE_ENV]).toBe(path.join(path.dirname(userDataDir), 'example-plugin-state'));
   });
 
   it('writes no plugin record in the default fixture settings', () => {

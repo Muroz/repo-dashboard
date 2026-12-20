@@ -8,7 +8,7 @@
 import { registerNotesHandlers, type NotesHandlersDeps, type NotesHandlersIpcMain } from './ipc/notesHandlers';
 import type { KnownPaths } from './knownPaths';
 import type { SettingsStore } from './persistence/settingsStore';
-import { registerScanIpc, type ScanEventTarget, type ScanIpcDeps, type ScanIpcMain } from './scan/ipc';
+import { registerScanIpc, type ScanEventTarget, type ScanIpc, type ScanIpcDeps, type ScanIpcMain } from './scan/ipc';
 import type { ScanPlugins, ScanResult } from './scan/orchestrator';
 import { createScanIndexes } from './scanIndexes';
 import type { ScannedRepos } from './scannedRepos';
@@ -33,6 +33,8 @@ export function registerScanAndNotesIpc(deps: ScanAndNotesIpcDeps): {
   startScan(sender: ScanEventTarget): void;
   idle(): Promise<ScanResult | null>;
   running(): Promise<ScanResult | null> | null;
+  pool: ScanIpc['pool'];
+  lastFinished: ScanIpc['lastFinished'];
 } {
   const { knownPaths, scannedRepos, onScanEvent } = createScanIndexes();
   const notes = registerNotesHandlers({ ipcMain: deps.ipcMain, getStore: deps.getNotesStore, scannedRepos });
@@ -57,5 +59,13 @@ export function registerScanAndNotesIpc(deps: ScanAndNotesIpcDeps): {
     ...(deps.getHostCounts === undefined ? {} : { getHostCounts: deps.getHostCounts }),
     ...(deps.createPlugins === undefined ? {} : { plugins: deps.createPlugins(scannedRepos) }),
   });
-  return { knownPaths, scannedRepos, startScan: scan.start, idle: scan.idle, running: scan.running };
+  return {
+    knownPaths,
+    scannedRepos,
+    startScan: scan.start,
+    idle: scan.idle,
+    running: scan.running,
+    pool: scan.pool,
+    lastFinished: scan.lastFinished,
+  };
 }

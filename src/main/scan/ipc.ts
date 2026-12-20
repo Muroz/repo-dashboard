@@ -4,11 +4,22 @@
 import { IPC_CHANNELS, type HostCountsMessage, type PluginCardResult, type ScanEvent, type Settings } from '../../shared/types';
 import {
   runScan as defaultRunScan,
+  type CardRepo,
   type GetHostCounts,
   type ScanDeps,
   type ScanPlugins,
   type ScanResult,
 } from './orchestrator';
+import { createPool, DEFAULT_CONCURRENCY, type Pool } from './pool';
+
+/** The last scan that returned, as approval card calls need it (ADR-0059). */
+export interface FinishedScan {
+  scanId: number;
+  /** The repos of `ScanResult.repos`, so no grouped worktree. */
+  repos: readonly CardRepo[];
+  /** Sends a card result to the window that started the scan, unless that window has closed. */
+  sendCardResult(message: PluginCardResult): void;
+}
 
 /** The part of a `WebContents` this module uses. */
 export interface ScanEventTarget {
@@ -37,6 +48,8 @@ export interface ScanIpcDeps {
    * renderer that reloads them on `scanFinished` sees the reconciled records.
    */
   onScanResult(result: ScanResult): Promise<void>;
+  /** Leave out for a pool of `DEFAULT_CONCURRENCY`. */
+  pool?: Pool;
 }
 
 export interface ScanIpc {
@@ -49,6 +62,10 @@ export interface ScanIpc {
   idle(): Promise<ScanResult | null>;
   /** The running scan, as `idle` returns it, or `null` when no scan runs. */
   running(): Promise<ScanResult | null> | null;
+  /** The one pool every scan runs its git and plugin jobs in. */
+  pool: Pool;
+  /** The last scan that returned a result, or `null` before the first. */
+  lastFinished(): FinishedScan | null;
 }
 
 /**
@@ -58,7 +75,9 @@ export interface ScanIpc {
  */
 export function registerScanIpc(deps: ScanIpcDeps): ScanIpc {
   const runScan = deps.runScan ?? defaultRunScan;
+  const pool = deps.pool ?? createPool(DEFAULT_CONCURRENCY);
   let inFlight: Promise<ScanResult | null> | null = null;
+  let lastFinished: FinishedScan | null = null;
 
   const start = (sender: ScanEventTarget): void => {
     if (inFlight !== null) return;
@@ -74,7 +93,13 @@ export function registerScanIpc(deps: ScanIpcDeps): ScanIpc {
       if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.pluginCardResult, message);
     };
     const { getHostCounts, plugins } = deps;
+    // Cast, so the type checker doesn't narrow it to `null`: only a callback sets it.
+    let cardRepos = null as { scanId: number; repos: CardRepo[] } | null;
     const scanDeps: ScanDeps = {
+      pool,
+      onCardRepos: (scan) => {
+        cardRepos = scan;
+      },
       ...(getHostCounts === undefined ? {} : { hostCounts: { getHostCounts, send: sendHostCounts } }),
       ...(plugins === undefined ? {} : { plugins: { ...plugins, send: sendCardResult } }),
     };
@@ -101,6 +126,9 @@ export function registerScanIpc(deps: ScanIpcDeps): ScanIpc {
         // Only a saved `true` turns the fetch on (ADR-0002 clause 3).
         const fetchOnRefresh = settings.fetchOnRefresh === true;
         const result = await runScan({ roots, skipList, ignorePatterns, fetchOnRefresh }, holdFinished, scanDeps);
+        // Set before `inFlight` settles, so a caller that waited on this scan
+        // reads its repos.
+        if (cardRepos !== null) lastFinished = { ...cardRepos, sendCardResult };
         try {
           await deps.onScanResult(result);
         } catch (error) {
@@ -124,5 +152,11 @@ export function registerScanIpc(deps: ScanIpcDeps): ScanIpc {
 
   deps.ipcMain.on(IPC_CHANNELS.scanStart, ({ sender }) => start(sender));
 
-  return { start, idle: () => inFlight ?? Promise.resolve(null), running: () => inFlight };
+  return {
+    start,
+    idle: () => inFlight ?? Promise.resolve(null),
+    running: () => inFlight,
+    pool,
+    lastFinished: () => lastFinished,
+  };
 }

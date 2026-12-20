@@ -14,6 +14,7 @@ import { registerPluginIpc, type OpenPageDeps } from '../../src/main/plugins/plu
 import { runScan, type ScanPlugins } from '../../src/main/scan/orchestrator';
 import { fakeGit } from '../../src/main/scan/__tests__/fakeGit';
 import type { ScannedRepo } from '../../src/main/scannedRepos';
+import { createPool } from '../../src/main/scan/pool';
 import {
   IPC_CHANNELS,
   type PluginDecision,
@@ -381,6 +382,8 @@ describe('the plugins:openPage handler', () => {
       runner: { runPlugin, latestDescribe: () => describe as never, nextDescribe: vi.fn() },
       scannedRepos: { get: (realpath: string) => (realpath === REPO ? ({} as ScannedRepo) : undefined) },
       runningScan: () => null,
+      pool: createPool(),
+      lastFinishedScan: () => null,
       openDecisions: { jobStore: { listJobs: t.listJobs }, jobPoller: t.poller, pushJobUpdate: t.pushJobUpdate },
     });
     const open = (...args: unknown[]) => handlers.get(IPC_CHANNELS.pluginsOpenPage)!({}, ...args);

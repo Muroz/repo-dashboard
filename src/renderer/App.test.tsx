@@ -660,6 +660,7 @@ describe('App plugin store wiring', () => {
       }),
       approve: vi.fn(async () => ({ ok: true as const })),
       disable: vi.fn(async () => ({ ok: true as const })),
+      remove: vi.fn(async () => ({ ok: true as const })),
     };
     const answers: Partial<RepoDashboardApi> = {
       onScanEvent: (listener) => {
@@ -732,6 +733,7 @@ describe('App plugin store wiring', () => {
       finishScan: () => act(async () => send({ type: 'scanFinished' })),
       card: (scanId: number, repoRealpath: string, result: PluginRunResult<PluginStatus>) =>
         act(async () => sendCard({ scanId, pluginPath: PLUGIN, viewId: 'card', repoRealpath, result })),
+      sendCardResult: (result: PluginCardResult) => act(async () => sendCard(result)),
     };
   }
 
@@ -883,14 +885,111 @@ describe('App plugin store wiring', () => {
 
   it('keeps the error card of a NEEDS_REVIEW result after a later answer leaves the plugin out', async () => {
     const contributions = vi.fn<() => Promise<PluginContributions[]>>().mockResolvedValueOnce([lint]).mockResolvedValueOnce([]);
-    const { startScan, card } = renderWired({ records: [lintOn], contributions });
+    const { startScan, finishScan, card } = renderWired({ records: [lintOn], contributions });
     await startScan(1);
     await card(1, REPO, { ok: false, kind: 'NEEDS_REVIEW', message: 'The plugin changed.', stderr: '' });
-    await openSettings();
-    await disableLint();
+    // A finished scan asks for contributions again.
+    await finishScan();
     expect(contributions).toHaveBeenCalledTimes(2);
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name: 'Repos' }));
     expect(within(slots()[0]!).getByRole('group', { name: 'Plugin changed — review it in Settings' })).toBeTruthy();
+  });
+
+  const backToRepos = () =>
+    act(async () => void fireEvent.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name: 'Repos' })));
+
+  it.each(['Disable', 'Remove'])(
+    'empties the slots at once after %s succeeds, even when the contributions reload fails (ADR-0059)',
+    async (action) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const contributions = vi
+        .fn<() => Promise<PluginContributions[]>>()
+        .mockResolvedValueOnce([lint])
+        .mockRejectedValue(new Error('ipc down'));
+      const { store, pluginsApi, startScan, card } = renderWired({ records: [lintOn], contributions });
+      await startScan(1);
+      await card(1, REPO, badge('Lint passed'));
+      expect(within(slots()[0]!).getByText('Lint passed')).toBeTruthy();
+
+      await openSettings();
+      await click('Lint Enabled');
+      await click(action);
+      expect(action === 'Disable' ? pluginsApi.disable : pluginsApi.remove).toHaveBeenCalledWith(PLUGIN);
+      expect(contributions).toHaveBeenCalledTimes(3);
+      await backToRepos();
+
+      expect(store.getState().results.size).toBe(0);
+      expect(screen.queryByText('Lint passed')).toBeNull();
+      expect(slots()).toHaveLength(0);
+      error.mockRestore();
+    },
+  );
+
+  it.each(['Disable', 'Remove'])('keeps the slots when main refuses the %s', async (action) => {
+    const { store, pluginsApi, startScan, card } = renderWired();
+    const call = action === 'Disable' ? pluginsApi.disable : pluginsApi.remove;
+    vi.mocked(call).mockResolvedValueOnce({ ok: false, error: 'STALE', message: 'Not stored.' });
+    await startScan(1);
+    await card(1, REPO, badge('Lint passed'));
+    await openSettings();
+    await click('Lint Enabled');
+    await click(action);
+    expect(call).toHaveBeenCalledWith(PLUGIN);
+    expect(store.getState().results.size).toBe(1);
+  });
+
+  it('marks the plugin pending before approve, so a result that arrives first is applied with its contributions', async () => {
+    const size: PluginContributions = { path: SIZE, contributions: [{ kind: 'repo.card', id: 'size', title: 'Size', view: 'size' }] };
+    const contributions = vi
+      .fn<() => Promise<PluginContributions[]>>()
+      .mockResolvedValueOnce([lint])
+      .mockResolvedValueOnce([lint, size]);
+    const { store, pluginsApi, startScan, sendCardResult } = renderWired({ records: [lintOn, sizeOff], contributions });
+    let approved: (result: { ok: true }) => void = () => {};
+    vi.mocked(pluginsApi.approve).mockImplementationOnce(() => new Promise((resolve) => (approved = resolve)));
+    await startScan(1);
+
+    await openSettings();
+    await click('size Needs review');
+    await click('Review');
+    await click('Enable');
+    expect(store.getState().pendingApproval.has(SIZE)).toBe(true);
+    const result = { scanId: 1, pluginPath: SIZE, viewId: 'size', repoRealpath: REPO, result: badge('Small') };
+    await sendCardResult(result);
+    expect(store.getState().results.size).toBe(0);
+
+    await act(async () => approved({ ok: true }));
+    expect(contributions).toHaveBeenCalledTimes(2);
+    expect([...store.getState().results.values()]).toEqual([result]);
+  });
+
+  it('keeps holding an approving plugin\'s results when a contributions call made before the approval answers without it', async () => {
+    const size: PluginContributions = { path: SIZE, contributions: [{ kind: 'repo.card', id: 'size', title: 'Size', view: 'size' }] };
+    let answerOld: (value: PluginContributions[]) => void = () => {};
+    const contributions = vi
+      .fn<() => Promise<PluginContributions[]>>()
+      .mockResolvedValueOnce([lint])
+      .mockImplementationOnce(() => new Promise((resolve) => (answerOld = resolve)))
+      .mockResolvedValueOnce([lint, size]);
+    const { store, pluginsApi, startScan, finishScan, sendCardResult } = renderWired({ records: [lintOn, sizeOff], contributions });
+    let approved: (result: { ok: true }) => void = () => {};
+    vi.mocked(pluginsApi.approve).mockImplementationOnce(() => new Promise((resolve) => (approved = resolve)));
+    await startScan(1);
+    // The finished scan asks for contributions, and that call stays open.
+    await finishScan();
+    expect(contributions).toHaveBeenCalledTimes(2);
+
+    await openSettings();
+    await click('size Needs review');
+    await click('Review');
+    await click('Enable');
+    await act(async () => answerOld([lint]));
+    expect(store.getState().pendingApproval.has(SIZE)).toBe(true);
+    const result = { scanId: 1, pluginPath: SIZE, viewId: 'size', repoRealpath: REPO, result: badge('Small') };
+    await sendCardResult(result);
+
+    await act(async () => approved({ ok: true }));
+    expect(contributions).toHaveBeenCalledTimes(3);
+    expect([...store.getState().results.values()]).toEqual([result]);
   });
 
   it('shows no card while an enabled plugin waits for its first contributions answer, then shows each card with its slot', async () => {
