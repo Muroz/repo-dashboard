@@ -7943,8 +7943,8 @@ tasks:
       `test/unit/jobPoller.test.ts` fails about one full `pnpm test` run in
       three and passes alone. It failed in T-148's checks and in one of three
       full runs on T-148's branch, and passed six runs of the file alone. Its
-      `until` helper waits a fixed 1000 setImmediate turns rather than for
-      the work it waits on, which is the likely cause under load."
+      `until` helper waited a fixed 1000 setImmediate turns rather than for
+      the file reads it waits on, which a busy machine can outlast."
     requirementIds:
       - R-129
       - R-131
@@ -7953,17 +7953,15 @@ tasks:
       - ADR-0057
     dependsOn: []
     acceptanceCriteria:
-      - "The task names the cause in the commit message, with the failing
-        assertion and how it was reproduced, such as running the file with
-        other test files in parallel or with the CPU loaded."
+      - "A test reproduces the race by emulation, such as a job store whose
+        reads resolve only when the test releases them, and fails with the
+        old fixed-count wait. Nothing loads the machine to reproduce it."
       - "The test waits for the condition it needs, not for a count of event
         loop turns or a wall-clock delay, and keeps every assertion it has
         now: the calls made after a disable and after an approval, no cancel,
         and the same jobs.json bytes."
       - "Any other test in `test/unit/jobPoller.test.ts` that uses the same
         helper waits the same way."
-      - "`pnpm test` passes ten times in a row, and the reproduction from the
-        first criterion passes."
       - "`pnpm test` and `pnpm run test:e2e` pass."
     outOfScope:
       - "Changing the poller's behaviour in `src/main/plugins/jobPoller.ts`,
