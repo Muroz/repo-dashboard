@@ -97,10 +97,63 @@ interface Setup {
 
 function setup(options: Setup = {}) {
   const memory = memoryStore(options.records ?? [job('job-1', 'running')]);
-  const jobStore = options.jobStore ?? memory;
   const plugins = options.plugins ?? [plugin(PLUGIN), plugin(OTHER)];
   let respond: Respond = options.respond ?? (() => ({ ok: true, value: [] }));
-  const submitJobCall = vi.fn(async (_record: PluginRecord, call: JobCall, _context: JobCallContext) => respond(call));
+
+  // Counts every jobStore and job pool call that has not settled, so a test
+  // can wait for real file reads to finish without guessing how long they take.
+  let inFlight = 0;
+  let idleWaiters: (() => void)[] = [];
+  const track = <T>(work: () => Promise<T>): Promise<T> => {
+    inFlight += 1;
+    return work().finally(() => {
+      inFlight -= 1;
+      if (inFlight > 0) return;
+      const waiters = idleWaiters;
+      idleWaiters = [];
+      for (const resolve of waiters) resolve();
+    });
+  };
+  const store = options.jobStore ?? memory;
+  const jobStore: JobPollerDeps['jobStore'] = {
+    listJobs: () => track(() => store.listJobs()),
+    getJob: (key) => track(() => store.getJob(key)),
+    setState: (key, state) => track(() => store.setState(key, state)),
+    setDone: (key, state, outcome, summary) => track(() => store.setDone(key, state, outcome, summary)),
+  };
+
+  const made: JobCall[] = [];
+  const callWaiters: { match: (call: JobCall) => boolean; from: number; resolve: (call: JobCall) => void }[] = [];
+  const submitJobCall = vi.fn((_record: PluginRecord, call: JobCall, _context: JobCallContext) => {
+    const index = made.push(call) - 1;
+    for (const waiter of [...callWaiters]) {
+      if (index < waiter.from || !waiter.match(call)) continue;
+      callWaiters.splice(callWaiters.indexOf(waiter), 1);
+      waiter.resolve(call);
+    }
+    return track(async () => respond(call));
+  });
+  /** Resolves with the first job call at or after index `from` that `match` accepts. */
+  const waitForCall = (match: (call: JobCall) => boolean, from = 0): Promise<JobCall> => {
+    const earlier = made.slice(from).find(match);
+    if (earlier !== undefined) return Promise.resolve(earlier);
+    return new Promise((resolve) => callWaiters.push({ match, from, resolve }));
+  };
+  /**
+   * Resolves once no jobStore or job pool call is in flight, and none starts
+   * while the poller's pending promise callbacks run.
+   */
+  const waitForIdle = async (): Promise<void> => {
+    for (;;) {
+      if (inFlight > 0) await new Promise<void>((resolve) => idleWaiters.push(resolve));
+      // After its last call settles, a tick still needs promise callbacks to
+      // reschedule its timer, and one may start another call. A setImmediate
+      // callback runs only after every pending promise callback has run.
+      await new Promise((resolve) => setImmediate(resolve));
+      if (inFlight === 0) return;
+    }
+  };
+
   const settings = { get: () => ({ plugins }), updatePlugin: vi.fn() };
   const resolveDescribe = options.resolveDescribe ?? ((): ResolvedDescribe => ({ ok: true, describe: DESCRIBE }));
   const updates: JobPollerUpdate[] = [];
@@ -120,6 +173,8 @@ function setup(options: Setup = {}) {
     submitJobCall,
     updates,
     calls,
+    waitForCall,
+    waitForIdle,
     setRespond: (next: Respond) => (respond = next),
   };
 }
@@ -571,12 +626,6 @@ describe('disabling and approving a plugin (ADR-0057 clause 12)', () => {
     rmSync(base, { recursive: true, force: true });
   });
 
-  /** Lets real file reads finish; the fake clock only flushes microtasks. */
-  const until = async (check: () => boolean): Promise<void> => {
-    for (let i = 0; i < 1000 && !check(); i++) await new Promise((resolve) => setImmediate(resolve));
-    expect(check()).toBe(true);
-  };
-
   it('stops all its jobs before the next tick with no cancel and the same jobs.json bytes, then resumes them on approval', async () => {
     const records = [
       job('job-r', 'running'),
@@ -588,26 +637,57 @@ describe('disabling and approving a plugin (ADR-0057 clause 12)', () => {
     const file = path.join(userDataDir, 'jobs.json');
     writeFileSync(file, JSON.stringify(records));
     const before = readFileSync(file);
-    const t = setup({ jobStore: createJobStore({ userDataDir }) });
+    const firstEvents: Record<string, PluginJobEvent[]> = {
+      'job-r': [event(1, 'progress', {}, 'job-r'), event(2, 'progress', {}, 'job-r')],
+      'job-c': [event(5, 'progress', {}, 'job-c')],
+    };
+    const t = setup({
+      jobStore: createJobStore({ userDataDir }),
+      respond: (call) => ({ ok: true, value: ('jobId' in call && firstEvents[call.jobId]) || [] }),
+    });
+    const isEventsFor = (jobId: string) => (call: JobCall) => call.verb === 'events' && call.jobId === jobId;
+    const since = (from: number) => t.calls().slice(from).sort((a, b) => ('jobId' in a && 'jobId' in b ? a.jobId.localeCompare(b.jobId) : 0));
     await t.poller.start();
     expect(vi.getTimerCount()).toBe(3);
+
+    // One poll of every job first, so the resumed polls have a seq to ask after.
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    await Promise.all(['job-r', 'job-c', 'job-o'].map((jobId) => t.waitForCall(isEventsFor(jobId))));
+    await t.waitForIdle();
+    t.setRespond(() => ({ ok: true, value: [] }));
+    expect(vi.getTimerCount()).toBe(3);
+    const afterFirst = t.calls().length;
+    // job-r waits the 1 s interval and job-c the 15 s one (ADR-0057 clause 9).
+    await t.poller.setVisibleJobs([{ pluginPath: PLUGIN, jobId: 'job-r' }]);
 
     t.plugins[0]!.enabled = false;
     t.poller.onPluginDisabled(PLUGIN);
     expect(vi.getTimerCount()).toBe(1);
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
-    await until(() => t.calls().length === 1);
+    await t.waitForCall(isEventsFor('job-o'), afterFirst);
+    await t.waitForIdle();
 
-    expect(t.calls()).toEqual([{ verb: 'events', jobId: 'job-o', after: 0 }]);
+    expect(since(afterFirst)).toEqual([{ verb: 'events', jobId: 'job-o', after: 0 }]);
+    expect(vi.getTimerCount()).toBe(1);
     expect(t.submitJobCall.mock.calls.every(([, call]) => call.verb === 'events')).toBe(true);
     expect(readFileSync(file).equals(before)).toBe(true);
 
+    // Hidden again, so each resumed job polls once in the next 15 s.
+    await t.poller.setVisibleJobs([]);
     t.plugins[0]!.enabled = true;
     await t.poller.onPluginEnabled(PLUGIN);
     expect(vi.getTimerCount()).toBe(3);
+    const afterApproval = t.calls().length;
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
-    await until(() => t.calls().length === 4);
-    expect(t.calls().map((call) => ('jobId' in call ? call.jobId : '')).sort()).toEqual(['job-c', 'job-o', 'job-o', 'job-r']);
+    await Promise.all(['job-r', 'job-c', 'job-o'].map((jobId) => t.waitForCall(isEventsFor(jobId), afterApproval)));
+    await t.waitForIdle();
+
+    expect(since(afterApproval)).toEqual([
+      { verb: 'events', jobId: 'job-c', after: 5 },
+      { verb: 'events', jobId: 'job-o', after: 0 },
+      { verb: 'events', jobId: 'job-r', after: 2 },
+    ]);
+    expect(t.submitJobCall.mock.calls.every(([, call]) => call.verb === 'events')).toBe(true);
     expect(readFileSync(file).equals(before)).toBe(true);
   });
 

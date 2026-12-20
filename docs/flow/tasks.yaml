@@ -7936,7 +7936,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-149
-    status: todo
+    status: done
     title: Make the job poller's disable test pass under load
     description: "\"stops all its jobs before the next tick with no cancel and
       the same jobs.json bytes, then resumes them on approval\" in
