@@ -24,7 +24,24 @@
           "inputs": {
             "type": "array",
             "uniqueBy": "id",
-            "items": { "$ref": "v0/describe.schema.json#/properties/settingsFields/items" }
+            "items": {
+              "description": "A version 0 settings field, plus an optional `default` on a `select` field. The select branch of the version 0 field leaves extra keys to `properties`, and the other branch closes its keys, so only a select takes `default`.",
+              "type": "object",
+              "properties": {
+                "id": { "$ref": "v0/describe.schema.json#/properties/settingsFields/items/properties/id" },
+                "label": { "$ref": "v0/describe.schema.json#/properties/settingsFields/items/properties/label" },
+                "type": { "$ref": "v0/describe.schema.json#/properties/settingsFields/items/properties/type" },
+                "description": { "$ref": "v0/describe.schema.json#/properties/settingsFields/items/properties/description" },
+                "options": { "$ref": "v0/describe.schema.json#/properties/settingsFields/items/properties/options" },
+                "default": { "type": "string" }
+              },
+              "required": ["id", "label", "type"],
+              "additionalProperties": false,
+              "oneOf": [
+                { "$ref": "v0/describe.schema.json#/properties/settingsFields/items/oneOf/0" },
+                { "$ref": "v0/describe.schema.json#/properties/settingsFields/items/oneOf/1" }
+              ]
+            }
           },
           "confirm": { "type": "string" },
           "cancellable": { "type": "boolean" },

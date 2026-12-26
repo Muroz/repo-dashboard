@@ -8136,7 +8136,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-152
-    status: todo
+    status: done
     title: Add the four protocol version 1 additions to the v1 schemas, with
       fixtures and SPEC.md sections
     description: Change the schemas under `protocol/schemas/v1/` to allow up to 8

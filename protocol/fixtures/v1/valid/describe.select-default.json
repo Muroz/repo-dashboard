@@ -1,0 +1,17 @@
+{
+  "id": "flows",
+  "name": "Flows",
+  "version": "2.0.0",
+  "protocolVersion": 1,
+  "contributions": [],
+  "settingsFields": [],
+  "capabilities": { "writesFiles": true, "usesNetwork": false, "runsCommandsInRepos": true },
+  "actions": [
+    {
+      "id": "build",
+      "label": "Build",
+      "scope": "repo",
+      "inputs": [{ "id": "target", "label": "Target", "type": "select", "options": ["debug", "release"], "default": "release" }]
+    }
+  ]
+}

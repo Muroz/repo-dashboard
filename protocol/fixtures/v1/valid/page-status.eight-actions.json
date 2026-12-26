@@ -1,0 +1,14 @@
+{
+  "protocolVersion": 1,
+  "primitives": [{ "type": "badge", "label": "Ready to build", "tone": "accent" }],
+  "actions": [
+    { "label": "Build", "target": { "run": "build" } },
+    { "label": "Build release", "target": { "run": "build", "input": { "target": "release", "clean": true, "jobs": 4 } } },
+    { "label": "Open flow", "target": { "page": "flow-detail" } },
+    { "label": "Test", "target": { "run": "test" } },
+    { "label": "Lint", "target": { "run": "lint" } },
+    { "label": "Deploy", "target": { "run": "deploy" } },
+    { "label": "Sync", "target": { "run": "sync" } },
+    { "label": "Clean", "target": { "run": "clean" } }
+  ]
+}

@@ -16,7 +16,7 @@ const validate = createValidator(schemas);
 const SCHEMA_SUFFIX = '.schema.json';
 const schemaNames = Object.keys(schemas).map((file) => file.slice(0, -SCHEMA_SUFFIX.length));
 
-const FIXTURE_NAME = /^([a-z]+)\.([a-z0-9-]+)\.json$/;
+const FIXTURE_NAME = /^([a-z][a-z-]*)\.([a-z0-9-]+)\.json$/;
 
 function fixtureFiles(kind: 'valid' | 'invalid'): string[] {
   return readdirSync(new URL(`fixtures/${kind}/`, protocolDir)).sort();
@@ -26,7 +26,11 @@ function readFixture(kind: 'valid' | 'invalid', file: string): unknown {
   return JSON.parse(readFileSync(new URL(`fixtures/${kind}/${file}`, protocolDir), 'utf8'));
 }
 
-/** The schema a fixture file belongs to, from the part of its name before the first dot. */
+/**
+ * The schema a fixture file belongs to, from the part of its name before the
+ * first dot, so `page-status.x.json` belongs to page-status and `status.x.json`
+ * to status.
+ */
 function schemaOf(file: string): string {
   return file.split('.')[0] ?? '';
 }
@@ -172,6 +176,18 @@ describe('coverageProblems', () => {
   it('reports a fixture that names no schema', () => {
     expect(coverageProblems(names, [...valid, 'table.cells.json'], invalid)).toEqual([
       'valid/table.cells.json names no schema',
+    ]);
+  });
+
+  it('maps a hyphenated prefix to its own schema, not to the schema its last word names', () => {
+    expect(schemaOf('page-status.eight-actions.json')).toBe('page-status');
+    expect(schemaOf('status.three-actions.json')).toBe('status');
+    expect(coverageProblems(names, [...valid, 'page-status.x.json'], invalid)).toEqual([
+      'valid/page-status.x.json names no schema',
+    ]);
+    expect(coverageProblems(['page-status', 'status'], ['page-status.x.json'], ['page-status.y.json'])).toEqual([
+      'status has no valid fixture',
+      'status has no invalid fixture',
     ]);
   });
 
@@ -514,23 +530,37 @@ const expectedV1ErrorPaths: Record<string, string[]> = {
   'describe.action-no-label.json': ['/actions/0/label'],
   'describe.action-no-scope.json': ['/actions/0/scope'],
   'describe.duplicate-action-id.json': ['/actions/1/id'],
+  // A select input takes `default`, but no other key outside the field's list.
+  'describe.input-extra-key.json': ['/actions/0/inputs/0/placeholder'],
   'describe.input-secret.json': ['/actions/0/inputs/0/type', '/actions/0/inputs/0'],
   'describe.protocol-version.json': ['/protocolVersion'],
+  // Only the version 0 field branch that closes its keys sees `default`.
+  'describe.text-default.json': ['/actions/0/inputs/0'],
   'events.done-bad-outcome.json': ['/outcome'],
+  'events.done-four-next-steps.json': ['/nextSteps'],
+  // `nextSteps` is a known field, so only the log branch, which lacks it, fails.
+  'events.log-next-steps.json': [''],
   'events.seq-zero.json': ['/seq'],
   // Each field's value is fine; only the mix of two kinds' payloads fails.
   'events.two-kinds.json': [''],
   'message.extra-key.json': ['/reply'],
+  'page-status.nine-actions.json': ['/actions'],
   'progress.fraction-above-one.json': ['/fraction'],
   'run.bad-job-id.json': ['/jobId'],
   'status.bad-job-id.json': ['/openDecisions/0/jobId'],
+  'status.input-nested-value.json': ['/actions/0/target/input/env'],
+  'status.input-not-object.json': ['/actions/0/target/input'],
+  // `page` and `input` are each known keys; no target shape holds both.
+  'status.input-with-page.json': ['/actions/0/target'],
   'status.page-and-run.json': ['/actions/0/target'],
+  'status.target-extra-key.json': ['/actions/0/target/args', '/actions/0/target'],
   'status.target-url.json': ['/actions/0/target/url', '/actions/0/target'],
+  'status.three-actions.json': ['/actions'],
   'thread.nested-thread.json': ['/messages/0/body/0'],
 };
 
 describe('protocol version 1 schema files', () => {
-  it('holds the seven version 1 verbs and the decision, progress and thread primitives', () => {
+  it('holds the seven version 1 verbs, the page status, and the decision, progress and thread primitives', () => {
     expect(v1SchemaNames).toEqual([
       'answer',
       'cancel',
@@ -538,6 +568,7 @@ describe('protocol version 1 schema files', () => {
       'describe',
       'events',
       'message',
+      'page-status',
       'progress',
       'run',
       'status',
@@ -606,6 +637,16 @@ describe('protocol version 1 fixtures', () => {
     expect(readV1Fixture('invalid', 'status.target-url.json')).toMatchObject({
       actions: [{ target: { url: 'https://example.com' } }],
     });
+  });
+
+  it('holds the fixtures ADR-0061 clause 2 names, one item over or at each limit', () => {
+    const count = (kind: 'valid' | 'invalid', file: string, key: string) =>
+      ((readV1Fixture(kind, file) as Record<string, unknown[]>)[key] ?? []).length;
+    expect(count('valid', 'page-status.eight-actions.json', 'actions')).toBe(8);
+    expect(count('invalid', 'page-status.nine-actions.json', 'actions')).toBe(9);
+    expect(count('invalid', 'status.three-actions.json', 'actions')).toBe(3);
+    expect(count('valid', 'events.done-next-steps.json', 'nextSteps')).toBe(3);
+    expect(count('invalid', 'events.done-four-next-steps.json', 'nextSteps')).toBe(4);
   });
 });
 
@@ -682,9 +723,18 @@ describe('protocol version 1 schema rules', () => {
     for (const key of shared) {
       expect(v1.properties[key], key).toEqual({ $ref: `${V0_DESCRIBE_ALIAS}#/properties/${key}` });
     }
-    const actionItem = (v1.properties.actions as { items: { properties: Record<string, { items?: unknown }> } }).items;
+    type InputItem = { properties: Record<string, unknown>; required: string[]; oneOf: unknown[] };
+    const actionItem = (v1.properties.actions as { items: { properties: Record<string, { items?: InputItem }> } }).items;
     expect(actionItem.properties.id).toEqual({ $ref: `${V0_DESCRIBE_ALIAS}#/properties/contributions/items/properties/id` });
-    expect(actionItem.properties.inputs?.items).toEqual({ $ref: `${V0_DESCRIBE_ALIAS}#/properties/settingsFields/items` });
+    const input = actionItem.properties.inputs?.items as InputItem;
+    const field = `${V0_DESCRIBE_ALIAS}#/properties/settingsFields/items`;
+    const v0Field = (v0.properties.settingsFields as { items: InputItem }).items;
+    for (const key of Object.keys(v0Field.properties)) {
+      expect(input.properties[key], key).toEqual({ $ref: `${field}/properties/${key}` });
+    }
+    expect(Object.keys(input.properties)).toEqual([...Object.keys(v0Field.properties), 'default']);
+    expect(input.oneOf).toEqual(v0Field.oneOf.map((_, index) => ({ $ref: `${field}/oneOf/${index}` })));
+    expect(input.required).toEqual(v0Field.required);
     expect(v1.required).toEqual(v0.required);
   });
 
@@ -759,6 +809,42 @@ describe('protocol version 1 schema rules', () => {
     ]);
   });
 
+  it('allows a string default on a select input and on no other field', () => {
+    const inputErrors = (input: Record<string, unknown>) =>
+      validateV1('describe.schema.json', withActions({ ...action, inputs: [{ id: 'f', label: 'F', ...input }] }));
+    const select = { type: 'select', options: ['a', 'b'] };
+    expect(inputErrors({ ...select, default: 'b' })).toEqual([]);
+    expect(inputErrors({ ...select, default: 1 })).toEqual([
+      { path: '/actions/0/inputs/0/default', message: 'expected string, got number' },
+    ]);
+    for (const type of ['text', 'boolean', 'number']) {
+      expect(inputErrors({ type, default: 'a' })).toEqual([oneOfNone('/actions/0/inputs/0')]);
+    }
+    // Only action inputs take a default, so a settings field keeps the version 0 rule.
+    const settingsFields = [{ id: 'f', label: 'F', ...select, default: 'a' }];
+    expect(validateV1('describe.schema.json', { ...describeBase, settingsFields })).toEqual([
+      { path: '/settingsFields/0/default', message: 'is not allowed' },
+    ]);
+  });
+
+  it('rejects any key on an action input outside the field keys and default, for every field type', () => {
+    const inputErrors = (input: Record<string, unknown>) =>
+      validateV1('describe.schema.json', withActions({ ...action, inputs: [{ id: 'f', label: 'F', ...input }] }));
+    const fields: Record<string, Record<string, unknown>> = {
+      text: { type: 'text', description: 'D' },
+      boolean: { type: 'boolean' },
+      number: { type: 'number' },
+      select: { type: 'select', options: ['a', 'b'], default: 'a' },
+    };
+    for (const [type, field] of Object.entries(fields)) {
+      expect(inputErrors(field), type).toEqual([]);
+      for (const key of ['placeholder', 'required', 'value', 'command']) {
+        const errors = inputErrors({ ...field, [key]: 'x' });
+        expect(errors[0], `${type} with ${key}`).toEqual({ path: `/actions/0/inputs/0/${key}`, message: 'is not allowed' });
+      }
+    }
+  });
+
   it('allows an action id that a contribution also uses', () => {
     const value = { ...withActions(action), contributions: [{ kind: 'repo.page', id: 'build', title: 'Build' }] };
     expect(validateV1('describe.schema.json', value)).toEqual([]);
@@ -791,6 +877,90 @@ describe('protocol version 1 schema rules', () => {
       ]);
     }
   });
+
+  it('takes every page status field from the card status by $ref, with 8 actions in place of 2', () => {
+    type Schema = { properties: Record<string, unknown>; required: string[]; additionalProperties: unknown };
+    const card = v1Schemas['status.schema.json'] as Schema;
+    const page = v1Schemas['page-status.schema.json'] as Schema;
+    expect(Object.keys(page.properties)).toEqual(Object.keys(card.properties));
+    for (const key of Object.keys(card.properties).filter((name) => name !== 'actions')) {
+      expect(page.properties[key], key).toEqual({ $ref: `status.schema.json#/properties/${key}` });
+    }
+    expect(page.properties.actions).toEqual({
+      type: 'array',
+      maxItems: 8,
+      items: { $ref: 'status.schema.json#/properties/actions/items' },
+    });
+    expect((card.properties.actions as { maxItems: number }).maxItems).toBe(2);
+    expect(page.required).toEqual(card.required);
+    expect(page.additionalProperties).toBe(false);
+  });
+
+  it('accepts zero to eight page actions', () => {
+    for (const count of [0, 3, 8]) {
+      const actions = Array.from({ length: count }, () => ({ label: 'Go', target: { run: 'build' } }));
+      expect(validateV1('page-status.schema.json', { ...statusBase, actions })).toEqual([]);
+    }
+  });
+
+  it('accepts page status output that the card status accepts, and refuses version 0 and an extra key', () => {
+    expect(validateV1('page-status.schema.json', readV1Fixture('valid', 'status.run-target.json'))).toEqual([]);
+    expect(validateV1('page-status.schema.json', { protocolVersion: 0, primitives: [] })).toEqual([
+      { path: '/protocolVersion', message: 'must equal 1' },
+    ]);
+    expect(validateV1('page-status.schema.json', { ...statusBase, html: '<b>' })).toEqual([
+      { path: '/html', message: 'is not allowed' },
+    ]);
+    expect(validateV1('page-status.schema.json', { protocolVersion: 1 })).toEqual([
+      { path: '/primitives', message: 'is required' },
+    ]);
+  });
+
+  // The card status, the page status and a done event's next steps share one action shape.
+  const actionPlaces: { name: string; schema: string; build: (target: unknown) => unknown; at: string }[] = [
+    { name: 'a card status', schema: 'status', build: (target) => ({ ...statusBase, actions: [{ label: 'Go', target }] }), at: '/actions/0' },
+    {
+      name: 'a page status',
+      schema: 'page-status',
+      build: (target) => ({ ...statusBase, actions: [{ label: 'Go', target }] }),
+      at: '/actions/0',
+    },
+    {
+      name: 'a done event',
+      schema: 'events',
+      build: (target) => ({ ...(readV1Fixture('valid', 'events.done.json') as object), nextSteps: [{ label: 'Go', target }] }),
+      at: '/nextSteps/0',
+    },
+  ];
+
+  for (const place of actionPlaces) {
+    it(`accepts each of the three target shapes in ${place.name}`, () => {
+      for (const target of [
+        { page: 'detail' },
+        { run: 'build' },
+        { run: 'build', input: {} },
+        { run: 'build', input: { target: 'release', jobs: 4, ratio: 0.5, clean: false, note: '' } },
+      ]) {
+        expect(validateV1(`${place.schema}${SCHEMA_SUFFIX}`, place.build(target))).toEqual([]);
+      }
+    });
+
+    it(`rejects every other target shape and any input value that is not a string, number or boolean in ${place.name}`, () => {
+      const errors = (target: unknown) => validateV1(`${place.schema}${SCHEMA_SUFFIX}`, place.build(target));
+      const target = `${place.at}/target`;
+      expect(errors({ page: 'detail', input: {} })).toEqual([oneOfNone(target)]);
+      expect(errors({ page: 'detail', run: 'build' })).toEqual([oneOfNone(target)]);
+      expect(errors({ input: {} })).toEqual([oneOfNone(target)]);
+      expect(errors({ run: 'build', label: 'x' })).toEqual([{ path: `${target}/label`, message: 'is not allowed' }, oneOfNone(target)]);
+      for (const [input, type] of [['a=b', 'string'], [['a'], 'array'], [null, 'null']] as const) {
+        expect(errors({ run: 'build', input })).toEqual([{ path: `${target}/input`, message: `expected object, got ${type}` }]);
+      }
+      for (const value of [null, ['a'], { b: 1 }]) {
+        expect(errors({ run: 'build', input: { a: value } })).toEqual([oneOfNone(`${target}/input/a`)]);
+      }
+      expect(errors({ run: 'Build', input: {} })).toEqual([{ path: `${target}/run`, message: idPattern }]);
+    });
+  }
 
   it('checks the job id pattern and the decision in each open decision', () => {
     const open = (jobId: unknown, entryDecision: unknown = decision) => ({
@@ -1102,6 +1272,27 @@ describe('protocol version 1 job verb rules', () => {
     expect(events({ ...messageEvent, message: without(messageEvent.message, 'from') })).toEqual([
       { path: '/message/from', message: 'is required' },
     ]);
+  });
+
+  it('accepts zero to three next steps on a done event, for each outcome', () => {
+    const step = { label: 'Go', target: { run: 'build' } };
+    for (const count of [0, 1, 3]) {
+      for (const outcome of ['done', 'failed', 'cancelled']) {
+        expect(events({ ...done, outcome, nextSteps: Array.from({ length: count }, () => step) })).toEqual([]);
+      }
+    }
+    expect(events({ ...done, nextSteps: [{ label: 'Go' }] })).toEqual([{ path: '/nextSteps/0/target', message: 'is required' }]);
+    expect(events({ ...done, nextSteps: step })).toEqual([{ path: '/nextSteps', message: 'expected array, got object' }]);
+  });
+
+  it('rejects next steps on every kind other than done', () => {
+    const decision = readV1Fixture('valid', 'decision.full.json');
+    const decisionEvent = { ...without(log, 'line'), kind: 'decision', decision };
+    const nextSteps = [{ label: 'Go', target: { run: 'build' } }];
+    for (const event of [log, progress, messageEvent, decisionEvent]) {
+      expect(events(event)).toEqual([]);
+      expect(events({ ...event, nextSteps })).toEqual([oneOfNone]);
+    }
   });
 
   it('accepts each done outcome and requires a string summary', () => {

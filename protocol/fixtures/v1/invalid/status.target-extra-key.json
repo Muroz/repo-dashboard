@@ -1,0 +1,5 @@
+{
+  "protocolVersion": 1,
+  "primitives": [],
+  "actions": [{ "label": "Build", "target": { "run": "build", "args": "--release" } }]
+}

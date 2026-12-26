@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "page-status.schema.json",
+  "title": "page status output, protocol version 1",
+  "description": "What a version 1 plugin prints for a `repo.page` or `nav.page` view's `status --view <id>`. It is `status.schema.json` with up to 8 actions in place of 2, and takes every field from that file by `$ref`.",
+  "type": "object",
+  "properties": {
+    "protocolVersion": { "$ref": "status.schema.json#/properties/protocolVersion" },
+    "primitives": { "$ref": "status.schema.json#/properties/primitives" },
+    "actions": {
+      "type": "array",
+      "maxItems": 8,
+      "items": { "$ref": "status.schema.json#/properties/actions/items" }
+    },
+    "openDecisions": { "$ref": "status.schema.json#/properties/openDecisions" }
+  },
+  "required": ["protocolVersion", "primitives"],
+  "additionalProperties": false
+}

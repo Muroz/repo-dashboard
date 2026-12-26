@@ -182,9 +182,12 @@ function checkSchema(schema, file, at, schemas, fragments) {
         }
         break;
       case 'additionalProperties':
-        if (arg !== false) {
-          throw new Error(`${where}: "additionalProperties" may only be false`);
+        // `true` stays refused: it is already the default, so it adds nothing.
+        if (arg === false) break;
+        if (!isPlainObject(arg)) {
+          throw new Error(`${where}: "additionalProperties" must be false or a schema`);
         }
+        checkSchema(arg, file, here, schemas, fragments);
         break;
       case 'items':
         checkSchema(arg, file, here, schemas, fragments);
@@ -355,6 +358,8 @@ function validateSchema(schemas, schema, value, path, errors) {
         validateSchema(schemas, properties[key], item, at, errors);
       } else if (schema.additionalProperties === false) {
         fail(at, 'is not allowed');
+      } else if (isPlainObject(schema.additionalProperties)) {
+        validateSchema(schemas, schema.additionalProperties, item, at, errors);
       }
     }
   }

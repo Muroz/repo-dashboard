@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "status.schema.json",
   "title": "status output, protocol version 1",
-  "description": "What a version 1 plugin prints for `status --view <id>`. An action opens a page or runs a declared action. The schema checks only the shape. ADR-0058 clause 3 also requires a `run` id to name a declared action with repo scope, which the schema can't check.",
+  "description": "What a version 1 plugin prints for a `repo.card` view's `status --view <id>`. An action opens a page or runs a declared action, with or without preset input. `page-status.schema.json` and the `done` event's next steps take the action shape from `#/properties/actions/items`. The schema checks only the shape. ADR-0061 clauses 4 and 5 also require a `run` id to name a declared action whose scope fits, and preset input to fit its fields, which the schema can't check.",
   "type": "object",
   "properties": {
     "protocolVersion": { "const": 1 },
@@ -31,12 +31,34 @@
             "type": "object",
             "properties": {
               "page": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64 },
-              "run": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64 }
+              "run": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64 },
+              "input": {
+                "type": "object",
+                "additionalProperties": {
+                  "oneOf": [{ "type": "string" }, { "type": "number" }, { "type": "boolean" }]
+                }
+              }
             },
             "additionalProperties": false,
             "oneOf": [
-              { "description": "Open a page.", "required": ["page"] },
-              { "description": "Run an action.", "required": ["run"] }
+              {
+                "description": "Open a page.",
+                "properties": { "page": {} },
+                "required": ["page"],
+                "additionalProperties": false
+              },
+              {
+                "description": "Run an action.",
+                "properties": { "run": {} },
+                "required": ["run"],
+                "additionalProperties": false
+              },
+              {
+                "description": "Run an action with preset input values, keyed by input id.",
+                "properties": { "run": {}, "input": {} },
+                "required": ["run", "input"],
+                "additionalProperties": false
+              }
             ]
           }
         },

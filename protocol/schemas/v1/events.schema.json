@@ -15,7 +15,12 @@
     "decision": { "$ref": "decision.schema.json" },
     "message": { "$ref": "thread.schema.json#/properties/messages/items" },
     "outcome": { "enum": ["done", "failed", "cancelled"] },
-    "summary": { "type": "string" }
+    "summary": { "type": "string" },
+    "nextSteps": {
+      "type": "array",
+      "maxItems": 3,
+      "items": { "$ref": "status.schema.json#/properties/actions/items" }
+    }
   },
   "required": ["seq", "time", "jobId", "kind"],
   "additionalProperties": false,
@@ -45,8 +50,8 @@
       "additionalProperties": false
     },
     {
-      "description": "The job has finished.",
-      "properties": { "seq": {}, "time": {}, "jobId": {}, "kind": { "const": "done" }, "outcome": {}, "summary": {} },
+      "description": "The job has finished, with optional next-step actions.",
+      "properties": { "seq": {}, "time": {}, "jobId": {}, "kind": { "const": "done" }, "outcome": {}, "summary": {}, "nextSteps": {} },
       "required": ["outcome", "summary"],
       "additionalProperties": false
     }

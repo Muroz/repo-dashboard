@@ -1,0 +1,5 @@
+{
+  "protocolVersion": 1,
+  "primitives": [],
+  "actions": [{ "label": "Build release", "target": { "run": "build", "input": { "target": "release", "env": { "CI": "1" } } } }]
+}

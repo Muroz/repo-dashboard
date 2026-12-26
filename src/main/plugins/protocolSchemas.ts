@@ -28,6 +28,7 @@ import decisionV1 from '../../../protocol/schemas/v1/decision.schema.json';
 import describeV1 from '../../../protocol/schemas/v1/describe.schema.json';
 import eventsV1 from '../../../protocol/schemas/v1/events.schema.json';
 import messageV1 from '../../../protocol/schemas/v1/message.schema.json';
+import pageStatusV1 from '../../../protocol/schemas/v1/page-status.schema.json';
 import progressV1 from '../../../protocol/schemas/v1/progress.schema.json';
 import runV1 from '../../../protocol/schemas/v1/run.schema.json';
 import statusV1 from '../../../protocol/schemas/v1/status.schema.json';
@@ -56,6 +57,7 @@ export const PROTOCOL_SCHEMAS_V1: Schemas = {
   'v0/describe.schema.json': describe,
   'describe.schema.json': describeV1,
   'status.schema.json': statusV1,
+  'page-status.schema.json': pageStatusV1,
   'decision.schema.json': decisionV1,
   'progress.schema.json': progressV1,
   'thread.schema.json': threadV1,

@@ -1,0 +1,8 @@
+{
+  "protocolVersion": 1,
+  "primitives": [{ "type": "badge", "label": "Ready to build", "tone": "accent" }],
+  "actions": [
+    { "label": "Build release", "target": { "run": "build", "input": { "target": "release", "clean": true, "jobs": 4 } } },
+    { "label": "Build", "target": { "run": "build" } }
+  ]
+}

@@ -4,7 +4,7 @@ This is the protocol between Repo Dashboard and its plugins, in version 0 and in
 
 A plugin is any executable that answers two verbs, `describe` and `status`, as a short-lived process that prints one JSON value. A plugin returns data, never UI. The app draws that data with its own components ([ADR-0049](../docs/flow/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)).
 
-The JSON Schemas in `schemas/` are the contract. Where this prose and a schema disagree, the schema wins. `validate.mjs` checks output against them, and ADR-0046 clause 4 makes it the one validator for both the app and `plugin-check`.
+The JSON Schemas in `schemas/` are the contract. Where this prose and a schema disagree, the schema wins. `validate.mjs` is the protocol's shared validator. It checks output against them, and ADR-0046 clause 4 makes it the one validator for both the app and `plugin-check`, the command that plugin authors run to test a plugin against the protocol.
 
 ## Files
 
@@ -18,7 +18,7 @@ The JSON Schemas in `schemas/` are the contract. Where this prose and a schema d
 | `fixtures/valid/`, `fixtures/invalid/` | Example outputs that must pass or fail their schema. |
 | `schemas/v1/*.schema.json` | The version 1 files. See [Version 1](#version-1). |
 | `fixtures/v1/valid/`, `fixtures/v1/invalid/` | Example version 1 outputs that must pass or fail their schema. |
-| `validate.mjs` | The validator. It imports only Node built-ins. |
+| `validate.mjs` | The shared validator that the app and `plugin-check` both use. It imports only Node built-ins. |
 
 A fixture file is named `<schema>.<case>.json`. For example, `fixtures/invalid/badge.tone.json` is a badge with a tone the schema doesn't allow. `test/unit/protocolSchemas.test.ts` checks that every schema has at least one valid and one invalid fixture, that each valid fixture passes and that each invalid fixture fails.
 
@@ -50,7 +50,7 @@ Prints the primitives and actions for one view. `<view-id>` is the `view` of one
 - **Limits.** The app kills a run that takes more than 10 seconds, or that prints more than 1,048,576 bytes on stdout and stderr combined, and treats it as an error ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 10).
 - **stderr.** Free text for people. The app shows at most 4096 characters of it, as plain text in the error card.
 
-Treat every run as independent. The app calls `describe` and `status` only at launch, on Refresh and when you open one of the plugin's pages, never on a timer ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 13). The one call the app makes on a timer is version 1's [`events`](#events), for a job you started while it runs ([ADR-0057](../docs/flow/adr/0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clause 7).
+Treat every run as independent. The app never calls `describe` or `status` on a timer. It calls them only at launch, on Refresh and when you open one of the plugin's pages ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clause 13). Only version 1's [`events`](#events) runs on a timer, for a job you started while it runs ([ADR-0057](../docs/flow/adr/0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clause 7).
 
 ## Describe output
 
@@ -219,7 +219,7 @@ A version 1 `describe` holds every version 0 field, with `protocolVersion` exact
 - **`id`** (required): unique among the plugin's actions, matching `^[a-z0-9][a-z0-9-]*$`, at most 64 characters. An action may share an id with a contribution.
 - **`label`** (required): the text of the action's button. Not empty.
 - **`scope`** (required): `repo` for an action that runs on one repo, or `none` for one that runs without a repo.
-- **`inputs`**: form fields the user fills in before the job starts. Each follows the [settings field](#settings-fields) rules, and ids are unique within the action.
+- **`inputs`**: form fields the user fills in before the job starts. Each follows the [settings field](#settings-fields) rules, and ids are unique within the action. A `select` input may also take a [`default`](#select-defaults).
 - **`confirm`**: text the app shows for confirmation before it starts the job.
 - **`cancellable`**: `true` when the app may offer Cancel for a running job.
 - **`acceptsText`**: `true` when the job takes typed replies. The reply box itself follows the `acceptsText` of the job's [thread](#thread).
@@ -229,9 +229,57 @@ A version 1 `describe` holds every version 0 field, with `protocolVersion` exact
 
 ### The run target
 
-In version 1, a `status` action's `target` holds exactly one key: `page`, as in version 0, or `run`. `{ "run": "<action id>" }` starts the action with that id. Both ids match `^[a-z0-9][a-z0-9-]*$`. A target with both keys, with neither or with any other key fails the schema, such as `{ "url": "https://example.com" }`. A card still shows at most two actions.
+In version 1, a `status` action's `target` holds `page`, as in version 0, or `run`. `{ "run": "<action id>" }` starts the action with that id. Both ids match `^[a-z0-9][a-z0-9-]*$`.
 
-The schema checks only the shape. A `run` id must also name an action with `repo` scope in the same plugin's `describe` ([ADR-0058](../docs/flow/adr/0058-decision-progress-and-thread-render-as-fixed-app-c.md) clause 3). The schema can't check this, so the app checks it against the plugin's latest `describe` and shows an error card when it fails.
+A target has exactly one of three shapes. Any other shape fails the schema ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 3):
+
+| Shape | What it does |
+| --- | --- |
+| `{ "page": id }` | Opens the page. |
+| `{ "run": id }` | Starts the action. |
+| `{ "run": id, "input": {...} }` | Starts the action with [preset input](#preset-input-on-a-run-target) values. |
+
+So a target with both `page` and `run` fails, and so does one with neither. A target with any other key fails too, such as `{ "url": "https://example.com" }`. These shapes apply wherever an action appears: a card status, a [page status](#page-actions) and a `done` event's [next steps](#next-steps-on-done). A card still shows at most two actions, and a page up to eight.
+
+The schema checks only the shape. A `run` id must also name an action in the same plugin's `describe` whose scope fits the place the target appears. A `repo.card` or `repo.page` target needs `repo` scope, and a `nav.page` target needs `none` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4).
+
+`validate.mjs` is the protocol's shared validator, which both the app and `plugin-check` use. It checks these rules against the plugin's approved `describe`, that is, the `describe` the app stored when the user enabled the plugin at its approved file hashes ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md)). It also checks the [preset input](#preset-input-on-a-run-target) rules. When a check fails, the whole output is an error, as for output that fails the schema. The app draws an error card and none of the output. When the user presses the button, the app's main process checks the action id and preset input again, against the latest validated `describe`. If the action is gone or the input no longer fits its fields, main returns `STALE` and never calls `run` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 8).
+
+### Page actions
+
+A `repo.page` or `nav.page` view's `status` matches `page-status.schema.json`. It is the version 1 `status` with one change: `actions` holds up to 8 items, in place of 2. Each action has the same shape as a card action, with the same three [target shapes](#the-run-target). The app draws page actions as buttons above the page's primitives ([ADR-0062](../docs/flow/adr/0062-the-repo-card-slot-shows-waiting-then-recently-fai.md) clause 7).
+
+A `repo.card` view's `status` still matches `status.schema.json`, which keeps the limit of 2. A card output with 3 actions fails, even if the same plugin's page may show more ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 2). `fixtures/v1/valid/page-status.eight-actions.json` shows a page with 8 actions.
+
+### Preset input on a run target
+
+A `run` target may carry `input`, an object of values keyed by the action's input ids, such as `{ "run": "build", "input": { "target": "release" } }`. The app fills the action's form with these values and shows them as read-only text, so one button can start the action with a fixed choice ([ADR-0062](../docs/flow/adr/0062-the-repo-card-slot-shows-waiting-then-recently-fai.md) clause 8).
+
+The schema checks the shape of `input`:
+
+- `input` is an object.
+- Each value is a string, number or boolean. An object or array as a value fails.
+- Only a `run` target takes `input`. A `page` target with `input` fails.
+
+`validate.mjs` checks the rest against the approved `describe`, as [The run target](#the-run-target) explains ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 5):
+
+- Each key names an input field of the named action.
+- Each value has the type of its field.
+- A value for a `select` field is one of its options.
+
+`fixtures/v1/valid/status.run-preset-input.json` shows a preset input.
+
+### Next steps on done
+
+A `done` event may carry `nextSteps`, an array of up to 3 actions, each with a `label` and a `target` in one of the three [target shapes](#the-run-target). The app draws them as buttons under the job's result, so the user can start the next job from there ([ADR-0062](../docs/flow/adr/0062-the-repo-card-slot-shows-waiting-then-recently-fai.md) clause 7). A `run` id in a repo job's next steps needs `repo` scope, and one in a no-repo job's next steps needs `none` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4). `validate.mjs` checks this and any preset input against the approved `describe`, as [The run target](#the-run-target) explains.
+
+Only a `done` event takes `nextSteps`. The field on any other kind fails the schema. `fixtures/v1/valid/events.done-next-steps.json` shows a `done` event with three next steps.
+
+### Select defaults
+
+An action's `select` input may take a `default`. It is a string, and the form shows that option selected when it opens. For example, `{ "id": "target", "label": "Target", "type": "select", "options": ["debug", "release"], "default": "release" }` starts at `release`. Any other input type with a `default` fails the schema. Settings fields take no `default`.
+
+The `default` must also be one of the field's `options` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 6). The schema checks only that it is a string. `validate.mjs` checks that it is one of the options. When that check fails, the `describe` is an error, as for one that fails the schema. `fixtures/v1/valid/describe.select-default.json` shows a select default.
 
 ### Status in version 1
 
@@ -335,7 +383,7 @@ Each kind adds its own payload fields, and an event holds no payload fields of a
 | `log` | `line`, a string with no line break | One log line. |
 | `decision` | `decision`, a [decision](#decision) primitive | The job waits for the user's answer. |
 | `message` | `message`, one thread message with the fields that [thread](#thread) lists | A new message in the job's thread. |
-| `done` | `outcome`, one of `done`, `failed` and `cancelled`, and `summary`, a string | The job has finished. |
+| `done` | `outcome`: `done`, `failed` or `cancelled`. `summary`: a string. Optional [`nextSteps`](#next-steps-on-done): up to 3 actions. | The job has finished. |
 
 The app asks for events after the highest `seq` it has applied. It drops any event whose `seq` is not higher, and any event for another job ([ADR-0057](../docs/flow/adr/0057-job-calls-go-through-the-one-runner-in-their-own-s.md) clause 16).
 
@@ -386,6 +434,15 @@ When a change makes a fixture that used to pass now fail, or removes a field, it
 A change that only accepts more, such as a new optional field, keeps the version. A reviewer decides whether a change breaks compatibility.
 
 ## Changelog
+
+### Version 1 additions
+
+These additions only accept more, so they stay in version 1 and `version.json` still lists `0` and `1` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 1). Every version 1 fixture that passed before still passes.
+
+- **Page actions.** A `repo.page` or `nav.page` status may hold up to 8 actions, through the new `page-status.schema.json`. A card keeps its limit of 2. Version 1 plugins whose pages show 2 actions or fewer are unaffected. See [Page actions](#page-actions).
+- **Preset input.** A `run` target may carry an `input` object of string, number and boolean values. Version 1 plugins whose targets have no `input` are unaffected. See [Preset input on a run target](#preset-input-on-a-run-target).
+- **Done next steps.** A `done` event may carry up to 3 `nextSteps` actions. Version 1 plugins whose `done` events have no `nextSteps` are unaffected. See [Next steps on done](#next-steps-on-done).
+- **Select defaults.** A `select` action input may carry a string `default`. Version 1 plugins whose inputs have no `default` are unaffected. See [Select defaults](#select-defaults).
 
 ### Version 1
 

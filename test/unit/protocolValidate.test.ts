@@ -46,6 +46,12 @@ const keywordRows: { keyword: string; schema: unknown; valid: unknown; invalid: 
     valid: { a: 1 },
     invalid: { a: 1, b: 2 },
   },
+  {
+    keyword: 'additionalProperties as a schema',
+    schema: { properties: { a: {} }, additionalProperties: { type: 'string' } },
+    valid: { a: 1, b: 'x' },
+    invalid: { a: 1, b: 2 },
+  },
   { keyword: 'items', schema: { items: { type: 'number' } }, valid: [1, 2], invalid: [1, 'x'] },
   { keyword: 'enum', schema: { enum: ['a', 'b'] }, valid: 'b', invalid: 'c' },
   { keyword: 'const', schema: { const: 0 }, valid: 0, invalid: 1 },
@@ -88,6 +94,7 @@ describe('createValidator keywords', () => {
       { properties: { a: { format: 'uri' } } },
       { items: { format: 'uri' } },
       { oneOf: [{ format: 'uri' }] },
+      { additionalProperties: { format: 'uri' } },
     ];
     for (const schema of nested) {
       expect(() => createValidator({ 'n.schema.json': schema })).toThrow('"format"');
@@ -108,8 +115,9 @@ describe('createValidator schema checks', () => {
     { name: 'properties that is not an object', schema: { properties: [] }, message: '"properties"' },
     { name: 'required with a number', schema: { required: [1] }, message: '"required"' },
     { name: 'required that is not an array', schema: { required: 'a' }, message: '"required"' },
-    { name: 'additionalProperties: true', schema: { additionalProperties: true }, message: 'may only be false' },
-    { name: 'additionalProperties as a schema', schema: { additionalProperties: {} }, message: 'may only be false' },
+    { name: 'additionalProperties: true', schema: { additionalProperties: true }, message: 'must be false or a schema' },
+    { name: 'additionalProperties as a string', schema: { additionalProperties: 'x' }, message: 'must be false or a schema' },
+    { name: 'additionalProperties as an array', schema: { additionalProperties: [] }, message: 'must be false or a schema' },
     { name: 'items that is not an object', schema: { items: [{}] }, message: 'must be an object' },
     { name: 'enum that is not an array', schema: { enum: 'a' }, message: '"enum"' },
     { name: 'a pattern that is not a string', schema: { pattern: 1 }, message: '"pattern" must be a string' },
@@ -278,6 +286,14 @@ describe('validate results', () => {
       { path: '/a', message: 'expected string, got number' },
       { path: '/b', message: 'expected string, got number' },
       { path: '/d', message: 'is not allowed' },
+    ]);
+  });
+
+  it('checks only the keys outside properties against an additionalProperties schema, each at its own path', () => {
+    const schema = { properties: { a: { type: 'number' } }, additionalProperties: { type: 'string' } };
+    expect(errorsFor(schema, { a: 1, b: 'x', c: 2, d: [] })).toEqual([
+      { path: '/c', message: 'expected string, got number' },
+      { path: '/d', message: 'expected string, got array' },
     ]);
   });
 
