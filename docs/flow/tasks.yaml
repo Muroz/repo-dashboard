@@ -10223,3 +10223,33 @@ tasks:
         test still launches one app at a time (hardware safety rule).
     risk: low
     estimate: S
+  - id: T-183
+    status: ready
+    title: Tighten the e2e launch check and fix three comments from T-182
+    description: "T-182's review left three valid comment fixes. Its launch check
+      also passes a launch whose env reads one member of `process.env`, such as
+      `env: { HOME: process.env.HOME }`, but drops `E2E_HIDDEN_WINDOW`. That app
+      shows a window. Fix the check and the three comments."
+    requirementIds: []
+    adrRefs: []
+    dependsOn:
+      - T-182
+    acceptanceCriteria:
+      - "If an `_electron.launch` call in `e2e/*.ts` sets `env` with neither a
+        spread of `process.env` nor the key `E2E_HIDDEN_WINDOW`, then
+        `test/unit/e2eLaunchEnv.test.ts` shall fail. A member read such as
+        `process.env.HOME` shall not count as passing the variable through.
+        (Test: `test/unit/e2eLaunchEnv.test.ts`, with one sample call that reads
+        `process.env.HOME` only.)"
+      - "The comment in `e2e/playwright.config.ts` shall say that only an app
+        launched with the inherited environment, or with the variable passed
+        through, starts hidden. (Check: the task's diff.)"
+      - "The comments in `src/main/e2eLog.ts` shall name `backgroundThrottling` in
+        place of \"the unthrottled background\", and shall not restate what
+        `hideDockForE2e` does in its own doc comment. (Check: the task's diff.)"
+      - "`pnpm run typecheck` and `pnpm test` shall pass. (Check: the delivery
+        checks.)"
+    outOfScope:
+      - The task shall not change how the app makes its window.
+    risk: low
+    estimate: S
