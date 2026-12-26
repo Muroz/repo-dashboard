@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-20
 applies-to: [src/main/plugins/pluginIpc.ts, src/main/scan/**, src/main/scanAndNotesIpc.ts, src/main/appIpc.ts, src/renderer/store/pluginStore.ts, src/renderer/views/**, src/renderer/App.tsx]
 relations:

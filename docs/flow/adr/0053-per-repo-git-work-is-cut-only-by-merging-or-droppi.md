@@ -11,6 +11,8 @@ relations:
     adr: ADR-0006
   - kind: related-to
     adr: ADR-0052
+  - kind: related-to
+    adr: ADR-0059
 ---
 
 # Per-repo git work is cut only by merging or dropping redundant allowlisted read-only calls, and every detail field is read fresh on every refresh

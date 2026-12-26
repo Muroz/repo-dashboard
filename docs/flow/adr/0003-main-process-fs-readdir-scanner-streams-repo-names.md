@@ -28,6 +28,8 @@ relations:
     adr: ADR-0051
   - kind: related-to
     adr: ADR-0054
+  - kind: related-to
+    adr: ADR-0059
 ---
 
 # Main-process fs.readdir scanner streams repo names first, then fills git details through a pool capped at about 8

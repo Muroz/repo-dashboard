@@ -13,6 +13,9 @@ relations:
   - kind: related-to
     adr: ADR-0045
     clauses: [7, 10]
+  - kind: amended-by
+    adr: ADR-0065
+    clauses: [5]
 ---
 
 # Repo groups live in the settings file, keyed by realpath plus normalized origin URL, and follow a moved repo the way notes do

@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-06
 applies-to: [src/main/persistence/**, src/main/plugins/**, test/unit/jobStore.test.ts]
 relations:
@@ -8,6 +8,11 @@ relations:
     clauses: [1]
   - kind: related-to
     adr: ADR-0057
+  - kind: amended-by
+    adr: ADR-0063
+    clauses: [3, 4]
+  - kind: related-to
+    adr: ADR-0060
 ---
 
 # Records of jobs the user started live in a third atomically written jobs.json in userData, keeping every running or waiting job plus the last 20 finished per repo

@@ -14,6 +14,10 @@ relations:
   - kind: amended-by
     adr: ADR-0057
     clauses: [4]
+  - kind: related-to
+    adr: ADR-0059
+  - kind: related-to
+    adr: ADR-0060
 ---
 
 # The git detail pool size is one constant from 4 to 8, chosen by the fastest loaded bench:scan run, and plugin launch and Refresh calls keep sharing it

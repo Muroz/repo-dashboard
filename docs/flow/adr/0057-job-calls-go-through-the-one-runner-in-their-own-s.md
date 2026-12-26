@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-06
 applies-to: [src/main/plugins/**, src/main/scan/**, src/main/persistence/jobStore.ts, src/renderer/views/Settings.tsx, scripts/check-plugin-boundaries.mts]
 relations:
@@ -18,6 +18,14 @@ relations:
   - kind: amended-by
     adr: ADR-0060
     clauses: [7, 9]
+  - kind: amended-by
+    adr: ADR-0063
+    clauses: [5]
+  - kind: amended-by
+    adr: ADR-0064
+    clauses: [15]
+  - kind: related-to
+    adr: ADR-0059
 ---
 
 # Job calls go through the one runner in their own small pool, may leave the plugin's own detached process running, and events polling of user-started running jobs is the only timer-driven plugin call

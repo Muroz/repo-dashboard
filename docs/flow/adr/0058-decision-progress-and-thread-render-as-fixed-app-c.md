@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-06
 applies-to: [src/renderer/plugins/**, src/renderer/components/repoCard/**, src/renderer/selectors/**, src/renderer/store/**, protocol/schemas/**]
 relations:
@@ -12,6 +12,15 @@ relations:
     adr: ADR-0055
   - kind: related-to
     adr: ADR-0057
+  - kind: amended-by
+    adr: ADR-0061
+    clauses: [3]
+  - kind: amended-by
+    adr: ADR-0062
+    clauses: [4, 5, 12]
+  - kind: amended-by
+    adr: ADR-0064
+    clauses: [13]
 ---
 
 # Decision, progress and thread render as fixed app components, a version 1 card action may run a declared action, and a waiting decision always wins the repo.card slot

@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-06
 applies-to: [protocol/**, src/main/plugins/**, test/unit/protocolSchemas.test.ts, test/unit/pluginCheck.test.ts, test/unit/pluginRunner.test.ts, e2e/pluginJobs.spec.ts]
 relations:
@@ -10,6 +10,9 @@ relations:
     adr: ADR-0057
   - kind: related-to
     adr: ADR-0058
+  - kind: amended-by
+    adr: ADR-0061
+    clauses: [4, 5]
 ---
 
 # Protocol version 1 lives in protocol/ beside an unchanged version 0, and each plugin is validated only against the schemas of the version it declares

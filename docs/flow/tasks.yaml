@@ -8135,3 +8135,2033 @@ tasks:
       - Changes to the plugin protocol or its schemas.
     risk: medium
     estimate: S
+  - id: T-152
+    status: todo
+    title: Add the four protocol version 1 additions to the v1 schemas, with
+      fixtures and SPEC.md sections
+    description: Change the schemas under `protocol/schemas/v1/` to allow up to 8
+      actions on a page status, a preset-input `run` target, up to 3 next-step
+      actions on a `done` event, and a `default` on a `select` input. The
+      additions stay in protocol version 1, so a version 1 plugin that uses none
+      of them still validates. This task trusts the existing dependency-free
+      validator in `protocol/validate.mjs` and the fixture test in
+      `test/unit/protocolSchemas.test.ts`. It changes only the schema shape, and
+      T-153 adds the checks against the `describe`.
+    requirementIds:
+      - R-145
+      - R-146
+      - R-147
+      - R-148
+      - R-149
+      - R-103
+    adrRefs:
+      - ADR-0061
+      - ADR-0055
+      - ADR-0046
+      - ADR-0058
+    dependsOn:
+      - T-128
+      - T-129
+    acceptanceCriteria:
+      - "The new file `protocol/schemas/v1/page-status.schema.json` shall accept a
+        version 1 `status` output with up to 8 actions and shall reject one with
+        9, through `maxItems: 8`. (Test: `test/unit/protocolSchemas.test.ts` with
+        `protocol/fixtures/v1/valid/page-status.eight-actions.json` and
+        `protocol/fixtures/v1/invalid/page-status.nine-actions.json`.)"
+      - "The file `protocol/schemas/v1/status.schema.json` shall keep `maxItems:
+        2` on `actions` and shall reject a `repo.card` status with 3 actions.
+        (Test: `test/unit/protocolSchemas.test.ts` with
+        `protocol/fixtures/v1/invalid/status.three-actions.json`.)"
+      - "`test/unit/protocolSchemas.test.ts` shall validate each fixture whose
+        name starts with `page-status.` against `page-status.schema.json`, and
+        each other fixture against the schema its prefix already names. (Test:
+        `test/unit/protocolSchemas.test.ts`.)"
+      - 'The action target in `status.schema.json` and `page-status.schema.json`
+        shall accept exactly `{ "page": id }`, `{ "run": id }` or `{ "run": id,
+        "input": object }`, where every `input` value is a string, number or
+        boolean. (Test: `test/unit/protocolSchemas.test.ts` with
+        `protocol/fixtures/v1/valid/status.run-preset-input.json`.)'
+      - "If an action target holds `page` together with `input`, `input` that is
+        not an object, `input` with an object or array value, or a key other than
+        `page`, `run` and `input`, then the v1 status schemas shall reject the
+        output. (Test: `test/unit/protocolSchemas.test.ts` with one fixture for
+        each case under `protocol/fixtures/v1/invalid/`, named
+        `status.input-with-page.json`, `status.input-not-object.json`,
+        `status.input-nested-value.json` and `status.target-extra-key.json`.)"
+      - "The `done` event in `protocol/schemas/v1/events.schema.json` shall accept
+        an optional `nextSteps` array of up to 3 items with the same action shape
+        as a status action, and shall reject 4. (Test:
+        `test/unit/protocolSchemas.test.ts` with
+        `protocol/fixtures/v1/valid/events.done-next-steps.json` and
+        `protocol/fixtures/v1/invalid/events.done-four-next-steps.json`.)"
+      - "If a `nextSteps` key is on an event whose kind is not `done`, then
+        `events.schema.json` shall reject the output. (Test:
+        `test/unit/protocolSchemas.test.ts` with
+        `protocol/fixtures/v1/invalid/events.log-next-steps.json`.)"
+      - "The `actions[].inputs[]` items in
+        `protocol/schemas/v1/describe.schema.json` shall accept an optional string
+        `default` on a `select` field and shall reject `default` on any other
+        field kind. (Test: `test/unit/protocolSchemas.test.ts` with
+        `protocol/fixtures/v1/valid/describe.select-default.json` and
+        `protocol/fixtures/v1/invalid/describe.text-default.json`.)"
+      - "The task shall leave `protocol/version.json`,
+        `protocol/schemas/describe.schema.json`,
+        `protocol/schemas/status.schema.json`,
+        `protocol/schemas/manifest.schema.json` and every file under
+        `protocol/schemas/primitives/` unchanged. (Check: the task's diff.)"
+      - "Every fixture that was already under `protocol/fixtures/v1/valid/` and
+        `protocol/fixtures/valid/` before this task shall still pass, and every
+        fixture that was already under `protocol/fixtures/invalid/` and
+        `protocol/fixtures/v1/invalid/` shall still fail. (Test:
+        `test/unit/protocolSchemas.test.ts`.)"
+      - "`protocol/SPEC.md` shall have one section under `## Version 1` for each
+        of the four additions, and one `## Changelog` entry for each that says
+        version 1 plugins without the addition are unaffected. (Check: reviewer
+        reads `protocol/SPEC.md`.)"
+    outOfScope:
+      - The task shall not check a `run` id, its scope, a preset input or a
+        `select` default against the `describe`. T-153 does this.
+      - The task shall not change the runner, the job poller or the IPC handlers
+        to use the new schemas. T-154 and T-155 do this.
+      - The task shall not add a protocol version 2 or change the version 0
+        schemas, because ADR-0061 clause 1 keeps the additions in version 1.
+      - The task shall not add a `default` to `settingsFields`, because R-149
+        covers action inputs only.
+      - The task shall not change the example plugin. T-177 does this.
+    risk: medium
+    estimate: M
+  - id: T-153
+    status: todo
+    title: Check run targets, preset input and select defaults against the describe
+      in protocol/validate.mjs
+    description: Add exported checks to `protocol/validate.mjs` that test an output
+      against the plugin's approved `describe`, because a schema cannot compare
+      two outputs. The checks cover the `run` id and its scope for the place of
+      the target, a preset `input` against the action's declared fields, and a
+      `select` default against its options. The app and plugin-check then use the
+      same code (ADR-0046). This task trusts that the inputs already passed the
+      T-152 schemas.
+    requirementIds:
+      - R-145
+      - R-147
+      - R-149
+      - R-103
+    adrRefs:
+      - ADR-0061
+      - ADR-0046
+      - ADR-0047
+      - ADR-0058
+    dependsOn:
+      - T-152
+    acceptanceCriteria:
+      - '`protocol/validate.mjs` shall export `actionTargetErrors(describe,
+        actions, place)`, where `place` is `"repo"` or `"none"`. It shall return
+        an empty list when every target is backed, or one message with the JSON
+        pointer of each target that is not backed. (Test:
+        `test/unit/protocolValidate.test.ts`.)'
+      - "If a `run` target names an action that the `describe` does not declare,
+        or one whose `scope` differs from `place`, then `actionTargetErrors` shall
+        return a message for that target. (Test:
+        `test/unit/protocolValidate.test.ts`.)"
+      - "If a `page` target names no `repo.page` or `nav.page` contribution in the
+        `describe`, then `actionTargetErrors` shall return a message for that
+        target. (Test: `test/unit/protocolValidate.test.ts`.)"
+      - "If a preset `input` holds a field id that the named action does not
+        declare, a value whose JSON type differs from what its field kind takes,
+        or a `select` value that is not one of the field's options, then
+        `actionTargetErrors` shall return a message for that target. (Test:
+        `test/unit/protocolSchemas.test.ts` with
+        `protocol/fixtures/v1/invalid/targets.preset-undeclared-field.json`,
+        `targets.preset-wrong-type.json` and
+        `targets.preset-select-outside-options.json`.)"
+      - "When a preset `input` holds only a subset of the action's declared
+        fields, each with a valid value, `actionTargetErrors` shall return no
+        message for that target. (Test: `test/unit/protocolSchemas.test.ts` with
+        `protocol/fixtures/v1/valid/targets.preset-partial.json`.)"
+      - "Each `targets.*.json` fixture shall hold `describe`, `place` and
+        `actions` keys, and `test/unit/protocolSchemas.test.ts` shall run
+        `actionTargetErrors` on each one, with no message for the fixtures under
+        `valid/` and at least one for those under `invalid/`. (Test:
+        `test/unit/protocolSchemas.test.ts`.)"
+      - 'If a `run` target with repo scope appears where `place` is `"none"`, then
+        `actionTargetErrors` shall return a message. (Test:
+        `test/unit/protocolSchemas.test.ts` with
+        `protocol/fixtures/v1/invalid/targets.repo-action-on-nav-page.json`.)'
+      - "`protocol/validate.mjs` shall export `describeErrors(describe)`, which
+        returns a message for each `select` input whose `default` is not one of
+        its options. (Test: `test/unit/protocolSchemas.test.ts` with
+        `protocol/fixtures/v1/invalid/describe.select-default-not-option.json`.)"
+      - "`protocol/validate.d.mts` shall declare the types of `actionTargetErrors`
+        and `describeErrors`. (Check: `pnpm run typecheck`.)"
+    outOfScope:
+      - The task shall not call the new checks from the runner, the job poller or
+        IPC. T-154 and T-155 do this.
+      - The task shall not call the new checks from `protocol/plugin-check`. T-177
+        does this.
+      - The task shall not remove `src/main/plugins/actionTargets.ts`. T-154 makes
+        it use the new check.
+    risk: medium
+    estimate: M
+  - id: T-154
+    status: todo
+    title: Validate page statuses, card statuses and done next steps in main with
+      the new schema and target checks
+    description: Make the main process validate a v1 `repo.page` or `nav.page`
+      status against `page-status.schema.json`, and keep `status.schema.json` for
+      a `repo.card` status. Check every action target and every `done` event's
+      next steps with `actionTargetErrors`, and check each `describe` with
+      `describeErrors`, from `protocol/validate.mjs`. Plugin output is hostile, so
+      a failed check makes the whole output an error result (ADR-0047 clause 11).
+      This task trusts T-152 and T-153 for the schemas and checks.
+    requirementIds:
+      - R-145
+      - R-146
+      - R-147
+      - R-148
+      - R-149
+      - R-103
+    adrRefs:
+      - ADR-0061
+      - ADR-0047
+      - ADR-0055
+      - ADR-0057
+    dependsOn:
+      - T-153
+    acceptanceCriteria:
+      - "When a v1 plugin's `status` runs for a `repo.page` or `nav.page`
+        contribution, `src/main/plugins/runner.ts` shall validate the output
+        against `page-status.schema.json`, and for a `repo.card` contribution
+        against `status.schema.json`. (Test: `test/unit/pluginRunner.test.ts` with
+        8 actions on a page view passing and 3 actions on a card view failing with
+        `SCHEMA`.)"
+      - "While a plugin is a version 0 plugin, `src/main/plugins/runner.ts` shall
+        validate every status against the version 0 `status.schema.json`, as it
+        does today. (Test: `test/unit/pluginV0Compat.test.ts`.)"
+      - '`src/main/plugins/actionTargets.ts` shall call `actionTargetErrors` from
+        `protocol/validate.mjs`, with `place` `"repo"` for `repo.card` and
+        `repo.page` and `"none"` for `nav.page`, and shall keep no separate scope
+        or id check of its own. (Test: `test/unit/pluginRunner.test.ts`.)'
+      - "If a status action's target fails `actionTargetErrors`, then
+        `src/main/plugins/runner.ts` shall return a `SCHEMA` failure and give no
+        part of the output to the renderer. (Test:
+        `test/unit/pluginRunner.test.ts` with a preset input that holds an
+        undeclared field.)"
+      - "If a `describe` fails `describeErrors`, then `src/main/plugins/runner.ts`
+        shall return a `SCHEMA` failure for that `describe`. (Test:
+        `test/unit/pluginRunner.test.ts`.)"
+      - "When `src/main/plugins/jobPoller.ts` gets a `done` event with
+        `nextSteps`, it shall check them with `actionTargetErrors` against the
+        plugin's latest validated `describe`, with `place` `\"repo\"` for a job
+        with a repo and `\"none\"` for a job with no repo. (Test:
+        `test/unit/jobPoller.test.ts`.)"
+      - "If a `done` event's `nextSteps` fail the check, then
+        `src/main/plugins/jobPoller.ts` shall treat the whole `events` output as a
+        `SCHEMA` failure, as for any other invalid `events` output, and apply no
+        event from it. (Test: `test/unit/jobPoller.test.ts`.)"
+      - "When a valid `done` event has `nextSteps`,
+        `src/main/plugins/jobPoller.ts` shall pass them to the renderer with the
+        event. (Test: `test/unit/jobPoller.test.ts`.)"
+      - "`src/shared/types.ts` shall type an action target as `{ page: string } |
+        { run: string; input?: Record<string, string | number | boolean> }` and
+        the `done` event with an optional `nextSteps` list of actions. (Check:
+        `pnpm run typecheck`.)"
+      - "When a v1 plugin returns outputs that use none of the four additions, the
+        existing tests in `test/unit/pluginRunner.test.ts` and
+        `test/unit/jobPoller.test.ts` shall pass unchanged. (Test:
+        `test/unit/pluginRunner.test.ts`, `test/unit/jobPoller.test.ts`.)"
+    outOfScope:
+      - The task shall not change how `run` spawns or merges preset input. T-155
+        does this.
+      - The task shall not draw page actions or next steps in the renderer. T-156
+        does this.
+      - The task shall not save `nextSteps` in `jobs.json`, because R-126 saves
+        only the outcome and summary of a `done` event, so a job from an earlier
+        session shows no next steps.
+    risk: high
+    estimate: M
+  - id: T-155
+    status: todo
+    title: Check preset input again in main before run, merge it with the form
+      values and pass one --input argument
+    description: Let the `run` IPC request carry the preset input of the pressed
+      button as its own `presetInput` part, apart from the user's form values.
+      Main checks the preset input again against the latest validated `describe`
+      before the spawn, because the `describe` can change after the status was
+      returned. Only main merges a checked preset input with the form values and
+      passes them as one argv element, because preset input is hostile plugin
+      output. This task trusts `actionTargetErrors` from T-153 and the existing
+      job runner and pool.
+    requirementIds:
+      - R-147
+      - R-124
+      - R-103
+    adrRefs:
+      - ADR-0061
+      - ADR-0057
+      - ADR-0047
+    dependsOn:
+      - T-154
+    acceptanceCriteria:
+      - "The `run` IPC request in `src/main/plugins/pluginIpc.ts` and
+        `src/preload/preload.ts` shall take the form values as `input` and an
+        optional `presetInput` object as a separate part. (Check: `pnpm run
+        typecheck`; Test: `test/unit/pluginJobs.test.ts`.)"
+      - "If the action id of a `run` request is not declared in the plugin's
+        latest validated `describe`, then `src/main/plugins/pluginIpc.ts` shall
+        return `STALE` and spawn no process. (Test:
+        `test/unit/pluginJobs.test.ts`.)"
+      - "If a request's `presetInput` no longer fits the action's declared fields
+        in the latest validated `describe`, then `src/main/plugins/pluginIpc.ts`
+        shall return `STALE` and spawn no process, for a removed field, a field
+        whose kind changed and a removed `select` option. (Test:
+        `test/unit/pluginJobs.test.ts` with one case for each.)"
+      - "When `presetInput` passes the check, `src/main/plugins/pluginIpc.ts`
+        shall merge it with the form values `input` and keep the preset value
+        where both name the same field. (Test: `test/unit/pluginJobs.test.ts`.)"
+      - "When the merged values are not empty, the runner shall get them as
+        exactly one argv element after `--input`, equal to `JSON.stringify` of the
+        merged object. (Test: `test/unit/pluginJobs.test.ts` with a value that
+        holds spaces, quotes and `--repo`.)"
+      - "If the merged values do not fill every declared field of the action, then
+        `src/main/plugins/pluginIpc.ts` shall return a failure and spawn no
+        process. (Test: `test/unit/pluginJobs.test.ts`.)"
+      - "When a `run` request has no `presetInput`,
+        `src/main/plugins/pluginIpc.ts` shall spawn with the same argv as before
+        this task. (Test: `test/unit/pluginJobs.test.ts`.)"
+    outOfScope:
+      - The task shall not change the dialog in the renderer. T-167 does this.
+      - The task shall not change `DUPLICATE` handling or the job pool limit,
+        which T-126 and T-130 own.
+      - The task shall not open the job page after `run` returns. Another call
+        plans R-154.
+    risk: high
+    estimate: M
+  - id: T-156
+    status: todo
+    title: Draw page status actions above the primitives and done next steps under
+      the job result
+    description: Draw the actions of a `repo.page` or `nav.page` status as buttons
+      above the page's primitives. Draw a `done` event's next steps as buttons
+      under the job's result. Both use the existing `PluginActionButton`, the
+      button component of the card slot, so a page target opens its page and a
+      `run` target uses the existing run flow with its preset input. This task
+      trusts that main gives only checked actions (T-154).
+    requirementIds:
+      - R-148
+      - R-150
+      - R-103
+    adrRefs:
+      - ADR-0062
+      - ADR-0049
+      - ADR-0058
+    dependsOn:
+      - T-154
+      - T-155
+    acceptanceCriteria:
+      - "When a `repo.page` status has actions,
+        `src/renderer/plugins/PluginRepoPage.tsx` shall draw one
+        `PluginActionButton` for each action, in the order of the output, above
+        the `PluginView` primitives. (Test: `test/unit/pluginPage.test.tsx` with 8
+        actions.)"
+      - "When a `nav.page` status has actions,
+        `src/renderer/plugins/PluginNavPage.tsx` shall draw one
+        `PluginActionButton` for each action, in the order of the output, above
+        the `PluginView` primitives. (Test: `test/unit/pluginPage.test.tsx`.)"
+      - "When a page status has no `actions` key, the page shall draw no action
+        button row. (Test: `test/unit/pluginPage.test.tsx`.)"
+      - "When a job's `done` event with `nextSteps` arrives in this session,
+        `src/renderer/plugins/JobThreadPage.tsx` shall draw one
+        `PluginActionButton` for each next step under the job's outcome and
+        summary. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "When a job opens that finished in an earlier session,
+        `src/renderer/plugins/JobThreadPage.tsx` shall draw no next-step buttons.
+        (Test: `test/unit/jobPages.test.tsx`.)"
+      - "When the user presses a page action or next step with a `run` target and
+        preset input, the renderer shall send the target's preset input as
+        `presetInput` in the `run` request, apart from the form values. (Test:
+        `test/unit/pluginActions.test.tsx`.)"
+      - "If a `run` or page-open request from one page action or next step returns
+        `STALE`, then the renderer shall show `PluginErrorCard` with the message
+        in place of only the pressed button, keep the other buttons of the row and
+        start nothing. (Test: `test/unit/pluginPage.test.tsx` with 3 actions and
+        one `STALE` reply.)"
+      - "Each button label shall render as React text and never as HTML. (Check:
+        `pnpm test` with the existing plugin view lint rules from T-107.)"
+    outOfScope:
+      - The task shall not change the dialog contents or the `select` default.
+        T-167 does this.
+      - The task shall not reorder the job page into the R-155 layout or add
+        History. Another call plans this.
+      - The task shall not change the `repo.card` slot or its 2-action limit.
+        ADR-0062 tasks from another call change the slot.
+      - The task shall not move `repo.page` into tabs on a repo page. Another call
+        plans R-158.
+    risk: medium
+    estimate: M
+  - id: T-157
+    status: todo
+    title: Job selectors for the Jobs view groups and the waiting count
+    description: "Add selectors to `src/renderer/selectors/jobList.ts` that put
+      every job in the renderer jobs store into three groups: Waiting for you,
+      Running and Finished. Add a waiting count selector that the Jobs nav count
+      and the Repos view line both use. The selectors trust the jobs store and the
+      plugin store as they are today. No component sorts or counts jobs itself
+      (ADR-0064 clause 3)."
+    requirementIds:
+      - R-151
+      - R-152
+      - R-153
+    adrRefs:
+      - ADR-0064
+      - ADR-0057
+      - ADR-0058
+    dependsOn:
+      - T-136
+    acceptanceCriteria:
+      - "The `selectJobGroups` function in `src/renderer/selectors/jobList.ts`
+        shall return three groups in the order Waiting for you, Running, Finished,
+        and the groups shall hold the jobs of every repo and the jobs with no
+        repo. (Test: `src/renderer/selectors/jobList.test.ts`.)"
+      - "The `selectJobGroups` function shall put a job with state `waiting` in
+        Waiting for you, a job with state `running` or `cancelling` in Running,
+        and a job with any finished state in Finished. (Test:
+        `src/renderer/selectors/jobList.test.ts`.)"
+      - "The `selectJobGroups` function shall order each group by newest
+        `startedAt` first, and shall order jobs with the same `startedAt` by key.
+        (Test: `src/renderer/selectors/jobList.test.ts`.)"
+      - "When a job's plugin is not enabled, the `selectJobGroups` function shall
+        keep the job in its group with `needsReview` set to true. (Test:
+        `src/renderer/selectors/jobList.test.ts`.)"
+      - "When the jobs store holds no jobs, the `selectJobGroups` function shall
+        return the three groups, each with an empty list. (Test:
+        `src/renderer/selectors/jobList.test.ts`.)"
+      - "The `selectWaitingCount` function in `src/renderer/selectors/jobList.ts`
+        shall return the number of jobs with state `waiting` whose plugin is
+        enabled, over every repo and no repo. (Test:
+        `src/renderer/selectors/jobList.test.ts`.)"
+      - "If a waiting job's plugin is not enabled, then the `selectWaitingCount`
+        function shall not count that job. (Test:
+        `src/renderer/selectors/jobList.test.ts`.)"
+      - "The existing `selectJobList`, `selectWaitingJobs` and
+        `selectRunningJobKeys` functions shall return the same results as before
+        for the existing cases. (Test: `src/renderer/selectors/jobList.test.ts`.)"
+    outOfScope:
+      - The task shall not render any view or count. T-158 adds the Jobs view, and
+        T-159 adds the nav count and the Repos line.
+      - The task shall not change the `repo.card` slot order. The slot task for
+        item 12 in another batch does that.
+      - The task shall not change the repo Jobs tab list. The repo page task for
+        item 14 in another batch does that.
+    risk: low
+    estimate: S
+  - id: T-158
+    status: todo
+    title: Always show the Jobs nav entry, and list every job in the Jobs view in
+      three groups
+    description: Make the header always show a Jobs nav entry, and make the Jobs
+      view list every job the app holds in the three groups from T-157. Each row
+      shows the repo or "No repo", the action label, the open question or the
+      result, the start time and one Answer or Open button. The no-repo action
+      buttons stay at the bottom of the view. Update the T-142 and T-145 tests,
+      because R-101 and R-144 now allow the Jobs entry and Jobs view with no
+      plugin enabled.
+    requirementIds:
+      - R-151
+      - R-152
+      - R-101
+      - R-144
+    adrRefs:
+      - ADR-0064
+      - ADR-0049
+      - ADR-0056
+      - ADR-0057
+      - ADR-0017
+    dependsOn:
+      - T-157
+      - T-142
+      - T-145
+    acceptanceCriteria:
+      - "The app header in `src/renderer/App.tsx` shall always render a Jobs nav
+        button: with no plugin enabled, with only version 0 plugins enabled, and
+        with a version 1 plugin enabled. (Test: `src/renderer/App.test.tsx`.)"
+      - "When the user presses the Jobs nav button, the app shall show the Jobs
+        view with the headings Waiting for you, Running and Finished in that
+        order. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "While the jobs store holds no jobs, the Jobs view shall show the three
+        group headings with no rows. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "The Jobs view shall list one row for each job in each group from
+        `selectJobGroups`, in the selector's order, for the jobs of every repo and
+        for the jobs with no repo. (Test: `test/unit/jobPages.test.tsx`.)"
+      - 'Each Jobs view row shall show the repo name from the latest scan, or "No
+        repo" for a job with no repo. (Test: `test/unit/jobPages.test.tsx`.)'
+      - "If a job's repo realpath is not in the latest scan, then its row shall
+        show the last path segment of the stored realpath. (Test:
+        `test/unit/jobPages.test.tsx`.)"
+      - "Each Jobs view row shall show the action label from the plugin's
+        describe, or the action id if the plugin no longer declares that action.
+        (Test: `test/unit/jobPages.test.tsx`.)"
+      - "Each Jobs view row shall show the open decision's title for a waiting
+        job, the saved outcome and summary for a finished job, and the start time
+        from `startedAt`. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "Each Jobs view row shall have exactly one button, labelled Answer for a
+        waiting job and Open for any other job, and a press on it shall open that
+        job's page. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "If the job of a pressed Answer or Open button is pruned before its page
+        opens, then the job page shall show the `PluginErrorCard` for the `STALE`
+        reply and shall send no `answer` call. (Test:
+        `test/unit/jobPages.test.tsx`.)"
+      - "Where an enabled plugin declares actions with no-repo scope, the Jobs
+        view shall show their buttons below the Finished group. (Test:
+        `test/unit/jobPages.test.tsx`.)"
+      - "While no plugin or only version 0 plugins are enabled, the app shall
+        render the Jobs nav entry, shall render no job badge in any `repo.card`
+        slot, and shall make no `runAction`, `answer`, `cancel` or `message` call.
+        (Test: `src/renderer/__tests__/pluginV0Compat.test.tsx`, updated from
+        T-145.)"
+      - "When the user opens the Jobs view with default settings, the app shall
+        start no plugin or login shell process and shall not create `jobs.json` in
+        userData. (Test: `e2e/readonly-offline.spec.ts`, the T-142 case updated to
+        expect one Jobs entry in the header.)"
+      - "The `e2e/readonly-offline.spec.ts` default-settings case that checks for
+        no plugin slot or nav entry shall expect the Jobs nav entry and no other
+        plugin nav entry. (Test: `e2e/readonly-offline.spec.ts`.)"
+      - "While the scan loads and ends with default settings, the header with the
+        Jobs nav entry shall keep its height. (Test: `e2e/layoutShift.spec.ts`.)"
+      - "Every new style value in the Jobs view shall come from the design tokens.
+        (Check: `pnpm run lint:styles` and `pnpm run lint:vars`.)"
+    outOfScope:
+      - The task shall not add the waiting count on the Jobs button or the Repos
+        view line. T-159 does that.
+      - The task shall not change the job page layout, breadcrumb or History. The
+        job page tasks for items 9 to 11 in another batch do that.
+      - The task shall not change the repo Jobs tab, add the repo page, or decide
+        if the repo page shows a Jobs tab with no version 1 plugin enabled. The
+        repo page task for item 14 in another batch does that.
+      - The task shall not change the card's Jobs control. The slot task for item
+        12 in another batch does that.
+      - The task shall not add job polling or `jobs.json` writes while no version
+        1 plugin is enabled, because R-144 forbids it.
+      - The task shall not open the job page after a run. T-168 does that.
+    risk: medium
+    estimate: M
+  - id: T-159
+    status: todo
+    title: Waiting count on the Jobs nav button and a waiting line above the Repos list
+    description: Show the count of jobs that wait for the user on the Jobs nav
+      button. Show the line "N jobs are waiting for your answer" above the Repos
+      list, with a button that opens Jobs. Both read `selectWaitingCount` from
+      T-157, so they always agree. Neither shows when the count is 0.
+    requirementIds:
+      - R-153
+    adrRefs:
+      - ADR-0064
+      - ADR-0017
+      - ADR-0019
+    dependsOn:
+      - T-157
+      - T-158
+    acceptanceCriteria:
+      - 'While `selectWaitingCount` returns N greater than 0, the Jobs nav button
+        in `src/renderer/App.tsx` shall show N in a count element with
+        `data-testid="jobs-waiting-count"`. (Test: `src/renderer/App.test.tsx`.)'
+      - "While `selectWaitingCount` returns 0, the Jobs nav button shall show no
+        count element. (Test: `src/renderer/App.test.tsx`.)"
+      - 'While N is 2 or more, the Repos view shall show the line "N jobs are
+        waiting for your answer" above the repo list, and while N is 1 it shall
+        show "1 job is waiting for your answer". (Test:
+        `src/renderer/components/RepoList.test.tsx`.)'
+      - "While `selectWaitingCount` returns 0, the Repos view shall show no
+        waiting line. (Test: `src/renderer/components/RepoList.test.tsx`.)"
+      - "When the user presses the Open Jobs button on the waiting line, the app
+        shall show the Jobs view. (Test: `src/renderer/App.test.tsx`.)"
+      - "When a waiting job changes to `running` or a finished state in the jobs
+        store, the nav count and the waiting line shall both show the new count.
+        (Test: `src/renderer/App.test.tsx`.)"
+      - "The nav count and the waiting line shall show the same number for one
+        store state, taken from `selectWaitingCount`. (Test:
+        `src/renderer/App.test.tsx`; the count itself is covered in
+        `src/renderer/selectors/jobList.test.ts`.)"
+      - "When the app shows the count and the waiting line with default settings,
+        the app shall start no plugin or shell process and shall write no file.
+        (Test: `e2e/readonly-offline.spec.ts`, default settings case.)"
+      - "Every new style value for the count and the waiting line shall come from
+        the design tokens. (Check: `pnpm run lint:styles` and `pnpm run
+        lint:vars`.)"
+    outOfScope:
+      - The task shall not change the `repo.card` slot or its amber edge. The slot
+        task for item 12 in another batch does that.
+      - The task shall not change the Jobs view rows. T-158 does that.
+      - The task shall not add a system notification or Dock badge, because no
+        requirement asks for one.
+    risk: low
+    estimate: S
+  - id: T-160
+    status: todo
+    title: Keep a capped History audit list and a last-opened time on each job
+      record in jobs.json
+    description: Add a `history` object (`{ entries, dropped }`) and a
+      `lastOpenedAt` time to each job record that
+      `src/main/persistence/jobStore.ts` writes to jobs.json, as ADR-0063 clause 1
+      says. Add one store call, `applyEventBatch`, that applies the state,
+      outcome, summary and History entries of an `events` batch in one queued
+      write. Keep `appendHistory` for user calls that change no state. This task
+      changes only the store and the shared record type, and trusts its callers to
+      give it entries from validated events or successful user calls only
+      (ADR-0063 clause 5).
+    requirementIds:
+      - R-126
+      - R-156
+      - R-157
+      - R-136
+    adrRefs:
+      - ADR-0063
+      - ADR-0056
+      - ADR-0004
+    dependsOn:
+      - T-125
+    acceptanceCriteria:
+      - "The `JobRecord` type in `src/shared/types.ts` shall hold the ADR-0056
+        clause 3 fields plus exactly two more fields: `history` (`{ entries:
+        JobHistoryEntry[]; dropped: number }`) and `lastOpenedAt` (`number |
+        null`), and the record that `src/main/persistence/jobStore.ts` writes
+        shall hold no other top-level fields. (Test:
+        `test/unit/jobStore.test.ts`.)"
+      - "The `JobHistoryEntry` type in `src/shared/types.ts` shall have an `actor`
+        of `you`, `plugin` or `app`, a `kind` of `start`, `log`, `message`,
+        `question`, `answer`, `cancel` or `end`, and a `data` object typed for
+        each kind. (Test: `test/unit/jobStore.test.ts`.)"
+      - "The `you` and `app` entries shall carry an `at` app-clock time in
+        milliseconds, and the `plugin` entries shall carry a `pluginTime` string
+        for display and no `at`. (Test: `test/unit/jobStore.test.ts`.)"
+      - "The `start` entry data shall hold the input as an ordered list of `{
+        label, value }` string pairs, the `question` entry data shall hold the
+        decision id, title, options, summary and detail, the `answer` entry data
+        shall hold the decision id, the question title, the choice and the notes,
+        and the `end` entry data shall hold the outcome. (Test:
+        `test/unit/jobStore.test.ts`.)"
+      - "When `appendHistory` or `applyEventBatch` gets an entry with a field that
+        its kind's type does not have, such as `pid` or `raw`, the
+        `src/main/persistence/jobStore.ts` module shall write the entry without
+        that field. (Test: `test/unit/jobStore.test.ts`.)"
+      - "The `src/main/persistence/jobStore.ts` module shall export
+        `HISTORY_LIMIT` with the value 200. (Test: `test/unit/jobStore.test.ts`.)"
+      - "When an `appendHistory` or `applyEventBatch` call makes `history.entries`
+        hold more than `HISTORY_LIMIT` entries, the
+        `src/main/persistence/jobStore.ts` module shall drop `log` and `message`
+        entries oldest first, keep every `start`, `question`, `answer`, `cancel`
+        and `end` entry, and add the number dropped to `history.dropped`. (Test:
+        `test/unit/jobStore.test.ts`.)"
+      - "When a `plugin` entry holds a text value longer than the exported
+        `HISTORY_TEXT_LIMIT` constant, the `src/main/persistence/jobStore.ts`
+        module shall store that value cut to `HISTORY_TEXT_LIMIT` characters.
+        (Test: `test/unit/jobStore.test.ts`.)"
+      - "When one `appendHistory` call gets several entries for one job, the
+        `src/main/persistence/jobStore.ts` module shall make exactly one atomic
+        write inside its write queue, keep the entries in call order and change no
+        state, outcome or summary on the record. (Test:
+        `test/unit/jobStore.test.ts`.)"
+      - "When `applyEventBatch(key, { state, outcome, summary, entries })` names a
+        record in jobs.json, with each of `state`, `outcome` and `summary`
+        optional, the `src/main/persistence/jobStore.ts` module shall set the
+        given state, outcome and summary, append the entries in call order, make
+        exactly one atomic write inside its write queue and return `OK`. (Test:
+        `test/unit/jobStore.test.ts`, with a batch that sets `waiting` and adds a
+        `question` entry, and a batch that sets `done` with an outcome and summary
+        and adds plugin entries and an `app` `end` entry, each asserting exactly
+        one write.)"
+      - "When `markOpened(key, at)` names a record in jobs.json, the
+        `src/main/persistence/jobStore.ts` module shall set that record's
+        `lastOpenedAt` to `at` in one queued write and return `OK`. (Test:
+        `test/unit/jobStore.test.ts`.)"
+      - "If `appendHistory`, `applyEventBatch` or `markOpened` names a key that
+        jobs.json no longer holds, such as a record pruned after it was listed,
+        then the `src/main/persistence/jobStore.ts` module shall return `STALE`
+        and write nothing. (Test: `test/unit/jobStore.test.ts`.)"
+      - "When jobs.json holds a record written before this task with no `history`
+        or `lastOpenedAt`, the `src/main/persistence/jobStore.ts` module shall
+        load it with `{ entries: [], dropped: 0 }` and `null`. (Test:
+        `test/unit/jobStore.test.ts`.)"
+      - "When pruning removes a finished record, the
+        `src/main/persistence/jobStore.ts` module shall remove its history with it
+        and keep the last 20 finished records per repo as before. (Test:
+        `test/unit/jobStore.test.ts`.)"
+    outOfScope:
+      - The task shall not append entries from `run`, `answer`, `cancel`,
+        `message` or `events`, or call `applyEventBatch` from the poller, because
+        T-161 connects those callers.
+      - The task shall not add an IPC channel for the last-opened time, because
+        T-161 adds it.
+      - The task shall not render History, because T-163 does it.
+      - The task shall not create jobs.json when no version 1 plugin is enabled,
+        because ADR-0063 clause 9 allows only the `lastOpenedAt` write to a record
+        that an existing jobs.json already holds.
+    risk: high
+    estimate: M
+  - id: T-161
+    status: todo
+    title: Append History entries from user calls and validated events, and set the
+      last-opened time over IPC
+    description: Make `src/main/plugins/pluginIpc.ts` append History entries for
+      successful user calls through the T-160 `appendHistory` call. Make
+      `src/main/plugins/jobPoller.ts` apply each validated `events` batch through
+      one T-160 `applyEventBatch` call, so one applied batch makes one write
+      (ADR-0063 clause 5). Add an IPC request that sets a job's last-opened time.
+      Plugin event text is hostile, so only events that passed the version 1
+      schema check become entries, and the start entry uses the merged input that
+      T-155 checks in main.
+    requirementIds:
+      - R-126
+      - R-156
+      - R-157
+      - R-136
+      - R-144
+    adrRefs:
+      - ADR-0063
+      - ADR-0061
+      - ADR-0056
+      - ADR-0057
+      - ADR-0055
+    dependsOn:
+      - T-160
+      - T-155
+    acceptanceCriteria:
+      - "When a user-pressed `run` returns a job id, the
+        `src/main/plugins/pluginIpc.ts` module shall append one `you` `start`
+        entry whose input pairs use each declared field's label and the sent
+        value, with a `select` value shown as its option label. (Test:
+        `test/unit/pluginJobs.test.ts`.)"
+      - "If `run`, `answer`, `cancel` or `message` returns an error, then the
+        `src/main/plugins/pluginIpc.ts` module shall append no entry. (Test:
+        `test/unit/pluginJobs.test.ts`.)"
+      - "When `answer` succeeds, the `src/main/plugins/pluginIpc.ts` module shall
+        append one `you` `answer` entry with the decision id, the question title
+        from the job's open decision, the choice and the notes. (Test:
+        `test/unit/pluginJobs.test.ts`.)"
+      - "When `cancel` succeeds, the `src/main/plugins/pluginIpc.ts` module shall
+        append one `you` `cancel` entry. (Test: `test/unit/pluginJobs.test.ts`.)"
+      - "When `message` succeeds, the `src/main/plugins/pluginIpc.ts` module shall
+        append one `you` `message` entry with the text the user sent, as ADR-0063
+        clause 5 says. (Test: `test/unit/pluginJobs.test.ts`.)"
+      - "When an `events` batch passes the version 1 schema check, the
+        `src/main/plugins/jobPoller.ts` module shall make exactly one
+        `applyEventBatch` call for it, holding the batch's new state, outcome and
+        summary, if any, and one `plugin` `log` entry for each log line, one
+        `plugin` `message` entry for each plugin message and one `plugin`
+        `question` entry for each decision, in event order. (Test:
+        `test/unit/jobPoller.test.ts`.)"
+      - "When a validated `events` batch holds a `done` event, the
+        `src/main/plugins/jobPoller.ts` module shall put the event's outcome and
+        summary and one `app` `end` entry with the event's outcome, after the
+        batch's plugin entries, in that batch's one `applyEventBatch` call. (Test:
+        `test/unit/jobPoller.test.ts`.)"
+      - "For each applied `events` batch, including a `done` that sets outcome and
+        summary and a decision that sets `waiting`, the
+        `src/main/plugins/jobPoller.ts` module shall make no jobStore write other
+        than its one `applyEventBatch` call. (Test: `test/unit/jobPoller.test.ts`,
+        asserting one jobStore write per batch.)"
+      - "If an `events` batch fails the schema check, then the
+        `src/main/plugins/jobPoller.ts` module shall append no entry and write no
+        state for that batch. (Test: `test/unit/jobPoller.test.ts`.)"
+      - "When the renderer sends the new `jobs:markOpened` request with a plugin
+        path and job id, the `src/main/plugins/pluginIpc.ts` module shall call
+        `markOpened` with the app clock time and return its result. (Test:
+        `test/unit/pluginIpc.test.ts`.)"
+      - "If a `jobs:markOpened` request names a plugin path or job id that
+        jobs.json no longer holds, then the `src/main/plugins/pluginIpc.ts` module
+        shall return `STALE` and write no file. (Test:
+        `test/unit/pluginIpc.test.ts`.)"
+      - "The `src/preload/preload.ts` file shall expose `markJobOpened(pluginPath,
+        jobId)`, which sends `jobs:markOpened`. (Test:
+        `test/unit/pluginIpc.test.ts`.)"
+      - "When the renderer opens a job that finished in an earlier session, the
+        `src/main/plugins/pluginIpc.ts` module shall return the saved record with
+        its history and make no `events` call. (Test:
+        `test/unit/pluginJobs.test.ts`.)"
+      - "While no plugin or only version 0 plugins are enabled, the app shall not
+        create jobs.json, and shall write an existing jobs.json only for a
+        `jobs:markOpened` request that names a record it already holds, as
+        ADR-0063 clause 9 says. (Test: `e2e/readonly-offline.spec.ts` with default
+        settings, unchanged, and `test/unit/pluginIpc.test.ts` with only a version
+        0 plugin enabled and an existing jobs.json.)"
+    outOfScope:
+      - The task shall not change the stored record shape or the cap, because
+        T-160 owns them.
+      - The task shall not render History or call `markJobOpened` from the job
+        page, because T-163 and T-164 do that.
+      - The task shall not change the poller's timer or seq tracking.
+      - The task shall not change how preset input is checked or merged, because
+        T-155 owns that.
+    risk: high
+    estimate: M
+  - id: T-162
+    status: todo
+    title: Add a repo page with a breadcrumb and tabs, opened from the repo name on
+      a card
+    description: Create `src/renderer/views/RepoPage.tsx`, a shared
+      `src/renderer/components/Breadcrumb.tsx`, and a new test file
+      `src/renderer/views/RepoPage.test.tsx` beside
+      `src/renderer/views/OrphanedNotes.test.tsx`. Open the repo page when the
+      user clicks the repo name on a card, and show the repo's name, path, state,
+      one tab for each enabled plugin `repo.page` and a Jobs tab that always
+      shows. The breadcrumb replaces the Back controls of plugin pages and the job
+      list. The task trusts the ADR-0049 clause 14 page-open checks in main for
+      stale plugin paths and page ids.
+    requirementIds:
+      - R-158
+      - R-159
+      - R-104
+      - R-138
+      - R-144
+      - R-101
+    adrRefs:
+      - ADR-0064
+      - ADR-0049
+      - ADR-0019
+      - ADR-0017
+    dependsOn:
+      - T-158
+      - T-156
+    acceptanceCriteria:
+      - "When the user clicks the repo name on a card in
+        `src/renderer/components/repoCard/RepoCard.tsx`, the app shall open
+        `src/renderer/views/RepoPage.tsx` for that repo's realpath. (Test:
+        `src/renderer/components/repoCard/RepoCard.test.tsx`.)"
+      - "The repo name on a card shall be a `button` element with the repo name as
+        its accessible name. (Test:
+        `src/renderer/components/repoCard/RepoCard.test.tsx`.)"
+      - "The `Breadcrumb` component in `src/renderer/components/Breadcrumb.tsx`
+        shall render each part except the last as a button and the last part as
+        plain text. (Test: `src/renderer/views/RepoPage.test.tsx`, which this task
+        creates.)"
+      - "The repo page shall show a breadcrumb `Repos › <repo name>`, the repo
+        name as a heading, the `~` path, and the branch with the same upstream
+        state label that the card shows. (Test:
+        `src/renderer/views/RepoPage.test.tsx`, which this task creates.)"
+      - "When the user clicks `Repos` in the breadcrumb, the app shall show the
+        Repos view. (Test: `src/renderer/views/RepoPage.test.tsx`, which this task
+        creates.)"
+      - "While a version 1 plugin is enabled, the repo page shall show one tab for
+        each enabled plugin `repo.page` contribution that applies to the repo, in
+        plugin order, and a Jobs tab last. (Test:
+        `src/renderer/views/RepoPage.test.tsx`, which this task creates.)"
+      - "While only version 0 plugins are enabled, the repo page shall show one
+        tab for each applicable `repo.page` contribution and a Jobs tab last, and
+        the Jobs tab shall list only the jobs the app already holds. (Test:
+        `src/renderer/views/RepoPage.test.tsx`, which this task creates.)"
+      - "While no plugin is enabled, the repo page shall show the breadcrumb,
+        name, path, state and only the Jobs tab, and shall not call `openPage`.
+        (Test: `src/renderer/views/RepoPage.test.tsx`, which this task creates.)"
+      - "The Jobs tab shall list the repo's jobs from
+        `src/renderer/selectors/jobList.ts`: running and waiting first, then the
+        last 20 finished, with the newest first in each part. (Test:
+        `src/renderer/views/RepoPage.test.tsx`, which this task creates.)"
+      - "When a card's `{ \"page\": id }` action names a `repo.page`, the app
+        shall open the repo page with that plugin tab selected. (Test:
+        `src/renderer/views/RepoPage.test.tsx`, which this task creates.)"
+      - "When the user presses a card's Jobs control, the app shall open the repo
+        page with the Jobs tab selected. (Test:
+        `src/renderer/components/repoCard/RepoCard.test.tsx`.)"
+      - "If the repo page's realpath is missing from the latest scan, then the
+        repo page shall show the text `This repo is not in the last scan` and
+        shall not call any plugin. (Test: `src/renderer/views/RepoPage.test.tsx`,
+        which this task creates.)"
+      - "If `openPage` returns `STALE` for a tab, then the repo page shall show
+        `PluginErrorCard` in that tab. (Test:
+        `src/renderer/views/RepoPage.test.tsx`, which this task creates.)"
+      - "The `src/renderer/plugins/PluginRepoPage.tsx` and
+        `src/renderer/plugins/JobListPage.tsx` components shall render no Back
+        button, and their props shall have no `onBack`. (Test:
+        `test/unit/pluginPage.test.tsx` and `test/unit/jobPages.test.tsx`, with
+        the old Back assertions removed.)"
+      - "The `src/renderer/App.tsx` file shall have no `repoJobs` view. (Test:
+        `src/renderer/views/RepoPage.test.tsx`, which this task creates.)"
+    outOfScope:
+      - The task shall not change the job page or its breadcrumb, because T-164
+        does that.
+      - The task shall not change the card's plugin slot or the Jobs control
+        label, because T-166 does that.
+      - The task shall not add a breadcrumb to `nav.page` pages, because they are
+        top-level pages (R-104).
+      - The task shall not change the Jobs view groups, because T-158 owns them.
+      - The task shall not change how page status actions are drawn, because T-156
+        owns that.
+      - The task shall not add job polling or jobs.json writes while no version 1
+        plugin is enabled, because R-144 forbids it.
+    risk: medium
+    estimate: M
+  - id: T-163
+    status: todo
+    title: JobHistory component that shows a job's audit entries
+    description: Create `src/renderer/plugins/JobHistory.tsx`, which shows a job
+      record's `history.entries` in append order, each with a time, an actor and
+      what happened. The job page puts it last. Entry text from the plugin is
+      hostile, so it shows only as React text, except a question's summary and
+      detail, which use the ADR-0049 restricted Markdown `DocumentView`. The task
+      trusts the entry types from T-160 and takes the plugin's name from its
+      validated `describe`.
+    requirementIds:
+      - R-156
+      - R-157
+    adrRefs:
+      - ADR-0063
+      - ADR-0049
+      - ADR-0034
+      - ADR-0017
+    dependsOn:
+      - T-160
+    acceptanceCriteria:
+      - "The `JobHistory` component shall render one row for each entry in
+        `history.entries`, in append order, each with a time, an actor label and a
+        text for what happened. (Test: `test/unit/jobHistory.test.tsx`, new in
+        this task, next to `test/unit/threadBlock.test.tsx`.)"
+      - "The `JobHistory` component shall show the actor `you` as `You`, `plugin`
+        as the plugin's name from its validated `describe`, and `app` as `App`.
+        (Test: `test/unit/jobHistory.test.tsx`, new in this task, with a
+        bare-executable plugin that has no `dashboard-plugin.json`.)"
+      - "The `JobHistory` component shall show the `at` of a `you` or `app` entry
+        as a local time, and the `pluginTime` of a `plugin` entry as text with no
+        parse. (Test: `test/unit/jobHistory.test.tsx`, new in this task.)"
+      - "The `JobHistory` component shall show the `start` entry's input as label
+        and value pairs and no JSON text. (Test: `test/unit/jobHistory.test.tsx`,
+        new in this task.)"
+      - "The `JobHistory` component shall show a `question` entry's title and its
+        option labels, with a `Disclosure` that shows its summary and detail
+        through `DocumentView` when expanded. (Test:
+        `test/unit/jobHistory.test.tsx`, new in this task.)"
+      - "The `JobHistory` component shall show an `answer` entry as the question
+        title it replied to, the chosen option label and the notes as text. (Test:
+        `test/unit/jobHistory.test.tsx`, new in this task.)"
+      - "The `JobHistory` component shall show a `you` `message` entry with its
+        text, an `end` entry from `App` with its outcome, and `log` and `message`
+        entries from the plugin. (Test: `test/unit/jobHistory.test.tsx`, new in
+        this task.)"
+      - "When `history.dropped` is above 0, the `JobHistory` component shall show
+        the line `<n> older log entries were dropped` above the first kept log or
+        message entry. (Test: `test/unit/jobHistory.test.tsx`, new in this task.)"
+      - "If a plugin entry's text holds HTML such as `<img src=x
+        onerror=alert(1)>`, then the `JobHistory` component shall render it as
+        text and create no `img` element. (Test: `test/unit/jobHistory.test.tsx`,
+        new in this task.)"
+      - "When new entries are added, the `JobHistory` component shall add them
+        below the old rows and keep the old row elements in the DOM. (Test:
+        `test/unit/jobHistory.test.tsx`, new in this task.)"
+    outOfScope:
+      - The task shall not place `JobHistory` on the job page, because T-164 does
+        that.
+      - The task shall not store or append entries, because T-160 and T-161 do
+        that.
+      - The task shall not change `ThreadBlock`, which still shows a plugin's
+        `thread` primitive.
+    risk: high
+    estimate: M
+  - id: T-164
+    status: todo
+    title: Lay out the job page as breadcrumb, header, open question or progress or
+      result, then History
+    description: Change `src/renderer/plugins/JobThreadPage.tsx` and
+      `src/renderer/App.tsx` so the job page shows a breadcrumb, the action label
+      with a state badge, a context line, one main block and then `JobHistory`.
+      The raw record fields no longer lead the page, and a successful answer
+      removes the question panel. Opening the page sends `markJobOpened`, so the
+      card slot can stop the red failed badge. The task trusts T-161 for saved
+      History and T-156 for the next-step buttons under the result.
+    requirementIds:
+      - R-155
+      - R-159
+      - R-148
+      - R-133
+      - R-136
+      - R-138
+      - R-160
+      - R-144
+    adrRefs:
+      - ADR-0064
+      - ADR-0062
+      - ADR-0063
+      - ADR-0058
+      - ADR-0049
+    dependsOn:
+      - T-161
+      - T-162
+      - T-163
+      - T-168
+    acceptanceCriteria:
+      - "The job page shall render, in DOM order, the breadcrumb, a heading with
+        the action's label and a state badge, the line `on <repo name>, started
+        <time>`, one main block, and `JobHistory` last. (Test:
+        `test/unit/jobPages.test.tsx`.)"
+      - "Where a job has no repo, the job page shall show the context line `on No
+        repo, started <time>` and the breadcrumb `Jobs › <action label>`. (Test:
+        `test/unit/jobPages.test.tsx`.)"
+      - "The job page shall render no `Action`, `Input`, `State` or `Started`
+        field labels. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "While the job waits at a decision, the main block shall be a panel with
+        the heading `Waiting for your answer` that holds `DecisionBlock`. (Test:
+        `test/unit/decisionBlock.test.tsx`.)"
+      - "When an answer is sent, the job page shall keep the decision's buttons
+        disabled until the answer call returns or the job's next event arrives,
+        whichever comes first, as ADR-0064 clause 5 says. (Test:
+        `test/unit/decisionBlock.test.tsx`.)"
+      - "When an answer succeeds, the job page shall remove the question panel and
+        render no disabled option buttons. (Test:
+        `test/unit/decisionBlock.test.tsx`.)"
+      - "If an answer returns an error other than `STALE`, then the job page shall
+        keep the question panel, enable its buttons again and show the error, as
+        ADR-0064 clause 5 says in amending ADR-0058 clause 7. (Test:
+        `test/unit/decisionBlock.test.tsx`.)"
+      - "If an answer returns `STALE`, then the job page shall show
+        `PluginErrorCard` in the question panel and keep the decision's buttons
+        disabled, as ADR-0058 clause 15 says. (Test:
+        `test/unit/decisionBlock.test.tsx`.)"
+      - "While the job is running or cancelling, the main block shall be
+        `ProgressBlock`. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "When the job is done, failed or cancelled, the main block shall show the
+        outcome, the summary, and the `done` event's next-step buttons that T-156
+        draws, in that order. (Test: `test/unit/pluginPage.test.tsx`.)"
+      - "When a repo job page is opened from the Repos view or the repo page, the
+        breadcrumb shall read `Repos › <repo name> › Jobs › <action label>`, and
+        when it is opened from the Jobs view, the breadcrumb shall start with
+        `Jobs`. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "When the user clicks the repo name in the job page breadcrumb, the app
+        shall open that repo page, and when the user clicks the `Jobs` part after
+        the repo name, the app shall open the repo page with the Jobs tab
+        selected. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "When the job page opens, the renderer shall call `markJobOpened` once
+        and, on `OK`, set the job's `lastOpenedAt` in
+        `src/renderer/store/jobsStore.ts`. (Test:
+        `src/renderer/store/jobsStore.test.ts`.)"
+      - "While no plugin or only version 0 plugins are enabled, opening the page
+        of a job the app already holds shall still call `markJobOpened` once and
+        make no `events` call, as R-144 and ADR-0063 clause 9 allow. (Test:
+        `test/unit/jobPages.test.tsx`.)"
+      - "If `markJobOpened` returns `STALE`, then the job page shall show the text
+        `This job is no longer recorded` and make no `events` call. (Test:
+        `test/unit/jobPages.test.tsx`.)"
+      - "When the job finished in an earlier session, the job page shall render
+        its outcome, summary and History from the saved record and make no
+        `events` call. (Test: `test/unit/pluginJobs.test.ts`.)"
+      - "The job page shall render no Back button. (Test:
+        `test/unit/jobPages.test.tsx`.)"
+    outOfScope:
+      - The task shall not change how History entries are shown, because T-163
+        owns `JobHistory`.
+      - The task shall not change how next-step buttons are drawn or what they
+        run, because T-156 owns that.
+      - The task shall not change when the job page opens after `run`, because
+        T-168 owns that.
+      - The task shall not change the card slot, because T-166 does that.
+      - The task shall not change `ThreadBlock` or the plugin `thread` primitive.
+      - The task shall not change the repo page, because T-162 owns it.
+    risk: medium
+    estimate: M
+  - id: T-165
+    status: todo
+    title: Choose the repo.card slot content in one jobList selector
+    description: Add one function in `src/renderer/selectors/jobList.ts` that picks
+      the slot content for a repo. The order is a waiting job, then a job that
+      failed after it was last opened, then a running job, then the first
+      applicable plugin's badge (ADR-0062 clause 1). It also gives the items for
+      the `N more` control and the repo's job count, so components rank nothing
+      themselves. The task trusts `lastOpenedAt` and the `app` end entry's `at`
+      from T-160, which both use the app clock.
+    requirementIds:
+      - R-102
+      - R-134
+      - R-160
+    adrRefs:
+      - ADR-0062
+      - ADR-0063
+      - ADR-0058
+    dependsOn:
+      - T-157
+      - T-160
+    acceptanceCriteria:
+      - "When the repo has a waiting job from any enabled plugin, the
+        `selectCardSlot` function in `src/renderer/selectors/jobList.ts` shall
+        return `waiting` with the newest waiting job. (Test:
+        `src/renderer/selectors/jobList.test.ts`.)"
+      - "When no job waits, the `selectCardSlot` function shall return `failed`
+        with the newest job in state `failed` whose `app` `end` entry `at` is
+        later than its `lastOpenedAt`, or whose `lastOpenedAt` is `null`. (Test:
+        `src/renderer/selectors/jobList.test.ts`.)"
+      - "When no job waits and no job failed after it was last opened, the
+        `selectCardSlot` function shall return `running` with the newest running
+        or cancelling job. (Test: `src/renderer/selectors/jobList.test.ts`.)"
+      - "When no job matches, the `selectCardSlot` function shall return `badge`
+        with the first applicable plugin's card status, or `empty` when no plugin
+        applies. (Test: `src/renderer/selectors/jobList.test.ts`.)"
+      - "The `selectCardSlot` function shall return every other applicable plugin
+        and every other waiting, failed-since-opened and running job of the repo
+        in its `more` list, and no done, cancelled or already-opened failed job.
+        (Test: `src/renderer/selectors/jobList.test.ts`.)"
+      - "If a failed job's `history.entries` holds no `app` `end` entry, then the
+        `selectCardSlot` function shall not treat it as failed since it was last
+        opened. (Test: `src/renderer/selectors/jobList.test.ts`.)"
+      - "The `selectCardSlot` function shall not compare any `pluginTime` value.
+        (Test: `src/renderer/selectors/jobList.test.ts`, with a fixture whose
+        `pluginTime` is later than `lastOpenedAt` but whose end `at` is earlier.)"
+      - "The `repoJobCount` function in `src/renderer/selectors/jobList.ts` shall
+        return the number of job records the app holds for the repo, and 0 when it
+        holds none. (Test: `src/renderer/selectors/jobList.test.ts`.)"
+    outOfScope:
+      - The task shall not render the slot or the card, because T-166 does that.
+      - The task shall not change the Jobs view groups or the waiting count,
+        because T-157 owns them.
+    risk: low
+    estimate: S
+  - id: T-166
+    status: todo
+    title: Show the card slot's waiting, failed, running and badge states with their
+      buttons, N more and Jobs (N)
+    description: Change `src/renderer/plugins/PluginCardSlot.tsx` and
+      `src/renderer/components/repoCard/RepoCard.tsx` to show what
+      `selectCardSlot` returns. A waiting job shows a warning badge with Answer
+      and an amber card edge, a recently failed job shows a red badge with Open, a
+      running job shows Watch, and a badge shows a main and a secondary action.
+      Every state keeps the slot's height token. The task trusts T-165 for the
+      order and uses the `PluginActionButton` that T-156 uses.
+    requirementIds:
+      - R-102
+      - R-134
+      - R-160
+      - R-144
+      - R-101
+    adrRefs:
+      - ADR-0062
+      - ADR-0019
+      - ADR-0017
+      - ADR-0058
+    dependsOn:
+      - T-165
+      - T-156
+      - T-162
+    acceptanceCriteria:
+      - "While `selectCardSlot` returns `waiting`, the slot shall show a warning
+        badge with the text `<action label> waits at <decision title>` and an
+        `Answer` button that opens the job page. (Test:
+        `src/renderer/components/repoCard/RepoCard.test.tsx`.)"
+      - "While `selectCardSlot` returns `waiting`, the card shall use the same
+        amber edge token that a behind repo uses. (Test:
+        `src/renderer/components/repoCard/RepoCard.test.tsx`.)"
+      - "While `selectCardSlot` returns `failed`, the slot shall show a red badge
+        with the action label and an `Open` button that opens the job page. (Test:
+        `src/renderer/components/repoCard/RepoCard.test.tsx`.)"
+      - "While `selectCardSlot` returns `running`, the slot shall show the action
+        label and a `Watch` button that opens the job page. (Test:
+        `src/renderer/components/repoCard/RepoCard.test.tsx`.)"
+      - "While `selectCardSlot` returns `badge`, the slot shall show the plugin's
+        first `repo.card` action as the main button and its second action, if any,
+        as a secondary button beside it. (Test:
+        `src/renderer/components/repoCard/RepoCard.test.tsx`.)"
+      - "When the `more` list is not empty, the slot shall show a control labelled
+        `<N> more` that lists those plugins and jobs, and no `+N` text. (Test:
+        `src/renderer/components/repoCard/RepoCard.test.tsx`.)"
+      - "The card shall show a Jobs control outside the plugin slot that reads
+        `Jobs (<N>)` with the value of `repoJobCount`, whatever plugins are
+        enabled. (Test: `src/renderer/components/repoCard/RepoCard.test.tsx`.)"
+      - "While no plugin or only version 0 plugins are enabled, the card shall
+        show the `Jobs (<N>)` control with the count of jobs the app already holds
+        and no other job UI, and the slot shall look as it did before this task.
+        (Test: `src/renderer/__tests__/pluginV0Compat.test.tsx`, changed to expect
+        the Jobs control.)"
+      - "If a slot button's call returns `STALE`, then the slot shall show
+        `PluginErrorCard` in the slot's reserved space. (Test:
+        `src/renderer/components/repoCard/RepoCard.test.tsx`.)"
+      - "The slot shall render the `badge`, `waiting`, `failed` and `running`
+        states inside the same slot container element, whose height comes from the
+        existing slot height token. (Test:
+        `src/renderer/components/repoCard/RepoCard.test.tsx`.)"
+      - "When the example plugin's sample job goes from badge to running to
+        waiting, the card height shall not change. (Test:
+        `e2e/layoutShift.spec.ts`, with time emulated through the example plugin's
+        time scale or state file.)"
+    outOfScope:
+      - The task shall not rank jobs in a component, because `selectCardSlot` from
+        T-165 does that.
+      - The task shall not change the job page, because T-164 does that.
+      - The task shall not open the repo page from the repo name, because T-162
+        does that.
+      - The task shall not change how a pressed action opens its dialog or the job
+        page, because T-167 and T-168 own that.
+    risk: medium
+    estimate: M
+  - id: T-167
+    status: todo
+    title: Show preset input as read-only pairs in the action dialog and start a
+      select at its default
+    description: Change the action dialog so that the fields a preset input fills
+      show as read-only label and value pairs, and only the other fields stay in
+      the form. Make a `select` field with a `default` start at that value, and
+      keep Run disabled until every field has a value. Preset values are hostile
+      plugin output, so they render only as React text. The renderer does not
+      merge the preset input with the form values, because main checks it again
+      and merges it (T-155).
+    requirementIds:
+      - R-147
+      - R-149
+      - R-124
+    adrRefs:
+      - ADR-0062
+      - ADR-0061
+      - ADR-0049
+    dependsOn:
+      - T-155
+    acceptanceCriteria:
+      - "When the user presses an action whose target has preset input,
+        `src/renderer/plugins/PluginActionButton.tsx` shall open the dialog, also
+        when every declared field is preset. (Test:
+        `test/unit/pluginActions.test.tsx`.)"
+      - "While the dialog is open, it shall show each preset field as its declared
+        label and its value as text with no input control, and show the declared
+        fields with no preset value as form controls through
+        `src/renderer/plugins/PluginFields.tsx`. (Test:
+        `test/unit/pluginActions.test.tsx`.)"
+      - "When a preset value holds `<b>x</b>`, the dialog shall show the literal
+        text `<b>x</b>`. (Test: `test/unit/pluginActions.test.tsx`.)"
+      - "When a `select` input declares a `default`, the dialog's control for that
+        field shall start at the default value. (Test:
+        `test/unit/pluginActions.test.tsx`.)"
+      - "While any declared field has no form value and no preset value, the
+        dialog's Run button shall be disabled. (Test:
+        `test/unit/pluginActions.test.tsx`.)"
+      - "When the user presses Run, the renderer shall send one `run` request
+        whose `input` holds only the form values and whose `presetInput` holds the
+        target's preset input unchanged. (Test:
+        `test/unit/pluginActions.test.tsx`.)"
+      - "If the user closes the dialog, then the renderer shall send no `run`
+        request. (Test: `test/unit/pluginActions.test.tsx`.)"
+      - "When the user presses an action with no confirmation text, no input
+        fields and no preset input, the renderer shall request `run` with no
+        dialog, as before this task. (Test: `test/unit/pluginActions.test.tsx`.)"
+    outOfScope:
+      - The task shall not open the job page after `run` returns a job id. Another
+        call plans R-154.
+      - The task shall not change the main-process merge or recheck. T-155 does
+        this.
+      - The task shall not add defaults for `text` or other field kinds, because
+        R-149 covers `select` only.
+    risk: medium
+    estimate: M
+  - id: T-168
+    status: todo
+    title: Open the job page as soon as run returns a job id
+    description: "Change `PluginActionButton` so that a successful `run` opens that
+      job's page at once. A `DUPLICATE` reply opens the existing job's page and
+      starts nothing. This applies to every button that uses the component: the
+      card slot, the page actions from T-156 and the Jobs view actions from T-158.
+      The task trusts the action dialog from T-167, the request shape that T-155
+      sets, and the main-process duplicate check."
+    requirementIds:
+      - R-154
+      - R-124
+    adrRefs:
+      - ADR-0062
+      - ADR-0049
+      - ADR-0058
+    dependsOn:
+      - T-156
+      - T-167
+      - T-158
+    acceptanceCriteria:
+      - "When `runAction` returns ok with a job id,
+        `src/renderer/plugins/PluginActionButton.tsx` shall store the reply
+        through `runReplied` and then call `onOpenJob` with that job id. (Test:
+        `test/unit/pluginActions.test.tsx`.)"
+      - "When `runAction` returns `DUPLICATE` with a job id, the button shall call
+        `onOpenJob` with that job id and shall send no second `runAction`. (Test:
+        `test/unit/pluginActions.test.tsx`.)"
+      - "When an action has confirmation text or input fields, the button shall
+        send `runAction` and call `onOpenJob` only after the user presses Run in
+        the action dialog. (Test: `test/unit/pluginActions.test.tsx`.)"
+      - "When the user closes the action dialog, the button shall send no
+        `runAction` and shall call no `onOpenJob`. (Test:
+        `test/unit/pluginActions.test.tsx`.)"
+      - "If `runAction` returns an error other than `DUPLICATE`, then the button
+        shall show the `PluginErrorCard` and shall call no `onOpenJob`. (Test:
+        `test/unit/pluginActions.test.tsx`.)"
+      - "When the user presses a `run` action in a card slot, on a plugin page or
+        in the Jobs view and `runAction` returns a job id, the app shall show that
+        job's page. (Test: `src/renderer/App.test.tsx`, one case per place.)"
+      - "If the job id from a `DUPLICATE` reply is no longer in jobs.json when the
+        page opens, then the job page shall show the `PluginErrorCard` for the
+        `STALE` reply. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "If the button unmounts before `runAction` returns, then the app shall
+        store the job through `runReplied` and shall not change the view. (Test:
+        `test/unit/pluginActions.test.tsx`, with a deferred `runAction` promise.)"
+    outOfScope:
+      - The task shall not draw page actions or next steps. T-156 does that.
+      - The task shall not change the action dialog, preset input display or
+        `select` defaults. T-167 does that.
+      - The task shall not change how preset input and form values reach main.
+        T-155 does that.
+      - The task shall not change the job page layout. The job page tasks for
+        items 9 to 11 in another batch do that.
+      - The task shall not remove the existing Open control for a running action
+        with no input fields, because no requirement asks for it.
+    risk: medium
+    estimate: S
+  - id: T-169
+    status: todo
+    title: Open one dialog with the confirmation text above the input form and one
+      Run button
+    description: Change `src/renderer/plugins/PluginActionButton.tsx` so that an
+      action with confirmation text, input fields or both opens one dialog. Today
+      it opens a confirmation and then a second form. The dialog shows the
+      confirmation text, then the read-only preset pairs and the form from T-167,
+      then one Run button. This task trusts the main-side preset check and merge
+      from T-155 and the job page opening from T-168.
+    requirementIds:
+      - R-124
+      - R-149
+      - R-154
+    adrRefs:
+      - ADR-0062
+      - ADR-0061
+      - ADR-0049
+      - ADR-0058
+    dependsOn:
+      - T-167
+      - T-168
+    acceptanceCriteria:
+      - "When the user presses an action that has both `confirm` text and
+        `inputs`, `PluginActionButton.tsx` shall open one dialog that holds the
+        confirmation text above the input form, with exactly one button labelled
+        Run and no second dialog. (Test: `test/unit/pluginActions.test.tsx`.)"
+      - "When the user presses an action that has `confirm` text and no `inputs`,
+        `PluginActionButton.tsx` shall open one dialog with the confirmation text
+        and one Run button. (Test: `test/unit/pluginActions.test.tsx`.)"
+      - "When the user presses an action that has `inputs` and no `confirm` text,
+        `PluginActionButton.tsx` shall open one dialog with the form, one Run
+        button and no confirmation paragraph. (Test:
+        `test/unit/pluginActions.test.tsx`.)"
+      - "When the user presses an action that has no `confirm` text, no `inputs`
+        and no preset `input`, `PluginActionButton.tsx` shall send `runAction` at
+        once and open no dialog. (Test: `test/unit/pluginActions.test.tsx`.)"
+      - "The dialog shall draw the plugin's confirmation text as React text, so a
+        `confirm` value of `<b>x</b>` shows those characters and adds no `b`
+        element. (Test: `test/unit/pluginActions.test.tsx`.)"
+      - "Where an action target carries a preset `input`, the dialog shall show
+        the read-only preset pairs from T-167 between the confirmation text and
+        the form, in the same dialog. (Test: `test/unit/pluginActions.test.tsx`.)"
+      - "While any form field in the dialog has no value, the Run button shall be
+        disabled. (Test: `test/unit/pluginActions.test.tsx`, with a `select` that
+        has a `default` and an empty text field.)"
+      - "When every form field has a value, including a `select` that starts at
+        its `default`, the Run button shall be enabled. (Test:
+        `test/unit/pluginActions.test.tsx`, filling the text field from the case
+        above.)"
+      - "When the user presses Run, `PluginActionButton.tsx` shall send one
+        `runAction` request that keeps the preset input apart from the form values
+        in the shape T-155 defines, and shall not merge them in the renderer.
+        (Test: `test/unit/pluginActions.test.tsx`.)"
+      - "When the user presses Run, the Run button shall stay disabled until
+        `runAction` replies, so a second press sends no second request. (Test:
+        `test/unit/pluginActions.test.tsx`, with a deferred `runAction` promise.)"
+      - "If the user closes the dialog with Cancel, Escape or the overlay, then
+        `PluginActionButton.tsx` shall send no `runAction` request. (Test:
+        `test/unit/pluginActions.test.tsx`.)"
+      - "When `runAction` returns a job id or `DUPLICATE` with a job id,
+        `PluginActionButton.tsx` shall close the dialog and open that job's page
+        through the T-168 path. (Test: `test/unit/pluginActions.test.tsx`.)"
+      - "If `runAction` returns `STALE` or another error, then
+        `PluginActionButton.tsx` shall close the dialog, send no second request
+        and show the error where it shows errors for an action with no dialog.
+        (Test: `test/unit/pluginActions.test.tsx`.)"
+    outOfScope:
+      - "The task shall not change the schemas, fixtures or
+        `protocol/validate.mjs` checks for `default` or preset input. Schemas and
+        checks: T-152, T-153."
+      - "The task shall not change the main-side re-check of preset input or the
+        merge into one `--input` argument. That work: T-155."
+      - "The task shall not add the read-only preset pairs or the `select` default
+        start value. That work: T-167. This task only puts them in the one
+        dialog."
+      - "The task shall not add the job page navigation. Navigation: T-168."
+      - "The task shall not draw page actions or next-step buttons. Rendering:
+        T-156."
+    risk: high
+    estimate: M
+  - id: T-170
+    status: todo
+    title: Return a change token for each group move, new group and deletion, and
+      undo only the newest one for 10 seconds
+    description: "Make each repo move, bulk move, new group and group deletion in
+      `src/main/persistence/settingsStore.ts` return a change token. Main keeps in
+      memory only the snapshot from just before the newest such change: groups,
+      order, memberships and folded set. An Undo IPC call restores that snapshot
+      in one queued write within `GROUP_UNDO_MS`, a 10 second constant. It refuses
+      an older, expired or overtaken token with `STALE`."
+    requirementIds:
+      - R-164
+    adrRefs:
+      - ADR-0065
+      - ADR-0040
+    dependsOn:
+      - T-179
+    acceptanceCriteria:
+      - "When `moveRepo`, `moveRepos`, `createGroup`, `createGroupWithMembers` or
+        `deleteGroup` succeeds, `settingsStore.ts` shall return `{ ok: true,
+        changeToken, undoMs }`, where `undoMs` equals the exported constant
+        `GROUP_UNDO_MS` of 10000. (Test:
+        `src/main/persistence/settingsStore.test.ts`.)"
+      - "When `undoGroupChange(token)` is called with the newest token within
+        `GROUP_UNDO_MS`, `settingsStore.ts` shall restore the groups, their order,
+        the memberships and `foldedSections` exactly as they were before that
+        change, in one write. (Test: `src/main/persistence/settingsStore.test.ts`,
+        comparing the written file with the file before the change.)"
+      - "When `undoGroupChange` restores a deleted group, `settingsStore.ts` shall
+        give it its original id and its original position in the `groups` array.
+        (Test: `src/main/persistence/settingsStore.test.ts`.)"
+      - "When a second change succeeds before the first token is undone,
+        `settingsStore.ts` shall keep only the second snapshot, and
+        `undoGroupChange` with the second token shall restore the state after the
+        first change. (Test: `src/main/persistence/settingsStore.test.ts`.)"
+      - "If `undoGroupChange` gets a token that is not the newest, then
+        `settingsStore.ts` shall return `{ ok: false, error: 'STALE' }` and write
+        nothing. (Test: `src/main/persistence/settingsStore.test.ts`.)"
+      - "If `undoGroupChange` is called after `GROUP_UNDO_MS` has passed, then
+        `settingsStore.ts` shall return `{ ok: false, error: 'STALE' }` and write
+        nothing. (Test: `src/main/persistence/settingsStore.test.ts`, with fake
+        timers or an injected clock.)"
+      - "If a rename, a `moveGroup` call, a `setFoldedSections` call or a scan
+        reconciliation write happens after the change, then `undoGroupChange` for
+        that change shall return `{ ok: false, error: 'STALE' }` and write
+        nothing. (Test: `src/main/persistence/settingsStore.test.ts`.)"
+      - "If `undoGroupChange` is called twice with the same token, then
+        `settingsStore.ts` shall return `{ ok: false, error: 'STALE' }` for the
+        second call and write nothing. (Test:
+        `src/main/persistence/settingsStore.test.ts`.)"
+      - "The `settingsStore.ts` module shall keep the snapshot in memory only, so
+        the written settings file holds no snapshot keys and a new store instance
+        returns `STALE` for an old token. (Test:
+        `src/main/persistence/settingsStore.test.ts`.)"
+      - "When the renderer calls `undoGroupChange(token)` through
+        `src/preload/preload.ts`, `src/main/ipc/settingsHandlers.ts` shall give
+        the token to the store and return its result. (Test:
+        `src/main/ipc/settingsHandlers.test.ts`.)"
+    outOfScope:
+      - "The task shall not add the bottom-of-window message or its Undo button.
+        Message: T-172."
+      - The task shall not make rename, Move up or Move down undoable, because
+        R-164 names only repo moves, new groups and deletions.
+      - The task shall not keep more than one snapshot, because the owner chose
+        only the newest change (answer 6).
+    risk: medium
+    estimate: M
+  - id: T-171
+    status: todo
+    title: Build group sections in the stored group order with Ungrouped last, and
+      mark which sections have a menu
+    description: Change `selectSections` and `selectShownGroups` in
+      `src/renderer/selectors/repoList.ts` so sections follow the order of the
+      stored `groups` array, not a name sort. Ungrouped stays last and has no
+      menu. Folded ids that name a missing group are ignored. This task trusts the
+      stored order and `foldedSections` from T-179.
+    requirementIds:
+      - R-163
+      - R-165
+    adrRefs:
+      - ADR-0065
+    dependsOn:
+      - T-179
+    acceptanceCriteria:
+      - "When groups are stored in the order B, A, C, `selectSections` shall
+        return the sections in the order B, A, C, then Ungrouped. (Test:
+        `src/renderer/selectors/repoList.test.ts`.)"
+      - "The `selectSections` function shall mark the section of every stored
+        group with `hasMenu: true`, set `canMoveUp` to false for the first group
+        and `canMoveDown` to false for the last group, and mark the Ungrouped
+        section with `hasMenu: false`. (Test:
+        `src/renderer/selectors/repoList.test.ts`.)"
+      - "If `foldedSections` holds an id that names no stored group, then
+        `selectSections` shall ignore that id and set the folded state of each
+        section from the other ids. (Test:
+        `src/renderer/selectors/repoList.test.ts`.)"
+      - "When `foldedSections` holds the key `ungrouped`, `selectSections` shall
+        mark the Ungrouped section as folded. (Test:
+        `src/renderer/selectors/repoList.test.ts`.)"
+    outOfScope:
+      - The task shall not draw a fold arrow, because the R-165 fold task in
+        another batch does that.
+      - "The task shall not draw a header menu. Menu: T-175."
+      - The task shall not change the order of groups in
+        `src/renderer/components/GroupsEditor.tsx`.
+    risk: low
+    estimate: S
+  - id: T-172
+    status: todo
+    title: Show a message with Undo at the bottom of the window for each group move,
+      new group and deletion
+    description: Add `src/renderer/components/UndoMessage.tsx` and mount it once in
+      `src/renderer/App.tsx`. Make `src/renderer/components/GroupsProvider.tsx`
+      show it after every successful repo move, bulk move, new group and deletion,
+      for the `undoMs` that main returns. Undo calls `undoGroupChange` with the
+      change token, and a newer change replaces the message. This task trusts the
+      tokens and `STALE` replies from T-170.
+    requirementIds:
+      - R-164
+    adrRefs:
+      - ADR-0065
+      - ADR-0017
+      - ADR-0019
+    dependsOn:
+      - T-170
+    acceptanceCriteria:
+      - "When a call through `GroupsProvider.tsx` to move a repo, move many repos,
+        create a group or delete a group succeeds, the app shall show one message
+        at the bottom of the window with text that names the change and an Undo
+        button. (Test: `src/renderer/components/UndoMessage.test.tsx`.)"
+      - "While the message shows, the app shall keep it on screen for the `undoMs`
+        value from main's reply, and shall remove it when that time has passed.
+        (Test: `src/renderer/components/UndoMessage.test.tsx`, with fake timers.)"
+      - "When a second change succeeds while a message shows, the app shall
+        replace the old message with the new one, and the Undo button shall send
+        only the token of the new change. (Test:
+        `src/renderer/components/UndoMessage.test.tsx`.)"
+      - "When the user presses Undo, the app shall call `undoGroupChange` once
+        with the token of the message, disable the button until the reply, remove
+        the message on `{ ok: true }` and load the groups again through
+        `GroupsProvider.tsx`. (Test:
+        `src/renderer/components/UndoMessage.test.tsx`.)"
+      - 'If `undoGroupChange` returns `STALE`, then the app shall replace the
+        message with the text "This change can no longer be undone" and change no
+        group state in the renderer. (Test:
+        `src/renderer/components/UndoMessage.test.tsx`.)'
+      - "When the user deletes a group from
+        `src/renderer/components/GroupsEditor.tsx` in Settings, the app shall show
+        the same Undo message. (Test:
+        `src/renderer/components/UndoMessage.test.tsx`.)"
+      - "The message shall draw group names as React text only. (Test:
+        `src/renderer/components/UndoMessage.test.tsx`, with a group named
+        `<b>x</b>`.)"
+      - "The stylesheet of `UndoMessage.tsx` shall take every style value from the
+        design tokens. (Check: `pnpm run lint:styles` and `pnpm run lint:vars`.)"
+      - "When the message shows or goes away, the app shall not change the height
+        or position of any repo card, because the message is positioned over the
+        bottom of the window. (Test: `e2e/groups.spec.ts`, created by T-176.)"
+    outOfScope:
+      - "The task shall not add select mode, the Move to group dialog or the
+        section menu. Those: T-174, T-173, T-175."
+      - The task shall not show an Undo message for rename, Move up or Move down,
+        because R-164 does not name them.
+      - The task shall not keep a stack of changes, because only the newest change
+        is undoable (owner answer 6).
+    risk: medium
+    estimate: M
+  - id: T-173
+    status: todo
+    title: Move to group dialog with Ungrouped, every group and a New group field,
+      also opened from New group… in the card's Group list
+    description: Add `src/renderer/components/MoveToGroupDialog.tsx`, which gets a
+      list of repos and lists Ungrouped and every group in stored order, plus a
+      New group field. A group choice calls the bulk move, and the New group field
+      calls the create with members. Add a "New group…" item at the end of the
+      card's Group list in `src/renderer/components/repoCard/RepoCard.tsx`, which
+      opens the dialog for that one repo. This task trusts the IPC calls from
+      T-179 and the Undo message from T-172.
+    requirementIds:
+      - R-162
+    adrRefs:
+      - ADR-0065
+      - ADR-0040
+      - ADR-0045
+    dependsOn:
+      - T-179
+      - T-172
+    acceptanceCriteria:
+      - "When `MoveToGroupDialog.tsx` opens, it shall list Ungrouped first and
+        then every stored group in stored order, with the count of repos it moves
+        in its title. (Test:
+        `src/renderer/components/MoveToGroupDialog.test.tsx`.)"
+      - "When the user picks a group and presses Move, the dialog shall make one
+        `moveRepos` call with every repo it got and that group id, or `null` for
+        Ungrouped, and close on `{ ok: true }`. (Test:
+        `src/renderer/components/MoveToGroupDialog.test.tsx`.)"
+      - "When the user types a name in the New group field and presses Create and
+        move, the dialog shall make one `createGroupWithMembers` call with that
+        name and every repo it got. (Test:
+        `src/renderer/components/MoveToGroupDialog.test.tsx`.)"
+      - "If `createGroupWithMembers` returns a name error, then the dialog shall
+        stay open and show the error as text under the New group field. (Test:
+        `src/renderer/components/MoveToGroupDialog.test.tsx`.)"
+      - "If `moveRepos` or `createGroupWithMembers` returns `unknown-repo` or
+        `unknown-group`, then the dialog shall stay open, show the error as text
+        and load the groups again. (Test:
+        `src/renderer/components/MoveToGroupDialog.test.tsx`.)"
+      - "When the user closes the dialog with Cancel or Escape, the dialog shall
+        make no groups call. (Test:
+        `src/renderer/components/MoveToGroupDialog.test.tsx`.)"
+      - 'The Group list in `RepoCard.tsx` shall end with an item labelled "New
+        group…", and that item shall open `MoveToGroupDialog.tsx` for the repo of
+        that card only and keep the stored group unchanged until the dialog
+        succeeds. (Test: `src/renderer/components/repoCard/RepoCard.test.tsx`.)'
+      - "The \"New group…\" item shall use a Radix option value that no group id
+        can have, and the card's Group control shall keep its size. (Test:
+        `src/renderer/components/repoCard/groupSelect.layout.test.tsx`.)"
+    outOfScope:
+      - "The task shall not add the Select button, card checkboxes or the
+        selection bar. Select mode: T-174."
+      - "The task shall not add the Undo message. Message: T-172. The calls of the
+        dialog go through `GroupsProvider.tsx`, which shows it."
+      - "The task shall not add the e2e case. e2e: T-176."
+    risk: medium
+    estimate: M
+  - id: T-174
+    status: todo
+    title: "Select mode: a Select button in the list toolbar, a checkbox on each
+      card and a bar with the count, Move to group and Cancel"
+    description: Add a Select button to `src/renderer/components/ListToolbar.tsx`
+      that puts every card in select mode with a checkbox. Add
+      `src/renderer/components/SelectionBar.tsx`, which shows how many repos are
+      selected, with Move to group and Cancel. Move to group opens
+      `MoveToGroupDialog.tsx` from T-173 with the selected repos. The renderer
+      keeps the selection by realpath.
+    requirementIds:
+      - R-161
+      - R-162
+    adrRefs:
+      - ADR-0019
+      - ADR-0017
+      - ADR-0040
+    dependsOn:
+      - T-173
+    acceptanceCriteria:
+      - "When the user presses Select in `ListToolbar.tsx`, the app shall show a
+        checkbox on every repo card in every section, labelled with the name of
+        the repo. (Test: `src/renderer/components/RepoList.test.tsx`.)"
+      - 'While select mode is on, `SelectionBar.tsx` shall show the text "N
+        selected" with the count of checked repos, a Move to group button and a
+        Cancel button. (Test: `src/renderer/components/RepoList.test.tsx`.)'
+      - "While no repo is checked, the Move to group button shall be disabled.
+        (Test: `src/renderer/components/RepoList.test.tsx`.)"
+      - "When the user presses Move to group, the app shall open
+        `MoveToGroupDialog.tsx` with every checked repo, and when the dialog
+        succeeds the app shall stop select mode. (Test:
+        `src/renderer/components/RepoList.test.tsx`.)"
+      - "When the user presses Cancel in the bar, the app shall stop select mode,
+        remove every checkbox and make no groups call. (Test:
+        `src/renderer/components/RepoList.test.tsx`.)"
+      - "If a checked repo is no longer in the scan after a Refresh, then the app
+        shall remove it from the selection and lower the count. (Test:
+        `src/renderer/components/RepoList.test.tsx`.)"
+      - "If the search or a filter hides a checked repo, then the app shall keep
+        it in the selection and in the count. (Test:
+        `src/renderer/components/RepoList.test.tsx`.)"
+      - "When select mode starts or stops, the app shall not change the height of
+        any repo card, because the checkbox sits in the card's header row. (Test:
+        `e2e/groups.spec.ts`, created by T-176.)"
+    outOfScope:
+      - "The task shall not build the Move to group dialog. Dialog: T-173."
+      - The task shall not add select-all, shift-click range selection or keyboard
+        shortcuts, because R-161 does not ask for them.
+      - "The task shall not add the e2e case. e2e: T-176."
+    risk: low
+    estimate: M
+  - id: T-175
+    status: todo
+    title: Group section header menu with Rename in place, Move up, Move down and Delete
+    description: Add `src/renderer/components/GroupSectionMenu.tsx`, built on
+      `@radix-ui/react-dropdown-menu`, and show it in the section header of each
+      stored group in `src/renderer/components/RepoList.tsx`. Rename changes the
+      header name into a text field. Move up and Move down call `moveGroup`.
+      Delete calls `deleteGroup` with no confirmation, because the Undo message
+      from T-172 gives a way back, and Ungrouped has no menu.
+    requirementIds:
+      - R-163
+      - R-164
+    adrRefs:
+      - ADR-0065
+      - ADR-0040
+      - ADR-0034
+      - ADR-0017
+    dependsOn:
+      - T-171
+      - T-172
+    acceptanceCriteria:
+      - 'The section header of each stored group in `RepoList.tsx` shall show a
+        menu button with the accessible label "Group actions for <name>", and the
+        Ungrouped header shall show no menu button. (Test:
+        `src/renderer/components/RepoList.test.tsx`.)'
+      - "When the user opens the menu, `GroupSectionMenu.tsx` shall list Rename,
+        Move up, Move down and Delete, with Move up disabled on the first group
+        and Move down disabled on the last group. (Test:
+        `src/renderer/components/RepoList.test.tsx`.)"
+      - "When the user chooses Rename, the header shall show a text field with the
+        group's name, Enter shall call `renameGroup` once, and Escape shall
+        restore the name with no call. (Test:
+        `src/renderer/components/RepoList.test.tsx`.)"
+      - "If `renameGroup` returns a name error, then the header shall keep the
+        text field open and show the error as text. (Test:
+        `src/renderer/components/RepoList.test.tsx`.)"
+      - "When the user chooses Move up or Move down, the app shall call
+        `moveGroup` once with the group's id and direction, and the sections shall
+        show in the new stored order. (Test:
+        `src/renderer/components/RepoList.test.tsx`.)"
+      - "When the user chooses Delete, the app shall call `deleteGroup` once with
+        no confirmation dialog, and the Undo message from T-172 shall show. (Test:
+        `src/renderer/components/RepoList.test.tsx`.)"
+      - "If `moveGroup`, `renameGroup` or `deleteGroup` returns `unknown-group`,
+        then the app shall load the groups again and show the error as text in the
+        header. (Test: `src/renderer/components/RepoList.test.tsx`.)"
+      - "When `@radix-ui/react-dropdown-menu` is added to `package.json`, the
+        `pnpm test` script shall still pass, including `pnpm run lint:deps`.
+        (Check: `pnpm test`.)"
+    outOfScope:
+      - The task shall not add a fold arrow, because the R-165 fold task in
+        another batch does that.
+      - The task shall not change `src/renderer/components/GroupsEditor.tsx`,
+        except for the Undo message that T-172 adds.
+      - The task shall not make rename, Move up or Move down undoable, because
+        R-164 does not name them.
+    risk: low
+    estimate: M
+  - id: T-176
+    status: todo
+    title: e2e case for select mode, Move to group, New group, the section menu and Undo
+    description: Add `e2e/groups.spec.ts`, which drives the group features only with
+      page clicks on the offline fixture repos. It checks select mode, a bulk
+      move, a new group from the card's "New group…" item, Move up across a
+      relaunch, and Undo of a deletion. It makes no real CPU, disk or network load
+      and does not wait out the 10 second Undo time.
+    requirementIds:
+      - R-161
+      - R-162
+      - R-163
+      - R-164
+      - R-167
+    adrRefs:
+      - ADR-0065
+      - ADR-0022
+      - ADR-0019
+    dependsOn:
+      - T-174
+      - T-175
+    acceptanceCriteria:
+      - "When the test presses Select, checks two cards and uses Move to group to
+        move them into a new group named in the dialog, the app shall show both
+        repos under that group's section. (Test: `e2e/groups.spec.ts`.)"
+      - 'When the test chooses "New group…" in the Group list of one card and
+        creates a group, the app shall show only that repo in the new section.
+        (Test: `e2e/groups.spec.ts`.)'
+      - "When the test chooses Move up on the second group, then quits and starts
+        the app again with the same userData, the app shall show that group's
+        section first. (Test: `e2e/groups.spec.ts`.)"
+      - "When the test deletes a group and presses Undo in the bottom message
+        before the message goes away, the app shall show the group again with its
+        former members. (Test: `e2e/groups.spec.ts`.)"
+      - "While the test starts and stops select mode and the Undo message shows
+        and goes away, the bounding box height of each repo card shall not change.
+        (Test: `e2e/groups.spec.ts`.)"
+      - "The `pnpm run test:e2e` script shall run `e2e/groups.spec.ts` with the
+        network blocked by `e2e/blockNetwork.ts`, and the test shall not wait for
+        the 10 second Undo time to end. (Check: `pnpm run test:e2e`.)"
+    outOfScope:
+      - The task shall not test the end of the Undo time, because
+        `src/main/persistence/settingsStore.test.ts` covers it with fake timers
+        (T-170).
+      - The task shall not use a plugin, flow-engine or dev-env.
+    risk: low
+    estimate: S
+  - id: T-177
+    status: todo
+    title: Example plugin uses the four additions, and plugin-check checks targets
+      and next steps
+    description: Extend the example plugin under `protocol/examples/example-plugin/`
+      with a repo page status of more than 2 actions, a `run` button with preset
+      input, a `done` event with next steps and a `select` input with a default.
+      Make `protocol/plugin-check` run `actionTargetErrors` and `describeErrors`
+      on the outputs, so plugin authors get the same checks as the app. The sample
+      job stays offline and keeps its time scale and state file for emulated time.
+    requirementIds:
+      - R-145
+      - R-166
+    adrRefs:
+      - ADR-0061
+      - ADR-0046
+    dependsOn:
+      - T-153
+    acceptanceCriteria:
+      - "The example plugin's `describe` in
+        `protocol/examples/example-plugin/plugin.mjs` shall declare an action with
+        a `select` input that has a `default` from its options. (Test:
+        `test/unit/pluginCheck.test.ts`.)"
+      - "The example plugin's `repo.page` status shall return at least 3 actions,
+        and at least one shall be a `run` target with preset input. (Test:
+        `test/unit/pluginCheck.test.ts`.)"
+      - "The example plugin's sample job shall end with a `done` event that has 1
+        to 3 `nextSteps`. (Test: `test/unit/pluginCheck.test.ts`.)"
+      - "`test/unit/pluginCheck.test.ts` shall fail if the example plugin stops
+        using any one of the four additions. (Test:
+        `test/unit/pluginCheck.test.ts`.)"
+      - "When `protocol/plugin-check` runs, it shall check each `describe` with
+        `describeErrors`, and each status action and `done` next step with
+        `actionTargetErrors`, and any message shall make plugin-check exit
+        non-zero. (Test: `test/unit/pluginCheck.test.ts` with a stub plugin whose
+        preset input names an undeclared field.)"
+      - "When `protocol/plugin-check` runs on `protocol/examples/example-plugin/`,
+        it shall exit 0. (Test: `test/unit/pluginCheck.test.ts`.)"
+      - "The example plugin shall import no file-system or process module beyond
+        what it imports today. (Check: `pnpm run lint:plugins`.)"
+    outOfScope:
+      - The task shall not add e2e cases. T-178 does this.
+      - The task shall not use flow-engine or dev-env, because ADR-0061 clause 11
+        forbids it.
+    risk: low
+    estimate: M
+  - id: T-178
+    status: todo
+    title: Offline e2e case for page actions, preset input, select default and done
+      next steps
+    description: Add an e2e case to `e2e/pluginJobs.spec.ts` that drives the example
+      plugin through each of the four additions with page clicks only. The case
+      uses the seeded example plugin from the existing e2e harness. It emulates
+      time only through the example plugin's time scale or state file and makes no
+      real CPU, disk or network load.
+    requirementIds:
+      - R-166
+      - R-167
+      - R-145
+    adrRefs:
+      - ADR-0061
+      - ADR-0021
+    dependsOn:
+      - T-156
+      - T-167
+      - T-177
+    acceptanceCriteria:
+      - "When the e2e case opens the example plugin's `repo.page` through clicks,
+        it shall see more than 2 action buttons above the page's primitives.
+        (Test: `e2e/pluginJobs.spec.ts`.)"
+      - "When the e2e case clicks the preset-input button, it shall see the preset
+        value as read-only text in the dialog and the `select` control at its
+        default. (Test: `e2e/pluginJobs.spec.ts`.)"
+      - "When the e2e case clicks Run and the sample job ends under the example
+        plugin's time scale, it shall see the job's next-step buttons under the
+        result. (Test: `e2e/pluginJobs.spec.ts`.)"
+      - "The e2e case shall make no network request, through the existing
+        `e2e/blockNetwork.ts` block. (Test: `e2e/pluginJobs.spec.ts`.)"
+      - "The e2e case shall use no fixed sleep longer than the example plugin's
+        scaled step and shall start no load generator. (Check: reviewer reads the
+        task's diff of `e2e/pluginJobs.spec.ts`.)"
+    outOfScope:
+      - The task shall not change `e2e/layoutShift.spec.ts` or
+        `e2e/readonly-offline.spec.ts`. Other calls update them for the Jobs nav
+        entry.
+      - The task shall not cover the job page layout or History, which another
+        call plans.
+    risk: low
+    estimate: M
+  - id: T-179
+    status: todo
+    title: Add group order, bulk move, new group with members and folded sections to
+      the settings store
+    description: Extend `src/main/persistence/settingsStore.ts` so the order of the
+      groups array is the stored section order, with a move up and move down call.
+      Add a bulk move of many repos and a create of a group with its first
+      members, each as one queued write. Store the folded section set in the
+      settings file next to the list preferences. Expose each call over IPC in
+      `src/main/ipc/settingsHandlers.ts` and `src/preload/preload.ts`.
+    requirementIds:
+      - R-161
+      - R-162
+      - R-163
+      - R-165
+    adrRefs:
+      - ADR-0065
+      - ADR-0040
+      - ADR-0030
+      - ADR-0004
+    dependsOn: []
+    acceptanceCriteria:
+      - "When `moveGroup(id, 'up')` or `moveGroup(id, 'down')` is called,
+        `settingsStore.ts` shall swap the group with its neighbour in the stored
+        `groups` array in one queued write. (Test:
+        `src/main/persistence/settingsStore.test.ts`.)"
+      - "If `moveGroup` is called on the first group with `'up'` or on the last
+        group with `'down'`, then `settingsStore.ts` shall return `{ ok: false,
+        error: 'at-edge' }` and write nothing. (Test:
+        `src/main/persistence/settingsStore.test.ts`.)"
+      - "When `moveRepos(repos, groupId)` is called with a list of realpath and
+        origin URL pairs, `settingsStore.ts` shall set the membership of every
+        listed repo to `groupId`, or remove it for `null`, in one write. (Test:
+        `src/main/persistence/settingsStore.test.ts`, counting writes on the
+        injected `JsonFs`.)"
+      - "When `createGroupWithMembers(name, repos)` is called, `settingsStore.ts`
+        shall add the group at the end of the `groups` array and move every listed
+        repo into it in one write, with the same name rules as `createGroup`.
+        (Test: `src/main/persistence/settingsStore.test.ts`.)"
+      - "If `createGroupWithMembers` gets a name that `createGroup` refuses, then
+        `settingsStore.ts` shall return the same error and write nothing. (Test:
+        `src/main/persistence/settingsStore.test.ts`.)"
+      - "If the group id given to `moveGroup` or `moveRepos` is no longer stored,
+        then `settingsStore.ts` shall return `{ ok: false, error: 'unknown-group'
+        }` and write nothing. (Test:
+        `src/main/persistence/settingsStore.test.ts`.)"
+      - "If any realpath in a `groups:moveMany` or `groups:createWithMembers` IPC
+        call is not in the latest scan, then `settingsHandlers.ts` shall return `{
+        ok: false, error: 'unknown-repo' }` and write nothing for any repo in the
+        call. (Test: `src/main/ipc/settingsHandlers.test.ts`.)"
+      - "When the settings file is written and read again, `settingsStore.ts`
+        shall keep the `groups` order and a `foldedSections` list of group ids
+        plus the fixed Ungrouped key `ungrouped`. (Test:
+        `src/main/persistence/settingsStore.test.ts`.)"
+      - "If the settings file holds a `foldedSections` value that is not a list of
+        strings, then `settingsStore.ts` shall read it as an empty list. (Test:
+        `src/main/persistence/settingsStore.test.ts`.)"
+      - "When the renderer calls `setFoldedSections(ids)` through
+        `src/preload/preload.ts`, `settingsHandlers.ts` shall store the list in
+        one queued write through `settingsStore.ts`. (Test:
+        `src/main/ipc/settingsHandlers.test.ts`.)"
+      - "The `IPC_CHANNELS` map in `src/shared/types.ts` shall hold one new
+        channel for each of `moveGroup`, `moveRepos`, `createGroupWithMembers` and
+        `setFoldedSections`, and `src/preload/preload.ts` shall expose each one.
+        (Check: `pnpm run typecheck`.)"
+    outOfScope:
+      - "The task shall not add change tokens, snapshots or Undo. Undo: T-170."
+      - "The task shall not change how `src/renderer/selectors/repoList.ts` orders
+        sections. Section order: T-171."
+      - The task shall not add a fold arrow or move fold state out of the
+        renderer. That work belongs to the R-165 fold task in another batch.
+      - "The task shall not add the menu, the dialog or select mode. Those: T-173,
+        T-174, T-175."
+      - The task shall not change the scan reconciliation of members from T-063.
+    risk: medium
+    estimate: M
+  - id: T-180
+    status: todo
+    title: Add an e2e safety check that refuses wall-time waits, process spawns and
+      busy loops in e2e files
+    description: Add `scripts/check-e2e-safety.mts`. It parses every `.ts` file
+      under `e2e/` with the `typescript` compiler API, the same way
+      `scripts/check-plugin-boundaries.mts` does, and refuses the call forms that
+      make real load or wait on wall time. Add it to `pnpm test` as `lint:e2e`, so
+      R-167 is enforced for every e2e case and not only for each new spec. The
+      check assumes that a fixture repo build is the one place where e2e code may
+      start a process.
+    requirementIds:
+      - R-167
+      - R-166
+    adrRefs:
+      - ADR-0061
+      - ADR-0002
+    dependsOn: []
+    acceptanceCriteria:
+      - "When `pnpm run lint:e2e` runs, `scripts/check-e2e-safety.mts` shall parse
+        every `.ts` file under `e2e/` with `ts.createSourceFile` and check the
+        parsed nodes, not the source text. (Test: new `test/e2e-safety.test.ts`.)"
+      - "If an e2e file calls a member named `waitForTimeout`, in either the form
+        `page.waitForTimeout(1)` or the form `page['waitForTimeout'](1)`, then the
+        check shall exit 1 and print the file, the line and the rule name
+        `no-wall-time-wait`. (Test: `test/e2e-safety.test.ts`.)"
+      - "If an e2e file imports, requires or dynamically imports `child_process`,
+        `worker_threads` or `cluster`, with or without the `node:` prefix, then
+        the check shall exit 1 with the rule name `no-process-spawn`. (Test:
+        `test/e2e-safety.test.ts`.)"
+      - "Where the file is `e2e/fixtures/buildFixtures.ts`, the check shall allow
+        an import of `node:child_process` only, and shall apply every other rule
+        to that file. (Test: `test/e2e-safety.test.ts`.)"
+      - "If an e2e file calls `process.kill` in either the form `process.kill(1)`
+        or the form `process['kill'](1)`, then the check shall exit 1 with the
+        rule name `no-process-kill`. (Test: `test/e2e-safety.test.ts`.)"
+      - "If an e2e file has an import specifier that contains `flow-engine` or
+        `dev-env`, then the check shall exit 1 with the rule name
+        `no-external-flow-tools`. (Test: `test/e2e-safety.test.ts`.)"
+      - "If an e2e file has a `while`, `do` or `for` statement whose condition
+        calls `Date.now`, `performance.now` or `new Date`, then the check shall
+        exit 1 with the rule name `no-busy-wait`. (Test:
+        `test/e2e-safety.test.ts`.)"
+      - "If the word `waitForTimeout` appears only in a comment or in a string
+        literal, then the check shall report nothing for it. (Test:
+        `test/e2e-safety.test.ts`.)"
+      - "When the check runs on the `e2e/` folder as it is in the repo, it shall
+        exit 0. (Test: `test/e2e-safety.test.ts`.)"
+      - "The `package.json` scripts shall hold `lint:e2e` set to `tsx
+        scripts/check-e2e-safety.mts`, and the `test` script shall run `pnpm run
+        lint:e2e` after `pnpm run lint:renderer`. (Check: `pnpm test`.)"
+    outOfScope:
+      - The task shall not change any existing e2e spec, because none of them
+        break these rules today.
+      - The task shall not check that each e2e case acts on the app only through
+        page clicks, because no parsed rule can tell a setup call from an app
+        action. Each spec task states that in its own criteria.
+      - The task shall not check `test/` or `src/` files. The existing boundary
+        scripts cover them.
+      - The task shall not add the e2e cases for the protocol additions. T-178
+        does that.
+    risk: low
+    estimate: S
+  - id: T-181
+    status: todo
+    title: Show a fold arrow on each section header and keep the folded sections in
+      the list preferences
+    description: Add a fold arrow to each section header in
+      `src/renderer/components/RepoList.tsx`. Remove the in-memory `collapsed`
+      state and read the folded set from the list preferences, so a folded section
+      stays folded after a relaunch. The task trusts the folded-sections field,
+      its Ungrouped key and its settings store write from T-179, and the section
+      order from T-171.
+    requirementIds:
+      - R-165
+    adrRefs:
+      - ADR-0065
+      - ADR-0019
+      - ADR-0034
+      - ADR-0017
+    dependsOn:
+      - T-179
+      - T-171
+      - T-180
+    acceptanceCriteria:
+      - "The section header in `src/renderer/components/RepoList.tsx` shall show
+        the vendored `ChevronDownIcon` from `src/renderer/components/icons/` with
+        `aria-hidden`. The icon shall point down while the section is open and
+        turn to point right while the section is folded. (Test:
+        `src/renderer/components/RepoList.test.tsx`.)"
+      - "The section header trigger shall have `aria-expanded` set to `true` while
+        the section is open and `false` while it is folded. (Test:
+        `src/renderer/components/RepoList.test.tsx`.)"
+      - "The arrow's size, rotation duration and colour shall come from existing
+        tokens, with no literal style values. (Check: `pnpm run lint:styles` and
+        `pnpm run lint:vars`.)"
+      - "The `selectSections` function in `src/renderer/selectors/repoList.ts`
+        shall take the stored folded set and mark each section it returns with
+        `folded: true` or `folded: false`. (Test:
+        `src/renderer/selectors/repoList.test.ts`.)"
+      - "If the stored folded set holds a group id that no current group has, then
+        `selectSections` shall ignore that id and throw no error. (Test:
+        `src/renderer/selectors/repoList.test.ts`.)"
+      - "When the stored folded set holds the fixed Ungrouped key from T-179,
+        `selectSections` shall mark the Ungrouped section folded. (Test:
+        `src/renderer/selectors/repoList.test.ts`.)"
+      - "`src/renderer/components/RepoList.tsx` shall hold no `useState` for
+        folded or collapsed sections, and each section's open state shall come
+        only from the `folded` value that `selectSections` returns. (Test:
+        `src/renderer/components/RepoList.test.tsx`, where stored list preferences
+        that fold one group make that section closed on the first render.)"
+      - "The `useListPrefs` hook in `src/renderer/hooks/useListPrefs.ts` shall
+        return the stored folded set and write a changed set through the settings
+        API from T-179. (Test: `src/renderer/selectors/repoList.test.ts`, with a
+        round trip through two `renderHook` calls on the same mock API.)"
+      - "When the user clicks a section header, the app shall make one folded-set
+        write, with that section's group id or the Ungrouped key added or removed.
+        (Test: `src/renderer/components/RepoList.test.tsx`.)"
+      - "When the user folds a group section, closes the app and launches it again
+        on the same userData folder, the app shall show that section folded and
+        every other section open. (Test: new `e2e/foldedSections.spec.ts`, which
+        acts on the app only with page clicks and waits on `aria-expanded`, not on
+        time.)"
+      - "While a section changes between folded and open, its header row shall
+        keep the same height. (Test: `e2e/foldedSections.spec.ts`, which compares
+        the header bounding box height before and after a click.)"
+    outOfScope:
+      - The task shall not add the folded-sections field, the Ungrouped key or
+        their settings store write. T-179 does that.
+      - The task shall not change the section order or add the section header
+        menu. T-171 and T-175 do that.
+      - The task shall not put the folded set in the Undo snapshot. T-170 does
+        that.
+      - The task shall not keep the folded set in localStorage (ADR-0065 clause 3).
+      - The task shall not change how commit lists, note previews or worktree rows
+        fold.
+    risk: medium
+    estimate: M
