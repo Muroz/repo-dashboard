@@ -10167,3 +10167,59 @@ tasks:
         fold.
     risk: medium
     estimate: M
+  - id: T-182
+    status: ready
+    title: Run the e2e tests with no window on the screen
+    description: "Each e2e case starts the app, and the window shows on the
+      screen and takes the focus. Make the e2e tests run with no window on the
+      screen and no Dock icon. Add the variable `E2E_HIDDEN_WINDOW` beside
+      `E2E_NET_LOG`. When it is `1`, main makes the window with `show: false`,
+      stops background throttling and hides the Dock icon. The Playwright config
+      sets it by default. A new script `test:e2e:headed` shows the window for a
+      person who debugs a test. The unit tests already run in jsdom with no
+      window, so they do not change."
+    requirementIds: []
+    adrRefs:
+      - ADR-0022
+      - ADR-0050
+    dependsOn: []
+    acceptanceCriteria:
+      - "While `E2E_HIDDEN_WINDOW` is `1`, `src/main/main.ts` shall make the window
+        with `show: false`, `paintWhenInitiallyHidden: true` and
+        `webPreferences.backgroundThrottling: false`, and shall call
+        `app.dock?.hide()`. (Test: a unit test beside `src/main/e2eLog.ts` for the
+        function that gives the window options.)"
+      - "While `E2E_HIDDEN_WINDOW` is not set, `src/main/main.ts` shall make the
+        window exactly as before this task. (Test: the same unit test.)"
+      - "The name `E2E_HIDDEN_WINDOW` shall be a constant in the same module as
+        `E2E_NET_LOG`, and main shall read no other new environment variable.
+        (Check: the task's diff.)"
+      - "`e2e/playwright.config.ts` shall set `E2E_HIDDEN_WINDOW` to `1` in the
+        environment when the variable is not set, so every app that a spec
+        launches with the inherited environment starts hidden. (Check: the task's
+        diff.)"
+      - "When an e2e spec launches the app with a custom `env`, the spec shall pass
+        `E2E_HIDDEN_WINDOW` through. (Test: a unit test in `test/unit/` that reads
+        each `e2e/*.ts` file and fails when an `_electron.launch` call sets `env`
+        without `process.env` or the variable.)"
+      - "`package.json` shall have the script `test:e2e:headed`, which runs the e2e
+        tests with `E2E_HIDDEN_WINDOW=0`. (Check: the task's diff.)"
+      - "When `pnpm run test:e2e` runs, every e2e spec shall pass with the window
+        hidden, the screenshot and layout-shift specs included. If a spec cannot
+        pass with a hidden window, the task shall say which spec and why in the
+        spec's comment, and that spec alone shall launch a shown window. (Check:
+        `pnpm run test:e2e`.)"
+      - "An e2e case shall assert that the first window of a launched app is not
+        visible, through `BrowserWindow.isVisible()` read with
+        `electronApp.evaluate`. (Test: a new case in an existing `e2e/*.spec.ts`
+        file.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change the app's behaviour for a user. The variable is
+        for tests only.
+      - The task shall not change the unit tests, which already run with no window.
+      - The task shall not run the e2e tests in parallel or more than once. Each
+        test still launches one app at a time (hardware safety rule).
+    risk: low
+    estimate: S
