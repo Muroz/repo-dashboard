@@ -7,6 +7,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import os from 'node:os';
 import path from 'node:path';
 import { _electron, expect, test } from '@playwright/test';
+import { E2E_HIDDEN_WINDOW } from '../src/main/e2eLog';
 
 const APP_DIR = path.resolve(__dirname, '..');
 
@@ -69,5 +70,26 @@ test.describe('first launch', () => {
     expect(outside.filter((file) => /(settings|notes)\.json/.test(path.basename(file)))).toEqual([]);
     // No other file either, besides the folders that hold userData.
     expect(outside).toEqual([]);
+  });
+
+  test('keeps the window off the screen and still renders it while E2E_HIDDEN_WINDOW is 1', async () => {
+    test.skip(process.env[E2E_HIDDEN_WINDOW] !== '1', 'pnpm run test:e2e:headed shows the window');
+    const home = path.join(base, 'home');
+    mkdirSync(home);
+    const app = await _electron.launch({
+      args: [APP_DIR, `--user-data-dir=${path.join(base, 'user-data')}`],
+      cwd: APP_DIR,
+      env: { ...process.env, HOME: home },
+    });
+    try {
+      const page = await app.firstWindow();
+      await expect(page.getByRole('region', { name: 'Add a root folder' })).toBeVisible({ timeout: 30_000 });
+      const windows = await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().map((window) => window.isVisible()),
+      );
+      expect(windows).toEqual([false]);
+    } finally {
+      await app.close();
+    }
   });
 });

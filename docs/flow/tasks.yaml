@@ -10168,7 +10168,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-182
-    status: ready
+    status: done
     title: Run the e2e tests with no window on the screen
     description: "Each e2e case starts the app, and the window shows on the
       screen and takes the focus. Make the e2e tests run with no window on the

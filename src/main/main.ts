@@ -1,10 +1,19 @@
 import os from 'node:os';
 import path from 'node:path';
-import { BrowserWindow, app, dialog, ipcMain, protocol, session, type IpcMainInvokeEvent } from 'electron';
+import {
+  BrowserWindow,
+  app,
+  dialog,
+  ipcMain,
+  protocol,
+  session,
+  type BrowserWindowConstructorOptions,
+  type IpcMainInvokeEvent,
+} from 'electron';
 import { APP_NAME, configureAppIdentity } from './appIdentity';
 import { registerAppIpc } from './appIpc';
 import { RENDERER_URL, bundleHandler, installWindowGuards } from './bundle';
-import { E2E_NET_LOG, e2eLogger } from './e2eLog';
+import { E2E_NET_LOG, e2eLogger, hideDockForE2e, windowOptions } from './e2eLog';
 import { createFolderPicker } from './ipc/folderPicker';
 import { APP_SCHEME } from './network';
 import { getJobStore, getNotesStore, getSettingsStore, initStores } from './persistence/stores';
@@ -23,7 +32,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 function createWindow(): void {
-  const window = new BrowserWindow({
+  const base: BrowserWindowConstructorOptions = {
     width: 1200,
     height: 800,
     title: APP_NAME,
@@ -35,7 +44,8 @@ function createWindow(): void {
       // Chromium downloads spellcheck dictionaries from a Google CDN.
       spellcheck: false,
     },
-  });
+  };
+  const window = new BrowserWindow(windowOptions(base, process.env));
 
   // The `title` option only sets the starting title. Without this, every page
   // load and `document.title` change would replace it.
@@ -45,6 +55,7 @@ function createWindow(): void {
 }
 
 app.whenReady().then(async () => {
+  hideDockForE2e(app, process.env);
   // Install before any window exists so the first page load is covered too.
   const netLog = e2eLogger(process.env[E2E_NET_LOG]);
   lockDownSession(session.defaultSession, netLog && ((url) => netLog({ url })));

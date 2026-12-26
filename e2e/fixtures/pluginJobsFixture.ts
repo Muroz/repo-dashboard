@@ -8,6 +8,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { _electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { E2E_HIDDEN_WINDOW } from '../../src/main/e2eLog';
 import { blockNetwork } from '../blockNetwork';
 import { buildTypedRepos, writeExamplePluginSettings } from './buildFixtures';
 
@@ -79,6 +80,9 @@ export async function launchPluginJobsApp(fixture: PluginJobsFixture, homeDir: s
     cwd: APP_DIR,
     env: {
       ...inherited,
+      // Already in `inherited`. Named so `test/unit/e2eLaunchEnv.test.ts` can
+      // see that this launch keeps it. The app treats `''` like unset.
+      [E2E_HIDDEN_WINDOW]: process.env[E2E_HIDDEN_WINDOW] ?? '',
       E2E_NET_LOG: fixture.netLog,
       EXAMPLE_PLUGIN_STATE_DIR: fixture.stateDir,
       ...blocked.env,

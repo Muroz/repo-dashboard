@@ -2,8 +2,12 @@
 // is off unless its environment variable names a file, and always off in a
 // packaged app. A log only appends JSON lines to that local file and never
 // changes what the app does (ADR-0002 clause 2).
+//
+// `E2E_HIDDEN_WINDOW` lives here too: the e2e tests set it so the app they
+// launch puts no window on the screen and no icon in the Dock.
 
 import { appendFileSync } from 'node:fs';
+import type { BrowserWindowConstructorOptions } from 'electron';
 
 /** Names the file that gets one line per git invocation `runGit` spawns. */
 export const E2E_GIT_LOG = 'E2E_GIT_LOG';
@@ -11,6 +15,8 @@ export const E2E_GIT_LOG = 'E2E_GIT_LOG';
 export const E2E_NET_LOG = 'E2E_NET_LOG';
 /** Names the file that gets one line per plugin or login shell process the app starts. */
 export const E2E_SPAWN_LOG = 'E2E_SPAWN_LOG';
+/** When `1`, the app keeps its window off the screen and its icon out of the Dock. */
+export const E2E_HIDDEN_WINDOW = 'E2E_HIDDEN_WINDOW';
 
 /** A line of the `E2E_SPAWN_LOG` file. */
 export interface SpawnLogEntry {
@@ -60,4 +66,41 @@ export function e2eLogger(file: string | undefined, packaged = isPackagedElectro
  */
 export function recordSpawn(entry: SpawnLogEntry, packaged = isPackagedElectron()): void {
   e2eLogger(process.env[E2E_SPAWN_LOG], packaged)?.(entry);
+}
+
+/**
+ * True when `E2E_HIDDEN_WINDOW` is exactly `1`. Always false in a packaged
+ * app, so a user's app never starts hidden.
+ */
+export function isE2eHiddenWindow(env: NodeJS.ProcessEnv = process.env, packaged = isPackagedElectron()): boolean {
+  return !packaged && env[E2E_HIDDEN_WINDOW] === '1';
+}
+
+/**
+ * Returns `base` itself unless `isE2eHiddenWindow(env, packaged)` is true. Then
+ * it returns a copy that starts hidden. `paintWhenInitiallyHidden` and the
+ * unthrottled background keep painting, timers and `requestAnimationFrame`
+ * running as in a shown window, so screenshots and layout checks still work.
+ */
+export function windowOptions(
+  base: BrowserWindowConstructorOptions,
+  env: NodeJS.ProcessEnv = process.env,
+  packaged = isPackagedElectron(),
+): BrowserWindowConstructorOptions {
+  if (!isE2eHiddenWindow(env, packaged)) return base;
+  return {
+    ...base,
+    show: false,
+    paintWhenInitiallyHidden: true,
+    webPreferences: { ...base.webPreferences, backgroundThrottling: false },
+  };
+}
+
+/** Hides the Dock icon when `isE2eHiddenWindow(env, packaged)` is true. */
+export function hideDockForE2e(
+  app: { dock?: { hide(): void } | undefined },
+  env: NodeJS.ProcessEnv = process.env,
+  packaged = isPackagedElectron(),
+): void {
+  if (isE2eHiddenWindow(env, packaged)) app.dock?.hide();
 }
