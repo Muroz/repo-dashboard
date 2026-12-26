@@ -8293,6 +8293,8 @@ tasks:
         `protocol/fixtures/v1/invalid/describe.select-default-not-option.json`.)"
       - "`protocol/validate.d.mts` shall declare the types of `actionTargetErrors`
         and `describeErrors`. (Check: `pnpm run typecheck`.)"
+      - "`protocol/SPEC.md` shall define \"approved file hashes\" and shall say which `describe` `plugin-check` uses as the approved one. (Check: reviewer reads `protocol/SPEC.md`.)"
+      - "`protocol/SPEC.md` shall describe `validate.mjs` once, and each sentence of its introduction to the cross-describe checks shall hold one idea. (Check: reviewer reads `protocol/SPEC.md`.)"
     outOfScope:
       - The task shall not call the new checks from the runner, the job poller or
         IPC. T-154 and T-155 do this.
