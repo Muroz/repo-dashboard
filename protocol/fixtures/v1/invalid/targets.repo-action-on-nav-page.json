@@ -1,0 +1,20 @@
+{
+  "describe": {
+    "id": "flows",
+    "name": "Flows",
+    "version": "2.0.0",
+    "protocolVersion": 1,
+    "contributions": [{ "kind": "nav.page", "id": "flow-jobs", "title": "Flow jobs", "view": "jobs" }],
+    "settingsFields": [],
+    "capabilities": { "writesFiles": true, "usesNetwork": false, "runsCommandsInRepos": true },
+    "actions": [
+      { "id": "build", "label": "Build", "scope": "repo" },
+      { "id": "sync-all", "label": "Sync all", "scope": "none" }
+    ]
+  },
+  "place": "none",
+  "actions": [
+    { "label": "Sync all", "target": { "run": "sync-all" } },
+    { "label": "Build", "target": { "run": "build" } }
+  ]
+}

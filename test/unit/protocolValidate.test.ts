@@ -4,10 +4,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  actionTargetErrors,
   createProtocolValidator,
   createValidator,
+  describeErrors,
   loadProtocolSchemas,
   loadSchemas,
+  type ActionWithTarget,
+  type DescribeForChecks,
   type Schemas,
 } from '../../protocol/validate.mjs';
 import {
@@ -566,5 +570,169 @@ describe('protocol version', () => {
   it('leaves the app version in package.json apart from the protocol version', () => {
     const pkg = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')) as { version: string };
     expect(pkg.version).toBe('0.1.0');
+  });
+});
+
+const plugin: DescribeForChecks = {
+  contributions: [
+    { kind: 'repo.card', id: 'flow-badge' },
+    { kind: 'repo.page', id: 'flow-detail' },
+    { kind: 'nav.page', id: 'flow-jobs' },
+    { kind: 'settings.section', id: 'flow-settings' },
+  ],
+  actions: [
+    {
+      id: 'build',
+      scope: 'repo',
+      inputs: [
+        { id: 'target', type: 'select', options: ['debug', 'release'] },
+        { id: 'jobs', type: 'number' },
+        { id: 'note', type: 'text' },
+        { id: 'clean', type: 'boolean' },
+      ],
+    },
+    { id: 'lint', scope: 'repo' },
+    { id: 'sync-all', scope: 'none' },
+  ],
+};
+
+const run = (id: string, input?: Record<string, string | number | boolean>): ActionWithTarget => ({
+  target: input === undefined ? { run: id } : { run: id, input },
+});
+const page = (id: string): ActionWithTarget => ({ target: { page: id } });
+
+describe('actionTargetErrors', () => {
+  it('returns no message when every target is backed', () => {
+    expect(actionTargetErrors(plugin, [], 'repo')).toEqual([]);
+    expect(actionTargetErrors(plugin, [run('build'), run('lint'), page('flow-detail'), page('flow-jobs')], 'repo')).toEqual([]);
+    expect(actionTargetErrors(plugin, [run('sync-all'), page('flow-jobs'), page('flow-detail')], 'none')).toEqual([]);
+  });
+
+  it('flags a run id that the describe does not declare', () => {
+    expect(actionTargetErrors(plugin, [run('deploy')], 'repo')).toEqual(['/0/target: run "deploy" names no declared action']);
+  });
+
+  it('flags every run target when the describe declares no actions', () => {
+    const noActions: DescribeForChecks = { contributions: plugin.contributions };
+    expect(actionTargetErrors(noActions, [page('flow-detail'), run('build')], 'repo')).toEqual([
+      '/1/target: run "build" names no declared action',
+    ]);
+  });
+
+  it('flags a no-repo action where a repo is the place', () => {
+    expect(actionTargetErrors(plugin, [run('sync-all')], 'repo')).toEqual([
+      '/0/target: run "sync-all" has scope "none", but this place needs "repo"',
+    ]);
+  });
+
+  it('flags a repo action where no repo is the place', () => {
+    expect(actionTargetErrors(plugin, [run('build')], 'none')).toEqual([
+      '/0/target: run "build" has scope "repo", but this place needs "none"',
+    ]);
+  });
+
+  it('flags a page id that names no repo.page or nav.page contribution', () => {
+    expect(actionTargetErrors(plugin, [page('missing')], 'repo')).toEqual([
+      '/0/target: page "missing" names no repo.page or nav.page contribution',
+    ]);
+    for (const id of ['flow-badge', 'flow-settings']) {
+      expect(actionTargetErrors(plugin, [page(id)], 'repo'), id).toEqual([
+        `/0/target: page "${id}" names no repo.page or nav.page contribution`,
+      ]);
+    }
+  });
+
+  it('gives one message per unbacked target, each naming that target by index', () => {
+    const actions = [page('missing'), run('build'), run('deploy'), page('flow-detail'), run('sync-all')];
+    expect(actionTargetErrors(plugin, actions, 'repo').map((message) => message.split(':')[0])).toEqual([
+      '/0/target',
+      '/2/target',
+      '/4/target',
+    ]);
+  });
+
+  it('accepts a preset input that gives some or all fields, each with a valid value', () => {
+    const inputs = [
+      {},
+      { target: 'release' },
+      { jobs: 4, note: '' },
+      { target: 'debug', jobs: 0.5, note: 'x', clean: false },
+    ];
+    for (const input of inputs) {
+      expect(actionTargetErrors(plugin, [run('build', input)], 'repo'), JSON.stringify(input)).toEqual([]);
+    }
+  });
+
+  it('flags a preset input field that the action does not declare', () => {
+    expect(actionTargetErrors(plugin, [run('build', { target: 'release', env: 'prod' })], 'repo')).toEqual([
+      '/0/target: input "env" is not a field of action "build"',
+    ]);
+    expect(actionTargetErrors(plugin, [run('lint', { fix: true })], 'repo')).toEqual([
+      '/0/target: input "fix" is not a field of action "lint"',
+    ]);
+  });
+
+  it('flags an inherited property name as an undeclared field', () => {
+    for (const text of ['{"__proto__":"x"}', '{"constructor":"x"}', '{"toString":"x"}']) {
+      const input = JSON.parse(text) as Record<string, string>;
+      expect(actionTargetErrors(plugin, [run('build', input)], 'repo'), text).toHaveLength(1);
+    }
+  });
+
+  it('flags a preset value whose JSON type differs from its field kind', () => {
+    const rows: [Record<string, string | number | boolean>, string][] = [
+      [{ target: 1 }, 'input "target" must be a string for a select field, got number'],
+      [{ jobs: '4' }, 'input "jobs" must be a number for a number field, got string'],
+      [{ note: true }, 'input "note" must be a string for a text field, got boolean'],
+      [{ clean: 'yes' }, 'input "clean" must be a boolean for a boolean field, got string'],
+    ];
+    for (const [input, message] of rows) {
+      expect(actionTargetErrors(plugin, [run('build', input)], 'repo')).toEqual([`/0/target: ${message}`]);
+    }
+  });
+
+  it('flags a select value outside its options', () => {
+    expect(actionTargetErrors(plugin, [run('build', { target: 'Release' })], 'repo')).toEqual([
+      '/0/target: input "target" must be one of ["debug","release"]',
+    ]);
+  });
+
+  it('checks the scope before the preset input', () => {
+    expect(actionTargetErrors(plugin, [run('build', { target: 'release' })], 'none')).toEqual([
+      '/0/target: run "build" has scope "repo", but this place needs "none"',
+    ]);
+  });
+});
+
+describe('describeErrors', () => {
+  const withInputs = (...inputs: NonNullable<NonNullable<DescribeForChecks['actions']>[number]['inputs']>) => ({
+    contributions: [],
+    actions: [{ id: 'build', scope: 'repo', inputs }],
+  });
+  const select = { id: 'target', type: 'select', options: ['debug', 'release'] };
+
+  it('returns no message for a describe with no actions, no inputs or no select default', () => {
+    expect(describeErrors({ contributions: [] })).toEqual([]);
+    expect(describeErrors({ contributions: [], actions: [{ id: 'lint', scope: 'repo' }] })).toEqual([]);
+    expect(describeErrors(withInputs(select, { id: 'note', type: 'text' }))).toEqual([]);
+  });
+
+  it('returns no message when the default is one of the options', () => {
+    expect(describeErrors(withInputs({ ...select, default: 'release' }))).toEqual([]);
+  });
+
+  it('flags each select default that is not one of its options, by pointer', () => {
+    const value: DescribeForChecks = {
+      contributions: [],
+      actions: [
+        { id: 'lint', scope: 'repo', inputs: [{ ...select, default: 'debug' }] },
+        { id: 'build', scope: 'repo', inputs: [{ id: 'note', type: 'text' }, { ...select, default: 'profile' }] },
+        { id: 'sync', scope: 'none', inputs: [{ ...select, default: '' }] },
+      ],
+    };
+    expect(describeErrors(value)).toEqual([
+      '/actions/1/inputs/1/default: "profile" is not one of ["debug","release"]',
+      '/actions/2/inputs/0/default: "" is not one of ["debug","release"]',
+    ]);
   });
 });

@@ -2,10 +2,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  actionTargetErrors,
   createProtocolValidator,
   createValidator,
+  describeErrors,
   loadProtocolSchemas,
   loadSchemas,
+  type ActionPlace,
+  type ActionWithTarget,
+  type DescribeForChecks,
   type Schemas,
 } from '../../protocol/validate.mjs';
 
@@ -514,12 +519,35 @@ const v1SchemaNames = readdirSync(v1SchemaDir)
   .map((file) => file.slice(0, -SCHEMA_SUFFIX.length))
   .sort();
 
+// A `targets.*.json` fixture holds a describe, a place and actions for
+// actionTargetErrors, not the output of one schema, so the schema loops skip it.
+const isTargetsFixture = (file: string): boolean => file.startsWith('targets.');
+
 function v1FixtureFiles(kind: 'valid' | 'invalid'): string[] {
-  return readdirSync(new URL(`fixtures/v1/${kind}/`, protocolDir)).sort();
+  return readdirSync(new URL(`fixtures/v1/${kind}/`, protocolDir))
+    .filter((file) => !isTargetsFixture(file))
+    .sort();
+}
+
+function targetsFixtureFiles(kind: 'valid' | 'invalid'): string[] {
+  return readdirSync(new URL(`fixtures/v1/${kind}/`, protocolDir)).filter(isTargetsFixture).sort();
 }
 
 function readV1Fixture(kind: 'valid' | 'invalid', file: string): unknown {
   return JSON.parse(readFileSync(new URL(`fixtures/v1/${kind}/${file}`, protocolDir), 'utf8'));
+}
+
+// Each cross-describe message starts with its JSON Pointer and a colon.
+const pointerOf = (message: string): string => message.slice(0, message.indexOf(':'));
+
+/**
+ * The paths a version 1 fixture fails at. describeErrors assumes a describe
+ * that passed its schema, so only such a describe goes through it.
+ */
+function v1ErrorPaths(file: string, value: unknown): string[] {
+  const paths = validateV1(`${schemaOf(file)}${SCHEMA_SUFFIX}`, value).map((error) => error.path);
+  if (paths.length > 0 || schemaOf(file) !== 'describe') return paths;
+  return describeErrors(value as DescribeForChecks).map(pointerOf);
 }
 
 const expectedV1ErrorPaths: Record<string, string[]> = {
@@ -534,6 +562,8 @@ const expectedV1ErrorPaths: Record<string, string[]> = {
   'describe.input-extra-key.json': ['/actions/0/inputs/0/placeholder'],
   'describe.input-secret.json': ['/actions/0/inputs/0/type', '/actions/0/inputs/0'],
   'describe.protocol-version.json': ['/protocolVersion'],
+  // The schema takes any string default; only describeErrors checks the options.
+  'describe.select-default-not-option.json': ['/actions/0/inputs/0/default'],
   // Only the version 0 field branch that closes its keys sees `default`.
   'describe.text-default.json': ['/actions/0/inputs/0'],
   'events.done-bad-outcome.json': ['/outcome'],
@@ -601,17 +631,33 @@ describe('protocol version 1 schema files', () => {
 describe('protocol version 1 fixtures', () => {
   for (const file of v1FixtureFiles('valid')) {
     it(`v1/valid/${file} passes ${schemaOf(file)}${SCHEMA_SUFFIX}`, () => {
-      expect(validateV1(`${schemaOf(file)}${SCHEMA_SUFFIX}`, readV1Fixture('valid', file))).toEqual([]);
+      expect(v1ErrorPaths(file, readV1Fixture('valid', file))).toEqual([]);
     });
   }
 
   for (const file of v1FixtureFiles('invalid')) {
     it(`v1/invalid/${file} fails ${schemaOf(file)}${SCHEMA_SUFFIX} at the expected paths`, () => {
-      const errors = validateV1(`${schemaOf(file)}${SCHEMA_SUFFIX}`, readV1Fixture('invalid', file));
-      expect(errors).not.toEqual([]);
-      expect(errors.map((error) => error.path)).toEqual(expectedV1ErrorPaths[file]);
+      const paths = v1ErrorPaths(file, readV1Fixture('invalid', file));
+      expect(paths).not.toEqual([]);
+      expect(paths).toEqual(expectedV1ErrorPaths[file]);
     });
   }
+
+  it('passes the select default fixture through its schema, so only describeErrors catches it', () => {
+    const value = readV1Fixture('invalid', 'describe.select-default-not-option.json');
+    expect(validateV1('describe.schema.json', value)).toEqual([]);
+    expect(describeErrors(value as DescribeForChecks)).toEqual([
+      '/actions/0/inputs/0/default: "profile" is not one of ["debug","release"]',
+    ]);
+  });
+
+  it('finds no select default problem in any valid version 1 describe fixture', () => {
+    const files = v1FixtureFiles('valid').filter((file) => schemaOf(file) === 'describe');
+    expect(files).toEqual(expect.arrayContaining(['describe.actions.json', 'describe.select-default.json']));
+    for (const file of files) {
+      expect(describeErrors(readV1Fixture('valid', file) as DescribeForChecks), file).toEqual([]);
+    }
+  });
 
   it('lists expected error paths for exactly the invalid fixtures on disk', () => {
     expect(Object.keys(expectedV1ErrorPaths).sort()).toEqual(v1FixtureFiles('invalid'));
@@ -647,6 +693,83 @@ describe('protocol version 1 fixtures', () => {
     expect(count('invalid', 'status.three-actions.json', 'actions')).toBe(3);
     expect(count('valid', 'events.done-next-steps.json', 'nextSteps')).toBe(3);
     expect(count('invalid', 'events.done-four-next-steps.json', 'nextSteps')).toBe(4);
+  });
+});
+
+// ADR-0061 clauses 4 and 5: each targets fixture holds a schema-valid describe
+// and actions, and only actionTargetErrors can tell whether its targets are backed.
+type TargetsFixture = { describe: DescribeForChecks; place: ActionPlace; actions: ActionWithTarget[] };
+
+const expectedTargetPointers: Record<string, string[]> = {
+  'targets.preset-select-outside-options.json': ['/0/target'],
+  'targets.preset-undeclared-field.json': ['/0/target'],
+  'targets.preset-wrong-type.json': ['/0/target'],
+  'targets.repo-action-on-nav-page.json': ['/1/target'],
+};
+
+describe('targets fixtures', () => {
+  const readTargets = (kind: 'valid' | 'invalid', file: string) => readV1Fixture(kind, file) as TargetsFixture;
+
+  it('finds the valid and invalid targets fixtures', () => {
+    expect(targetsFixtureFiles('valid')).toEqual(['targets.preset-partial.json']);
+    expect(targetsFixtureFiles('invalid')).toEqual(Object.keys(expectedTargetPointers).sort());
+  });
+
+  for (const kind of ['valid', 'invalid'] as const) {
+    for (const file of targetsFixtureFiles(kind)) {
+      it(`${kind}/${file} holds a schema-valid describe, a place and schema-valid actions`, () => {
+        const fixture = readTargets(kind, file);
+        expect(Object.keys(fixture).sort()).toEqual(['actions', 'describe', 'place']);
+        expect(validateV1('describe.schema.json', fixture.describe)).toEqual([]);
+        expect(describeErrors(fixture.describe)).toEqual([]);
+        expect(['repo', 'none']).toContain(fixture.place);
+        expect(validateV1('page-status.schema.json', { protocolVersion: 1, primitives: [], actions: fixture.actions })).toEqual([]);
+      });
+    }
+  }
+
+  for (const file of targetsFixtureFiles('valid')) {
+    it(`v1/valid/${file} has every target backed`, () => {
+      const { describe: plugin, actions, place } = readTargets('valid', file);
+      expect(actionTargetErrors(plugin, actions, place)).toEqual([]);
+    });
+  }
+
+  for (const file of targetsFixtureFiles('invalid')) {
+    it(`v1/invalid/${file} has an unbacked target at the expected pointers`, () => {
+      const { describe: plugin, actions, place } = readTargets('invalid', file);
+      const errors = actionTargetErrors(plugin, actions, place);
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.map(pointerOf)).toEqual(expectedTargetPointers[file]);
+    });
+  }
+
+  it('holds a valid fixture whose preset inputs each give only some of the declared fields', () => {
+    const { describe: plugin, actions } = readTargets('valid', 'targets.preset-partial.json');
+    const declared = plugin.actions?.[0]?.inputs?.map((field) => field.id) ?? [];
+    const presets = actions.flatMap((action) => ('input' in action.target && action.target.input ? [action.target.input] : []));
+    expect(presets.length).toBeGreaterThan(0);
+    for (const input of presets) {
+      expect(Object.keys(input).length).toBeLessThan(declared.length);
+      expect(declared).toEqual(expect.arrayContaining(Object.keys(input)));
+    }
+  });
+
+  it('names the problem in each invalid fixture', () => {
+    const messages = (file: string) => {
+      const { describe: plugin, actions, place } = readTargets('invalid', file);
+      return actionTargetErrors(plugin, actions, place);
+    };
+    expect(messages('targets.preset-undeclared-field.json')).toEqual(['/0/target: input "jobs" is not a field of action "build"']);
+    expect(messages('targets.preset-wrong-type.json')).toEqual([
+      '/0/target: input "jobs" must be a number for a number field, got string',
+    ]);
+    expect(messages('targets.preset-select-outside-options.json')).toEqual([
+      '/0/target: input "target" must be one of ["debug","release"]',
+    ]);
+    expect(messages('targets.repo-action-on-nav-page.json')).toEqual([
+      '/1/target: run "build" has scope "repo", but this place needs "none"',
+    ]);
   });
 });
 

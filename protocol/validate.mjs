@@ -3,7 +3,8 @@
 // it supports a fixed subset of JSON Schema, plus `uniqueBy`, which JSON
 // Schema lacks. To use a new keyword in a schema, add it here first. A `$ref`
 // names a loaded file by bare name, optionally followed by `#` and a JSON
-// Pointer into that file.
+// Pointer into that file. It also holds the cross-describe checks, further
+// down, which compare an output with the plugin's `describe`.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -378,6 +379,81 @@ function validateSchema(schemas, schema, value, path, errors) {
   if ('$ref' in schema) {
     validateSchema(schemas, resolveRef(schemas, schema.$ref), value, path, errors);
   }
+}
+
+// The cross-describe checks below compare an output with the plugin's approved
+// `describe`, which no schema can do (ADR-0061 clauses 4 to 6). Both values
+// must already have passed the schemas of one protocol version. Every id and
+// key quoted in a message comes from the plugin, so each goes through
+// JSON.stringify and never reaches a message raw.
+
+const PAGE_KINDS = new Set(['repo.page', 'nav.page']);
+
+// The JSON type a preset value must have for each field kind.
+const VALUE_TYPE = { text: 'string', select: 'string', boolean: 'boolean', number: 'number' };
+
+/**
+ * Checks each action's `target` in `actions` against `describe`. `place` is
+ * `"repo"` for a `repo.card` or `repo.page` output and a repo job's next steps,
+ * and `"none"` for a `nav.page` output and a no-repo job's next steps. Returns
+ * one message per target that `describe` doesn't back, each starting with the
+ * target's JSON Pointer into `actions`, such as `/2/target`. An empty array
+ * means every target is backed.
+ */
+export function actionTargetErrors(describe, actions, place) {
+  const pages = new Set(
+    describe.contributions.filter((contribution) => PAGE_KINDS.has(contribution.kind)).map((contribution) => contribution.id),
+  );
+  const declared = new Map((describe.actions ?? []).map((action) => [action.id, action]));
+  const errors = [];
+  actions.forEach((action, index) => {
+    const problem = targetProblem(action.target, pages, declared, place);
+    if (problem !== null) errors.push(`/${index}/target: ${problem}`);
+  });
+  return errors;
+}
+
+function targetProblem(target, pages, declared, place) {
+  if (!Object.hasOwn(target, 'run')) {
+    return pages.has(target.page) ? null : `page ${JSON.stringify(target.page)} names no repo.page or nav.page contribution`;
+  }
+  const action = declared.get(target.run);
+  const run = JSON.stringify(target.run);
+  if (action === undefined) return `run ${run} names no declared action`;
+  if (action.scope !== place) return `run ${run} has scope ${JSON.stringify(action.scope)}, but this place needs ${JSON.stringify(place)}`;
+  if (!Object.hasOwn(target, 'input')) return null;
+  const fields = new Map((action.inputs ?? []).map((field) => [field.id, field]));
+  for (const [key, value] of Object.entries(target.input)) {
+    const field = fields.get(key);
+    if (field === undefined) return `input ${JSON.stringify(key)} is not a field of action ${run}`;
+    if (!hasType(value, VALUE_TYPE[field.type])) {
+      return `input ${JSON.stringify(key)} must be a ${VALUE_TYPE[field.type]} for a ${field.type} field, got ${jsonType(value)}`;
+    }
+    if (field.type === 'select' && !field.options.includes(value)) {
+      return `input ${JSON.stringify(key)} must be one of ${JSON.stringify(field.options)}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Returns one message for each `select` action input whose `default` is not
+ * one of its `options`, starting with the default's JSON Pointer into
+ * `describe`, such as `/actions/0/inputs/1/default`. The schemas allow
+ * `default` only on a `select` action input, so it checks nothing else.
+ */
+export function describeErrors(describe) {
+  const errors = [];
+  (describe.actions ?? []).forEach((action, actionIndex) => {
+    (action.inputs ?? []).forEach((field, fieldIndex) => {
+      if (Object.hasOwn(field, 'default') && !field.options.includes(field.default)) {
+        errors.push(
+          `/actions/${actionIndex}/inputs/${fieldIndex}/default: ${JSON.stringify(field.default)} is not one of ${JSON.stringify(field.options)}`,
+        );
+      }
+    });
+  });
+  return errors;
 }
 
 // Keys a Map by each value's JSON text, so the check stays linear on a long

@@ -4,7 +4,7 @@ This is the protocol between Repo Dashboard and its plugins, in version 0 and in
 
 A plugin is any executable that answers two verbs, `describe` and `status`, as a short-lived process that prints one JSON value. A plugin returns data, never UI. The app draws that data with its own components ([ADR-0049](../docs/flow/adr/0049-plugins-return-data-that-the-app-draws-as-fixed-pr.md)).
 
-The JSON Schemas in `schemas/` are the contract. Where this prose and a schema disagree, the schema wins. `validate.mjs` is the protocol's shared validator. It checks output against them, and ADR-0046 clause 4 makes it the one validator for both the app and `plugin-check`, the command that plugin authors run to test a plugin against the protocol.
+The JSON Schemas in `schemas/` are the contract. Where this prose and a schema disagree, the schema wins. `validate.mjs` is the protocol's shared validator. It checks output against the schemas, and runs the [cross-describe checks](#cross-describe-checks) that no schema can express. ADR-0046 clause 4 makes it the one validator for both the app and `plugin-check`, the command that plugin authors run to test a plugin against the protocol.
 
 ## Files
 
@@ -17,8 +17,8 @@ The JSON Schemas in `schemas/` are the contract. Where this prose and a schema d
 | `schemas/primitives/*.schema.json` | One schema per view primitive. |
 | `fixtures/valid/`, `fixtures/invalid/` | Example outputs that must pass or fail their schema. |
 | `schemas/v1/*.schema.json` | The version 1 files. See [Version 1](#version-1). |
-| `fixtures/v1/valid/`, `fixtures/v1/invalid/` | Example version 1 outputs that must pass or fail their schema. |
-| `validate.mjs` | The shared validator that the app and `plugin-check` both use. It imports only Node built-ins. |
+| `fixtures/v1/valid/`, `fixtures/v1/invalid/` | Example version 1 outputs that must pass or fail their schema, and `targets.*.json` inputs for `actionTargetErrors`. See [Cross-describe checks](#cross-describe-checks). |
+| `validate.mjs` | The shared validator. It imports only Node built-ins. |
 
 A fixture file is named `<schema>.<case>.json`. For example, `fixtures/invalid/badge.tone.json` is a badge with a tone the schema doesn't allow. `test/unit/protocolSchemas.test.ts` checks that every schema has at least one valid and one invalid fixture, that each valid fixture passes and that each invalid fixture fails.
 
@@ -241,9 +241,36 @@ A target has exactly one of three shapes. Any other shape fails the schema ([ADR
 
 So a target with both `page` and `run` fails, and so does one with neither. A target with any other key fails too, such as `{ "url": "https://example.com" }`. These shapes apply wherever an action appears: a card status, a [page status](#page-actions) and a `done` event's [next steps](#next-steps-on-done). A card still shows at most two actions, and a page up to eight.
 
-The schema checks only the shape. A `run` id must also name an action in the same plugin's `describe` whose scope fits the place the target appears. A `repo.card` or `repo.page` target needs `repo` scope, and a `nav.page` target needs `none` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4).
+The schema checks only the shape. A `run` id must also name an action in the same plugin's `describe` whose scope fits the place the target appears. A `repo.card` or `repo.page` target needs `repo` scope, and a `nav.page` target needs `none` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4). The [cross-describe checks](#cross-describe-checks) enforce this.
 
-`validate.mjs` is the protocol's shared validator, which both the app and `plugin-check` use. It checks these rules against the plugin's approved `describe`, that is, the `describe` the app stored when the user enabled the plugin at its approved file hashes ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md)). It also checks the [preset input](#preset-input-on-a-run-target) rules. When a check fails, the whole output is an error, as for output that fails the schema. The app draws an error card and none of the output. When the user presses the button, the app's main process checks the action id and preset input again, against the latest validated `describe`. If the action is gone or the input no longer fits its fields, main returns `STALE` and never calls `run` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 8).
+### Cross-describe checks
+
+A schema checks one output on its own. Some rules compare an output with the plugin's `describe`. `validate.mjs` exports two functions for these rules. Each function assumes that its arguments already passed the version 1 schemas. Each returns a list of messages. An empty list means the output passes.
+
+The checks use two terms:
+
+- **Approved file hashes**: the SHA-256 hashes of the command file and, for a folder plugin, of `dashboard-plugin.json`. The app stores them when you approve the plugin ([What the approval hashes cover](#what-the-approval-hashes-cover)).
+- **Approved `describe`**: the `describe` that the checks compare against. In the app, it is the latest `describe` that passed validation while the plugin's files matched their approved file hashes ([ADR-0047](../docs/flow/adr/0047-plugins-are-added-only-by-hand-start-disabled-run-.md) clauses 7 and 8). In `plugin-check`, it is the `describe` output that `plugin-check` gets first in the same run.
+
+`actionTargetErrors(describe, actions, place)` checks the `target` of each action in `actions`. Pass a status's `actions` array or a `done` event's `nextSteps` array. `place` says where the actions appear:
+
+| Where the actions appear | `place` |
+| --- | --- |
+| A `repo.card` or `repo.page` status, or a repo job's next steps | `"repo"` |
+| A `nav.page` status, or a no-repo job's next steps | `"none"` |
+
+It returns one message for each target that the approved `describe` doesn't back. Each message starts with the target's JSON Pointer into `actions`, such as `/2/target`. A target is not backed when any of these holds:
+
+- A `page` target names no `repo.page` or `nav.page` contribution.
+- A `run` target names no declared action.
+- A `run` target names an action whose `scope` differs from `place`.
+- A preset `input` breaks a [preset input](#preset-input-on-a-run-target) rule.
+
+`describeErrors(describe)` returns one message for each `select` action input whose `default` is not one of its `options` ([Select defaults](#select-defaults)). Each message starts with the default's JSON Pointer, such as `/actions/0/inputs/1/default`.
+
+When a check returns a message, the whole output is an error, as for output that fails the schema. The app draws an error card and none of the output. When the user presses the button, the app's main process checks the action id and preset input again, against the latest validated `describe`. If the action is gone or the input no longer fits its fields, main returns `STALE` and never calls `run` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 8).
+
+Each `fixtures/v1/valid/targets.*.json` and `fixtures/v1/invalid/targets.*.json` file holds a `describe`, a `place` and `actions`. `test/unit/protocolSchemas.test.ts` runs `actionTargetErrors` on each one. It expects no message for a valid fixture and at least one for an invalid fixture.
 
 ### Page actions
 
@@ -261,7 +288,7 @@ The schema checks the shape of `input`:
 - Each value is a string, number or boolean. An object or array as a value fails.
 - Only a `run` target takes `input`. A `page` target with `input` fails.
 
-`validate.mjs` checks the rest against the approved `describe`, as [The run target](#the-run-target) explains ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 5):
+`validate.mjs` checks the rest against the approved `describe`, as [Cross-describe checks](#cross-describe-checks) explains ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 5):
 
 - Each key names an input field of the named action.
 - Each value has the type of its field.
@@ -271,7 +298,7 @@ The schema checks the shape of `input`:
 
 ### Next steps on done
 
-A `done` event may carry `nextSteps`, an array of up to 3 actions, each with a `label` and a `target` in one of the three [target shapes](#the-run-target). The app draws them as buttons under the job's result, so the user can start the next job from there ([ADR-0062](../docs/flow/adr/0062-the-repo-card-slot-shows-waiting-then-recently-fai.md) clause 7). A `run` id in a repo job's next steps needs `repo` scope, and one in a no-repo job's next steps needs `none` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4). `validate.mjs` checks this and any preset input against the approved `describe`, as [The run target](#the-run-target) explains.
+A `done` event may carry `nextSteps`, an array of up to 3 actions, each with a `label` and a `target` in one of the three [target shapes](#the-run-target). The app draws them as buttons under the job's result, so the user can start the next job from there ([ADR-0062](../docs/flow/adr/0062-the-repo-card-slot-shows-waiting-then-recently-fai.md) clause 7). A `run` id in a repo job's next steps needs `repo` scope, and one in a no-repo job's next steps needs `none` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4). `validate.mjs` checks this and any preset input against the approved `describe`, as [Cross-describe checks](#cross-describe-checks) explains.
 
 Only a `done` event takes `nextSteps`. The field on any other kind fails the schema. `fixtures/v1/valid/events.done-next-steps.json` shows a `done` event with three next steps.
 
@@ -279,7 +306,7 @@ Only a `done` event takes `nextSteps`. The field on any other kind fails the sch
 
 An action's `select` input may take a `default`. It is a string, and the form shows that option selected when it opens. For example, `{ "id": "target", "label": "Target", "type": "select", "options": ["debug", "release"], "default": "release" }` starts at `release`. Any other input type with a `default` fails the schema. Settings fields take no `default`.
 
-The `default` must also be one of the field's `options` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 6). The schema checks only that it is a string. `validate.mjs` checks that it is one of the options. When that check fails, the `describe` is an error, as for one that fails the schema. `fixtures/v1/valid/describe.select-default.json` shows a select default.
+The `default` must also be one of the field's `options` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 6). The schema checks only that it is a string. `describeErrors` in `validate.mjs` checks that it is one of the options ([Cross-describe checks](#cross-describe-checks)). When that check fails, the `describe` is an error, as for one that fails the schema. `fixtures/v1/valid/describe.select-default.json` shows a select default, and `fixtures/v1/invalid/describe.select-default-not-option.json` shows one outside its options.
 
 ### Status in version 1
 
@@ -443,6 +470,8 @@ These additions only accept more, so they stay in version 1 and `version.json` s
 - **Preset input.** A `run` target may carry an `input` object of string, number and boolean values. Version 1 plugins whose targets have no `input` are unaffected. See [Preset input on a run target](#preset-input-on-a-run-target).
 - **Done next steps.** A `done` event may carry up to 3 `nextSteps` actions. Version 1 plugins whose `done` events have no `nextSteps` are unaffected. See [Next steps on done](#next-steps-on-done).
 - **Select defaults.** A `select` action input may carry a string `default`. Version 1 plugins whose inputs have no `default` are unaffected. See [Select defaults](#select-defaults).
+
+One more addition tightens a rule. `validate.mjs` now exports `actionTargetErrors` and `describeErrors`, which check run targets, preset input and select defaults against the approved `describe`. A `nav.page` run target now needs an action with `none` scope. This still ships as version 1 because a `repo` scope action needs a repo, and a `nav.page` has none to give it ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4). Version 1 plugins whose run targets name declared actions of the scope their place needs are unaffected. The checks on preset input and select defaults touch only the new fields above. See [Cross-describe checks](#cross-describe-checks).
 
 ### Version 1
 

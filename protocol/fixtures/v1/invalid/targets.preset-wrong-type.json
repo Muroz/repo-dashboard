@@ -1,0 +1,21 @@
+{
+  "describe": {
+    "id": "flows",
+    "name": "Flows",
+    "version": "2.0.0",
+    "protocolVersion": 1,
+    "contributions": [],
+    "settingsFields": [],
+    "capabilities": { "writesFiles": true, "usesNetwork": false, "runsCommandsInRepos": true },
+    "actions": [
+      {
+        "id": "build",
+        "label": "Build",
+        "scope": "repo",
+        "inputs": [{ "id": "jobs", "label": "Jobs", "type": "number" }]
+      }
+    ]
+  },
+  "place": "repo",
+  "actions": [{ "label": "Build on four", "target": { "run": "build", "input": { "jobs": "4" } } }]
+}

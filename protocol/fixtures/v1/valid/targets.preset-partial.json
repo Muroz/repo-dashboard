@@ -1,0 +1,31 @@
+{
+  "describe": {
+    "id": "flows",
+    "name": "Flows",
+    "version": "2.0.0",
+    "protocolVersion": 1,
+    "contributions": [{ "kind": "repo.page", "id": "flow-detail", "title": "Flow detail", "view": "detail" }],
+    "settingsFields": [],
+    "capabilities": { "writesFiles": true, "usesNetwork": false, "runsCommandsInRepos": true },
+    "actions": [
+      {
+        "id": "build",
+        "label": "Build",
+        "scope": "repo",
+        "inputs": [
+          { "id": "target", "label": "Target", "type": "select", "options": ["debug", "release"] },
+          { "id": "jobs", "label": "Jobs", "type": "number" },
+          { "id": "note", "label": "Note", "type": "text" },
+          { "id": "clean", "label": "Clean first", "type": "boolean" }
+        ]
+      }
+    ]
+  },
+  "place": "repo",
+  "actions": [
+    { "label": "Build release", "target": { "run": "build", "input": { "target": "release", "jobs": 4 } } },
+    { "label": "Clean build", "target": { "run": "build", "input": { "clean": true, "note": "" } } },
+    { "label": "Build", "target": { "run": "build" } },
+    { "label": "Details", "target": { "page": "flow-detail" } }
+  ]
+}

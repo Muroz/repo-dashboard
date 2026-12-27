@@ -8231,7 +8231,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-153
-    status: todo
+    status: done
     title: Check run targets, preset input and select defaults against the describe
       in protocol/validate.mjs
     description: Add exported checks to `protocol/validate.mjs` that test an output

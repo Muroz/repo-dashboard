@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
-import type { ExecFileException } from 'node:child_process';
+import type { ExecFileException, ExecFileSyncOptions } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -860,9 +860,35 @@ describe.skipIf(process.platform === 'win32')('runGit with the Xcode licence not
   });
 });
 
+// A synchronous git call blocks the event loop, so Vitest's test timeout
+// can't stop it. Without this cap, one hung git call stalls the whole run.
+const SYNC_GIT_TIMEOUT_MS = 20_000;
+
+/** Runs plain git and returns its stdout as text, or '' when stdout is ignored. */
+function gitSync(
+  args: readonly string[],
+  options: Omit<ExecFileSyncOptions, 'encoding' | 'timeout'> = {},
+  exec: typeof execFileSync = execFileSync,
+): string {
+  const stdout = exec('git', args, { ...options, encoding: 'utf8', timeout: SYNC_GIT_TIMEOUT_MS });
+  return typeof stdout === 'string' ? stdout : '';
+}
+
+describe('gitSync', () => {
+  it.for([
+    { name: 'stdout ignored', options: { cwd: '/r', stdio: 'ignore' as const }, stdout: null, expected: '' },
+    { name: 'stdout read', options: { cwd: '/r', env: { A: '1' } }, stdout: 'abc\n', expected: 'abc\n' },
+    { name: 'input on stdin', options: { input: 'body' }, stdout: 'sha\n', expected: 'sha\n' },
+  ])('caps the call and passes options through with $name', ({ options, stdout, expected }) => {
+    const exec = vi.fn(() => stdout);
+    expect(gitSync(['status'], options, exec as unknown as typeof execFileSync)).toBe(expected);
+    expect(exec).toHaveBeenCalledWith('git', ['status'], { ...options, encoding: 'utf8', timeout: SYNC_GIT_TIMEOUT_MS });
+  });
+});
+
 function hasGit(): boolean {
   try {
-    execFileSync('git', ['--version'], { stdio: 'ignore' });
+    gitSync(['--version'], { stdio: 'ignore' });
     return true;
   } catch {
     return false;
@@ -872,7 +898,7 @@ function hasGit(): boolean {
 // Vitest runs the factory of a skipped `describe` to collect its tests, so
 // anything that spawns git must run inside a test or hook, not in the factory.
 let noLazyFetch: boolean | undefined;
-function gitHonoursNoLazyFetch(readVersion = () => execFileSync('git', ['--version'], { env: gitEnv(), encoding: 'utf8' })): boolean {
+function gitHonoursNoLazyFetch(readVersion = () => gitSync(['--version'], { env: gitEnv() })): boolean {
   if (noLazyFetch !== undefined) return noLazyFetch;
   let version = '';
   try {
@@ -908,8 +934,7 @@ describe.skipIf(!hasGit())('runGit against a real repo', () => {
 
   beforeAll(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-'));
-    const git = (...args: string[]) =>
-      execFileSync('git', args, { cwd: dir, stdio: 'ignore', env: gitEnv() });
+    const git = (...args: string[]) => gitSync(args, { cwd: dir, stdio: 'ignore', env: gitEnv() });
     git('init', '-q', '-b', 'main');
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'first');
   });
@@ -939,13 +964,13 @@ describe.skipIf(!hasGit())('runGit against a real repo', () => {
       const marker = path.join(dir, 'fsmonitor-ran');
       const hook = path.join(dir, 'fsmonitor.sh');
       writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
-      execFileSync('git', ['config', 'core.fsmonitor', hook], { cwd: dir, env: gitEnv() });
+      gitSync(['config', 'core.fsmonitor', hook], { cwd: dir, env: gitEnv() });
       try {
         const status = await runGit(dir, ['status', '--porcelain=v2', '--branch']);
         expect(status.ok).toBe(true);
         expect(existsSync(marker)).toBe(false);
       } finally {
-        execFileSync('git', ['config', '--unset', 'core.fsmonitor'], { cwd: dir, env: gitEnv() });
+        gitSync(['config', '--unset', 'core.fsmonitor'], { cwd: dir, env: gitEnv() });
         rmSync(hook, { force: true });
       }
     },
@@ -955,8 +980,7 @@ describe.skipIf(!hasGit())('runGit against a real repo', () => {
     'does not run gpg.program from the repo config when log.showSignature is on',
     async () => {
       const repo = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-sig-'));
-      const git = (...args: string[]) =>
-        execFileSync('git', args, { cwd: repo, env: gitEnv(), encoding: 'utf8' });
+      const git = (...args: string[]) => gitSync(args, { cwd: repo, env: gitEnv() });
       try {
         git('init', '-q', '-b', 'main');
         // A commit with a signature header, so `git log` has something to verify.
@@ -973,11 +997,10 @@ describe.skipIf(!hasGit())('runGit against a real repo', () => {
           'signed',
           '',
         ].join('\n');
-        const commit = execFileSync('git', ['hash-object', '-t', 'commit', '-w', '--stdin'], {
+        const commit = gitSync(['hash-object', '-t', 'commit', '-w', '--stdin'], {
           cwd: repo,
           env: gitEnv(),
           input: body,
-          encoding: 'utf8',
         }).trim();
         git('update-ref', 'refs/heads/main', commit);
 
@@ -1000,8 +1023,7 @@ describe.skipIf(!hasGit())('runGit against a real repo', () => {
     'does not run clean or process filters from the repo config',
     async () => {
       const repo = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-filter-'));
-      const git = (...args: string[]) =>
-        execFileSync('git', args, { cwd: repo, env: gitEnv(), stdio: 'ignore' });
+      const git = (...args: string[]) => gitSync(args, { cwd: repo, env: gitEnv(), stdio: 'ignore' });
       try {
         git('init', '-q', '-b', 'main');
         for (const file of ['a.txt', 'b.txt', 'c.txt']) writeFileSync(path.join(repo, file), 'one\n');
@@ -1041,8 +1063,7 @@ describe.skipIf(!hasGit())('runGit against a real repo', () => {
       const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-wt-filter-')));
       const repo = path.join(root, 'main');
       const tree = path.join(root, 'feature');
-      const git = (cwd: string, ...args: string[]) =>
-        execFileSync('git', args, { cwd, env: gitEnv(), stdio: 'ignore' });
+      const git = (cwd: string, ...args: string[]) => gitSync(args, { cwd, env: gitEnv(), stdio: 'ignore' });
       try {
         mkdirSync(repo);
         git(repo, 'init', '-q', '-b', 'main');
@@ -1064,7 +1085,7 @@ describe.skipIf(!hasGit())('runGit against a real repo', () => {
         for (const file of ['a.txt', 'b.txt']) writeFileSync(path.join(tree, file), 'two\n');
 
         // Plain git runs both filters, so the test would catch a missed one.
-        execFileSync('git', ['status', '--porcelain'], { cwd: tree, env: gitEnv(), stdio: 'ignore' });
+        gitSync(['status', '--porcelain'], { cwd: tree, env: gitEnv(), stdio: 'ignore' });
         expect(markers.filter(existsSync)).toEqual(markers);
         markers.forEach((marker) => rmSync(marker));
 
@@ -1083,8 +1104,7 @@ describe.skipIf(!hasGit())('runGit against a real repo', () => {
       const root = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-sub-'));
       const upstream = path.join(root, 'upstream');
       const repo = path.join(root, 'super');
-      const git = (cwd: string, ...args: string[]) =>
-        execFileSync('git', args, { cwd, env: gitEnv(), stdio: 'ignore' });
+      const git = (cwd: string, ...args: string[]) => gitSync(args, { cwd, env: gitEnv(), stdio: 'ignore' });
       const commit = (cwd: string) =>
         git(cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'first');
       try {
@@ -1188,8 +1208,7 @@ describe.skipIf(!hasGit())('runGit against a real repo', () => {
     if (!protocolBlocks && !honoursNoLazyFetch) skip('needs git 2.45 or later');
     const root = mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-promisor-'));
     const repo = path.join(root, 'repo');
-    const git = (...gitArgs: string[]) =>
-      execFileSync('git', gitArgs, { cwd: repo, env: gitEnv(), encoding: 'utf8' });
+    const git = (...gitArgs: string[]) => gitSync(gitArgs, { cwd: repo, env: gitEnv() });
     const commit = (message: string) => {
       git('-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', message);
       return git('rev-parse', 'HEAD').trim();
@@ -1228,8 +1247,18 @@ describe.skipIf(!hasGit())('runGit against a real repo', () => {
       // Plain git, without runGit's options or GIT_NO_LAZY_FETCH, proves the
       // repo really runs the planted program.
       const { GIT_NO_LAZY_FETCH: _, ...plainEnv } = withBin(gitEnv());
-      const plainGit = (env: NodeJS.ProcessEnv) =>
-        expect(() => execFileSync('git', args, { cwd: repo, env, stdio: 'ignore' })).toThrow();
+      // git must fail on its own; a hit of the gitSync cap proves nothing.
+      const plainGit = (env: NodeJS.ProcessEnv) => {
+        const error = (() => {
+          try {
+            gitSync(args, { cwd: repo, env, stdio: 'ignore' });
+          } catch (thrown) {
+            return thrown as NodeJS.ErrnoException;
+          }
+        })();
+        expect(error).toBeDefined();
+        expect(error?.code).not.toBe('ETIMEDOUT');
+      };
       plainGit(plainEnv);
       expect(existsSync(marker)).toBe(true);
       rmSync(marker);
