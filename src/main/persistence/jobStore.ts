@@ -3,6 +3,8 @@
 // change runs in one write queue, reads the file as the last write left it,
 // prunes, and replaces the file with a temp-file-and-rename write. A refused or
 // unchanged edit writes nothing, so the file exists only once a job started.
+// Each record also keeps a capped History audit list and the time the user
+// last opened the job page (ADR-0063).
 //
 // A record is keyed by plugin path plus job id (ADR-0056 clause 8). There is no
 // way to delete or edit records by plugin: disabling a plugin leaves its jobs
@@ -10,13 +12,33 @@
 // module needs nothing from the scanner or the notes code (ADR-0056 clause 7).
 
 import { mkdir } from 'node:fs/promises';
-import type { JobJsonValue, PluginJobKey, PluginJobRecord, PluginJobState } from '../../shared/types';
+import type {
+  JobHistory,
+  JobHistoryDataByKind,
+  JobHistoryEntry,
+  JobHistoryKind,
+  JobHistoryStamp,
+  JobJsonValue,
+  PluginJobKey,
+  PluginJobRecord,
+  PluginJobState,
+} from '../../shared/types';
 import { defaultJsonFs, quarantine, readJson, writeJsonAtomic, type JsonFs } from './atomicJson';
 import { assertInsideUserData, jobsJsonPath, resolveStorePaths, type StoreDirs } from './paths';
 import { createWriteQueue } from './writeQueue';
 
 /** How many finished jobs a write keeps per repo, and for no-repo jobs (ADR-0056 clause 5). */
 export const FINISHED_JOBS_KEPT = 20;
+
+/**
+ * How many History entries a job keeps (ADR-0063 clause 3). Past it, `log`
+ * and `message` entries go oldest first; every other kind stays, so a job
+ * with many questions may hold more.
+ */
+export const HISTORY_LIMIT = 200;
+
+/** The longest text value a `plugin` History entry keeps, in UTF-16 code units (ADR-0063 clause 4). */
+export const HISTORY_TEXT_LIMIT = 4000;
 
 /** The `run` schema's job id pattern. A job id is never used to build a path (ADR-0056 clause 9). */
 export const JOB_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -53,7 +75,7 @@ export type StartJobResult =
    */
   | { kind: 'ERROR'; code: 'SPAWN_FAILED' | 'INVALID_JOB_ID' | 'JOB_ID_IN_USE'; message: string };
 
-/** `STALE`: no record has that key. `INVALID_STATE`: the state is not allowed here. */
+/** `STALE`: no record has that key. `INVALID_STATE`: the state, or the `markOpened` time, is not allowed. */
 export type JobUpdateResult = 'OK' | 'STALE' | 'INVALID_STATE';
 
 export interface JobStore {
@@ -88,6 +110,32 @@ export interface JobStore {
    * `done`, `failed` or `cancelled`.
    */
   setDone(key: JobKey, state: FinishedJobState, outcome: string, summary: string): Promise<JobUpdateResult>;
+  /**
+   * In the write queue: appends `entries` to the record's History in call
+   * order, in one write, and changes nothing else. Use it to record a user
+   * action that changes no job state, such as a message. Callers pass only entries from validated events or
+   * successful user calls (ADR-0063 clause 5).
+   */
+  appendHistory(key: JobKey, entries: readonly JobHistoryEntry[]): Promise<JobUpdateResult>;
+  /**
+   * In the write queue: applies one `events` batch in one write. Sets each of
+   * `state`, `outcome` and `summary` that is given, then appends `entries`.
+   * A move to an active state drops any stored outcome and summary first, as
+   * `setState` does. `INVALID_STATE`: `state` is not a job state.
+   */
+  applyEventBatch(key: JobKey, batch: EventBatch): Promise<JobUpdateResult>;
+  /**
+   * In the write queue: sets only the record's `lastOpenedAt` (ADR-0063
+   * clause 6). `INVALID_STATE`, with no write: `at` is not a finite number.
+   */
+  markOpened(key: JobKey, at: number): Promise<JobUpdateResult>;
+}
+
+export interface EventBatch {
+  state?: JobState;
+  outcome?: string;
+  summary?: string;
+  entries: readonly JobHistoryEntry[];
 }
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -97,26 +145,167 @@ const isJobState = (value: unknown): value is JobState => JOB_STATES.includes(va
 
 const isFinished = (state: JobState): boolean => (FINISHED_JOB_STATES as readonly string[]).includes(state);
 
-const RECORD_KEYS = new Set(['pluginPath', 'jobId', 'actionId', 'input', 'repo', 'startedAt', 'state', 'outcome', 'summary']);
+const RECORD_KEYS = new Set([
+  'pluginPath',
+  'jobId',
+  'actionId',
+  'input',
+  'repo',
+  'startedAt',
+  'state',
+  'outcome',
+  'summary',
+  'history',
+  'lastOpenedAt',
+]);
 
-function isJobRecord(value: unknown): value is JobRecord {
-  if (!isPlainObject(value)) return false;
-  return (
-    Object.keys(value).every((key) => RECORD_KEYS.has(key)) &&
-    typeof value.pluginPath === 'string' &&
-    typeof value.jobId === 'string' &&
-    JOB_ID_RE.test(value.jobId) &&
-    typeof value.actionId === 'string' &&
-    'input' in value &&
-    (value.repo === null || typeof value.repo === 'string') &&
-    typeof value.startedAt === 'string' &&
-    // Pruning sorts by this time, and NaN would make that order undefined.
-    Number.isFinite(Date.parse(value.startedAt)) &&
-    isJobState(value.state) &&
-    (value.outcome === undefined || typeof value.outcome === 'string') &&
-    (value.summary === undefined || typeof value.summary === 'string')
-  );
+const isString = (value: unknown): value is string => typeof value === 'string';
+
+// Keeps a whole surrogate pair together, so a cut never leaves half a character.
+const cutText = (text: string): string => {
+  if (text.length <= HISTORY_TEXT_LIMIT) return text;
+  const cut = text.slice(0, HISTORY_TEXT_LIMIT);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+};
+
+type DataReader<K extends JobHistoryKind> = (
+  data: Record<string, unknown>,
+  text: (value: string) => string,
+) => JobHistoryDataByKind[K] | null;
+
+// Each reader rebuilds the data from the fields its kind has, so a `pid`, raw
+// event JSON or any other extra field never reaches the file (ADR-0063 clause 2).
+const DATA_READERS: { [K in JobHistoryKind]: DataReader<K> } = {
+  start: ({ input }, text) => {
+    if (!Array.isArray(input)) return null;
+    const pairs: { label: string; value: string }[] = [];
+    for (const pair of input) {
+      if (!isPlainObject(pair) || !isString(pair.label) || !isString(pair.value)) return null;
+      pairs.push({ label: text(pair.label), value: text(pair.value) });
+    }
+    return { input: pairs };
+  },
+  log: ({ text: value }, text) => (isString(value) ? { text: text(value) } : null),
+  message: ({ text: value }, text) => (isString(value) ? { text: text(value) } : null),
+  question: ({ decisionId, title, options, summary, detail }, text) => {
+    if (!isString(decisionId) || !isString(title) || !isString(summary) || !isString(detail)) return null;
+    if (!Array.isArray(options)) return null;
+    const read: { id: string; label: string }[] = [];
+    for (const option of options) {
+      if (!isPlainObject(option) || !isString(option.id) || !isString(option.label)) return null;
+      read.push({ id: text(option.id), label: text(option.label) });
+    }
+    return { decisionId: text(decisionId), title: text(title), options: read, summary: text(summary), detail: text(detail) };
+  },
+  answer: ({ decisionId, title, choice, notes }, text) =>
+    isString(decisionId) && isString(title) && isString(choice) && isString(notes)
+      ? { decisionId: text(decisionId), title: text(title), choice: text(choice), notes: text(notes) }
+      : null,
+  cancel: () => ({}),
+  end: ({ outcome }, text) => (isString(outcome) ? { outcome: text(outcome) } : null),
+};
+
+const isHistoryKind = (value: unknown): value is JobHistoryKind =>
+  isString(value) && Object.prototype.hasOwnProperty.call(DATA_READERS, value);
+
+/**
+ * Rebuilds an entry from the fields its actor and kind allow, or returns
+ * `null` when a field has the wrong type. Text in a `plugin` entry is cut to
+ * `HISTORY_TEXT_LIMIT`; `you` and `app` text is kept as given.
+ */
+export function sanitizeEntry(value: unknown): JobHistoryEntry | null {
+  if (!isPlainObject(value) || !isHistoryKind(value.kind) || !isPlainObject(value.data)) return null;
+  let stamp: JobHistoryStamp;
+  if (value.actor === 'plugin' && isString(value.pluginTime)) {
+    stamp = { actor: 'plugin', pluginTime: cutText(value.pluginTime) };
+  } else if ((value.actor === 'you' || value.actor === 'app') && Number.isFinite(value.at)) {
+    stamp = { actor: value.actor, at: value.at as number };
+  } else {
+    return null;
+  }
+  const text = stamp.actor === 'plugin' ? cutText : (same: string) => same;
+  const data = DATA_READERS[value.kind](value.data, text);
+  if (data === null) return null;
+  return { ...stamp, kind: value.kind, data } as JobHistoryEntry;
 }
+
+const isDroppable = (entry: JobHistoryEntry): boolean => entry.kind === 'log' || entry.kind === 'message';
+
+/**
+ * Drops the oldest `log` and `message` entries until at most `HISTORY_LIMIT`
+ * remain, or none of those kinds is left, and adds the number dropped to
+ * `dropped`. The rest keep their order.
+ */
+export function capHistory({ entries, dropped }: JobHistory): JobHistory {
+  let excess = entries.length - HISTORY_LIMIT;
+  if (excess <= 0) return { entries, dropped };
+  const kept = entries.filter((entry) => {
+    if (excess > 0 && isDroppable(entry)) {
+      excess -= 1;
+      return false;
+    }
+    return true;
+  });
+  return { entries: kept, dropped: dropped + entries.length - kept.length };
+}
+
+// A record written before History existed gets an empty History. Entries that
+// fail the check are left out and not added to `dropped`, which counts only
+// entries the cap removed (ADR-0063 clause 1). A file edited by hand to hold
+// more than `HISTORY_LIMIT` entries is capped here as on a write.
+const readHistory = (value: unknown): JobHistory | null => {
+  if (value === undefined) return { entries: [], dropped: 0 };
+  if (!isPlainObject(value) || !Array.isArray(value.entries)) return null;
+  const { dropped } = value;
+  if (typeof dropped !== 'number' || !Number.isSafeInteger(dropped) || dropped < 0) return null;
+  const entries = value.entries.map(sanitizeEntry).filter((entry) => entry !== null);
+  return capHistory({ entries, dropped });
+};
+
+// Builds a new record from the allowed fields only, so the file never holds
+// any other top-level field (ADR-0063 clause 1). A stored record with an
+// unknown field is refused, as before History existed.
+function toJobRecord(value: unknown): JobRecord | null {
+  if (!isPlainObject(value) || !Object.keys(value).every((key) => RECORD_KEYS.has(key))) return null;
+  const { pluginPath, jobId, actionId, input, repo, startedAt, state, outcome, summary, lastOpenedAt } = value;
+  const history = readHistory(value.history);
+  const valid =
+    isString(pluginPath) &&
+    isString(jobId) &&
+    JOB_ID_RE.test(jobId) &&
+    isString(actionId) &&
+    'input' in value &&
+    (repo === null || isString(repo)) &&
+    isString(startedAt) &&
+    // Pruning sorts by this time, and NaN would make that order undefined.
+    Number.isFinite(Date.parse(startedAt)) &&
+    isJobState(state) &&
+    (outcome === undefined || isString(outcome)) &&
+    (summary === undefined || isString(summary)) &&
+    history !== null &&
+    (lastOpenedAt === undefined || lastOpenedAt === null || Number.isFinite(lastOpenedAt));
+  if (!valid) return null;
+  return {
+    pluginPath,
+    jobId,
+    actionId,
+    input: input as JobJsonValue,
+    repo,
+    startedAt,
+    state,
+    ...(outcome === undefined ? {} : { outcome }),
+    ...(summary === undefined ? {} : { summary }),
+    history,
+    // A record written before `lastOpenedAt` existed has never been opened.
+    lastOpenedAt: (lastOpenedAt ?? null) as number | null,
+  };
+}
+
+const appendEntries = (history: JobHistory, entries: readonly JobHistoryEntry[]): JobHistory => {
+  const added = entries.map(sanitizeEntry).filter((entry) => entry !== null);
+  return capHistory({ entries: [...history.entries, ...added], dropped: history.dropped });
+};
 
 const sameKey = (a: JobKey, b: JobKey): boolean => a.pluginPath === b.pluginPath && a.jobId === b.jobId;
 
@@ -204,9 +393,10 @@ export function createJobStore(
     const seen = new Set<string>();
     const records: JobRecord[] = [];
     for (const value of await readStored(moveBadFile)) {
-      if (!isJobRecord(value) || seen.has(keyString(value))) continue;
-      seen.add(keyString(value));
-      records.push(value);
+      const record = toJobRecord(value);
+      if (record === null || seen.has(keyString(record))) continue;
+      seen.add(keyString(record));
+      records.push(record);
     }
     return records;
   };
@@ -278,6 +468,8 @@ export function createJobStore(
           repo,
           startedAt: now().toISOString(),
           state: 'running',
+          history: { entries: [], dropped: 0 },
+          lastOpenedAt: null,
         };
         await write([...records, job]);
         return { kind: 'STARTED', job: copyRecord(job) };
@@ -309,6 +501,36 @@ export function createJobStore(
     setDone(key, state, outcome, summary) {
       if (!(FINISHED_JOB_STATES as readonly string[]).includes(state)) return Promise.resolve('INVALID_STATE');
       return updateRecord(key, (record) => ({ ...record, state, outcome, summary }));
+    },
+
+    appendHistory(key, entries) {
+      // Copied now, so a caller that changes its entries while the call waits
+      // in the queue can't change what is stored.
+      const added = structuredClone(entries);
+      return updateRecord(key, (record) => ({ ...record, history: appendEntries(record.history, added) }));
+    },
+
+    applyEventBatch(key, { state, outcome, summary, entries }) {
+      if (state !== undefined && !isJobState(state)) return Promise.resolve('INVALID_STATE');
+      const added = structuredClone(entries);
+      return updateRecord(key, (record) => {
+        let next = record;
+        if (state !== undefined) {
+          const { outcome: _outcome, summary: _summary, ...rest } = record;
+          next = isFinished(state) ? { ...record, state } : { ...rest, state };
+        }
+        return {
+          ...next,
+          ...(outcome === undefined ? {} : { outcome }),
+          ...(summary === undefined ? {} : { summary }),
+          history: appendEntries(next.history, added),
+        };
+      });
+    },
+
+    markOpened(key, at) {
+      if (!Number.isFinite(at)) return Promise.resolve('INVALID_STATE');
+      return updateRecord(key, (record) => ({ ...record, lastOpenedAt: at }));
     },
   };
 }

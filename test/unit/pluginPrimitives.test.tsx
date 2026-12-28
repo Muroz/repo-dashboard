@@ -613,7 +613,7 @@ describe('PluginView', () => {
       store.runReplied({
         ok: true,
         jobId: KEY.jobId,
-        job: { ...KEY, actionId: 'build', input: {}, repo: '/code/app', startedAt: '2026-12-01T10:00:00.000Z', state: 'waiting' },
+        job: { ...KEY, actionId: 'build', input: {}, repo: '/code/app', startedAt: '2026-12-01T10:00:00.000Z', state: 'waiting', history: { entries: [], dropped: 0 }, lastOpenedAt: null },
       });
       listener?.({ type: 'decision', key: KEY, decision: decision as PluginDecision });
       return store;

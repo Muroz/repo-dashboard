@@ -40,6 +40,8 @@ const record = (): PluginJobRecord => ({
   repo: '/code/app',
   startedAt: '2026-12-01T10:00:00.000Z',
   state: 'waiting',
+  history: { entries: [], dropped: 0 },
+  lastOpenedAt: null,
 });
 
 /** A store holding the waiting job, with `DECISION` as its open decision. */

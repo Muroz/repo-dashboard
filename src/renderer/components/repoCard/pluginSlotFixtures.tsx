@@ -86,6 +86,8 @@ export const jobRecord = (
   repo,
   startedAt: '2026-12-01T09:00:00.000Z',
   state: 'running',
+  history: { entries: [], dropped: 0 },
+  lastOpenedAt: null,
   ...extra,
 });
 

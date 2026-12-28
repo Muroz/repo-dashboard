@@ -23,6 +23,8 @@ const job = (jobId: string, state: PluginJobRecord['state'], startedAt: string, 
   repo,
   startedAt,
   state,
+  history: { entries: [], dropped: 0 },
+  lastOpenedAt: null,
 });
 
 // The same jobs for any repo value, listed in no particular order.

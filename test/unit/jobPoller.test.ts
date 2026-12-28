@@ -44,6 +44,8 @@ const job = (jobId: string, state: JobState, pluginPath = PLUGIN): JobRecord => 
   repo: null,
   startedAt: '2026-01-01T00:00:00.000Z',
   state,
+  history: { entries: [], dropped: 0 },
+  lastOpenedAt: null,
 });
 
 const keyOf = (record: JobKey): JobKey => ({ pluginPath: record.pluginPath, jobId: record.jobId });

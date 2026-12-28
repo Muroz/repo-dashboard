@@ -1906,6 +1906,8 @@ describe('timer-driven job polling (ADR-0057 clause 7)', () => {
     repo: null,
     startedAt: '2026-01-01T00:00:00.000Z',
     state,
+    history: { entries: [], dropped: 0 },
+    lastOpenedAt: null,
   });
   let userDataDir: string;
 

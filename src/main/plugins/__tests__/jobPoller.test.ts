@@ -51,7 +51,7 @@ const DONE = (seq: number) => event(seq, 'done', { outcome: 'done', summary: 'Me
 const FAILED: PluginRunResult<unknown> = { ok: false, kind: 'TIMEOUT', message: 'timed out', stderr: '' };
 
 function setup(state: JobState, events: () => PluginJobEvent[] | 'fail') {
-  const record: JobRecord = { ...KEY, actionId: 'merge', input: {}, repo: REPO, startedAt: '2026-12-20T09:00:00.000Z', state };
+  const record: JobRecord = { ...KEY, actionId: 'merge', input: {}, repo: REPO, startedAt: '2026-12-20T09:00:00.000Z', state, history: { entries: [], dropped: 0 }, lastOpenedAt: null };
   const jobStore = {
     listJobs: vi.fn(async () => [{ ...record }]),
     getJob: vi.fn(async () => ({ ...record })),

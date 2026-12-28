@@ -82,6 +82,8 @@ const job = (jobId: string, state: JobState, changes: Partial<JobRecord> = {}): 
   repo: REPO,
   startedAt: '2026-01-01T00:00:00.000Z',
   state,
+  history: { entries: [], dropped: 0 },
+  lastOpenedAt: null,
   ...changes,
 });
 
@@ -433,7 +435,16 @@ describe('runAction starts the job through jobStore.startJob (ADR-0057 clauses 1
 
     const stored = await t.jobStore.listJobs();
     expect(stored).toEqual([
-      { ...KEY, actionId: 'build', input: { label: 'x', count: 1 }, repo: REPO, startedAt: expect.any(String), state: 'running' },
+      {
+        ...KEY,
+        actionId: 'build',
+        input: { label: 'x', count: 1 },
+        repo: REPO,
+        startedAt: expect.any(String),
+        state: 'running',
+        history: { entries: [], dropped: 0 },
+        lastOpenedAt: null,
+      },
     ]);
     expect(result).toEqual({ ok: true, jobId: 'job-1', job: stored[0] });
     expect(t.submitJobCall.mock.calls).toEqual([

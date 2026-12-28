@@ -85,6 +85,8 @@ const record = (jobId: string, over: Partial<PluginJobRecord> = {}): PluginJobRe
   repo: REPO,
   startedAt: '2026-12-01T10:00:00.000Z',
   state: 'running',
+  history: { entries: [], dropped: 0 },
+  lastOpenedAt: null,
   ...over,
 });
 

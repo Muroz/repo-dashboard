@@ -288,6 +288,8 @@ describe('ProgressBlock with the jobs store', () => {
     repo: '/code/app',
     startedAt: '2026-12-01T10:00:00.000Z',
     state: 'running',
+    history: { entries: [], dropped: 0 },
+    lastOpenedAt: null,
   };
   const withStore = (store: JobsStore, children: ReactNode) => (
     <JobsStoreProvider value={store}>{children}</JobsStoreProvider>

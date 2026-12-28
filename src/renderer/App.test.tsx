@@ -1095,6 +1095,8 @@ describe('App waiting count', () => {
     repo: jobId === 'none' ? null : '/code/app',
     startedAt: '2026-12-01T09:00:00.000Z',
     state,
+    history: { entries: [], dropped: 0 },
+    lastOpenedAt: null,
   });
 
   // App builds its own jobs store from `api.jobs`, so these tests feed it

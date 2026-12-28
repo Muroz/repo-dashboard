@@ -64,6 +64,8 @@ const job = (jobId: string, overrides: Partial<JobRecord> = {}): JobRecord => ({
   repo: REPO,
   startedAt: '2026-12-07T10:00:00.000Z',
   state: 'waiting',
+  history: { entries: [], dropped: 0 },
+  lastOpenedAt: null,
   ...overrides,
 });
 

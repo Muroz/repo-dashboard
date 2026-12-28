@@ -58,7 +58,7 @@ const status = (actions?: PluginStatusAction[]): PageResult => ({
 const started = (jobId = 'job-9'): RunActionResult => ({
   ok: true,
   jobId,
-  job: { pluginPath: PLUGIN, jobId, actionId: 'ship', input: {}, repo: REPO, startedAt: '2026-12-01T00:00:00.000Z', state: 'running' },
+  job: { pluginPath: PLUGIN, jobId, actionId: 'ship', input: {}, repo: REPO, startedAt: '2026-12-01T00:00:00.000Z', state: 'running', history: { entries: [], dropped: 0 }, lastOpenedAt: null },
 });
 
 interface MockHandlers extends PluginActionHandlers {

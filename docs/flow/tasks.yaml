@@ -8698,7 +8698,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-160
-    status: todo
+    status: done
     title: Keep a capped History audit list and a last-opened time on each job
       record in jobs.json
     description: Add a `history` object (`{ entries, dropped }`) and a

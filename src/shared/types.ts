@@ -650,7 +650,52 @@ export interface PluginJobKey {
 /** The job states a record can hold. `running`, `waiting` and `cancelling` are active; the rest are finished. */
 export type PluginJobState = 'running' | 'waiting' | 'cancelling' | 'done' | 'failed' | 'cancelled';
 
-/** One record in `jobs.json` (ADR-0056 clause 3). `jobId`, `state`, `outcome` and `summary` came from plugin output. */
+/** What each kind of History entry holds (ADR-0063 clause 2). */
+export interface JobHistoryDataByKind {
+  /** The job's input as an ordered list of label and value pairs. */
+  start: { input: { label: string; value: string }[] };
+  log: { text: string };
+  message: { text: string };
+  /** Render `summary` and `detail` only as restricted Markdown (ADR-0049, required by ADR-0063 clause 11). */
+  question: {
+    decisionId: string;
+    title: string;
+    options: { id: string; label: string }[];
+    summary: string;
+    detail: string;
+  };
+  /** `decisionId` and `title` are those of the question it answers. */
+  answer: { decisionId: string; title: string; choice: string; notes: string };
+  cancel: Record<string, never>;
+  end: { outcome: string };
+}
+
+export type JobHistoryKind = keyof JobHistoryDataByKind;
+
+/**
+ * Who wrote an entry, and when. `you` and `app` entries carry an app-clock
+ * time in milliseconds. A `plugin` entry carries the plugin's own event time
+ * as display text only, since no code compares it with the app clock
+ * (ADR-0063 clause 7).
+ */
+export type JobHistoryStamp = { actor: 'you' | 'app'; at: number } | { actor: 'plugin'; pluginTime: string };
+
+/** One audit entry in a job record's History. Entries keep append order. */
+export type JobHistoryEntry = {
+  [K in JobHistoryKind]: JobHistoryStamp & { kind: K; data: JobHistoryDataByKind[K] };
+}[JobHistoryKind];
+
+/** A job's audit list. `dropped` counts the `log` and `message` entries the cap removed. */
+export interface JobHistory {
+  entries: JobHistoryEntry[];
+  dropped: number;
+}
+
+/**
+ * One record in `jobs.json`: the ADR-0056 clause 3 fields plus `history` and
+ * `lastOpenedAt` (ADR-0063 clause 1). `jobId`, `state`, `outcome` and
+ * `summary` came from plugin output.
+ */
 export interface PluginJobRecord extends PluginJobKey {
   actionId: string;
   /** The user's form values, stored as entered. */
@@ -664,7 +709,12 @@ export interface PluginJobRecord extends PluginJobKey {
   /** From the `done` event; absent until one arrives. */
   outcome?: string;
   summary?: string;
+  history: JobHistory;
+  /** When the user last opened the job page, as app-clock milliseconds. `null` if they never opened it. */
+  lastOpenedAt: number | null;
 }
+
+export type JobRecord = PluginJobRecord;
 
 /** What the renderer sends to start an action as a job. */
 export interface RunActionRequest {
