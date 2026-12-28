@@ -3,7 +3,9 @@
 // empty result, the repo page and the nav page show their own chrome and
 // nothing else, with no empty-state message (ADR-0058 clause 14). A page
 // status's actions draw as buttons above the primitives, and a `STALE` reply
-// to one of them replaces only that button (ADR-0062 clause 7).
+// to one of them replaces only that button (ADR-0062 clause 7). A finished
+// job's page draws its outcome, summary and the `done` event's next steps, in
+// that order, with no Back button (ADR-0064 clauses 5 and 6).
 
 import '../../src/renderer/notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -25,7 +27,8 @@ import { ACTION_NOT_DECLARED, type PluginActionHandlers } from '../../src/render
 import { PLUGIN_ERROR_TITLES } from '../../src/renderer/plugins/PluginErrorCard';
 import { PAGE_UNREACHABLE_MESSAGE, PluginNavPage } from '../../src/renderer/plugins/PluginNavPage';
 import { PluginRepoPage } from '../../src/renderer/plugins/PluginRepoPage';
-import { createJobsStore, JobsStoreProvider } from '../../src/renderer/store/jobsStore';
+import { JobThreadPage } from '../../src/renderer/plugins/JobThreadPage';
+import { applyPush, createJobsStore, initialJobsState, jobsLoaded, JobsStoreProvider } from '../../src/renderer/store/jobsStore';
 import { createPluginStore, type EnabledPlugin } from '../../src/renderer/store/pluginStore';
 
 afterEach(() => {
@@ -286,6 +289,59 @@ describe('page status actions', () => {
   });
 });
 
+describe("a finished job's page", () => {
+  const NEXT_STEPS: PluginStatusAction[] = [
+    { label: 'See detail', target: { page: 'detail' } },
+    { label: 'Ship again', target: { run: 'ship' } },
+  ];
+
+  it.each([
+    ['done', 'Done'],
+    ['failed', 'Failed'],
+    ['cancelled', 'Cancelled'],
+  ] as const)('draws a %s job as its outcome, then its summary, then the done event next steps', async (outcome, shown) => {
+    const reply = started('job-1');
+    if (!reply.ok) throw new Error('started() always succeeds');
+    const job = { ...reply.job, state: outcome, outcome, summary: `The job ${outcome}.` };
+    const done = { seq: 1, time: '2026-12-01T00:00:01.000Z', jobId: 'job-1', kind: 'done' as const, outcome, summary: job.summary, nextSteps: NEXT_STEPS };
+    const store = createJobsStore(null, applyPush(jobsLoaded(initialJobsState, [job]), { type: 'events', key: job, events: [done], state: outcome }));
+    render(
+      <JobsStoreProvider value={store}>
+        <JobThreadPage
+          pluginPath={PLUGIN}
+          jobId="job-1"
+          actions={DECLARED}
+          needsReview={false}
+          jobs={{
+            openJob: pending,
+            markJobOpened: async () => 'OK',
+            answer: pending,
+            cancel: pending,
+            runAction: pending,
+          }}
+          openLink={pending}
+          onOpenJob={vi.fn()}
+          openPage={pending}
+          origin="repos"
+          repoName={() => 'app'}
+          onOpenRepos={vi.fn()}
+          onOpenJobs={vi.fn()}
+          onOpenRepo={vi.fn()}
+        />
+      </JobsStoreProvider>,
+    );
+    await settle();
+    const result = screen.getByRole('region', { name: 'Result' });
+    const outcomeText = within(result).getByText(shown);
+    const summaryText = within(result).getByText(`The job ${outcome}.`);
+    const steps = within(result).getByRole('group', { name: 'Next steps' });
+    expect(within(steps).getAllByRole('button').map((button) => button.textContent)).toEqual(['See detail', 'Ship again']);
+    expect(isBefore(outcomeText, summaryText)).toBe(true);
+    expect(isBefore(summaryText, steps)).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+  });
+});
+
 describe('App page action wiring', () => {
   const NAV: EnabledPlugin = {
     path: PLUGIN,
@@ -413,7 +469,7 @@ describe('App page action wiring', () => {
     expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'sync', repo: null, input: {} }]]);
     // The job page replaces the board. It is titled from the reply's record, which `started` gives the ship action.
     expect(heading()).toBe('Ship');
-    expect(screen.getByLabelText('Job record')).toBeTruthy();
+    expect(screen.getByTestId('job-main')).toBeTruthy();
     expect(screen.queryByRole('toolbar', { name: 'Plugin page' })).toBeNull();
   });
 

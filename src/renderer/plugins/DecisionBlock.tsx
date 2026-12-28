@@ -6,24 +6,29 @@
 // parses them with `documentBlocks.ts` (ADR-0049 clauses 3 and 4). The notes
 // go to main as a plain string and are never rendered as markup.
 //
-// A sent answer lives in the jobs store, so the buttons stay disabled from
-// the click until the job's next event, even across a remount (clause 7).
-// Once main accepts the answer, the store also keeps the choice and notes, so
-// the job's thread page can show them under the decision.
+// A click disables the buttons, even across a remount, because the jobs
+// store holds the sent answer. If main accepts the answer, they stay disabled
+// until the job's next event. If main replies `STALE`, the error card takes
+// the block's place until that event and nothing enables (ADR-0058 clause
+// 15). Any other failure, a rejected call included, shows under the options
+// and enables them again (ADR-0064 clause 5, which amends ADR-0058 clause 7). A reply
+// counts only for the send it answers, so a late reply to an earlier send
+// never ends a newer send's wait.
 //
 // When the job's action is cancellable, the decision the job waits on shows
 // the shared Cancel row under its options (ADR-0058 clause 8). The row stays
 // while the cancel runs, even after the job leaves `waiting`, and its fixed
 // height keeps the block the same height from Cancel to Cancelling… to a
 // failure (ADR-0019 clause 5). Once the user confirms, the options and notes
-// stay disabled, also when the cancel fails (clause 15).
+// stay disabled, also when the cancel fails (ADR-0058 clause 15).
 
 import { useId, useState, useSyncExternalStore } from 'react';
-import type { PluginDecision, PluginJobState, PluginJobsApi, PluginsApi } from '../../shared/types';
+import type { PluginDecision, PluginJobFailure, PluginJobState, PluginJobsApi, PluginsApi } from '../../shared/types';
 import {
+  answerFailureFor,
   initialJobsState,
+  isAnswered,
   isAnswerPending,
-  jobKey,
   latestOpenDecisionId,
   showsDecisionCancel,
   useJobsStore,
@@ -35,6 +40,15 @@ import { answerFailureCard, PluginErrorCard } from './PluginErrorCard';
 import './decisionBlock.css';
 
 export { answerFailureCard };
+
+// Fixed text: it doesn't repeat the rejection, which may hold anything.
+export const ANSWER_UNSENT_MESSAGE = 'The app could not send the answer.';
+
+const UNSENT: PluginJobFailure = {
+  ok: false,
+  kind: 'FAILED',
+  error: { ok: false, kind: 'SPAWN', message: ANSWER_UNSENT_MESSAGE, stderr: '' },
+};
 
 /** The decision's `detail`, when it is a document primitive with Markdown. */
 function detailDocument(detail: unknown): { title?: string; markdown: string } | null {
@@ -85,11 +99,15 @@ export function DecisionBlock({
 
   const key = { pluginPath, jobId };
   const pending = isAnswerPending(state, key, decision.id);
-  const error = pending ? (state.jobs.get(jobKey(key))?.error ?? null) : null;
+  const error = answerFailureFor(state, key, decision.id);
   if (error?.kind === 'STALE') return <PluginErrorCard result={answerFailureCard(error)} />;
 
   const locked =
-    store === null || pending || cancelControl.cancelling || latestOpenDecisionId(state, key) !== decision.id;
+    store === null ||
+    pending ||
+    isAnswered(state, key, decision.id) ||
+    cancelControl.cancelling ||
+    latestOpenDecisionId(state, key) !== decision.id;
   const showCancel = cancellable && !cancelControl.stopped && showsDecisionCancel(state, key, decision.id);
   const discards = decision.discards ?? [];
   const requiresNotes = decision.requiresNotes ?? [];
@@ -99,16 +117,16 @@ export function DecisionBlock({
 
   const send = (choice: string): void => {
     if (store === null) return;
-    store.markAnswerSent(pluginPath, jobId, decision.id);
+    const sent = store.markAnswerSent(pluginPath, jobId, decision.id);
+    if (sent === null) return;
     setConfirming(null);
     const time = new Date().toISOString();
-    // A rejected call leaves the buttons disabled until the job's next event.
     answer({ pluginPath, jobId, decisionId: decision.id, choice, notes }).then(
       (reply) => {
-        store.callReplied(pluginPath, jobId, reply);
+        store.answerReplied(pluginPath, jobId, sent, reply);
         if (reply.ok) store.answerAccepted(pluginPath, jobId, decision.id, { choice, notes, time });
       },
-      () => {},
+      () => store.answerReplied(pluginPath, jobId, sent, UNSENT),
     );
   };
 

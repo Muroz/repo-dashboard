@@ -9057,7 +9057,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-164
-    status: todo
+    status: done
     title: Lay out the job page as breadcrumb, header, open question or progress or
       result, then History
     description: Change `src/renderer/plugins/JobThreadPage.tsx` and

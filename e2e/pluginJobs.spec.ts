@@ -75,16 +75,14 @@ test.describe('plugin jobs', () => {
       await notes.fill('');
       await expect(option('Revise')).toBeDisabled();
 
-      // ADR-0058 clause 7: a sent answer disables every option.
+      // ADR-0064 clause 5: a successful answer removes the question panel.
       await option('Merge').click();
-      for (const label of ['Merge', 'Revise', 'Discard']) await expect(option(label)).toBeDisabled();
+      await expect(job.getByRole('region', { name: 'Waiting for your answer', exact: true })).toHaveCount(0, { timeout: TIMEOUT });
 
-      const outcome = job.getByRole('region', { name: 'Outcome', exact: true });
-      await expect(outcome.locator('p')).toHaveText(['Done', `Merged "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
-      // The plugin's echo of the answer is the thread's last message, and the
-      // outcome comes after the whole thread.
-      await expect(job.getByRole('list', { name: 'Messages' }).locator(':scope > li').last()).toContainText('Your answer');
-      expect(await job.evaluate((section) => section.lastElementChild?.getAttribute('aria-label'))).toBe('Outcome');
+      const outcome = job.getByRole('region', { name: 'Result', exact: true });
+      await expect(outcome.locator(':scope > p')).toHaveText(['Done', `Merged "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
+      // History comes last on the page.
+      expect(await job.evaluate((section) => section.lastElementChild?.querySelector('[aria-label="History"]') !== null)).toBe(true);
 
       expect(networkUrls).toEqual([]);
     } finally {
@@ -117,12 +115,13 @@ test.describe('plugin jobs', () => {
       await job.getByRole('button', { name: 'Cancel job', exact: true }).click();
       await expect(job.getByRole('status').filter({ hasText: 'Cancelling…' })).toBeVisible();
 
-      const outcome = job.getByRole('region', { name: 'Outcome', exact: true });
-      await expect(outcome.locator('p')).toHaveText(['Cancelled', `Cancelled "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
+      const outcome = job.getByRole('region', { name: 'Result', exact: true });
+      await expect(outcome.locator(':scope > p')).toHaveText(['Cancelled', `Cancelled "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
       await expect(job.getByText('Cancelling…')).toHaveCount(0);
 
-      // ADR-0058 clause 13: the repo's job list shows the job as finished.
-      await job.getByRole('button', { name: 'Back', exact: true }).click();
+      // ADR-0058 clause 13: the repo's job list shows the job as finished. The
+      // Jobs part of the job page's breadcrumb returns to it (ADR-0064 clause 7).
+      await job.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Jobs', exact: true }).click();
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText('Run sample job');
       await expect(rows).toContainText('Cancelled');
@@ -180,11 +179,11 @@ test.describe('plugin jobs', () => {
       });
       expect(step).toEqual({ before: step.before, after: step.before, status: 'Cancelling…', optionsDisabled: true });
 
-      const outcome = job.getByRole('region', { name: 'Outcome', exact: true });
-      await expect(outcome.locator('p')).toHaveText(['Cancelled', `Cancelled "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
+      const outcome = job.getByRole('region', { name: 'Result', exact: true });
+      await expect(outcome.locator(':scope > p')).toHaveText(['Cancelled', `Cancelled "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
 
       // ADR-0058 clause 13: the repo's job list shows the job as cancelled.
-      await job.getByRole('button', { name: 'Back', exact: true }).click();
+      await job.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Repos', exact: true }).click();
       await jobsSlot(page).getByRole('button', { name: 'Jobs', exact: true }).click();
       const rows = page.getByTestId('job-row');
       await expect(rows).toHaveCount(1);
@@ -214,9 +213,9 @@ test.describe('plugin jobs', () => {
       await waiting.getByRole('button', { name: `Open ${WAITING_TEXT}`, exact: true }).click();
       const job = jobPage(page);
       await job.getByRole('region', { name: 'Finish the sample job', exact: true }).getByRole('button', { name: 'Merge', exact: true }).click();
-      const outcome = job.getByRole('region', { name: 'Outcome', exact: true });
-      await expect(outcome.locator('p')).toHaveText(['Done', `Merged "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
-      await job.getByRole('button', { name: 'Back', exact: true }).click();
+      const outcome = job.getByRole('region', { name: 'Result', exact: true });
+      await expect(outcome.locator(':scope > p')).toHaveText(['Done', `Merged "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
+      await job.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Repos', exact: true }).click();
 
       // ADR-0060: the job's end ran the plugin's card views for this repo with
       // its fresh names, so the `.flows.yaml` card now applies and its Example
@@ -231,7 +230,7 @@ test.describe('plugin jobs', () => {
     expect(readNetLog(fixture)).toEqual([]);
   });
 
-  test('a job answered after a restart ends as Done with its decision disabled', async () => {
+  test('a job answered after a restart ends as Done with its question removed', async () => {
     const first = await launchPluginJobsApp(fixture, path.join(base, 'home'));
     try {
       await waitForJobsCard(first.page);
@@ -258,9 +257,10 @@ test.describe('plugin jobs', () => {
 
       // The first poll reads from seq 0, so its batch holds the answered
       // decision and the events after it.
-      const outcome = job.getByRole('region', { name: 'Outcome', exact: true });
-      await expect(outcome.locator('p')).toHaveText(['Done', `Merged "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
-      for (const label of ['Merge', 'Revise', 'Discard']) await expect(option(label)).toBeDisabled();
+      const outcome = job.getByRole('region', { name: 'Result', exact: true });
+      await expect(outcome.locator(':scope > p')).toHaveText(['Done', `Merged "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
+      // The answer succeeded, so the question is gone rather than disabled.
+      await expect(decision).toHaveCount(0);
 
       expect(networkUrls).toEqual([]);
     } finally {
@@ -303,8 +303,8 @@ test.describe('plugin jobs', () => {
       await expect(job).toBeVisible({ timeout: TIMEOUT });
       const decision = job.getByRole('region', { name: 'Finish the sample job', exact: true });
       await decision.getByRole('button', { name: 'Merge', exact: true }).click({ timeout: TIMEOUT });
-      const outcome = job.getByRole('region', { name: 'Outcome', exact: true });
-      await expect(outcome.locator('p')).toHaveText(['Done', 'Merged "untitled".'], { timeout: TIMEOUT });
+      const outcome = job.getByRole('region', { name: 'Result', exact: true });
+      await expect(outcome.locator(':scope > p')).toHaveText(['Done', 'Merged "untitled".'], { timeout: TIMEOUT });
 
       expect(networkUrls).toEqual([]);
     } finally {

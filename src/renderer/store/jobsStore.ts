@@ -2,13 +2,14 @@
 // main pushes, held in memory for the session only (ADR-0056 clause 1,
 // ADR-0057 clause 5). It also holds what the user just did to a job, an answer
 // sent or a cancel asked for, so a remount can't re-enable the controls
-// (ADR-0058 clause 7). Job ids, states, outcomes, summaries and every event
+// (ADR-0058 clause 7, as ADR-0064 clause 5 amends it). Job ids, states, outcomes, summaries and every event
 // came from a plugin, so components must render them as text (ADR-0058
 // clause 16).
 
 import { createContext, useContext, useEffect } from 'react';
 import type {
   JobCallReply,
+  JobMarkOpenedResult,
   OpenJobResult,
   PluginDecision,
   PluginJobEvent,
@@ -39,8 +40,19 @@ export interface JobEntry {
   job: PluginJobRecord;
   /** Events main pushed this session, oldest first, in rising `seq` order. */
   events: readonly PluginJobEvent[];
-  /** The decision the user answered; cleared by the job's next event. */
-  sentAnswer: { decisionId: string } | null;
+  /**
+   * The answer in flight. Cleared by that answer's reply, unless it is
+   * `STALE`, or by the job's next event, whichever comes first (ADR-0064
+   * clause 5).
+   */
+  sentAnswer: SentAnswer | null;
+  /**
+   * The decision main accepted an answer to while no event had arrived since
+   * the user sent it. Cleared by the next send or the job's next event.
+   */
+  answered: { decisionId: string } | null;
+  /** The failure main returned for the latest answer. Cleared by the next send or the job's next event. */
+  answerFailure: { decisionId: string; failure: PluginJobFailure } | null;
   /** Set by `markCancelling`; cleared when a push brings a finished state. */
   cancelling: boolean;
   /**
@@ -50,7 +62,7 @@ export interface JobEntry {
    * state. Cleared with `cancelling`.
    */
   cancelDecisionId: string | null;
-  /** The failure main returned for the latest answer, cancel or message; cleared by a success or the next event. */
+  /** The failure main returned for the latest cancel or message; cleared by a success or the next event. */
   error: PluginJobFailure | null;
   /** The failure of main's latest `events` poll; cleared by the next event. */
   pollError: Extract<PluginJobUpdate, { type: 'error' }>['error'] | null;
@@ -67,6 +79,15 @@ export interface JobEntry {
    * one under the decision it answered. Memory only (ADR-0057 clause 5).
    */
   answers: readonly AnsweredDecision[];
+}
+
+/**
+ * One send of an answer. Each send gets a new object, and a reply applies only
+ * while the entry still holds that same object. So the reply to an earlier
+ * send of the same decision id never ends the wait of a later send.
+ */
+export interface SentAnswer {
+  readonly decisionId: string;
 }
 
 /**
@@ -123,6 +144,8 @@ function newEntry(job: PluginJobRecord): JobEntry {
     job,
     events: [],
     sentAnswer: null,
+    answered: null,
+    answerFailure: null,
     cancelling: false,
     cancelDecisionId: null,
     error: null,
@@ -263,6 +286,8 @@ function withEvents(entry: JobEntry, push: Extract<JobPush, { type: 'events' }>)
     job,
     events: keepLogs([...entry.events, ...fresh]),
     sentAnswer: null,
+    answered: null,
+    answerFailure: null,
     error: null,
     pollError: null,
     openDecision: push.state === 'waiting' ? openDecisionAfter(next.openDecision, fresh) : null,
@@ -305,8 +330,41 @@ function updateEntry(state: JobsState, key: PluginJobKey, change: (entry: JobEnt
   return next === entry ? state : withEntry(state, jobKey(key), next);
 }
 
+/** Whether main accepted an answer to `decisionId` and the job has had no event since. */
+export function isAnswered(state: JobsState, key: PluginJobKey, decisionId: string): boolean {
+  return state.jobs.get(jobKey(key))?.answered?.decisionId === decisionId;
+}
+
+/** The failure main returned for the latest answer to `decisionId`, or `null`. */
+export function answerFailureFor(state: JobsState, key: PluginJobKey, decisionId: string): PluginJobFailure | null {
+  const held = state.jobs.get(jobKey(key))?.answerFailure;
+  return held?.decisionId === decisionId ? held.failure : null;
+}
+
 export function answerSent(state: JobsState, key: PluginJobKey, decisionId: string): JobsState {
-  return updateEntry(state, key, (entry) => ({ ...entry, sentAnswer: { decisionId } }));
+  return updateEntry(state, key, (entry) => ({ ...entry, sentAnswer: { decisionId }, answered: null, answerFailure: null }));
+}
+
+/**
+ * Applies the reply to the send `sent`, unless the entry no longer holds that
+ * send: the job's next event or a newer send already ended its wait. `OK`
+ * marks the decision answered. A `STALE` failure keeps the answer in flight,
+ * so nothing re-enables (ADR-0058 clause 15). Any other failure ends the wait,
+ * so the user can answer again (ADR-0064 clause 5).
+ */
+export function answerReplied(state: JobsState, key: PluginJobKey, sent: SentAnswer, reply: JobCallReply): JobsState {
+  return updateEntry(state, key, (entry) => {
+    if (entry.sentAnswer !== sent) return entry;
+    const { decisionId } = sent;
+    if (reply.ok) return { ...entry, sentAnswer: null, answered: { decisionId }, answerFailure: null };
+    const answerFailure = { decisionId, failure: reply };
+    return { ...entry, sentAnswer: reply.kind === 'STALE' ? entry.sentAnswer : null, answerFailure };
+  });
+}
+
+/** Sets the job's `lastOpenedAt`, after main stored it. */
+export function jobMarkedOpened(state: JobsState, key: PluginJobKey, at: number): JobsState {
+  return updateEntry(state, key, (entry) => ({ ...entry, job: { ...entry.job, lastOpenedAt: at } }));
 }
 
 /**
@@ -355,9 +413,9 @@ export function showsDecisionCancel(state: JobsState, key: PluginJobKey, decisio
 }
 
 /**
- * Stores the reply to an answer, cancel or message. A failure, `STALE`
- * included, becomes the job's error and leaves `sentAnswer` and `cancelling`
- * as they are, so nothing re-enables (ADR-0058 clause 15).
+ * Stores the reply to a cancel or message. A failure, `STALE` included,
+ * becomes the job's error and leaves `cancelling` as it is, so nothing
+ * re-enables (ADR-0058 clause 15).
  */
 export function callReplied(state: JobsState, key: PluginJobKey, reply: JobCallReply): JobsState {
   const error = reply.ok ? null : reply;
@@ -373,7 +431,10 @@ export interface JobsStore {
    */
   start(): () => void;
   runReplied(reply: RunActionResult): void;
-  markAnswerSent(pluginPath: string, jobId: string, decisionId: string): void;
+  /** Returns the send to pass to `answerReplied`, or `null` when the store does not hold the job. */
+  markAnswerSent(pluginPath: string, jobId: string, decisionId: string): SentAnswer | null;
+  /** Applies the reply to the send `markAnswerSent` returned. See `answerReplied`. */
+  answerReplied(pluginPath: string, jobId: string, sent: SentAnswer, reply: JobCallReply): void;
   /** Call it after main accepted the answer, so the thread can show it. */
   answerAccepted(pluginPath: string, jobId: string, decisionId: string, answer: AcceptedAnswer): void;
   /** Applies a reply from `openJob`. */
@@ -381,6 +442,17 @@ export interface JobsStore {
   /** `decisionId` names the decision the user cancelled from, when they did. */
   markCancelling(pluginPath: string, jobId: string, decisionId?: string): void;
   callReplied(pluginPath: string, jobId: string, reply: JobCallReply): void;
+  /**
+   * Calls `send`, which is `jobs.markJobOpened`, once and returns its reply.
+   * On `OK` it sets the job's `lastOpenedAt` from the renderer's clock. Main
+   * stored its own reading of the same machine clock, so the two differ by
+   * the call's time at most. A rejected call resolves to `null`.
+   */
+  markOpened(
+    pluginPath: string,
+    jobId: string,
+    send: PluginJobsApi['markJobOpened'],
+  ): Promise<JobMarkOpenedResult | null>;
   /**
    * Counts one more component showing the job. Returns a function that counts
    * it off again. `useReportVisibleJob` is the usual caller.
@@ -452,13 +524,28 @@ export function createJobsStore(
       };
     },
     runReplied: (reply) => update(runReplied(state, reply)),
-    markAnswerSent: (pluginPath, jobId, decisionId) => update(answerSent(state, { pluginPath, jobId }, decisionId)),
+    markAnswerSent(pluginPath, jobId, decisionId) {
+      const key = { pluginPath, jobId };
+      update(answerSent(state, key, decisionId));
+      return state.jobs.get(jobKey(key))?.sentAnswer ?? null;
+    },
+    answerReplied: (pluginPath, jobId, sent, reply) => update(answerReplied(state, { pluginPath, jobId }, sent, reply)),
     answerAccepted: (pluginPath, jobId, decisionId, answer) =>
       update(answerAccepted(state, { pluginPath, jobId }, decisionId, answer)),
     jobOpened: (reply) => update(jobOpened(state, reply)),
     markCancelling: (pluginPath, jobId, decisionId) =>
       update(cancelSent(state, { pluginPath, jobId }, decisionId ?? null)),
     callReplied: (pluginPath, jobId, reply) => update(callReplied(state, { pluginPath, jobId }, reply)),
+    async markOpened(pluginPath, jobId, send) {
+      let reply: JobMarkOpenedResult;
+      try {
+        reply = await send(pluginPath, jobId);
+      } catch {
+        return null;
+      }
+      if (reply === 'OK') update(jobMarkedOpened(state, { pluginPath, jobId }, Date.now()));
+      return reply;
+    },
     reportVisible(key) {
       const id = jobKey(key);
       const held = visible.get(id);

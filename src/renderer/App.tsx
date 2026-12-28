@@ -20,7 +20,7 @@ import { useGroups } from './hooks/useGroups';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';
-import { JobThreadPage } from './plugins/JobThreadPage';
+import { JobThreadPage, type JobPageOrigin } from './plugins/JobThreadPage';
 import { PluginCardProvider } from './plugins/PluginCardSlot';
 import { PAGE_UNREACHABLE_MESSAGE, PluginNavPage } from './plugins/PluginNavPage';
 import { isPluginEnabled, selectWaitingCount } from './selectors/jobList';
@@ -126,16 +126,11 @@ const styles = stylex.create({
 
 type View = 'repos' | 'orphans' | 'settings' | 'pluginPage' | 'repo' | 'jobs' | 'job';
 
-/** Which job's thread is open, and where Back returns to: a repo page, the Jobs view, or the repo list. */
+/** Which job's page is open, and the view it was opened from, which its breadcrumb starts with (ADR-0064 clause 7). */
 interface OpenJob {
   pluginPath: string;
   jobId: string;
-  /**
-   * - `{ repo: <realpath> }` when the job opened from that repo's page, so Back returns to its Jobs tab.
-   * - `{ repo: null }` when it opened from the Jobs view.
-   * - `undefined` when it opened from a card, so Back returns to the repo list.
-   */
-  fromList: { repo: string | null } | undefined;
+  origin: JobPageOrigin;
 }
 
 /** Which `nav.page` is open: the plugin's stored path and the page id (ADR-0049 clause 14). */
@@ -366,8 +361,8 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
     setOpenJob(null);
   }, [pageGone, setView]);
   const showJob = useCallback(
-    (pluginPath: string, jobId: string, fromList: OpenJob['fromList']) => {
-      setOpenJob({ pluginPath, jobId, fromList });
+    (pluginPath: string, jobId: string, origin: JobPageOrigin) => {
+      setOpenJob({ pluginPath, jobId, origin });
       setView('job');
     },
     [setView],
@@ -382,13 +377,24 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
   const selectRepoTab = useCallback((tab: RepoPageTab | null) => {
     setOpenRepo((shown) => (shown === null ? shown : { ...shown, tab }));
   }, []);
-  const backFromJob = useCallback(() => {
-    const list = openJob?.fromList;
-    setOpenJob(null);
-    if (list === undefined) setView('repos');
-    else if (list.repo === null) setView('jobs');
-    else showRepo(list.repo, { kind: 'jobs' });
-  }, [openJob, showRepo, setView]);
+  // The job page's breadcrumb parts. Each forgets the job, so the page is gone once the user leaves it.
+  const jobCrumbs = useMemo(
+    () => ({
+      onOpenRepos: () => {
+        setOpenJob(null);
+        setView('repos');
+      },
+      onOpenJobs: () => {
+        setOpenJob(null);
+        setView('jobs');
+      },
+      onOpenRepo: (realpath: string, jobsTab: boolean) => {
+        setOpenJob(null);
+        showRepo(realpath, jobsTab ? { kind: 'jobs' } : undefined);
+      },
+    }),
+    [setView, showRepo],
+  );
   const preloadedPage = useRef<PreloadedPage | null>(null);
   // Bumped by each page an action button opens, so the page mounts afresh and
   // reads the reply even when it is the page already shown.
@@ -458,7 +464,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
         showRepo(repoRealpath, { kind: 'plugin', pluginPath, pageId });
       },
       runAction: (request: RunActionRequest) => api.jobs.runAction(request),
-      openJob: (pluginPath: string, jobId: string) => showJob(pluginPath, jobId, undefined),
+      openJob: (pluginPath: string, jobId: string) => showJob(pluginPath, jobId, 'repos'),
     }),
     [pluginState, pageEntries, api, showJob, showRepo, setView],
   );
@@ -659,7 +665,8 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
           actionHandlers={{
             declared: pluginState.actions.get(navPage.pluginPath),
             runAction: api.jobs.runAction,
-            onOpenJob: (jobId) => showJob(navPage.pluginPath, jobId, undefined),
+            // A nav page takes no repo, so its jobs belong under Jobs.
+            onOpenJob: (jobId) => showJob(navPage.pluginPath, jobId, 'jobs'),
             openPage: (pageId) => openActionPage(navPage.pluginPath, pageId, null),
           }}
         />
@@ -678,11 +685,11 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
           actionHandlers={(pluginPath) => ({
             declared: pluginState.actions.get(pluginPath),
             runAction: api.jobs.runAction,
-            onOpenJob: (jobId) => showJob(pluginPath, jobId, { repo: openRepo.realpath }),
+            onOpenJob: (jobId) => showJob(pluginPath, jobId, 'repos'),
             openPage: (pageId) => openActionPage(pluginPath, pageId, openRepo.realpath),
           })}
           runAction={api.jobs.runAction}
-          onOpenJob={(pluginPath, jobId) => showJob(pluginPath, jobId, { repo: openRepo.realpath })}
+          onOpenJob={(pluginPath, jobId) => showJob(pluginPath, jobId, 'repos')}
           visit={pageVisit}
         />
       )}
@@ -691,7 +698,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
           plugins={pluginState}
           repoName={(realpath) => state.entries.get(realpath)?.name}
           runAction={api.jobs.runAction}
-          onOpenJob={(pluginPath, jobId) => showJob(pluginPath, jobId, { repo: null })}
+          onOpenJob={(pluginPath, jobId) => showJob(pluginPath, jobId, 'jobs')}
         />
       )}
       {view === 'job' && openJob !== null && (
@@ -704,9 +711,11 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
           needsReview={!isPluginEnabled(pluginState, openJob.pluginPath)}
           jobs={api.jobs}
           openLink={api.plugins.openLink}
-          onOpenJob={(jobId) => showJob(openJob.pluginPath, jobId, openJob.fromList)}
+          onOpenJob={(jobId) => showJob(openJob.pluginPath, jobId, openJob.origin)}
           openPage={(pageId, repo) => openActionPage(openJob.pluginPath, pageId, repo)}
-          onBack={backFromJob}
+          origin={openJob.origin}
+          repoName={(realpath) => state.entries.get(realpath)?.name}
+          {...jobCrumbs}
         />
       )}
       <div hidden={view !== 'settings'}>

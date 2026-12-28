@@ -13,13 +13,16 @@ import type {
 } from '../../shared/types';
 import { selectJobList } from '../selectors/jobList';
 import {
+  answerFailureFor,
   answerSent,
   applyPush,
   cancelSent,
   createJobsStore,
   initialJobsState,
+  isAnswered,
   isAnswerPending,
   jobKey,
+  jobMarkedOpened,
   jobsLoaded,
   JobsStoreProvider,
   latestOpenDecisionId,
@@ -390,6 +393,112 @@ describe('a sent answer', () => {
     store.markAnswerSent(PLUGIN, 'job-404', 'd1');
     store.markCancelling(PLUGIN, 'job-404');
     expect(store.getState()).toBe(before);
+  });
+});
+
+describe('an answer reply (ADR-0064 clause 5)', () => {
+  const entry = (store: JobsStore) => store.getState().jobs.get(jobKey(KEY))!;
+  const REFUSED: JobCallReply = { ok: false, kind: 'REFUSED', message: 'no' };
+
+  it('marks the decision answered on OK and ends the wait, until the next event', () => {
+    const { store, push } = heldStore();
+    const sent = store.markAnswerSent(PLUGIN, 'job-1', 'd1')!;
+    store.answerReplied(PLUGIN, 'job-1', sent, { ok: true });
+    expect(isAnswerPending(store.getState(), KEY, 'd1')).toBe(false);
+    expect(isAnswered(store.getState(), KEY, 'd1')).toBe(true);
+    expect(isAnswered(store.getState(), KEY, 'd2')).toBe(false);
+    push({ type: 'events', key: KEY, events: [event(1)], state: 'waiting' });
+    expect(isAnswered(store.getState(), KEY, 'd1')).toBe(false);
+  });
+
+  it('ends the wait and holds the failure on an error other than STALE', () => {
+    const { store } = heldStore();
+    const sent = store.markAnswerSent(PLUGIN, 'job-1', 'd1')!;
+    store.answerReplied(PLUGIN, 'job-1', sent, REFUSED);
+    expect(entry(store).sentAnswer).toBeNull();
+    expect(answerFailureFor(store.getState(), KEY, 'd1')).toEqual(REFUSED);
+    expect(answerFailureFor(store.getState(), KEY, 'd2')).toBeNull();
+    expect(isAnswered(store.getState(), KEY, 'd1')).toBe(false);
+    // The next send clears it.
+    store.markAnswerSent(PLUGIN, 'job-1', 'd1');
+    expect(answerFailureFor(store.getState(), KEY, 'd1')).toBeNull();
+  });
+
+  it('keeps the wait on STALE, and holds the failure until the next event', () => {
+    const { store, push } = heldStore();
+    const sent = store.markAnswerSent(PLUGIN, 'job-1', 'd1')!;
+    store.answerReplied(PLUGIN, 'job-1', sent, STALE);
+    expect(entry(store).sentAnswer).toEqual({ decisionId: 'd1' });
+    expect(answerFailureFor(store.getState(), KEY, 'd1')).toEqual(STALE);
+    push({ type: 'events', key: KEY, events: [event(1)], state: 'waiting' });
+    expect(entry(store).sentAnswer).toBeNull();
+    expect(answerFailureFor(store.getState(), KEY, 'd1')).toBeNull();
+  });
+
+  it.each<[string, JobCallReply]>([
+    ['OK', { ok: true }],
+    ['REFUSED', { ok: false, kind: 'REFUSED', message: 'no' }],
+    ['STALE', STALE],
+  ])('ignores a %s reply that arrives after the next event already ended the wait', (_name, reply) => {
+    const { store, push } = heldStore();
+    const sent = store.markAnswerSent(PLUGIN, 'job-1', 'd1')!;
+    push({ type: 'events', key: KEY, events: [event(1)], state: 'waiting' });
+    const before = store.getState();
+    store.answerReplied(PLUGIN, 'job-1', sent, reply);
+    expect(store.getState()).toBe(before);
+  });
+
+  // The job asked d1 again and the user answered it again before the first
+  // send's reply arrived. That reply must not end the second send's wait.
+  it.each<[string, JobCallReply]>([
+    ['OK', { ok: true }],
+    ['REFUSED', { ok: false, kind: 'REFUSED', message: 'no' }],
+    ['STALE', STALE],
+  ])('ignores a %s reply to an earlier send of the same decision id', (_name, reply) => {
+    const { store, push } = heldStore();
+    const first = store.markAnswerSent(PLUGIN, 'job-1', 'd1')!;
+    push({ type: 'events', key: KEY, events: [event(1)], state: 'waiting' });
+    const second = store.markAnswerSent(PLUGIN, 'job-1', 'd1')!;
+    const before = store.getState();
+    store.answerReplied(PLUGIN, 'job-1', first, reply);
+    expect(store.getState()).toBe(before);
+    expect(entry(store).sentAnswer).toBe(second);
+    // The second send's own reply still applies.
+    store.answerReplied(PLUGIN, 'job-1', second, reply);
+    expect(store.getState()).not.toBe(before);
+  });
+
+  it('returns no send for a job the store does not hold', () => {
+    const { store } = heldStore();
+    expect(store.markAnswerSent(PLUGIN, 'job-404', 'd1')).toBeNull();
+  });
+});
+
+describe('markOpened', () => {
+  it('calls markJobOpened once and, on OK, sets lastOpenedAt from the clock', async () => {
+    const { store } = heldStore();
+    vi.spyOn(Date, 'now').mockReturnValue(1_767_000_000_000);
+    const send = vi.fn<PluginJobsApi['markJobOpened']>(async () => 'OK');
+    await expect(store.markOpened(PLUGIN, 'job-1', send)).resolves.toBe('OK');
+    expect(send.mock.calls).toEqual([[PLUGIN, 'job-1']]);
+    expect(store.getState().jobs.get(jobKey(KEY))?.job.lastOpenedAt).toBe(1_767_000_000_000);
+    vi.restoreAllMocks();
+  });
+
+  it.each<[string, () => Promise<never> | Promise<'STALE' | 'INVALID_STATE'>, string | null]>([
+    ['STALE', async () => 'STALE', 'STALE'],
+    ['INVALID_STATE', async () => 'INVALID_STATE', 'INVALID_STATE'],
+    ['a rejection', async () => Promise.reject(new Error('closed')), null],
+  ])('leaves lastOpenedAt alone on %s', async (_name, reply, expected) => {
+    const { store } = heldStore();
+    await expect(store.markOpened(PLUGIN, 'job-1', vi.fn(reply))).resolves.toBe(expected);
+    expect(store.getState().jobs.get(jobKey(KEY))?.job.lastOpenedAt).toBeNull();
+  });
+
+  it('sets nothing for a job the store does not hold', () => {
+    const held = runReplied(initialJobsState, { ok: true, jobId: 'job-1', job: record() });
+    expect(jobMarkedOpened(held, { pluginPath: PLUGIN, jobId: 'job-404' }, 5)).toBe(held);
+    expect(jobMarkedOpened(held, KEY, 5).jobs.get(jobKey(KEY))?.job.lastOpenedAt).toBe(5);
   });
 });
 

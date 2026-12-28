@@ -1,21 +1,29 @@
-// One job's page, which App shows in place of the repo list. It builds the
-// job's thread from the events the jobs store holds: each `message` event's
-// message, each decision at its `seq` with the user's accepted answer, a
-// progress block while the job runs, then the outcome and summary, and under
-// them the `done` event's next steps as buttons (ADR-0062 clause 7). Above the thread it shows the record's action, input, state
-// and start time, so a job with no events this session still shows what
-// `jobs.json` holds (ADR-0056 clause 3).
+// One job's page, which App shows in place of the repo list. It renders, in
+// this order: a breadcrumb, the action's label with a state badge, the line
+// `on <repo>, started <time>`, one main block, and the job's History
+// (ADR-0064 clause 5). The main block is the open question while the job
+// waits for an answer, its progress while it runs or cancels, and its outcome,
+// summary and the `done` event's next steps once it finishes. A successful
+// answer removes the question.
 //
-// On mount it calls `openJob` once, which reads the record and main's
-// in-memory events and runs no plugin. The page never asks for events itself;
-// main's poller is the only caller of `events` (ADR-0057 clause 7). A failed
-// reply, `STALE` included, shows an error card in place of the thread, so no
-// job control is left to press (ADR-0058 clause 15).
+// On mount it calls `markJobOpened` once, so main stores when the user opened
+// the job (ADR-0063 clause 6). A `STALE` reply means `jobs.json` no longer
+// holds the job, and the page says so. It also calls `openJob` once, which
+// reads the record and main's in-memory events and runs no plugin. The page
+// never asks for events itself. It reports an unfinished job as on screen,
+// which makes main's poller, the only caller of `events`, poll it more often
+// (ADR-0057 clauses 7 and 9). It does that only after `markJobOpened` returned
+// `OK`, and never for a finished job, so the page's own calls for a job that
+// finished in an earlier session lead to no `events` call (ADR-0063 clause
+// 8). A failed
+// `openJob` reply, `STALE` included, shows an error card as the main block, so
+// no job control is left to press (ADR-0058 clause 15).
 //
-// A job whose plugin is not enabled shows a Needs review badge. Its thread
-// draws inside a disabled fieldset, with job calls and link opens that send
-// nothing, and the page calls neither `openJob` nor `setVisibleJobs`
-// (ADR-0057 clauses 12 and 15).
+// A job whose plugin is not enabled shows a Needs review badge. Its main
+// block draws inside a disabled fieldset, with job calls and link opens that
+// send nothing. The page still calls `markJobOpened`, the one write ADR-0063
+// clause 9 allows with no version 1 plugin enabled, but calls neither
+// `openJob` nor `setVisibleJobs` (ADR-0057 clauses 12 and 15).
 //
 // Every job id, state, event and record value came from a plugin and renders
 // only as React text children or through the primitive components (ADR-0058
@@ -24,12 +32,12 @@
 
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
-import type { ListPrimitive, ThreadMessage, ThreadPrimitive } from '../../shared/pluginViews';
+import type { BadgeTone } from '../../shared/pluginViews';
 import type {
   JobCallReply,
+  JobMarkOpenedResult,
   OpenJobResult,
   PluginAction,
-  PluginDecision,
   PluginJobState,
   PluginJobsApi,
   PluginRunResult,
@@ -37,26 +45,25 @@ import type {
   PluginStatus,
   PluginStatusAction,
 } from '../../shared/types';
-import { controlStyles } from '../components/controlStyles';
+import { Breadcrumb, type BreadcrumbPart } from '../components/Breadcrumb';
 import {
   initialJobsState,
-  isDecision,
+  isAnswered,
   isFinishedState,
   jobKey,
   jobOpened,
   useJobsStore,
   useReportVisibleJob,
-  type AnsweredDecision,
   type JobEntry,
   type JobsState,
 } from '../store/jobsStore';
+import { jobRepoText } from '../views/JobRow';
 import { Badge } from './Badge';
-import { answerFailureCard } from './DecisionBlock';
+import { answerFailureCard, DecisionBlock } from './DecisionBlock';
+import { JobHistory } from './JobHistory';
 import { PluginActionRow, type PluginActionHandlers } from './PluginActionRow';
 import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
-import type { PluginViewJob } from './PluginView';
 import { ProgressBlock } from './ProgressBlock';
-import { ThreadBlock } from './ThreadBlock';
 
 /** The app's own words for each job state. */
 export const JOB_STATE_LABELS: Record<PluginJobState, string> = {
@@ -68,7 +75,21 @@ export const JOB_STATE_LABELS: Record<PluginJobState, string> = {
   cancelled: 'Cancelled',
 };
 
+const STATE_TONES: Record<PluginJobState, BadgeTone> = {
+  running: 'accent',
+  waiting: 'warning',
+  cancelling: 'neutral',
+  done: 'success',
+  failed: 'error',
+  cancelled: 'neutral',
+};
+
 export const NEEDS_REVIEW_LABEL = 'Needs review';
+
+export const QUESTION_HEADING = 'Waiting for your answer';
+
+/** Shown in place of the main block when `markJobOpened` returns `STALE`. */
+export const JOB_GONE_MESSAGE = 'This job is no longer recorded';
 
 // Fixed text: it doesn't repeat the rejection, which may hold anything.
 export const JOB_UNREACHABLE_MESSAGE = 'The app could not open the job.';
@@ -81,16 +102,13 @@ const NOT_SENT: JobCallReply = {
   message: 'The plugin is turned off, so the app sent nothing.',
 };
 
-// The calls a needing-review job's thread gets. The fieldset already disables
-// every control; these make sure nothing reaches main even so.
-const HELD_JOBS: PluginViewJob['jobs'] = {
+// The calls a needing-review job's main block gets. The fieldset already
+// disables every control; these make sure nothing reaches main even so.
+const HELD_JOBS: Pick<PluginJobsApi, 'answer' | 'cancel'> = {
   answer: async () => NOT_SENT,
   cancel: async () => NOT_SENT,
-  message: async () => NOT_SENT,
 };
 const heldLink: PluginsApi['openLink'] = async () => ({ ok: false, reason: 'REFUSED' });
-
-const isActive = (state: PluginJobState): boolean => state === 'running' || state === 'cancelling';
 
 /** The label of the action that started the job, or its id when the plugin no longer declares it. */
 export function actionLabel(actions: readonly PluginAction[] | undefined, actionId: string): string {
@@ -108,14 +126,12 @@ export function shownStartTime(time: string): string {
   return Number.isNaN(date.getTime()) ? time : date.toLocaleString();
 }
 
-/** What the page draws from one job entry. */
-export interface JobThreadView {
-  thread: ThreadPrimitive;
-  /**
-   * The latest progress event and every kept log line, or `null` when the job
-   * is not running or cancelling, or its `done` event has arrived.
-   */
-  progress: { phase: string; fraction: number | undefined; lines: string[] } | null;
+/** What the main block draws from the events the store holds for one job. */
+export interface JobProgressView {
+  /** The latest progress phase and fraction, or `null` when no progress event arrived. */
+  latest: { phase: string; fraction: number | undefined } | null;
+  /** Every kept log line, oldest first. */
+  lines: string[];
   /** Whether the job's `done` event has arrived. */
   done: boolean;
   /**
@@ -126,101 +142,23 @@ export interface JobThreadView {
   nextSteps: PluginStatusAction[] | undefined;
 }
 
-// Main checked the event against the version 1 schema; this shallow check only
-// skips a message that would break ThreadBlock.
-function threadMessage(value: unknown): ThreadMessage | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const { id, from, time, body } = value as Record<string, unknown>;
-  if (typeof id !== 'string' || (from !== 'plugin' && from !== 'user') || typeof time !== 'string' || !Array.isArray(body)) {
-    return null;
-  }
-  return { id, from, time, body };
-}
-
-/** The user's answer as a user message: the chosen option's label, with the notes as its detail. */
-function answerMessage(id: string, { label, answer }: AnsweredDecision): ThreadMessage {
-  const notes = answer.notes.trim();
-  const body: ListPrimitive = {
-    type: 'list',
-    groups: [{ items: [notes === '' ? { title: label } : { title: label, detail: answer.notes }] }],
-  };
-  return { id, from: 'user', time: answer.time, body: [body] };
-}
-
-/**
- * The job's thread, built from the entry's events in `seq` order, which the
- * store keeps. The thread id is the job id. The open decision, when no event
- * in the entry holds it, comes last: main recovered it from a `status` result.
- * An answer to a decision event shows under that event. An answer to the
- * recovered decision shows under it while it is drawn; otherwise it shows as
- * its own message before every event that arrived after main accepted it, so
- * a later event with the same decision id never looks answered.
- */
-export function buildJobThread(entry: JobEntry): JobThreadView {
-  const messages: ThreadMessage[] = [];
-  const eventDecisionIds = new Set(
-    entry.events.flatMap((event) => (event.kind === 'decision' && isDecision(event.decision) ? [event.decision.id] : [])),
-  );
-  const open = entry.openDecision;
-  const recovered = open !== null && !eventDecisionIds.has(open.id) ? open : null;
-  // Answers to a recovered decision, drawn on their own as the events pass them.
-  let unplaced = entry.answers.filter((held) => held.seq === null && held.decisionId !== recovered?.id);
-  const placeBefore = (seq: number): void => {
-    for (const held of unplaced) {
-      if (held.afterSeq === null || held.afterSeq < seq) messages.push(answerMessage(`answer:open:${held.decisionId}`, held));
-    }
-    unplaced = unplaced.filter((held) => held.afterSeq !== null && held.afterSeq >= seq);
-  };
-  // `seq` is `null` for the recovered decision, which has no event.
-  const addDecision = (decision: PluginDecision, time: string, seq: number | null): void => {
-    const at = seq === null ? 'open' : String(seq);
-    messages.push({ id: `decision:${at}`, from: 'plugin', time, body: [decision] });
-    const held = entry.answers.find((answer) => answer.decisionId === decision.id && answer.seq === seq);
-    if (held !== undefined) messages.push(answerMessage(seq === null ? `answer:open:${decision.id}` : `answer:${at}`, held));
-  };
-
-  let phase: string | null = null;
-  let fraction: number | undefined;
+/** Reads the entry's events in `seq` order, which the store keeps. */
+export function jobProgress(entry: JobEntry): JobProgressView {
+  let latest: JobProgressView['latest'] = null;
   const lines: string[] = [];
   let done = false;
   let nextSteps: PluginStatusAction[] | undefined;
   for (const event of entry.events) {
-    placeBefore(event.seq);
-    switch (event.kind) {
-      case 'message': {
-        const message = threadMessage(event.message);
-        if (message !== null) messages.push(message);
-        break;
-      }
-      case 'decision':
-        if (isDecision(event.decision)) addDecision(event.decision, event.time, event.seq);
-        break;
-      case 'progress':
-        if (typeof event.phase === 'string') {
-          phase = event.phase;
-          fraction = typeof event.fraction === 'number' ? event.fraction : undefined;
-        }
-        break;
-      case 'log':
-        if (typeof event.line === 'string') lines.push(event.line);
-        break;
-      case 'done':
-        done = true;
-        nextSteps = event.nextSteps;
-        break;
+    if (event.kind === 'progress' && typeof event.phase === 'string') {
+      latest = { phase: event.phase, fraction: typeof event.fraction === 'number' ? event.fraction : undefined };
+    } else if (event.kind === 'log' && typeof event.line === 'string') {
+      lines.push(event.line);
+    } else if (event.kind === 'done') {
+      done = true;
+      nextSteps = event.nextSteps;
     }
   }
-  placeBefore(Infinity);
-  // A recovered decision carries no time of its own, so its time is empty.
-  if (recovered !== null) addDecision(recovered, '', null);
-
-  const { state, jobId } = entry.job;
-  return {
-    thread: { type: 'thread', id: jobId, acceptsText: false, messages },
-    progress: isActive(state) && !done ? { phase: phase ?? JOB_STATE_LABELS[state], fraction, lines } : null,
-    done,
-    nextSteps,
-  };
+  return { latest, lines, done, nextSteps };
 }
 
 /** Reports the job as on screen while mounted. A component, so a list can report only some of its rows. */
@@ -239,7 +177,8 @@ const styles = stylex.create({
   header: {
     alignItems: 'center',
     display: 'flex',
-    gap: 'var(--space-5)',
+    flexWrap: 'wrap',
+    gap: 'var(--space-4)',
     minWidth: 0,
   },
   title: {
@@ -250,56 +189,68 @@ const styles = stylex.create({
     minWidth: 0,
     overflowWrap: 'anywhere',
   },
-  back: {
-    flexShrink: 0,
-  },
-  fields: {
-    columnGap: 'var(--space-5)',
-    display: 'grid',
-    gridTemplateColumns: 'auto 1fr',
-    margin: 0,
-    rowGap: 'var(--space-2)',
-  },
-  label: {
+  context: {
     color: 'var(--color-text-muted)',
     fontSize: 'var(--font-size-sm)',
-  },
-  value: {
     margin: 0,
-    minWidth: 0,
     overflowWrap: 'anywhere',
   },
-  input: {
-    fontFamily: 'var(--font-family-mono)',
-    fontSize: 'var(--font-size-sm)',
-    whiteSpace: 'pre-wrap',
-  },
-  thread: {
+  main: {
     borderStyle: 'none',
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-6)',
+    gap: 'var(--space-5)',
     margin: 0,
     minWidth: 0,
     padding: 0,
   },
-  summary: {
+  panel: {
+    backgroundColor: 'var(--color-surface-raised)',
+    borderColor: 'var(--color-status-warning-fg)',
+    borderRadius: 'var(--radius-lg)',
+    borderStyle: 'solid',
+    borderWidth: 1,
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-5)',
     minWidth: 0,
+    padding: 'var(--space-6)',
   },
-  summaryTitle: {
+  panelHeading: {
+    color: 'var(--color-status-warning-fg)',
     fontSize: 'var(--font-size-md)',
     fontWeight: 'var(--font-weight-semibold)',
     margin: 0,
   },
-  summaryText: {
+  outcome: {
+    fontSize: 'var(--font-size-md)',
+    fontWeight: 'var(--font-weight-semibold)',
+    margin: 0,
+  },
+  summary: {
     margin: 0,
     overflowWrap: 'anywhere',
     whiteSpace: 'pre-wrap',
   },
+  message: {
+    color: 'var(--color-text-muted)',
+    margin: 0,
+  },
+  historyHeading: {
+    fontSize: 'var(--font-size-md)',
+    fontWeight: 'var(--font-weight-semibold)',
+    margin: 0,
+  },
+  history: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-4)',
+    minWidth: 0,
+  },
 });
+
+/** The view the page was opened from, which sets the breadcrumb's first part (ADR-0064 clause 7). */
+export type JobPageOrigin = 'repos' | 'jobs';
 
 export interface JobThreadPageProps {
   pluginPath: string;
@@ -313,7 +264,7 @@ export interface JobThreadPageProps {
   /** True when the job's plugin is not enabled (ADR-0056 clause 6). */
   needsReview: boolean;
   /** `window.repoDashboard.jobs`. */
-  jobs: Pick<PluginJobsApi, 'openJob' | 'answer' | 'cancel' | 'message' | 'runAction'>;
+  jobs: Pick<PluginJobsApi, 'openJob' | 'markJobOpened' | 'answer' | 'cancel' | 'runAction'>;
   /** `window.repoDashboard.plugins.openLink`. */
   openLink: PluginsApi['openLink'];
   /** Opens another job of the same plugin, from a next step's Open control. */
@@ -324,7 +275,15 @@ export interface JobThreadPageProps {
    * also shows the page.
    */
   openPage(pageId: string, repo: string | null): Promise<PluginRunResult<PluginStatus>>;
-  onBack(): void;
+  origin: JobPageOrigin;
+  /** The latest scan's name for a realpath, or `undefined` when the scan has none. */
+  repoName(realpath: string): string | undefined;
+  /** Shows the Repos view, from the breadcrumb. */
+  onOpenRepos(): void;
+  /** Shows the Jobs view, from the breadcrumb. */
+  onOpenJobs(): void;
+  /** Shows the repo page, on its Jobs tab when `jobsTab` is true, from the breadcrumb. */
+  onOpenRepo(realpath: string, jobsTab: boolean): void;
 }
 
 const noSubscribe = (): (() => void) => () => {};
@@ -339,25 +298,46 @@ export function JobThreadPage({
   openLink,
   onOpenJob,
   openPage,
-  onBack,
+  origin,
+  repoName,
+  onOpenRepos,
+  onOpenJobs,
+  onOpenRepo,
 }: JobThreadPageProps) {
   const titleId = useId();
   const store = useJobsStore();
   const jobsState = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getState ?? noJobs);
+  // `undefined` until `markJobOpened` replies; `null` when the call rejected.
+  const [marked, setMarked] = useState<JobMarkOpenedResult | null | undefined>(undefined);
   // The reply, kept only to draw the job when no store holds it.
   const [opened, setOpened] = useState<OpenJobResult | null>(null);
   const [failure, setFailure] = useState<FailedPluginRunResult | null>(null);
-  // StrictMode runs an effect twice on mount, and the ref survives that, so
+  // StrictMode runs an effect twice on mount, and the refs survive that, so
   // the second run reuses the first call instead of starting another. App
   // keys the page by plugin path and job id, so the ids never change here.
-  const call = useRef<Promise<OpenJobResult | FailedPluginRunResult> | null>(null);
+  const markCall = useRef<Promise<JobMarkOpenedResult | null> | null>(null);
+  const openCall = useRef<Promise<OpenJobResult | FailedPluginRunResult> | null>(null);
+
+  useEffect(() => {
+    markCall.current ??=
+      store !== null
+        ? store.markOpened(pluginPath, jobId, jobs.markJobOpened)
+        : jobs.markJobOpened(pluginPath, jobId).catch(() => null);
+    // Drops a reply that arrives after the page closed.
+    let current = true;
+    void markCall.current.then((reply) => {
+      if (current) setMarked(reply);
+    });
+    return () => {
+      current = false;
+    };
+  }, [jobs, pluginPath, jobId, store]);
 
   useEffect(() => {
     if (needsReview) return;
-    call.current ??= jobs.openJob({ pluginPath, jobId }).catch(() => UNREACHABLE);
-    // Drops an answer that arrives after the page closed.
+    openCall.current ??= jobs.openJob({ pluginPath, jobId }).catch(() => UNREACHABLE);
     let current = true;
-    void call.current.then((reply) => {
+    void openCall.current.then((reply) => {
       if (!current) return;
       if (!reply.ok) {
         setFailure('stderr' in reply ? reply : answerFailureCard(reply));
@@ -375,105 +355,165 @@ export function JobThreadPage({
   const entry =
     jobsState.jobs.get(key) ?? (opened !== null ? jobOpened(initialJobsState, opened).jobs.get(key) : undefined);
   const label = entry === undefined ? jobId : actionLabel(actions, entry.job.actionId);
+  const gone = marked === 'STALE';
+  const repo = entry?.job.repo ?? null;
+  const shownRepo = jobRepoText(repo, repo === null ? undefined : repoName(repo));
+  const view = entry === undefined ? null : jobProgress(entry);
+  const finished = entry !== undefined && (isFinishedState(entry.job.state) || view!.done);
+  const report = marked === 'OK' && !needsReview && entry !== undefined && !finished;
+
+  // A repo job names its repo after the origin view, so either origin leads
+  // back to the repo page (ADR-0064 clause 7). A no-repo job has no repo page.
+  let crumbs: BreadcrumbPart[];
+  if (repo === null) crumbs = [{ label: 'Jobs', onSelect: onOpenJobs }, { label }];
+  else if (origin === 'repos') {
+    crumbs = [
+      { label: 'Repos', onSelect: onOpenRepos },
+      { label: shownRepo, onSelect: () => onOpenRepo(repo, false) },
+      { label: 'Jobs', onSelect: () => onOpenRepo(repo, true) },
+      { label },
+    ];
+  } else {
+    crumbs = [
+      { label: 'Jobs', onSelect: onOpenJobs },
+      { label: shownRepo, onSelect: () => onOpenRepo(repo, false) },
+      { label },
+    ];
+  }
+
+  let main = null;
+  if (gone) {
+    main = (
+      <p role="status" {...stylex.props(styles.message)}>
+        {JOB_GONE_MESSAGE}
+      </p>
+    );
+  } else if (failure !== null) {
+    main = <PluginErrorCard result={failure} />;
+  } else if (entry !== undefined) {
+    main = (
+      <MainBlock
+        entry={entry}
+        view={view!}
+        finished={finished}
+        cancellable={actions?.find((action) => action.id === entry.job.actionId)?.cancellable === true}
+        needsReview={needsReview}
+        jobs={needsReview ? HELD_JOBS : jobs}
+        openLink={needsReview ? heldLink : openLink}
+        handlers={{
+          declared: actions,
+          runAction: jobs.runAction,
+          onOpenJob,
+          openPage: (pageId) => openPage(pageId, entry.job.repo),
+        }}
+      />
+    );
+  }
 
   return (
     <section aria-labelledby={titleId} {...stylex.props(styles.root)}>
-      {!needsReview && <ReportVisibleJob pluginPath={pluginPath} jobId={jobId} />}
+      {report && <ReportVisibleJob pluginPath={pluginPath} jobId={jobId} />}
+      <Breadcrumb parts={crumbs} />
       <header {...stylex.props(styles.header)}>
-        <button type="button" onClick={onBack} {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.back)}>
-          Back
-        </button>
         <h2 id={titleId} {...stylex.props(styles.title)}>
           {label}
         </h2>
+        {entry !== undefined && (
+          <Badge
+            primitive={{ type: 'badge', label: JOB_STATE_LABELS[entry.job.state], tone: STATE_TONES[entry.job.state] }}
+          />
+        )}
         {needsReview && <Badge primitive={{ type: 'badge', label: NEEDS_REVIEW_LABEL, tone: 'warning' }} />}
       </header>
-      {entry !== undefined && <RecordFields entry={entry} label={label} />}
-      {failure !== null ? (
-        <PluginErrorCard result={failure} />
-      ) : (
-        entry !== undefined && (
-          <JobThread
-            entry={entry}
-            cancellable={actions?.find((action) => action.id === entry.job.actionId)?.cancellable === true}
-            needsReview={needsReview}
-            jobs={needsReview ? HELD_JOBS : jobs}
-            openLink={needsReview ? heldLink : openLink}
-            handlers={{
-              declared: actions,
-              runAction: jobs.runAction,
-              onOpenJob,
-              openPage: (pageId) => openPage(pageId, entry.job.repo),
-            }}
-          />
-        )
+      {entry !== undefined && (
+        <p data-testid="job-context" {...stylex.props(styles.context)}>
+          {`on ${shownRepo}, started `}
+          <time dateTime={entry.job.startedAt}>{shownStartTime(entry.job.startedAt)}</time>
+        </p>
+      )}
+      {main}
+      {!gone && failure === null && entry !== undefined && (
+        <div {...stylex.props(styles.history)}>
+          <h3 {...stylex.props(styles.historyHeading)}>History</h3>
+          {/* The renderer holds no describe, so plugin entries show the fallback label. */}
+          <JobHistory history={entry.job.history} describe={null} openLink={needsReview ? heldLink : openLink} />
+        </div>
       )}
     </section>
   );
 }
 
-function RecordFields({ entry, label }: { entry: JobEntry; label: string }) {
-  const { job } = entry;
-  return (
-    <dl aria-label="Job record" {...stylex.props(styles.fields)}>
-      <dt {...stylex.props(styles.label)}>Action</dt>
-      <dd {...stylex.props(styles.value)}>{label}</dd>
-      <dt {...stylex.props(styles.label)}>Input</dt>
-      <dd {...stylex.props(styles.value, styles.input)}>{JSON.stringify(job.input)}</dd>
-      <dt {...stylex.props(styles.label)}>State</dt>
-      <dd {...stylex.props(styles.value)}>{JOB_STATE_LABELS[job.state]}</dd>
-      <dt {...stylex.props(styles.label)}>Started</dt>
-      <dd {...stylex.props(styles.value)}>
-        <time dateTime={job.startedAt}>{shownStartTime(job.startedAt)}</time>
-      </dd>
-    </dl>
-  );
-}
-
-interface JobThreadProps {
+interface MainBlockProps {
   entry: JobEntry;
+  view: JobProgressView;
+  finished: boolean;
   cancellable: boolean;
   needsReview: boolean;
-  jobs: PluginViewJob['jobs'];
+  jobs: Pick<PluginJobsApi, 'answer' | 'cancel'>;
   openLink: PluginsApi['openLink'];
   handlers: PluginActionHandlers;
 }
 
-function JobThread({ entry, cancellable, needsReview, jobs, openLink, handlers }: JobThreadProps) {
-  const { thread, progress, done, nextSteps } = buildJobThread(entry);
+function MainBlock({ entry, view, finished, cancellable, needsReview, jobs, openLink, handlers }: MainBlockProps) {
+  const store = useJobsStore();
+  const jobsState = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getState ?? noJobs);
   const { pluginPath, jobId, state, outcome, summary, repo } = entry.job;
-  const job: PluginViewJob = { pluginPath, jobId, state, done, cancellable, jobs, openLink };
-  const finished = isFinishedState(state) || done;
-  return (
-    <>
-      <fieldset disabled={needsReview} {...stylex.props(styles.thread)}>
-        <ThreadBlock thread={thread} job={job} />
-        {progress !== null && (
-          <ProgressBlock
-            pluginPath={pluginPath}
-            jobId={jobId}
-            phase={progress.phase}
-            fraction={progress.fraction}
-            lines={progress.lines}
-            cancellable={cancellable}
-            state={state}
-            done={done}
-            cancel={jobs.cancel}
-          />
+  const decision = entry.openDecision;
+  const answered = decision !== null && isAnswered(jobsState, { pluginPath, jobId }, decision.id);
+
+  let block;
+  if (finished) {
+    block = (
+      <section aria-label="Result" {...stylex.props(styles.main)}>
+        <p {...stylex.props(styles.outcome)}>{outcome === undefined ? JOB_STATE_LABELS[state] : outcomeLabel(outcome)}</p>
+        {summary !== undefined && <p {...stylex.props(styles.summary)}>{summary}</p>}
+        {/* A plugin that needs review gets no calls, so its next steps stay hidden. */}
+        {!needsReview && (
+          <PluginActionRow label="Next steps" pluginPath={pluginPath} actions={view.nextSteps} repo={repo} handlers={handlers} />
         )}
-      </fieldset>
-      {finished && (outcome !== undefined || summary !== undefined) && (
-        <section aria-label="Outcome" {...stylex.props(styles.summary)}>
-          {outcome !== undefined && (
-            <p {...stylex.props(styles.summaryTitle)}>{outcomeLabel(outcome)}</p>
-          )}
-          {summary !== undefined && <p {...stylex.props(styles.summaryText)}>{summary}</p>}
-        </section>
-      )}
-      {/* A plugin that needs review gets no calls, so its next steps stay hidden. */}
-      {!needsReview && (
-        <PluginActionRow label="Next steps" pluginPath={pluginPath} actions={nextSteps} repo={repo} handlers={handlers} />
-      )}
-    </>
+      </section>
+    );
+  } else if (state === 'waiting' && decision !== null && !answered) {
+    block = (
+      <section aria-label={QUESTION_HEADING} {...stylex.props(styles.panel)}>
+        <h3 {...stylex.props(styles.panelHeading)}>{QUESTION_HEADING}</h3>
+        <DecisionBlock
+          pluginPath={pluginPath}
+          jobId={jobId}
+          decision={decision}
+          answer={jobs.answer}
+          cancellable={cancellable}
+          jobState={state}
+          done={view.done}
+          cancel={jobs.cancel}
+          openLink={openLink}
+        />
+      </section>
+    );
+  } else {
+    // Running or cancelling. Also waiting, either with the answer accepted
+    // until main's next push moves the job on, or with no decision known yet,
+    // for example a record loaded before main pushed the decision it
+    // recovered. Either way the page shows no question it can't answer, and
+    // keeps Cancel when the action is cancellable.
+    block = (
+      <ProgressBlock
+        pluginPath={pluginPath}
+        jobId={jobId}
+        phase={view.latest?.phase ?? JOB_STATE_LABELS[answered ? 'running' : state]}
+        fraction={view.latest?.fraction}
+        lines={view.lines}
+        cancellable={cancellable}
+        state={state}
+        done={view.done}
+        cancel={jobs.cancel}
+      />
+    );
+  }
+
+  return (
+    <fieldset disabled={needsReview} data-testid="job-main" {...stylex.props(styles.main)}>
+      {block}
+    </fieldset>
   );
 }

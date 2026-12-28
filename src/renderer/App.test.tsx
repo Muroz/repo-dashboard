@@ -1335,7 +1335,7 @@ describe('App plugin repo pages', () => {
     const expectJobPage = (openJob: ReturnType<typeof vi.fn>, title: string) => {
       expect(openJob.mock.calls).toEqual([[{ pluginPath: PLUGIN, jobId: 'job-5' }]]);
       expect(screen.getByRole('heading', { level: 2, name: title })).toBeTruthy();
-      expect(screen.getByLabelText('Job record')).toBeTruthy();
+      expect(screen.getByTestId('job-main')).toBeTruthy();
       expect(listHidden()).toBe(true);
     };
 

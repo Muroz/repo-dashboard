@@ -145,8 +145,8 @@ export const SAMPLE_CONFIRM = 'Start the sample job? It runs offline for about 2
 /**
  * Presses the card's Run sample action, checks the confirmation and then the
  * input form, fills the label and runs the job. The run opens the job's page
- * at once (ADR-0062 clause 10). The helper checks that page, then presses its
- * Back control, so the calling test resumes in the Repos view. The dialog stays open
+ * at once (ADR-0062 clause 10). The helper checks that page, then presses the
+ * Repos part of its breadcrumb, so the calling test resumes in the Repos view. The dialog stays open
  * with an error card when main refuses the run, and the helper then fails.
  */
 export async function startSampleJob(page: Page): Promise<void> {
@@ -168,7 +168,7 @@ export async function startSampleJob(page: Page): Promise<void> {
 
   const job = page.getByRole('region', { name: 'Run sample job', exact: true });
   await expect(job).toBeVisible();
-  await job.getByRole('button', { name: 'Back', exact: true }).click();
+  await job.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Repos', exact: true }).click();
   await expect(jobsSlot(page)).toBeVisible();
 }
 

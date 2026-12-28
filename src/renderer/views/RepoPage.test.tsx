@@ -390,17 +390,18 @@ describe('opening the repo page from a card', () => {
     expect(openPage).not.toHaveBeenCalled();
   });
 
-  it("returns from a job opened on the Jobs tab to that tab", async () => {
+  it("returns from a job opened on the Jobs tab to that tab through the job page's breadcrumb", async () => {
     const { jobs } = await renderApp({ enabled: [pagePlugin(PLUGIN_A, [], [SHIP])], records: [record('job-1', { state: 'done' })] });
     await openFromName();
     await click(within(screen.getByTestId('job-row')).getByRole('button'));
     expect(jobs.openJob.mock.calls).toEqual([[{ pluginPath: PLUGIN_A, jobId: 'job-1' }]]);
-    await click(screen.getByRole('button', { name: 'Back' }));
+    expect(breadcrumb().textContent).toBe('Repos›app›Jobs›Ship');
+    await click(within(breadcrumb()).getByRole('button', { name: 'Jobs' }));
     expect(selectedTab()).toBe('Jobs');
     expect(breadcrumb().textContent).toBe('Repos›app');
   });
 
-  it("returns from a job that a plugin tab's run action started to the repo page's Jobs tab", async () => {
+  it("returns from a job that a plugin tab's run action started to the repo page's Jobs tab through the breadcrumb", async () => {
     const { jobs } = await renderApp({
       enabled: [pagePlugin(PLUGIN_A, [{ id: 'a1', title: 'Alpha' }], [SHIP])],
       openPage: async () => ({
@@ -416,7 +417,7 @@ describe('opening the repo page from a card', () => {
     // The started job's page opens at once.
     expect(jobs.openJob.mock.calls).toEqual([[{ pluginPath: PLUGIN_A, jobId: 'job-9' }]]);
     expect(screen.queryByRole('tablist')).toBeNull();
-    await click(screen.getByRole('button', { name: 'Back' }));
+    await click(within(breadcrumb()).getByRole('button', { name: 'Jobs' }));
     expect(breadcrumb().textContent).toBe('Repos›app');
     expect(selectedTab()).toBe('Jobs');
   });

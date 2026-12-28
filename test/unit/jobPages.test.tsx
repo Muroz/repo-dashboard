@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-// The job list pages, the Jobs view and the job thread page: list order and
-// action buttons, the Jobs entry points in the header and the card slot, the
-// Jobs view's groups and rows, the thread built from the jobs store's events,
-// the record-only view, STALE, a disabled plugin's job, and the visible-job
-// reports (ADR-0056 clauses 6 and 7, ADR-0057 clauses 7, 9, 12 and 15,
-// ADR-0058 clauses 7, 13, 14 and 15, ADR-0064 clauses 1 to 3).
+// The job list pages, the Jobs view and the job page: list order and action
+// buttons, the Jobs entry points in the header and the card slot, the Jobs
+// view's groups and rows, the job page's layout, breadcrumb and main block,
+// `markJobOpened`, the record-only view, STALE, a disabled plugin's job, and
+// the visible-job reports (ADR-0056 clauses 6 and 7, ADR-0057 clauses 7, 9,
+// 12 and 15, ADR-0058 clauses 13, 14 and 15, ADR-0063 clauses 6, 8, 9 and 10,
+// ADR-0064 clauses 1 to 3, 5 and 7).
 
 import '../../src/renderer/notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -23,23 +24,21 @@ import type {
   RepoDashboardApi,
   ScanEvent,
 } from '../../src/shared/types';
-import type { ListPrimitive } from '../../src/shared/pluginViews';
 import { App } from '../../src/renderer/App';
 import { JobListPage, scopeActions } from '../../src/renderer/plugins/JobListPage';
 import { selectJobGroups } from '../../src/renderer/selectors/jobList';
 import { jobDetailText, jobRepoText, NO_REPO_LABEL } from '../../src/renderer/views/JobRow';
 import { JobsView } from '../../src/renderer/views/JobsView';
 import {
-  buildJobThread,
+  JOB_GONE_MESSAGE,
   JOB_UNREACHABLE_MESSAGE,
   JobThreadPage,
   NEEDS_REVIEW_LABEL,
   shownStartTime,
+  type JobPageOrigin,
 } from '../../src/renderer/plugins/JobThreadPage';
 import { PLUGIN_ERROR_TITLES } from '../../src/renderer/plugins/PluginErrorCard';
-import { SENDER_LABELS } from '../../src/renderer/plugins/ThreadBlock';
 import {
-  answerAccepted,
   applyPush,
   createJobsStore,
   initialJobsState,
@@ -302,21 +301,30 @@ const EVENTS: PluginJobEvent[] = [
   event(1, 'message', { message: { id: 'm1', from: 'plugin', time: T, body: [badge('Started')] } }),
   event(2, 'progress', { phase: 'Compiling', fraction: 0.5 }),
   event(3, 'log', { line: 'step one' }),
-  event(4, 'decision', { decision: DECISION }),
-  event(5, 'message', { message: { id: 'm2', from: 'plugin', time: T, body: [badge('Merged')] } }),
 ];
 const DONE = event(6, 'done', { outcome: 'done', summary: 'All built.' });
+
+const HISTORY: PluginJobRecord['history'] = {
+  entries: [
+    { actor: 'you', at: Date.parse(T), kind: 'start', data: { input: [{ label: 'Branch', value: 'main' }] } },
+    { actor: 'plugin', pluginTime: 'step time', kind: 'log', data: { text: 'compiled' } },
+  ],
+  dropped: 0,
+};
 
 function stateWith(job: PluginJobRecord, events: PluginJobEvent[] = [], pushState = job.state): JobsState {
   const loaded = jobsLoaded(initialJobsState, [job]);
   return events.length === 0 ? loaded : applyPush(loaded, { type: 'events', key: KEY, events, state: pushState });
 }
 
+const repoNames = (realpath: string) => (realpath === REPO ? 'app' : undefined);
+
 function showThread({
   state,
   api = jobsApi(),
   needsReview = false,
   strict = false,
+  origin = 'repos',
   openPage = vi.fn(async (_pageId: string, _repo: string | null): Promise<PluginRunResult<PluginStatus>> => ({
     ok: true,
     value: { protocolVersion: 0, primitives: [] },
@@ -326,11 +334,13 @@ function showThread({
   api?: JobsMock;
   needsReview?: boolean;
   strict?: boolean;
+  origin?: JobPageOrigin;
   openPage?: Mock<(pageId: string, repo: string | null) => Promise<PluginRunResult<PluginStatus>>>;
 }) {
   const store = storeWith(api, state);
   const openLink = vi.fn<PluginsApi['openLink']>(async () => ({ ok: true }));
   const onOpenJob = vi.fn();
+  const crumbs = { onOpenRepos: vi.fn(), onOpenJobs: vi.fn(), onOpenRepo: vi.fn() };
   const page = (
     <JobThreadPage
       {...KEY}
@@ -340,151 +350,186 @@ function showThread({
       openLink={openLink}
       onOpenJob={onOpenJob}
       openPage={openPage}
-      onBack={vi.fn()}
+      origin={origin}
+      repoName={repoNames}
+      {...crumbs}
     />
   );
   const result = render(provide(store, strict ? <StrictMode>{page}</StrictMode> : page));
-  return { ...result, api, store, openLink, onOpenJob, openPage };
+  return { ...result, api, store, openLink, onOpenJob, openPage, crumbs };
 }
 
-const messageItems = () => [...screen.getByRole('list', { name: 'Messages' }).children] as HTMLElement[];
+const breadcrumb = () => screen.getByRole('navigation', { name: 'Breadcrumb' });
+const crumbTexts = () => within(breadcrumb()).getAllByRole('listitem').map((item) => item.textContent!.replace('›', ''));
+const mainBlock = () => screen.getByTestId('job-main');
+const contextLine = () => screen.getByTestId('job-context');
+const isBefore = (first: Element, second: Element) => (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
-describe('JobThreadPage with events', () => {
-  const running = record('job-1', { state: 'running' });
-  const withAnswer = (state: JobsState) =>
-    answerAccepted(state, KEY, 'gate', { choice: 'merge', notes: 'ship it', time: '2026-12-01T10:05:00.000Z' });
+describe('JobThreadPage layout (ADR-0064 clause 5)', () => {
+  const running = record('job-1', { state: 'running', history: HISTORY });
 
-  it('calls openJob once and builds the thread from the events: messages, the decision at its seq with the answer under it, then progress', async () => {
-    const api = jobsApi({ openJob: vi.fn(async (): Promise<OpenJobResult> => ({ ok: true, job: running, events: EVENTS })) });
-    showThread({ state: withAnswer(stateWith(running, EVENTS)), api, strict: true });
+  it('renders the breadcrumb, the heading with a state badge, the context line, one main block and History last', async () => {
+    const { container } = showThread({ state: stateWith(running, EVENTS) });
     await settle();
-    expect(api.openJob.mock.calls).toEqual([[KEY]]);
-
-    const items = messageItems();
-    expect(items.map((item) => item.dataset.from)).toEqual(['plugin', 'plugin', 'user', 'plugin']);
-    expect(within(items[0]!).getByText('Started')).toBeTruthy();
-    expect(within(items[1]!).getByRole('heading', { name: 'Merge the branch?' })).toBeTruthy();
-    expect(within(items[2]!).getByText(SENDER_LABELS.user)).toBeTruthy();
-    expect(within(items[2]!).getByText('Merge')).toBeTruthy();
-    expect(within(items[2]!).getByText('ship it')).toBeTruthy();
-    expect(within(items[3]!).getByText('Merged')).toBeTruthy();
-
-    // A running job's decision is no longer open, so its buttons stay off.
-    expect(within(items[1]!).getByRole<HTMLButtonElement>('button', { name: 'Merge' }).disabled).toBe(true);
-    expect(screen.getByText('Compiling')).toBeTruthy();
-    expect(within(screen.getByLabelText('Log')).getByText('step one')).toBeTruthy();
-    expect(screen.queryByRole('region', { name: 'Outcome' })).toBeNull();
-    expect(sendingCalls(api)).toEqual([]);
+    const heading = screen.getByRole('heading', { level: 2, name: 'Build' });
+    const header = heading.parentElement!;
+    expect(within(header).getByText('Running').dataset.tone).toBe('accent');
+    expect(contextLine().textContent).toBe(`on app, started ${shownStartTime(running.startedAt)}`);
+    expect(contextLine().querySelector('time')!.getAttribute('dateTime')).toBe(running.startedAt);
+    const history = screen.getByRole('list', { name: 'History' });
+    const parts = [breadcrumb(), heading, contextLine(), mainBlock(), history];
+    for (let i = 1; i < parts.length; i += 1) expect(isBefore(parts[i - 1]!, parts[i]!)).toBe(true);
+    expect(screen.getAllByTestId('job-main')).toHaveLength(1);
+    const page = container.querySelector('section[aria-labelledby]')!;
+    expect(page.lastElementChild!.contains(history)).toBe(true);
+    expect(within(history).getByText('compiled')).toBeTruthy();
   });
 
-  it('uses the job id as the thread id', () => {
-    const entry = stateWith(running, EVENTS).jobs.get(jobKey(KEY))!;
-    expect(buildJobThread(entry).thread.id).toBe('job-1');
+  it('renders no Action, Input, State or Started field labels and no Back button', async () => {
+    showThread({ state: stateWith(running, EVENTS) });
+    await settle();
+    for (const name of ['Action', 'Input', 'State', 'Started']) expect(screen.queryByText(name)).toBeNull();
+    expect(screen.queryByText('{"branch":"main"}')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
   });
 
-  it('skips a malformed message, and shows an answer by option id with no notes when the decision lacks the option', () => {
-    const events = [
-      event(1, 'message', { message: { id: 'm1', from: 'robot', time: T, body: [] } }),
-      event(2, 'decision', { decision: DECISION }),
-    ];
-    const state = answerAccepted(stateWith(running, events), KEY, 'gate', { choice: 'later', notes: '  ', time: T });
-    const { thread } = buildJobThread(state.jobs.get(jobKey(KEY))!);
-    expect(thread.messages.map((message) => [message.from, message.body])).toEqual([
-      ['plugin', [DECISION]],
-      ['user', [{ type: 'list', groups: [{ items: [{ title: 'later' }] }] }]],
+  it.each<JobPageOrigin>(['repos', 'jobs'])(
+    'shows "on No repo" and the breadcrumb Jobs › label for a job with no repo, opened from %s',
+    async (origin) => {
+      const free = record('job-1', { repo: null, actionId: 'sync' });
+      const { crumbs } = showThread({ state: stateWith(free), origin });
+      await settle();
+      expect(contextLine().textContent).toBe(`on No repo, started ${shownStartTime(free.startedAt)}`);
+      expect(crumbTexts()).toEqual(['Jobs', 'Sync all']);
+      fireEvent.click(within(breadcrumb()).getByRole('button', { name: 'Jobs' }));
+      expect(crumbs.onOpenJobs).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('reads Repos › repo › Jobs › label when opened from Repos, and each part opens its view', async () => {
+    const { crumbs } = showThread({ state: stateWith(running) });
+    await settle();
+    expect(crumbTexts()).toEqual(['Repos', 'app', 'Jobs', 'Build']);
+    const crumb = (name: string) => within(breadcrumb()).getByRole('button', { name });
+    fireEvent.click(crumb('app'));
+    expect(crumbs.onOpenRepo.mock.calls).toEqual([[REPO, false]]);
+    fireEvent.click(crumb('Jobs'));
+    expect(crumbs.onOpenRepo.mock.calls).toEqual([
+      [REPO, false],
+      [REPO, true],
     ]);
+    fireEvent.click(crumb('Repos'));
+    expect(crumbs.onOpenRepos).toHaveBeenCalledOnce();
+    expect(crumbs.onOpenJobs).not.toHaveBeenCalled();
   });
 
-  it('drops the progress block once the job is done and shows the done summary last', async () => {
-    showThread({ state: withAnswer(stateWith({ ...running }, [...EVENTS, DONE], 'done')) });
+  it('reads Jobs › repo › label when opened from the Jobs view, and each part opens its view', async () => {
+    const { crumbs } = showThread({ state: stateWith(running), origin: 'jobs' });
+    await settle();
+    expect(crumbTexts()).toEqual(['Jobs', 'app', 'Build']);
+    const crumb = (name: string) => within(breadcrumb()).getByRole('button', { name });
+    fireEvent.click(crumb('app'));
+    expect(crumbs.onOpenRepo.mock.calls).toEqual([[REPO, false]]);
+    fireEvent.click(crumb('Jobs'));
+    expect(crumbs.onOpenJobs).toHaveBeenCalledOnce();
+    expect(crumbs.onOpenRepos).not.toHaveBeenCalled();
+  });
+
+  it("names a repo the scan lacks by its path's last segment", async () => {
+    showThread({ state: stateWith(record('job-1', { repo: '/code/moved' })) });
+    await settle();
+    expect(contextLine().textContent).toContain('on moved, started');
+    expect(crumbTexts()).toEqual(['Repos', 'moved', 'Jobs', 'Build']);
+  });
+
+  it.each(['running', 'cancelling'] as const)('draws ProgressBlock as the main block while the job is %s', async (jobState) => {
+    showThread({ state: stateWith(record('job-1', { state: jobState }), EVENTS) });
+    await settle();
+    expect(within(mainBlock()).getByText('Compiling')).toBeTruthy();
+    expect(within(within(mainBlock()).getByLabelText('Log')).getByText('step one')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Waiting for your answer' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Result' })).toBeNull();
+  });
+
+  it('names the phase by the job state before a progress event arrives', async () => {
+    showThread({ state: stateWith(record('job-1', { state: 'running' })) });
+    await settle();
+    expect(within(mainBlock()).getByText('Running')).toBeTruthy();
+  });
+
+  it.each(['done', 'running'] as const)('draws the outcome in place of progress once the done event arrives, with the job %s', async (pushState) => {
+    showThread({ state: stateWith(record('job-1'), [...EVENTS, DONE], pushState) });
     await settle();
     expect(screen.queryByLabelText('Log')).toBeNull();
-    const outcome = screen.getByRole('region', { name: 'Outcome' });
-    expect(within(outcome).getByText('Done')).toBeTruthy();
-    expect(within(outcome).getByText('All built.')).toBeTruthy();
-    const thread = screen.getByRole('region', { name: 'Thread' });
-    expect(thread.compareDocumentPosition(outcome) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const section = outcome.closest('section[aria-labelledby]')!;
-    expect(section.lastElementChild).toBe(outcome);
+    const result = within(mainBlock()).getByRole('region', { name: 'Result' });
+    expect(within(result).getByText('Done')).toBeTruthy();
+    expect(within(result).getByText('All built.')).toBeTruthy();
   });
 
-  it("shows the user's answer under the decision once main accepts it", async () => {
-    const waiting = record('job-1', { state: 'waiting' });
-    const api = jobsApi();
-    showThread({ state: stateWith(waiting, [EVENTS[0]!, event(2, 'decision', { decision: DECISION })]), api });
+  it('shows the state as the outcome of a finished job with no saved outcome', async () => {
+    showThread({ state: stateWith(record('job-1', { state: 'cancelled' })) });
     await settle();
-    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'looks good' } });
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Merge' })));
-    expect(api.answer.mock.calls).toEqual([[{ ...KEY, decisionId: 'gate', choice: 'merge', notes: 'looks good' }]]);
-    const items = messageItems();
-    expect(items.map((item) => item.dataset.from)).toEqual(['plugin', 'plugin', 'user']);
-    expect(within(items[2]!).getByText('Merge')).toBeTruthy();
-    expect(within(items[2]!).getByText('looks good')).toBeTruthy();
-  });
-
-  it("offers Cancel at a waiting cancellable job's decision and sends it through jobs.cancel", async () => {
-    const waiting = record('job-1', { state: 'waiting' });
-    const api = jobsApi();
-    showThread({ state: stateWith(waiting, [event(1, 'decision', { decision: DECISION })]), api });
-    await settle();
-    const decision = screen.getByRole('region', { name: 'Merge the branch?' });
-    fireEvent.click(within(decision).getByRole('button', { name: 'Cancel' }));
-    await act(async () => void fireEvent.click(within(decision).getByRole('button', { name: 'Cancel job' })));
-    expect(api.cancel.mock.calls).toEqual([[KEY]]);
-    expect(within(decision).getByRole('status').textContent).toBe('Cancelling…');
-    expect(within(decision).getByRole<HTMLButtonElement>('button', { name: 'Merge' }).disabled).toBe(true);
-  });
-
-  it("offers no Cancel at the decision of a waiting job whose action is not cancellable", async () => {
-    const waiting = record('job-1', { state: 'waiting', actionId: 'sync' });
-    showThread({ state: stateWith(waiting, [event(1, 'decision', { decision: DECISION })]) });
-    await settle();
-    const decision = screen.getByRole('region', { name: 'Merge the branch?' });
-    expect(within(decision).getByRole<HTMLButtonElement>('button', { name: 'Merge' }).disabled).toBe(false);
-    expect(within(decision).queryByRole('button', { name: 'Cancel' })).toBeNull();
-  });
-
-  it('shows no answer when main refuses it', async () => {
-    const waiting = record('job-1', { state: 'waiting' });
-    const api = jobsApi({ answer: vi.fn(async () => ({ ok: false as const, kind: 'REFUSED' as const, message: 'no' })) });
-    showThread({ state: stateWith(waiting, [event(1, 'decision', { decision: DECISION })]), api });
-    await settle();
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Merge' })));
-    expect(messageItems().map((item) => item.dataset.from)).toEqual(['plugin']);
+    expect(within(screen.getByRole('region', { name: 'Result' })).getByText('Cancelled')).toBeTruthy();
   });
 });
 
-describe('JobThreadPage with no events', () => {
-  it("shows a finished job's record fields and its saved outcome and summary, and asks for no events", async () => {
-    const finished = record('job-1', { state: 'failed', outcome: 'failed', summary: 'Tests failed.' });
-    const api = jobsApi({ openJob: vi.fn(async (): Promise<OpenJobResult> => ({ ok: true, job: finished, events: [] })) });
-    showThread({ state: stateWith(finished), api });
+describe('JobThreadPage opening (ADR-0063 clauses 6, 8, 9 and 10)', () => {
+  it('calls markJobOpened and openJob once, sets lastOpenedAt on OK, then reports the running job', async () => {
+    const running = record('job-1', { state: 'running' });
+    const api = jobsApi({ openJob: vi.fn(async (): Promise<OpenJobResult> => ({ ok: true, job: running, events: EVENTS })) });
+    const { store } = showThread({ state: stateWith(running), api, strict: true });
     await settle();
-    const dl = screen.getByLabelText('Job record');
-    expect([...dl.querySelectorAll('dd')].map((dd) => dd.textContent)).toEqual([
-      'Build',
-      '{"branch":"main"}',
-      'Failed',
-      shownStartTime(finished.startedAt),
-    ]);
-    const outcome = screen.getByRole('region', { name: 'Outcome' });
-    expect(within(outcome).getByText('Failed')).toBeTruthy();
-    expect(within(outcome).getByText('Tests failed.')).toBeTruthy();
-    expect(messageItems()).toEqual([]);
+    expect(api.markJobOpened.mock.calls).toEqual([[PLUGIN, 'job-1']]);
     expect(api.openJob.mock.calls).toEqual([[KEY]]);
+    expect(store.getState().jobs.get(jobKey(KEY))?.job.lastOpenedAt).toEqual(expect.any(Number));
+    expect(api.setVisibleJobs.mock.calls).toEqual([[{ keys: [KEY] }]]);
     expect(sendingCalls(api)).toEqual([]);
   });
 
-  it('shows a waiting job its recovered open decision, with live buttons, and asks for no events', async () => {
-    const waiting = record('job-1', { state: 'waiting' });
-    const api = jobsApi({ openJob: vi.fn(async (): Promise<OpenJobResult> => ({ ok: true, job: waiting, events: [] })) });
-    const state = applyPush(stateWith(waiting), { type: 'decision', key: KEY, decision: DECISION });
-    showThread({ state, api });
+  it('reports nothing as on screen until markJobOpened returns OK', async () => {
+    let reply: (result: 'OK') => void = () => {};
+    const api = jobsApi({ markJobOpened: vi.fn(() => new Promise((resolve) => (reply = resolve))) });
+    showThread({ state: stateWith(record('job-1')), api });
     await settle();
-    expect(screen.getByLabelText('Job record').textContent).toContain('Waiting');
-    const [item] = messageItems();
-    expect(within(item!).getByRole('heading', { name: 'Merge the branch?' })).toBeTruthy();
-    expect(within(item!).getByRole<HTMLButtonElement>('button', { name: 'Merge' }).disabled).toBe(false);
+    expect(api.setVisibleJobs).not.toHaveBeenCalled();
+    await act(async () => reply('OK'));
+    expect(api.setVisibleJobs.mock.calls).toEqual([[{ keys: [KEY] }]]);
+  });
+
+  it.each([
+    ['INVALID_STATE', async () => 'INVALID_STATE' as const],
+    ['a rejection', async () => Promise.reject(new Error('closed'))],
+  ])('reports nothing as on screen, but still draws the job, when markJobOpened returns %s', async (_name, reply) => {
+    const api = jobsApi({ markJobOpened: vi.fn(reply) });
+    showThread({ state: stateWith(record('job-1'), EVENTS), api });
+    await settle();
+    expect(api.setVisibleJobs).not.toHaveBeenCalled();
+    expect(within(mainBlock()).getByText('Compiling')).toBeTruthy();
+  });
+
+  it('shows "This job is no longer recorded" and reports nothing when markJobOpened returns STALE', async () => {
+    const api = jobsApi({ markJobOpened: vi.fn(async () => 'STALE' as const) });
+    showThread({ state: stateWith(record('job-1', { history: HISTORY }), EVENTS), api });
+    await settle();
+    expect(screen.getByRole('status').textContent).toBe(JOB_GONE_MESSAGE);
+    expect(screen.queryByTestId('job-main')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'History' })).toBeNull();
+    expect(api.markJobOpened).toHaveBeenCalledOnce();
+    expect(api.setVisibleJobs).not.toHaveBeenCalled();
+    expect(sendingCalls(api)).toEqual([]);
+  });
+
+  it('reports nothing for a job that finished in an earlier session and draws it from the saved record', async () => {
+    const finished = record('job-1', { state: 'failed', outcome: 'failed', summary: 'Tests failed.', history: HISTORY });
+    const api = jobsApi({ openJob: vi.fn(async (): Promise<OpenJobResult> => ({ ok: true, job: finished, events: [] })) });
+    showThread({ state: stateWith(finished), api });
+    await settle();
+    const result = screen.getByRole('region', { name: 'Result' });
+    expect(within(result).getByText('Failed')).toBeTruthy();
+    expect(within(result).getByText('Tests failed.')).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'History' })).getByText('compiled')).toBeTruthy();
+    expect(api.markJobOpened).toHaveBeenCalledOnce();
+    expect(api.setVisibleJobs).not.toHaveBeenCalled();
     expect(sendingCalls(api)).toEqual([]);
   });
 
@@ -493,7 +538,46 @@ describe('JobThreadPage with no events', () => {
     const api = jobsApi({ openJob: vi.fn(async (): Promise<OpenJobResult> => ({ ok: true, job: finished, events: [] })) });
     showThread({ state: initialJobsState, api });
     await settle();
-    expect(within(screen.getByRole('region', { name: 'Outcome' })).getByText('Shipped.')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Result' })).getByText('Shipped.')).toBeTruthy();
+  });
+
+  it('reports nothing as on screen while it holds no entry for the job', async () => {
+    const api = jobsApi();
+    showThread({ state: initialJobsState, api });
+    await settle();
+    expect(api.markJobOpened).toHaveBeenCalledOnce();
+    expect(api.setVisibleJobs).not.toHaveBeenCalled();
+  });
+
+  it('calls markJobOpened once and makes no openJob or setVisibleJobs call for a held job whose plugin is not enabled', async () => {
+    const api = jobsApi();
+    showThread({ state: stateWith(record('job-1')), api, needsReview: true, strict: true });
+    await settle();
+    expect(api.markJobOpened.mock.calls).toEqual([[PLUGIN, 'job-1']]);
+    expect(api.openJob).not.toHaveBeenCalled();
+    expect(api.setVisibleJobs).not.toHaveBeenCalled();
+  });
+
+  it('works without a jobs store, calling markJobOpened itself', async () => {
+    const api = jobsApi();
+    render(
+      <JobThreadPage
+        {...KEY}
+        actions={ACTIONS}
+        needsReview={false}
+        jobs={api}
+        openLink={vi.fn()}
+        onOpenJob={vi.fn()}
+        openPage={vi.fn()}
+        origin="repos"
+        repoName={repoNames}
+        onOpenRepos={vi.fn()}
+        onOpenJobs={vi.fn()}
+        onOpenRepo={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(api.markJobOpened.mock.calls).toEqual([[PLUGIN, 'job-1']]);
   });
 });
 
@@ -506,19 +590,15 @@ describe('JobThreadPage next steps', () => {
   const DONE_WITH_STEPS = event(6, 'done', { outcome: 'done', summary: 'All built.', nextSteps: STEPS });
   const steps = () => screen.queryByRole('group', { name: 'Next steps' });
 
-  it("draws a live done event's next steps in order under the outcome and summary", async () => {
+  it("draws a live done event's next steps and runs them", async () => {
     const running = record('job-1', { state: 'running' });
     const { api, openPage } = showThread({ state: stateWith(running, [EVENTS[0]!, DONE_WITH_STEPS], 'done') });
     await settle();
-    const outcome = screen.getByRole('region', { name: 'Outcome' });
-    expect(within(outcome).getByText('All built.')).toBeTruthy();
     expect(within(steps()!).getAllByRole('button').map((button) => button.textContent)).toEqual([
       'See detail',
       'Build again',
       'Build dev',
     ]);
-    expect(outcome.compareDocumentPosition(steps()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
     await act(async () => void fireEvent.click(within(steps()!).getByRole('button', { name: 'See detail' })));
     expect(openPage.mock.calls).toEqual([['detail', REPO]]);
     await act(async () => void fireEvent.click(within(steps()!).getByRole('button', { name: 'Build dev' })));
@@ -551,9 +631,9 @@ describe('JobThreadPage next steps', () => {
     const api = jobsApi({ openJob: vi.fn(async (): Promise<OpenJobResult> => ({ ok: true, job: finished, events: [] })) });
     showThread({ state: stateWith(finished), api });
     await settle();
-    expect(screen.getByRole('region', { name: 'Outcome' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Result' })).toBeTruthy();
     expect(steps()).toBeNull();
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Back']);
+    expect(within(mainBlock()).queryAllByRole('button')).toEqual([]);
   });
 
   it('draws no next-step buttons for a done event without next steps', async () => {
@@ -592,13 +672,13 @@ describe('JobThreadPage next steps', () => {
   it("draws no next-step buttons for a disabled plugin's job", async () => {
     showThread({ state: stateWith(record('job-1'), [DONE_WITH_STEPS], 'done'), needsReview: true });
     await settle();
-    expect(screen.getByRole('region', { name: 'Outcome' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Result' })).toBeTruthy();
     expect(steps()).toBeNull();
   });
 });
 
 describe('JobThreadPage failures', () => {
-  it('shows a STALE openJob reply as an error card in place of the thread', async () => {
+  it('shows a STALE openJob reply as an error card as the main block, with no job control and no History', async () => {
     const api = jobsApi({
       openJob: vi.fn(async (): Promise<OpenJobResult> => ({ ok: false, kind: 'STALE', message: 'No job with that key.' })),
     });
@@ -607,9 +687,10 @@ describe('JobThreadPage failures', () => {
     await settle();
     const card = screen.getByRole('group', { name: PLUGIN_ERROR_TITLES.STALE });
     expect(within(card).getByText('No job with that key.')).toBeTruthy();
-    expect(screen.queryByRole('region', { name: 'Thread' })).toBeNull();
-    // Nothing but Back is left to press.
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Back']);
+    expect(screen.queryByRole('region', { name: 'Waiting for your answer' })).toBeNull();
+    expect(screen.queryByRole('list', { name: 'History' })).toBeNull();
+    // Nothing but the breadcrumb is left to press.
+    expect(screen.getAllByRole('button').every((button) => breadcrumb().contains(button))).toBe(true);
   });
 
   it('shows a fixed error card when openJob rejects', async () => {
@@ -628,12 +709,12 @@ describe("JobThreadPage for a disabled plugin's job", () => {
   it.each([
     ['waiting at a decision', record('job-1', { state: 'waiting' }), [event(1, 'decision', { decision: DECISION })]],
     ['running a cancellable action', record('job-1', { state: 'running' }), [EVENTS[1]!, EVENTS[2]!]],
-  ])('shows Needs review, disables every control and sends nothing when %s', async (_name, job, events) => {
+  ])('shows Needs review, disables every control in the main block and sends nothing when %s', async (_name, job, events) => {
     const api = jobsApi();
     const { openLink } = showThread({ state: stateWith(job, events), api, needsReview: true });
     await settle();
     expect(screen.getByText(NEEDS_REVIEW_LABEL)).toBeTruthy();
-    const controls = [...document.querySelectorAll('button, textarea, input')].filter((c) => c.textContent !== 'Back');
+    const controls = [...mainBlock().querySelectorAll('button, textarea, input')];
     expect(controls.length).toBeGreaterThan(0);
     expect(controls.filter((control) => !isDisabled(control))).toEqual([]);
 
@@ -651,11 +732,19 @@ describe("JobThreadPage for a disabled plugin's job", () => {
 });
 
 describe('JobThreadPage visible-job report', () => {
-  it('reports its job while mounted and removes it on unmount', async () => {
+  it('reports its running job while mounted and removes it on unmount', async () => {
     const { api, unmount } = showThread({ state: stateWith(record('job-1')) });
     await settle();
     expect(api.setVisibleJobs.mock.calls).toEqual([[{ keys: [KEY] }]]);
     unmount();
+    await settle();
+    expect(api.setVisibleJobs.mock.calls.at(-1)).toEqual([{ keys: [] }]);
+  });
+
+  it('stops reporting the job once it finishes', async () => {
+    const { api, store } = showThread({ state: stateWith(record('job-1')) });
+    await settle();
+    act(() => store.jobOpened({ ok: true, job: record('job-1', { state: 'done' }), events: [] }));
     await settle();
     expect(api.setVisibleJobs.mock.calls.at(-1)).toEqual([{ keys: [] }]);
   });
@@ -758,22 +847,54 @@ describe('App job entry points', () => {
     expect(slotJobs()).not.toBeNull();
   });
 
-  it("opens a repo's jobs from its slot, lists them with the repo actions, and opens a job's thread through openJob", async () => {
-    const { jobs } = await renderApp({ enabled: [FLOW], records: [record('job-1')] });
+  const jobMain = () => screen.queryByTestId('job-main');
+  const crumbs = () =>
+    within(screen.getByRole('navigation', { name: 'Breadcrumb' }))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent!.replace('›', ''));
+  const clickCrumb = (name: string) =>
+    act(
+      async () =>
+        void fireEvent.click(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('button', { name })),
+    );
+  const selectedTab = () => screen.getAllByRole('tab').find((tab) => tab.getAttribute('aria-selected') === 'true')?.textContent;
+
+  it("opens a job from its repo page's Jobs tab, and its breadcrumb returns to that repo page and its Jobs tab", async () => {
+    const { jobs } = await renderApp({
+      enabled: [{ ...FLOW, contributions: [{ kind: 'repo.page', id: 'detail', title: 'Detail', view: 'detail' }] }],
+      records: [record('job-1')],
+    });
     await act(async () => void fireEvent.click(slotJobs()!));
     const rows = screen.getAllByTestId('job-row');
     expect(rows).toHaveLength(1);
     expect(within(screen.getByRole('group', { name: 'Actions' })).getByTitle('Build')).toBeTruthy();
     await act(async () => void fireEvent.click(within(rows[0]!).getByRole('button')));
     expect(jobs.openJob.mock.calls).toEqual([[KEY]]);
-    expect(screen.getByRole('region', { name: 'Thread' })).toBeTruthy();
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Back' })));
+    expect(jobs.markJobOpened.mock.calls).toEqual([[PLUGIN, 'job-1']]);
+    expect(jobMain()).not.toBeNull();
+    expect(crumbs()).toEqual(['Repos', 'app', 'Jobs', 'Build']);
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+
+    await clickCrumb('Jobs');
+    expect(jobMain()).toBeNull();
+    expect(selectedTab()).toBe('Jobs');
     expect(screen.getAllByTestId('job-row')).toHaveLength(1);
+
+    await act(async () => void fireEvent.click(within(screen.getByTestId('job-row')).getByRole('button')));
+    await clickCrumb('app');
+    expect(jobMain()).toBeNull();
+    expect(screen.getByRole('region', { name: 'Repo app' })).toBeTruthy();
+    expect(selectedTab()).toBe('Detail');
   });
 
-  it("keeps a disabled plugin's jobs reachable as needing review when no plugin is enabled", async () => {
+  const V0: EnabledPlugin = { path: '/plugins/old', contributions: [] };
+
+  it.each([
+    ['no plugin is enabled', []],
+    ['only a version 0 plugin is enabled', [V0]],
+  ])("keeps a disabled plugin's jobs reachable as needing review when %s, and only marks the job opened", async (_name, enabled) => {
     const { jobs } = await renderApp({
-      enabled: [],
+      enabled,
       records: [record('job-1'), record('job-free', { repo: null, actionId: 'sync' })],
     });
     expect(jobsNav()).not.toBeNull();
@@ -790,25 +911,26 @@ describe('App job entry points', () => {
     const [row] = screen.getAllByTestId('job-row');
     expect(within(row!).getByText(NEEDS_REVIEW_LABEL)).toBeTruthy();
     await act(async () => void fireEvent.click(within(row!).getAllByRole('button')[0]!));
-    expect(screen.getByRole('region', { name: 'Thread' }).closest('fieldset')?.disabled).toBe(true);
+    expect((jobMain() as HTMLFieldSetElement).disabled).toBe(true);
     expect(screen.getByText(NEEDS_REVIEW_LABEL)).toBeTruthy();
     await settle();
+    expect(jobs.markJobOpened.mock.calls).toEqual([[PLUGIN, 'job-1']]);
     expect(jobs.openJob).not.toHaveBeenCalled();
     expect(jobs.setVisibleJobs).not.toHaveBeenCalled();
+    expect(sendingCalls(jobs).filter((name) => name !== 'listJobs')).toEqual([]);
   });
 
   const listHidden = () => screen.getByLabelText('Search repos').closest('[hidden]') !== null;
-  const back = () => act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Back' })));
 
-  it('opens a no-repo job from the Jobs view, and Back returns to that view', async () => {
+  it("opens a no-repo job from the Jobs view, and its breadcrumb's Jobs returns to that view", async () => {
     const { jobs } = await renderApp({ enabled: [FLOW], records: [record('job-free', { repo: null, actionId: 'sync' })] });
     await act(async () => void fireEvent.click(jobsNav()!));
     await act(async () => void fireEvent.click(within(screen.getByTestId('job-row')).getByRole('button')));
     expect(jobs.openJob.mock.calls).toEqual([[{ pluginPath: PLUGIN, jobId: 'job-free' }]]);
-    expect(screen.getByRole('region', { name: 'Thread' })).toBeTruthy();
+    expect(crumbs()).toEqual(['Jobs', 'Sync all']);
 
-    await back();
-    expect(screen.queryByRole('region', { name: 'Thread' })).toBeNull();
+    await clickCrumb('Jobs');
+    expect(jobMain()).toBeNull();
     expect(jobsNav()!.getAttribute('aria-current')).toBe('page');
     expect(rowCells()).toEqual([['No repo', 'Sync all', '', shownStartTime('2026-12-01T10:00:00.000Z')]]);
     expect(within(screen.getByRole('group', { name: 'Actions' })).getByTitle('Sync all')).toBeTruthy();
@@ -827,7 +949,22 @@ describe('App job entry points', () => {
     );
   const CARD_FLOW: EnabledPlugin = { ...FLOW, contributions: [{ kind: 'repo.card', id: 'card', view: 'card' }] };
 
-  it('opens the job a card action started at once, and Back returns to the repo list', async () => {
+  it("opens a repo job from the Jobs view with a breadcrumb that starts with Jobs and names the repo", async () => {
+    await renderApp({ enabled: [FLOW], records: [record('job-1')] });
+    await act(async () => void fireEvent.click(jobsNav()!));
+    const openRow = () => act(async () => void fireEvent.click(within(screen.getByTestId('job-row')).getByRole('button')));
+    await openRow();
+    expect(crumbs()).toEqual(['Jobs', 'app', 'Build']);
+    await clickCrumb('Jobs');
+    expect(jobsNav()!.getAttribute('aria-current')).toBe('page');
+
+    await openRow();
+    await clickCrumb('app');
+    expect(jobMain()).toBeNull();
+    expect(screen.getByRole('region', { name: 'Repo app' })).toBeTruthy();
+  });
+
+  it("opens the job a card action started at once, and its breadcrumb's Repos returns to the repo list", async () => {
     const started = record('job-1');
     const { jobs, plugins } = await renderApp({
       enabled: [CARD_FLOW],
@@ -838,11 +975,11 @@ describe('App job entry points', () => {
     await act(async () => void fireEvent.click(within(slot()!).getByRole('button', { name: 'Build it' })));
     expect(jobs.runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'build', repo: REPO, input: {} }]]);
     expect(jobs.openJob.mock.calls).toEqual([[KEY]]);
-    expect(screen.getByRole('region', { name: 'Thread' })).toBeTruthy();
+    expect(crumbs()).toEqual(['Repos', 'app', 'Jobs', 'Build']);
     expect(listHidden()).toBe(true);
 
-    await back();
-    expect(screen.queryByRole('region', { name: 'Thread' })).toBeNull();
+    await clickCrumb('Repos');
+    expect(jobMain()).toBeNull();
     expect(screen.queryAllByTestId('job-row')).toEqual([]);
     expect(listHidden()).toBe(false);
   });
@@ -864,7 +1001,7 @@ describe('App job entry points', () => {
     expect(jobs.openJob.mock.calls).toEqual([[{ pluginPath: PLUGIN, jobId: 'job-gone' }]]);
     const card = screen.getByRole('group', { name: PLUGIN_ERROR_TITLES.STALE });
     expect(within(card).getByText('No job with that key.')).toBeTruthy();
-    expect(screen.queryByRole('region', { name: 'Thread' })).toBeNull();
+    expect(jobMain()).toBeNull();
     expect(listHidden()).toBe(true);
   });
 
@@ -882,10 +1019,10 @@ describe('App job entry points', () => {
       enabled: [{ ...FLOW, contributions: [{ kind: 'repo.page', id: 'detail', title: 'Detail', view: 'detail' }] }],
       records: [finished],
       jobsOver: {
-        openJob: vi.fn(async (): Promise<OpenJobResult> => ({
+        openJob: vi.fn(async ({ jobId }): Promise<OpenJobResult> => ({
           ok: true,
-          job: finished,
-          events: [event(1, 'done', { outcome: 'done', nextSteps })],
+          job: { ...finished, jobId },
+          events: [{ ...event(1, 'done', { outcome: 'done', nextSteps }), jobId }],
         })),
         runAction: vi.fn(async () => ({ ok: false as const, kind: 'DUPLICATE' as const, jobId: 'job-2', message: 'Running.' })),
       },
@@ -899,8 +1036,8 @@ describe('App job entry points', () => {
     expect(jobs.runAction).toHaveBeenCalledTimes(1);
     expect(jobs.openJob.mock.calls).toEqual([[KEY], [{ pluginPath: PLUGIN, jobId: 'job-2' }]]);
 
-    await back();
-    await act(async () => void fireEvent.click(within(screen.getByTestId('job-row')).getByRole('button')));
+    await clickCrumb('Jobs');
+    await act(async () => void fireEvent.click(within(screen.getAllByTestId('job-row').at(-1)!).getByRole('button')));
     await act(async () => void fireEvent.click(within(steps()).getByRole('button', { name: 'See detail' })));
     expect(screen.getByRole('tab', { name: 'Detail' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('heading', { level: 3, name: 'Detail' })).toBeTruthy();
@@ -942,7 +1079,7 @@ describe('App job entry points', () => {
     const [waitingRow] = screen.getAllByTestId('job-row');
     await act(async () => void fireEvent.click(within(waitingRow!).getByRole('button', { name: 'Answer' })));
     expect(jobs.openJob.mock.calls).toEqual([[KEY]]);
-    expect(screen.getByRole('region', { name: 'Thread' })).toBeTruthy();
+    expect(jobMain()).not.toBeNull();
   });
 
   it.each(['Answer', 'Open'])(
@@ -959,7 +1096,7 @@ describe('App job entry points', () => {
       await settle();
       const card = screen.getByRole('group', { name: PLUGIN_ERROR_TITLES.STALE });
       expect(within(card).getByText('No job with that key.')).toBeTruthy();
-      expect(screen.queryByRole('region', { name: 'Thread' })).toBeNull();
+      expect(jobMain()).toBeNull();
       expect(jobs.openJob.mock.calls).toEqual([[KEY]]);
       expect(jobs.answer).not.toHaveBeenCalled();
     },
@@ -1153,66 +1290,6 @@ describe('jobRepoText and jobDetailText', () => {
   ])('describes a job %o as %s', (over, expected) => {
     const entry = jobsLoaded(initialJobsState, [record('job-a', over)]).jobs.get(jobKey({ pluginPath: PLUGIN, jobId: 'job-a' }))!;
     expect(jobDetailText(entry)).toBe(expected);
-  });
-});
-
-describe('answers in the job thread', () => {
-  const waiting = () => stateWith(record('job-1', { state: 'waiting' }));
-  const ask = (seq: number) => (state: JobsState) =>
-    applyPush(state, { type: 'events', key: KEY, events: [event(seq, 'decision', { decision: DECISION })], state: 'waiting' });
-  const recover = (state: JobsState) => applyPush(state, { type: 'decision', key: KEY, decision: DECISION });
-  const answer = (notes: string) => (state: JobsState) =>
-    answerAccepted(state, KEY, 'gate', { choice: 'merge', notes, time: T });
-  const say = (seq: number) => (state: JobsState) =>
-    applyPush(state, {
-      type: 'events',
-      key: KEY,
-      events: [event(seq, 'message', { message: { id: `m${seq}`, from: 'plugin', time: T, body: [badge('Hi')] } })],
-      state: 'waiting',
-    });
-  const resume = (state: JobsState) => applyPush(state, { type: 'state', key: KEY, state: 'running' });
-
-  // Each user message shows as its id, its label and its notes.
-  const shown = (state: JobsState) =>
-    buildJobThread(state.jobs.get(jobKey(KEY))!).thread.messages.map((message) => {
-      if (message.from !== 'user') return message.id;
-      const [item] = (message.body as ListPrimitive[])[0]!.groups[0]!.items;
-      return `${message.id}=${item!.title}/${item!.detail}`;
-    });
-
-  it.each<[string, ((state: JobsState) => JobsState)[], string[]]>([
-    ['asked once and answered', [ask(2), answer('first')], ['decision:2', 'answer:2=Merge/first']],
-    ['answered twice at the same occurrence', [ask(2), answer('first'), answer('second')], ['decision:2', 'answer:2=Merge/second']],
-    ['asked again after the answer', [ask(2), answer('first'), ask(5)], ['decision:2', 'answer:2=Merge/first', 'decision:5']],
-    [
-      'asked again and answered each time',
-      [ask(2), answer('first'), ask(5), answer('second')],
-      ['decision:2', 'answer:2=Merge/first', 'decision:5', 'answer:5=Merge/second'],
-    ],
-    ['recovered and answered', [recover, answer('first')], ['decision:open', 'answer:open:gate=Merge/first']],
-    [
-      'recovered and answered twice',
-      [recover, answer('first'), answer('second')],
-      ['decision:open', 'answer:open:gate=Merge/second'],
-    ],
-    [
-      'recovered, answered, then asked by an event',
-      [recover, answer('first'), ask(7)],
-      ['answer:open:gate=Merge/first', 'decision:7'],
-    ],
-    [
-      'recovered, answered, asked by an event and answered again',
-      [recover, answer('first'), ask(7), answer('second')],
-      ['answer:open:gate=Merge/first', 'decision:7', 'answer:7=Merge/second'],
-    ],
-    ['recovered, answered, then no longer waiting', [recover, answer('first'), resume], ['answer:open:gate=Merge/first']],
-    [
-      'recovered after a held event, answered, then later events replay the decision',
-      [say(1), recover, answer('first'), ask(4), say(5)],
-      ['m1', 'answer:open:gate=Merge/first', 'decision:4', 'm5'],
-    ],
-  ])('shows each answer only under the decision it answered when %s', (_name, steps, expected) => {
-    expect(shown(steps.reduce((state, step) => step(state), waiting()))).toEqual(expected);
   });
 });
 

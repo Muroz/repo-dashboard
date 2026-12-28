@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 // DecisionBlock draws a job's decision with the first option as the main
-// button and one notes field, confirms options that discard work, and keeps
-// its buttons disabled from a click until the job's next event, also across a
-// remount (ADR-0058 clauses 6, 7 and 15). Plugin strings render only as text,
-// and the summary and detail go through documentBlocks.ts (clause 2).
+// button and one notes field, and confirms options that discard work
+// (ADR-0058 clause 6). A click disables its buttons, also across a remount.
+// They stay disabled until the job's next event if main accepts the answer or
+// replies `STALE` (ADR-0058 clause 15). Any other failure, a rejected call
+// included, enables them again (ADR-0064 clause 5, which amends ADR-0058
+// clause 7). The job page
+// holds it in its question panel and drops the panel once an answer succeeds.
+// Plugin strings render only as text, and the summary and detail go through
+// documentBlocks.ts (clause 2).
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   JobCallReply,
@@ -15,7 +20,8 @@ import type {
   PluginJobsApi,
   PluginsApi,
 } from '../../src/shared/types';
-import { DecisionBlock, answerFailureCard } from '../../src/renderer/plugins/DecisionBlock';
+import { ANSWER_UNSENT_MESSAGE, DecisionBlock, answerFailureCard } from '../../src/renderer/plugins/DecisionBlock';
+import { JobThreadPage, QUESTION_HEADING } from '../../src/renderer/plugins/JobThreadPage';
 import { parseDocumentBlocks } from '../../src/renderer/plugins/documentBlocks';
 import { createJobsStore, JobsStoreProvider, type JobPush, type JobsStore } from '../../src/renderer/store/jobsStore';
 
@@ -193,12 +199,87 @@ describe('a sent answer', () => {
     expect(answer).toHaveBeenCalledOnce();
   });
 
-  it('stays disabled when the answer call rejects', async () => {
-    show(waitingStore().store, vi.fn<PluginJobsApi['answer']>().mockRejectedValue(new Error('closed')));
+  it('stays disabled until the answer call returns, then enables again on a failure', async () => {
+    let reply: (value: JobCallReply) => void = () => {};
+    const answer = vi.fn<PluginJobsApi['answer']>(() => new Promise((resolve) => (reply = resolve)));
+    show(waitingStore().store, answer);
     fireEvent.click(button('Merge'));
     await settle();
     expect(optionButtons().every((node) => node.disabled)).toBe(true);
-    expect(screen.queryByRole('group', { name: /Plugin/ })).toBeNull();
+    await act(async () => reply({ ok: false, kind: 'REFUSED', message: 'Not now.' }));
+    expect(button('Merge').disabled).toBe(false);
+    expect(notes().disabled).toBe(false);
+  });
+
+  it('enables again when the next event arrives before the answer call returns, and ignores the late reply', async () => {
+    const { store, push } = waitingStore();
+    let reply: (value: JobCallReply) => void = () => {};
+    show(store, vi.fn<PluginJobsApi['answer']>(() => new Promise((resolve) => (reply = resolve))));
+    fireEvent.click(button('Merge'));
+    expect(button('Merge').disabled).toBe(true);
+    push({ type: 'events', key: KEY, events: [{ seq: 1, time: '2026-12-01T10:00:02.000Z', jobId: 'job-1', kind: 'log', line: 'still here' }], state: 'waiting' });
+    expect(button('Merge').disabled).toBe(false);
+    await act(async () => reply({ ok: false, kind: 'STALE', message: 'late' }));
+    expect(button('Merge').disabled).toBe(false);
+    expect(screen.queryByRole('group', { name: 'Plugin view is out of date' })).toBeNull();
+  });
+
+  it.each<[string, JobCallReply]>([
+    ['OK', { ok: true }],
+    ['REFUSED', { ok: false, kind: 'REFUSED', message: 'late' }],
+    ['STALE', { ok: false, kind: 'STALE', message: 'late' }],
+  ])('keeps a second send of the same decision disabled when the first send gets a late %s reply', async (_name, late) => {
+    const { store, push } = waitingStore();
+    const replies: ((value: JobCallReply) => void)[] = [];
+    show(store, vi.fn<PluginJobsApi['answer']>(() => new Promise((resolve) => replies.push(resolve))));
+    fireEvent.click(button('Merge'));
+    push({ type: 'events', key: KEY, events: [{ seq: 1, time: '2026-12-01T10:00:02.000Z', jobId: 'job-1', kind: 'decision', decision: DECISION }], state: 'waiting' });
+    fireEvent.click(button('Merge'));
+    expect(replies).toHaveLength(2);
+    await act(async () => replies[0]!(late));
+    expect(optionButtons().every((node) => node.disabled)).toBe(true);
+    expect(screen.queryByText('late')).toBeNull();
+    // The second send's own failure still enables the buttons again.
+    await act(async () => replies[1]!({ ok: false, kind: 'REFUSED', message: 'second' }));
+    expect(button('Merge').disabled).toBe(false);
+  });
+
+  it('stays disabled after main accepts the answer, until the next event', async () => {
+    const { store, push } = waitingStore();
+    show(store, answering());
+    fireEvent.click(button('Merge'));
+    await settle();
+    expect(optionButtons().every((node) => node.disabled)).toBe(true);
+    push({ type: 'events', key: KEY, events: [{ seq: 1, time: '2026-12-01T10:00:02.000Z', jobId: 'job-1', kind: 'log', line: 'next' }], state: 'waiting' });
+    expect(button('Merge').disabled).toBe(false);
+  });
+
+  it('enables again and shows a fixed error card when the answer call rejects', async () => {
+    show(waitingStore().store, vi.fn<PluginJobsApi['answer']>().mockRejectedValue(new Error('<b>closed</b>')));
+    fireEvent.click(button('Merge'));
+    await settle();
+    expect(button('Merge').disabled).toBe(false);
+    expect(screen.getByRole('group', { name: 'Plugin could not start' }).textContent).toContain(ANSWER_UNSENT_MESSAGE);
+    expect(screen.queryByText('<b>closed</b>')).toBeNull();
+  });
+
+  // The store records no send when it no longer holds the job, for example
+  // one dropped between the render and the click. The block then sends nothing.
+  it.each<[string, () => void, string]>([
+    ['an option', () => {}, 'Merge'],
+    ['a confirmed discarding option', () => fireEvent.click(button('Drop the branch')), 'Confirm'],
+  ])('sends nothing and changes no button for %s when the store records no send', async (_name, open, last) => {
+    const { store } = waitingStore();
+    const answer = answering();
+    show({ ...store, markAnswerSent: () => null }, answer);
+    open();
+    const states = () => screen.getAllByRole('button').map((node) => [node.textContent, (node as HTMLButtonElement).disabled]);
+    const before = states();
+    fireEvent.click(button(last));
+    await settle();
+    expect(answer).not.toHaveBeenCalled();
+    expect(states()).toEqual(before);
+    expect(notes().disabled).toBe(false);
   });
 });
 
@@ -251,14 +332,21 @@ describe('a failed answer', () => {
     expect(screen.queryAllByRole('button')).toEqual([]);
   });
 
-  it('shows any other failure under the options, which stay disabled', async () => {
+  it('shows any other failure under the options, which enable again, until the next send', async () => {
     const failure: JobCallReply = { ok: false, kind: 'FAILED', error: { ok: false, kind: 'TIMEOUT', message: 'slow', stderr: '' } };
-    show(waitingStore().store, answering(failure));
+    const answer = answering(failure);
+    show(waitingStore().store, answer);
     fireEvent.click(button('Merge'));
     await settle();
     expect(screen.getByRole('group', { name: 'Plugin timed out' })).toBeTruthy();
     expect(screen.getByText('Merge the branch?')).toBeTruthy();
-    expect(optionButtons().every((node) => node.disabled)).toBe(true);
+    expect(button('Merge').disabled).toBe(false);
+    expect(button('Drop the branch').disabled).toBe(false);
+
+    answer.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(button('Merge'));
+    expect(screen.queryByRole('group', { name: 'Plugin timed out' })).toBeNull();
+    expect(button('Merge').disabled).toBe(true);
   });
 
   it.each<[Extract<JobCallReply, { ok: false }>, string]>([
@@ -268,6 +356,101 @@ describe('a failed answer', () => {
     [{ ok: false, kind: 'FAILED', error: { ok: false, kind: 'EXIT', message: 'exit 1', stderr: 'boom' } }, 'EXIT'],
   ])('maps a %o reply to a card of kind %s', (reply, kind) => {
     expect(answerFailureCard(reply).kind).toBe(kind);
+  });
+});
+
+describe('the job page question panel (ADR-0064 clause 5)', () => {
+  function showPage(store: JobsStore, answer: PluginJobsApi['answer'], cancellable = false) {
+    const jobs = {
+      openJob: vi.fn<PluginJobsApi['openJob']>(() => new Promise(() => {})),
+      markJobOpened: vi.fn<PluginJobsApi['markJobOpened']>(async () => 'OK'),
+      answer,
+      cancel: vi.fn<PluginJobsApi['cancel']>(),
+      runAction: vi.fn<PluginJobsApi['runAction']>(),
+    };
+    render(
+      <JobsStoreProvider value={store}>
+        <JobThreadPage
+          {...KEY}
+          actions={[{ id: 'build', label: 'Build', scope: 'repo', cancellable }]}
+          needsReview={false}
+          jobs={jobs}
+          openLink={openLink}
+          onOpenJob={vi.fn()}
+          openPage={vi.fn()}
+          origin="repos"
+          repoName={() => 'app'}
+          onOpenRepos={vi.fn()}
+          onOpenJobs={vi.fn()}
+          onOpenRepo={vi.fn()}
+        />
+      </JobsStoreProvider>,
+    );
+  }
+  const panel = () => screen.queryByRole('region', { name: QUESTION_HEADING });
+
+  it('holds DecisionBlock in a panel headed "Waiting for your answer" while the job waits', async () => {
+    showPage(waitingStore().store, answering());
+    await settle();
+    expect(within(panel()!).getByRole('heading', { level: 3, name: QUESTION_HEADING })).toBeTruthy();
+    expect(within(panel()!).getByRole('region', { name: 'Merge the branch?' })).toBeTruthy();
+    expect(within(panel()!).getByRole<HTMLButtonElement>('button', { name: 'Merge' }).disabled).toBe(false);
+  });
+
+  // A waiting job may have no known decision, for example a record loaded
+  // before main pushed the decision it recovered. The page then draws no
+  // empty panel, and keeps the Cancel control.
+  it.each<[string, PluginDecision | null, boolean]>([
+    ['a known decision', DECISION, true],
+    ['no known decision', null, false],
+  ])('for a waiting job with %s draws the question panel: %s', async (_name, open, hasPanel) => {
+    showPage(waitingStore(open).store, answering(), true);
+    await settle();
+    expect(panel() !== null).toBe(hasPanel);
+    const main = screen.getByTestId('job-main');
+    expect(within(main).queryByRole('heading', { name: QUESTION_HEADING }) !== null).toBe(hasPanel);
+    expect(within(main).getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    // Without a decision, the progress block names the phase by the job state.
+    expect(within(main).queryByText('Waiting') !== null).toBe(!hasPanel);
+  });
+
+  it('keeps the buttons disabled until the answer call returns, then removes the panel on success', async () => {
+    let reply: (value: JobCallReply) => void = () => {};
+    const answer = vi.fn<PluginJobsApi['answer']>(() => new Promise((resolve) => (reply = resolve)));
+    showPage(waitingStore().store, answer);
+    await settle();
+    fireEvent.click(button('Merge'));
+    await settle();
+    expect(optionButtons().every((node) => node.disabled)).toBe(true);
+    await act(async () => reply({ ok: true }));
+    expect(panel()).toBeNull();
+    // The job still waits until main's next push, but the progress block
+    // already names the phase Running.
+    const main = screen.getByTestId('job-main');
+    expect(within(main).getByText('Running')).toBeTruthy();
+    expect(within(main).queryByText('Waiting')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Options' })).toBeNull();
+    expect(screen.queryAllByRole('button').filter((node) => (node as HTMLButtonElement).disabled)).toEqual([]);
+  });
+
+  it('keeps the panel, enables its buttons again and shows the error on a failure other than STALE', async () => {
+    showPage(waitingStore().store, answering({ ok: false, kind: 'REFUSED', message: 'This choice needs notes.' }));
+    await settle();
+    fireEvent.click(button('Merge'));
+    await settle();
+    expect(panel()).not.toBeNull();
+    expect(button('Merge').disabled).toBe(false);
+    expect(within(panel()!).getByText('This choice needs notes.')).toBeTruthy();
+  });
+
+  it('shows PluginErrorCard in the panel on STALE and enables nothing', async () => {
+    showPage(waitingStore().store, answering({ ok: false, kind: 'STALE', message: 'Not the open decision.' }));
+    await settle();
+    fireEvent.click(button('Merge'));
+    await settle();
+    const card = within(panel()!).getByRole('group', { name: 'Plugin view is out of date' });
+    expect(card.textContent).toContain('Not the open decision.');
+    expect(within(panel()!).queryAllByRole('button').filter((node) => !(node as HTMLButtonElement).disabled)).toEqual([]);
   });
 });
 

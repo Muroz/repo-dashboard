@@ -1099,6 +1099,21 @@ describe('openJob', () => {
     expect(t.calls()).toEqual([]);
   });
 
+  it("makes no events call for the job page's own calls on a job that finished in an earlier session", async () => {
+    const record = job('job-1', 'failed', { outcome: 'failed', summary: 'Tests failed.' });
+    const t = setup({ records: [record] });
+    await t.poller.start();
+    // What the job page sends on mount: the opened mark and the record read.
+    await expect(t.invoke(IPC_CHANNELS.jobsMarkOpened, PLUGIN, 'job-1')).resolves.toBe('OK');
+    await expect(t.invoke(IPC_CHANNELS.pluginOpenJob, KEY)).resolves.toMatchObject({
+      ok: true,
+      job: { outcome: 'failed', summary: 'Tests failed.', lastOpenedAt: NOW },
+      events: [],
+    });
+    await vi.advanceTimersByTimeAsync(4 * HIDDEN_POLL_MS);
+    expect(t.calls()).toEqual([]);
+  });
+
   it.each([
     ['waiting', job('job-1', 'waiting')],
     ['done', job('job-1', 'done', { outcome: 'done', summary: 'Merged.' })],
