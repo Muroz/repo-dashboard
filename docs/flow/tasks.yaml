@@ -10253,3 +10253,37 @@ tasks:
       - The task shall not change how the app makes its window.
     risk: low
     estimate: S
+  - id: T-184
+    status: ready
+    title: Hide a when-gated repo page tab only after a full scan skipped the repo
+    description: "T-162's repo page hides a when-gated plugin tab when a newer
+      result shows that main skipped the repo. `skippedSince` in
+      `src/renderer/views/RepoPage.tsx` also counts results from a single-repo
+      approval run (ADR-0059) and from a finished job's card refresh (ADR-0060).
+      Those runs cover one repo only, so they never prove that main skipped
+      another repo. Make only full-scan results count."
+    requirementIds: []
+    adrRefs:
+      - ADR-0059
+      - ADR-0060
+      - ADR-0064
+    dependsOn:
+      - T-162
+    acceptanceCriteria:
+      - "If the only newer card result comes from a single-repo approval run or a
+        finished job's card refresh, then `src/renderer/views/RepoPage.tsx` shall
+        keep the when-gated tab of another repo. (Test:
+        `src/renderer/views/RepoPage.test.tsx`.)"
+      - "When a full scan finishes and its card results do not include a
+        when-gated view for this repo, the repo page shall hide that tab.
+        (Test: `src/renderer/views/RepoPage.test.tsx`.)"
+      - "While a later full scan is still running, a result of that scan for
+        another repo shall hide an older when-gated tab of this repo only once
+        that scan finishes. (Test: `src/renderer/views/RepoPage.test.tsx`.)"
+      - "`pnpm run typecheck` and `pnpm test` shall pass. (Check: the delivery
+        checks.)"
+    outOfScope:
+      - The task shall not change how main runs card views or which runs it
+        starts.
+    risk: low
+    estimate: S
