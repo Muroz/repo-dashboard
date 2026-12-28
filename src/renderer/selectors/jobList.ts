@@ -29,6 +29,15 @@ function startTime(entry: JobEntry): number {
 }
 
 /**
+ * Newest `time` first, and a fixed order by key for equal times. Every job
+ * list here sorts with it, so newest-first ordering lives in one place.
+ */
+function byNewest(a: { key: string; time: number }, b: { key: string; time: number }): number {
+  if (a.time !== b.time) return a.time < b.time ? 1 : -1;
+  return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+}
+
+/**
  * The jobs on `repo`, or the no-repo jobs when `repo` is `null`. Running,
  * waiting and cancelling jobs come first and finished jobs after, each group
  * newest `startedAt` first. Jobs that started at the same time keep a fixed
@@ -48,10 +57,70 @@ export function selectJobList(jobs: JobsState, plugins: PluginState, repo: strin
   }
   items.sort((a, b) => {
     if (a.finished !== b.finished) return a.finished ? 1 : -1;
-    if (a.time !== b.time) return a.time < b.time ? 1 : -1;
-    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+    return byNewest(a, b);
   });
   return items.map(({ key, entry, needsReview }) => ({ key, entry, needsReview }));
+}
+
+export type JobGroupId = 'waiting' | 'running' | 'finished';
+
+/** One group of the Jobs view. */
+export interface JobGroup {
+  id: JobGroupId;
+  label: string;
+  jobs: JobListItem[];
+}
+
+const GROUPS: readonly { id: JobGroupId; label: string }[] = [
+  { id: 'waiting', label: 'Waiting for you' },
+  { id: 'running', label: 'Running' },
+  { id: 'finished', label: 'Finished' },
+];
+
+// The jobs store drops records with an unknown state when it loads them, so
+// every state reaching here is one of the six the protocol defines.
+function groupOf(state: JobEntry['job']['state']): JobGroupId {
+  if (state === 'waiting') return 'waiting';
+  if (state === 'running' || state === 'cancelling') return 'running';
+  return 'finished';
+}
+
+/**
+ * The Jobs view's groups, always all three in the order Waiting for you,
+ * Running, Finished, even when a group is empty (ADR-0064 clause 3). They hold
+ * the jobs of every repo and the no-repo jobs, each group newest `startedAt`
+ * first, ties by key. A job whose plugin is not enabled stays in its state's
+ * group with `needsReview` set (ADR-0057 clause 12).
+ */
+export function selectJobGroups(jobs: JobsState, plugins: PluginState): JobGroup[] {
+  const items: Record<JobGroupId, (JobListItem & { time: number })[]> = { waiting: [], running: [], finished: [] };
+  for (const [key, entry] of jobs.jobs) {
+    items[groupOf(entry.job.state)].push({
+      key,
+      entry,
+      needsReview: !isPluginEnabled(plugins, entry.job.pluginPath),
+      time: startTime(entry),
+    });
+  }
+  return GROUPS.map(({ id, label }) => ({
+    id,
+    label,
+    jobs: items[id].sort(byNewest).map(({ key, entry, needsReview }) => ({ key, entry, needsReview })),
+  }));
+}
+
+/**
+ * The number of `waiting` jobs whose plugin is enabled, over every repo and the
+ * no-repo jobs. The Jobs nav count and the Repos view's waiting line both read
+ * this one number (ADR-0064 clause 4). A disabled plugin's waiting job shows
+ * only as needing review, so it is not counted (ADR-0057 clause 12).
+ */
+export function selectWaitingCount(jobs: JobsState, plugins: PluginState): number {
+  let count = 0;
+  for (const { job } of jobs.jobs.values()) {
+    if (job.state === 'waiting' && isPluginEnabled(plugins, job.pluginPath)) count += 1;
+  }
+  return count;
 }
 
 /** A job waiting at a decision, with the decision it waits on. */
@@ -76,10 +145,7 @@ export function selectWaitingJobs(jobs: JobsState, plugins: PluginState, repo: s
     if (!isPluginEnabled(plugins, job.pluginPath)) continue;
     items.push({ key, job, decision: openDecision, time: startTime(entry) });
   }
-  items.sort((a, b) => {
-    if (a.time !== b.time) return a.time < b.time ? 1 : -1;
-    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
-  });
+  items.sort(byNewest);
   return items.map(({ key, job, decision }) => ({ key, job, decision }));
 }
 

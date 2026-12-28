@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 import type { PluginDecision, PluginJobRecord } from '../../shared/types';
 import { applyPush, initialJobsState, jobsLoaded } from '../store/jobsStore';
 import { initialPluginState, setContributions, type PluginState } from '../store/pluginStore';
-import { isPluginEnabled, selectJobList, selectRunningJobKeys, selectWaitingJobs } from './jobList';
+import {
+  isPluginEnabled,
+  selectJobGroups,
+  selectJobList,
+  selectRunningJobKeys,
+  selectWaitingCount,
+  selectWaitingJobs,
+} from './jobList';
 
 const PLUGIN = '/plugins/alpha';
 const REPO = '/code/app';
@@ -109,6 +116,104 @@ describe('selectRunningJobKeys', () => {
     ]);
     expect(selectRunningJobKeys(state, plugins, '/code/other')).toEqual([]);
     expect(selectRunningJobKeys(state, initialPluginState, REPO)).toEqual([]);
+  });
+});
+
+describe('selectJobGroups', () => {
+  const OTHER_REPO = '/code/other';
+  const groups = (records: PluginJobRecord[], pluginState: PluginState = plugins) =>
+    selectJobGroups(jobsLoaded(initialJobsState, records), pluginState).map((group) => ({
+      id: group.id,
+      label: group.label,
+      jobs: group.jobs.map((item) => item.entry.job.jobId),
+    }));
+
+  it('returns Waiting for you, Running and Finished in that order, with the jobs of every repo and of no repo', () => {
+    const records = [
+      job('app-done', 'done', '2026-12-01T08:00:00.000Z', REPO),
+      job('none-running', 'running', '2026-12-01T09:00:00.000Z', null),
+      job('other-waiting', 'waiting', '2026-12-01T10:00:00.000Z', OTHER_REPO),
+      job('none-waiting', 'waiting', '2026-12-01T11:00:00.000Z', null),
+      job('other-failed', 'failed', '2026-12-01T12:00:00.000Z', OTHER_REPO),
+      job('app-running', 'running', '2026-12-01T13:00:00.000Z', REPO),
+    ];
+    expect(groups(records)).toEqual([
+      { id: 'waiting', label: 'Waiting for you', jobs: ['none-waiting', 'other-waiting'] },
+      { id: 'running', label: 'Running', jobs: ['app-running', 'none-running'] },
+      { id: 'finished', label: 'Finished', jobs: ['other-failed', 'app-done'] },
+    ]);
+  });
+
+  it('puts waiting in Waiting for you, running and cancelling in Running, and done, failed and cancelled in Finished', () => {
+    expect(groups(jobsFor(REPO)).map((group) => [group.id, group.jobs])).toEqual([
+      ['waiting', ['new-waiting']],
+      ['running', ['cancelling', 'old-running']],
+      ['finished', ['new-failed', 'cancelled', 'old-done']],
+    ]);
+  });
+
+  it('orders each group newest startedAt first, and a startedAt tie by key', () => {
+    const time = '2026-12-01T09:00:00.000Z';
+    const records = [
+      job('b', 'running', time, REPO),
+      job('newest', 'running', '2026-12-01T12:00:00.000Z', null),
+      job('a', 'running', time, OTHER_REPO),
+      job('oldest', 'running', '2026-12-01T08:00:00.000Z', REPO),
+    ];
+    const expected = ['newest', 'a', 'b', 'oldest'];
+    expect(groups(records)[1]?.jobs).toEqual(expected);
+    expect(groups([...records].reverse())[1]?.jobs).toEqual(expected);
+  });
+
+  it('keeps a job whose plugin is not enabled in its group with needsReview set', () => {
+    const OFF = '/plugins/off';
+    const records = [
+      { ...job('off-waiting', 'waiting', '2026-12-01T09:00:00.000Z', REPO), pluginPath: OFF },
+      job('on-waiting', 'waiting', '2026-12-01T08:00:00.000Z', REPO),
+    ];
+    const [waitingGroup] = selectJobGroups(jobsLoaded(initialJobsState, records), plugins);
+    expect(waitingGroup?.jobs.map((item) => [item.entry.job.jobId, item.needsReview])).toEqual([
+      ['off-waiting', true],
+      ['on-waiting', false],
+    ]);
+    // A plugin held only for review counts as not enabled too.
+    const reviewing = { ...plugins, needsReview: new Set([PLUGIN]) };
+    const [held] = selectJobGroups(jobsLoaded(initialJobsState, records), reviewing);
+    expect(held?.jobs.map((item) => item.needsReview)).toEqual([true, true]);
+  });
+
+  it('returns the three groups with empty lists when the store holds no jobs', () => {
+    expect(groups([])).toEqual([
+      { id: 'waiting', label: 'Waiting for you', jobs: [] },
+      { id: 'running', label: 'Running', jobs: [] },
+      { id: 'finished', label: 'Finished', jobs: [] },
+    ]);
+  });
+});
+
+describe('selectWaitingCount', () => {
+  const time = '2026-12-01T09:00:00.000Z';
+  const count = (records: PluginJobRecord[], pluginState: PluginState = plugins) =>
+    selectWaitingCount(jobsLoaded(initialJobsState, records), pluginState);
+
+  it('counts waiting jobs of an enabled plugin over every repo and no repo', () => {
+    const records = [
+      job('app', 'waiting', time, REPO),
+      job('other', 'waiting', time, '/code/other'),
+      job('none', 'waiting', time, null),
+      job('running', 'running', time, REPO),
+      job('cancelling', 'cancelling', time, null),
+      job('done', 'done', time, REPO),
+    ];
+    expect(count(records)).toBe(3);
+    expect(count([])).toBe(0);
+  });
+
+  it('leaves out a waiting job whose plugin is not enabled', () => {
+    const records = [job('on', 'waiting', time, REPO), { ...job('off', 'waiting', time, null), pluginPath: '/plugins/off' }];
+    expect(count(records)).toBe(1);
+    expect(count(records, initialPluginState)).toBe(0);
+    expect(count(records, { ...plugins, needsReview: new Set([PLUGIN]) })).toBe(0);
   });
 });
 

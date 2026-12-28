@@ -8501,7 +8501,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-157
-    status: todo
+    status: done
     title: Job selectors for the Jobs view groups and the waiting count
     description: "Add selectors to `src/renderer/selectors/jobList.ts` that put
       every job in the renderer jobs store into three groups: Waiting for you,
