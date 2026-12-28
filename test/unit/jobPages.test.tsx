@@ -826,7 +826,8 @@ describe('App job entry points', () => {
   const jobsNav = () =>
     within(screen.getByRole('navigation', { name: 'Views' })).queryByRole('button', { name: /^Jobs(, \d+ waiting for your answer)?$/ });
   const slot = () => screen.queryByTestId('plugin-card-slot');
-  const slotJobs = () => (slot() === null ? null : within(slot()!).queryByRole('button', { name: 'Jobs' }));
+  // The card's "Jobs (N)" control, which sits outside the plugin slot.
+  const slotJobs = () => within(screen.getByTestId('repo-card')).queryByRole('button', { name: /^Jobs \(\d+\)$/ });
 
   it('renders the Jobs entry and no slot when no plugin is enabled and no job record exists', async () => {
     await renderApp({ enabled: [], records: [] });
@@ -834,17 +835,17 @@ describe('App job entry points', () => {
     expect(slot()).toBeNull();
   });
 
-  it('renders the Jobs entry for an enabled plugin with a no-repo action, and no slot Jobs control without records', async () => {
+  it('renders the Jobs entry for an enabled plugin with a no-repo action, and the card reads Jobs (0) without records', async () => {
     await renderApp({ enabled: [{ ...FLOW, contributions: [{ kind: 'repo.card', id: 'card', view: 'card' }] }], records: [] });
     expect(jobsNav()).not.toBeNull();
     expect(slot()).not.toBeNull();
-    expect(slotJobs()).toBeNull();
+    expect(slotJobs()!.textContent).toBe('Jobs (0)');
   });
 
   it('renders the Jobs entry for an enabled plugin with only repo actions and no no-repo record', async () => {
     await renderApp({ enabled: [{ ...FLOW, actions: [ACTIONS[0]!] }], records: [record('job-1')] });
     expect(jobsNav()).not.toBeNull();
-    expect(slotJobs()).not.toBeNull();
+    expect(slotJobs()!.textContent).toBe('Jobs (1)');
   });
 
   const jobMain = () => screen.queryByTestId('job-main');
@@ -898,7 +899,8 @@ describe('App job entry points', () => {
       records: [record('job-1'), record('job-free', { repo: null, actionId: 'sync' })],
     });
     expect(jobsNav()).not.toBeNull();
-    expect(slotJobs()).not.toBeNull();
+    // The no-repo record counts on no card.
+    expect(slotJobs()!.textContent).toBe('Jobs (1)');
 
     await act(async () => void fireEvent.click(jobsNav()!));
     const listed = screen.getAllByTestId('job-row');

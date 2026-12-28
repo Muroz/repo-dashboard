@@ -110,12 +110,19 @@ export function readNetLog(fixture: PluginJobsFixture): unknown[] {
     .map((line) => JSON.parse(line) as unknown);
 }
 
+/** The card of `JOBS_REPO`. */
+export function jobsCard(page: Page): Locator {
+  return page.getByTestId('repo-card').filter({ has: page.getByTestId('repo-name').getByText(JOBS_REPO, { exact: true }) });
+}
+
 /** The card slot of `JOBS_REPO`. */
 export function jobsSlot(page: Page): Locator {
-  return page
-    .getByTestId('repo-card')
-    .filter({ has: page.getByTestId('repo-name').getByText(JOBS_REPO, { exact: true }) })
-    .getByTestId('plugin-card-slot');
+  return jobsCard(page).getByTestId('plugin-card-slot');
+}
+
+/** The "Jobs (N)" control of `JOBS_REPO`'s card, outside its slot. */
+export function jobsControl(page: Page): Locator {
+  return jobsCard(page).getByTestId('repo-jobs');
 }
 
 /** Waits until the scan has ended and the slot shows the example plugin's jobs card. */
@@ -173,4 +180,4 @@ export async function startSampleJob(page: Page): Promise<void> {
 }
 
 /** The badge text the slot shows while the sample job waits at its decision. */
-export const WAITING_TEXT = 'Sample job waits at Finish the sample job';
+export const WAITING_TEXT = 'Run sample job waits at Finish the sample job';

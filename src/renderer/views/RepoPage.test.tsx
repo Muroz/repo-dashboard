@@ -384,7 +384,7 @@ describe('opening the repo page from a card', () => {
       enabled: [pagePlugin(PLUGIN_A, [{ id: 'a1', title: 'Alpha' }], [SHIP])],
       records: [record('job-1', { state: 'done' })],
     });
-    await click(within(screen.getByTestId('plugin-card-slot')).getByRole('button', { name: 'Jobs' }));
+    await click(within(screen.getByTestId('repo-card')).getByRole('button', { name: 'Jobs (1)' }));
     expect(selectedTab()).toBe('Jobs');
     expect(within(screen.getByRole('tabpanel', { name: 'Jobs' })).getAllByTestId('job-row')).toHaveLength(1);
     expect(openPage).not.toHaveBeenCalled();

@@ -1,11 +1,11 @@
 // A card's `repo.card` slot, measured in Chromium: it is
 // `--plugin-card-slot-height` tall in every state, and no state changes the
-// card's height (ADR-0049 clause 9, ADR-0019 clauses 1 to 3).
+// card's height (ADR-0049 clause 9, ADR-0019 clauses 1 to 3, ADR-0062 clause 6).
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { OpenersApi, RepoEntry } from '../../../shared/types';
+import type { OpenersApi, PluginJobRecord, RepoEntry } from '../../../shared/types';
 import { createJobsStore, JobsStoreProvider } from '../../store/jobsStore';
 import type { PluginStore } from '../../store/pluginStore';
 import { NotesProvider } from '../EntryNote';
@@ -139,7 +139,7 @@ describe('the plugin card slot', () => {
     const shown = {
       empty: () => slot.textContent === '',
       loading: () => within(slot).queryByRole('status', { name: 'Loading plugin' }) !== null,
-      data: () => within(slot).queryByRole('button', { name: '+2' }) !== null,
+      data: () => within(slot).queryByRole('button', { name: '2 more' }) !== null,
       error: () => slot.querySelector('[data-kind="EXIT"]') !== null,
       NEEDS_REVIEW: () => slot.querySelector('[data-kind="NEEDS_REVIEW"]') !== null,
       cached: () => within(slot).queryByTestId('plugin-card-age') !== null,
@@ -191,10 +191,10 @@ describe('the plugin card slot', () => {
     renderWaiting();
     const slot = screen.getByTestId('plugin-card-slot');
     const badge = within(slot).getByTestId('waiting-job').querySelector('[data-tone]') as HTMLElement;
-    expect(badge.textContent).toBe(`${long('Nightly release')} waits at ${long('Review the generated diff')}`);
+    expect(badge.textContent).toBe(`ship waits at ${long('Review the generated diff')}`);
     expect(badge.scrollWidth).toBeGreaterThan(badge.clientWidth);
     expect(getComputedStyle(badge).textOverflow).toBe('ellipsis');
-    expect(within(slot).getByRole('button', { name: '+3' })).toBeTruthy();
+    expect(within(slot).getByRole('button', { name: '3 more' })).toBeTruthy();
     const sizes = { slot: slot.offsetHeight, card: screen.getByTestId('repo-card').offsetHeight };
     expect(sizes).toEqual(expected);
     const box = slot.getBoundingClientRect();
@@ -206,12 +206,41 @@ describe('the plugin card slot', () => {
     }
   });
 
-  it('opens the +N dialog outside the card, so the card keeps its height', async () => {
+  it.each<[string, PluginJobRecord]>([
+    ['failed', jobRecord(PLUGIN_A, 'job-1', repo, {
+      state: 'failed',
+      actionId: long('ship'),
+      history: { entries: [{ actor: 'app', at: 2_000, kind: 'end', data: { outcome: 'failed' } }], dropped: 0 },
+      lastOpenedAt: 1_000,
+    })],
+    ['running', jobRecord(PLUGIN_A, 'job-1', repo, { actionId: long('ship') })],
+  ])('keeps the slot and the card at the same height with a %s job ahead of the status badges', (kind, record) => {
+    const [, data] = STATES.find(([name]) => name === 'data')!;
+    const expected = measure(data(), fx.cleanWithUpstream);
+    const store = createJobsStore(null, jobsWith([record]));
+    renderCard(data(), fx.cleanWithUpstream, (card) => <JobsStoreProvider value={store}>{card}</JobsStoreProvider>);
+    const slot = screen.getByTestId('plugin-card-slot');
+    expect(slot.getAttribute('data-slot-kind')).toBe(kind);
+    // The action is no longer declared, so its long id names the job, cut with an ellipsis.
+    const label = within(slot).getByTitle(long('ship'));
+    expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
+    expect(getComputedStyle(label).textOverflow).toBe('ellipsis');
+    expect({ slot: slot.offsetHeight, card: screen.getByTestId('repo-card').offsetHeight }).toEqual(expected);
+    const box = slot.getBoundingClientRect();
+    for (const child of slot.querySelectorAll('*')) {
+      const { top, bottom, height } = child.getBoundingClientRect();
+      if (height === 0) continue;
+      expect(top).toBeGreaterThanOrEqual(box.top);
+      expect(bottom).toBeLessThanOrEqual(box.bottom);
+    }
+  });
+
+  it('opens the "N more" dialog outside the card, so the card keeps its height', async () => {
     const [, store] = STATES.find(([name]) => name === 'data')!;
     renderCard(store(), fx.cleanWithUpstream);
     const card = screen.getByTestId('repo-card');
     const before = card.offsetHeight;
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: '+2' })));
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: '2 more' })));
     const dialog = screen.getByRole('dialog');
     expect(card.contains(dialog)).toBe(false);
     expect(card.offsetHeight).toBe(before);

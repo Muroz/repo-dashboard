@@ -9212,7 +9212,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-166
-    status: todo
+    status: done
     title: Show the card slot's waiting, failed, running and badge states with their
       buttons, N more and Jobs (N)
     description: Change `src/renderer/plugins/PluginCardSlot.tsx` and

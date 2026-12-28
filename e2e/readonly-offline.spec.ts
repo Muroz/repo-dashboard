@@ -593,9 +593,11 @@ test.describe('read-only and offline', () => {
       await expect(page.getByTestId('jobs-waiting-count')).toHaveCount(0);
       await expect(page.getByTestId('jobs-waiting-line')).toHaveCount(0);
       await expect(page.getByText(/waiting for your answer/)).toHaveCount(0);
-      // The slot's Jobs control and a waiting job's Open control.
+      // Each card's Jobs control shows, with no records to count (ADR-0062
+      // clause 5), and no other job control does.
       const cards = page.getByTestId('repo-card');
-      await expect(cards.getByRole('button', { name: /Jobs/ })).toHaveCount(0);
+      await expect(cards.getByRole('button', { name: /Jobs/ })).toHaveCount(Object.values(FIXTURE_REPOS).length);
+      await expect(cards.getByRole('button', { name: 'Jobs (0)', exact: true })).toHaveCount(Object.values(FIXTURE_REPOS).length);
       await expect(cards.getByRole('link', { name: /Jobs/ })).toHaveCount(0);
       await expect(page.getByTestId('waiting-job')).toHaveCount(0);
 

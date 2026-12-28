@@ -9,7 +9,8 @@ import {
   type RepoEntry,
   type RepoPageApi,
 } from '../../../shared/types';
-import { PluginCardSlot } from '../../plugins/PluginCardSlot';
+import { PluginCardSlot, useCardSlot, useJobsState } from '../../plugins/PluginCardSlot';
+import { repoJobCount } from '../../selectors/jobList';
 import { upstreamEdgeStyle, upstreamTone } from '../../repo/upstreamColors';
 import { upstreamState } from '../../repo/upstreamState';
 import { typeColorStyle } from '../../theme/projectTypeColors';
@@ -84,6 +85,11 @@ const styles = stylex.create({
   hostCounts: {
     height: 'var(--size-host-counts)',
   },
+  jobs: {
+    flexShrink: 0,
+    fontSize: 'var(--font-size-sm)',
+    marginInlineStart: 'auto',
+  },
 });
 
 // The default lets a card render without a provider; its links then report STALE.
@@ -121,7 +127,10 @@ export interface RepoCardProps {
  * buttons call the ones from `RepoPageProvider`, only when clicked. Its Group
  * select moves the repo through `GroupsProvider`. Its plugin slot reads the
  * plugin store and opens plugin pages through `PluginCardProvider`, only when
- * an action or a listed page is clicked. While mounted, the card reports the
+ * an action or a listed page is clicked. Its Jobs control shows how many job
+ * records the jobs store holds for the repo and opens the repo page's Jobs tab
+ * through `RepoPageNavProvider`; with no provider it is disabled. While a job
+ * waits for the user, the card draws a behind repo's edge colour. While mounted, the card reports the
  * repo's running jobs of enabled plugins as visible through `JobsStoreProvider`,
  * even when it shows no plugin slot. A worktree row reads its
  * details through `WorktreeRowsProvider`, only when expanded. The card shows the
@@ -137,17 +146,21 @@ export function RepoCard({ entry, now }: RepoCardProps) {
   // A Refresh that fails replaces the last scan's details with the error.
   const details = entry.status === 'error' ? undefined : entry.details;
   const state = details === undefined ? undefined : upstreamState(details);
-  const edge = state === undefined ? null : upstreamEdgeStyle(state);
+  const slotKind = useCardSlot(entry.id)?.kind;
+  // A job waiting for the user draws the edge a behind repo has (ADR-0062 clause 2).
+  const edge = slotKind === 'waiting' ? upstreamEdgeStyle('behind') : state === undefined ? null : upstreamEdgeStyle(state);
   const tone = state === undefined ? undefined : upstreamTone(state);
   const pages = useRepoPages(entry.id, details);
   const hostCounts = useContext(HostCountsContext);
   const openRepoPage = useOpenRepoPage();
+  const jobCount = repoJobCount(useJobsState(), entry.id);
 
   return (
     <article
       data-testid="repo-card"
       data-upstream-state={state}
       data-tone={tone}
+      data-slot-kind={slotKind}
       {...stylex.props(styles.card, edge !== null && styles.edged, edge)}
     >
       <div {...stylex.props(rowStyles.rowMd, styles.header)}>
@@ -184,6 +197,18 @@ export function RepoCard({ entry, now }: RepoCardProps) {
         <span data-testid="repo-path" title={entry.displayPath} {...stylex.props(mono, rowStyles.truncate)}>
           {entry.displayPath}
         </span>
+        {/* Always shown, whatever plugins are enabled, so it never appears or
+            disappears after the card shows (ADR-0062 clause 5, ADR-0019 clause 5).
+            It reads the jobs store only: no process, timer or file write. */}
+        <button
+          type="button"
+          data-testid="repo-jobs"
+          disabled={openRepoPage === null}
+          onClick={() => openRepoPage?.(entry.id, { kind: 'jobs' })}
+          {...stylex.props(controlStyles.quiet, controlStyles.link, controlStyles.focusRing, styles.jobs)}
+        >
+          {`Jobs (${jobCount})`}
+        </button>
         <GroupSelect realpath={entry.id} repoName={entry.name} />
       </div>
       {/* An entry with details keeps showing them while a Refresh reads it

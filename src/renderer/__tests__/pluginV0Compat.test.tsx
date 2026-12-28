@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 
 // With no plugin enabled, or only version 0 plugins and no job records, the
-// app renders no job UI except the header's Jobs entry and the Jobs view it
-// opens, never calls the run, answer, cancel or message job IPC methods, and
-// the `repo.card` slot looks as it did before version 1 (ADR-0047 clause 16,
-// ADR-0057 clause 15, ADR-0064 clauses 1 and 2).
+// app renders no job UI except the header's Jobs entry, the Jobs view it
+// opens and each card's "Jobs (N)" control, never calls the run, answer,
+// cancel or message job IPC methods, and the `repo.card` slot looks as it did
+// before version 1 (ADR-0047 clause 16, ADR-0057 clause 15, ADR-0062 clause 5,
+// ADR-0064 clauses 1 and 2).
 
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   PluginCardResult,
   PluginContributions,
+  PluginJobRecord,
   PluginJobsApi,
   PluginRecord,
   PluginsApi,
@@ -18,6 +20,7 @@ import type {
   ScanEvent,
 } from '../../shared/types';
 import { App } from '../App';
+import { slotLinkClassName } from '../plugins/PluginCardSlot';
 
 const pending = () => new Promise<never>(() => {});
 
@@ -36,6 +39,8 @@ const v0Contributions: PluginContributions = {
 interface ApiOptions {
   records?: PluginRecord[];
   contributions?: PluginContributions[];
+  /** The job records main already holds, which `listJobs` returns. */
+  jobs?: PluginJobRecord[];
 }
 
 /**
@@ -43,7 +48,7 @@ interface ApiOptions {
  * call this file doesn't answer stays pending. The four job calls a user's
  * press starts are spies, so a test can prove nothing called them.
  */
-function makeApi({ records = [], contributions = [] }: ApiOptions = {}) {
+function makeApi({ records = [], contributions = [], jobs: heldJobs = [] }: ApiOptions = {}) {
   let sendScan: (event: ScanEvent) => void = () => {};
   let sendCard: (result: PluginCardResult) => void = () => {};
   const jobSpies = {
@@ -52,7 +57,7 @@ function makeApi({ records = [], contributions = [] }: ApiOptions = {}) {
     cancel: vi.fn<PluginJobsApi['cancel']>(pending),
     message: vi.fn<PluginJobsApi['message']>(pending),
   };
-  const listJobs = vi.fn<PluginJobsApi['listJobs']>(async () => []);
+  const listJobs = vi.fn<PluginJobsApi['listJobs']>(async () => heldJobs);
   const jobs: PluginJobsApi = {
     ...jobSpies,
     openJob: pending,
@@ -158,6 +163,9 @@ function renderApp(AppComponent: typeof App, api: RepoDashboardApi) {
 
 const card = () => screen.getByTestId('repo-card');
 
+/** The card's Jobs control, which shows whatever plugins are enabled (ADR-0062 clause 5). */
+const cardJobs = () => within(card()).getByRole('button', { name: /^Jobs \(\d+\)$/ });
+
 const JOBS_NAME_ROLES = ['button', 'link', 'tab', 'menuitem', 'navigation', 'region', 'group', 'list', 'listitem', 'heading'];
 
 /** The header's Jobs nav entry, which shows whatever plugins are enabled (ADR-0064 clause 1). */
@@ -165,7 +173,8 @@ const jobsEntry = () => within(screen.getByRole('navigation', { name: 'Views' })
 
 /**
  * Throws if `root` holds anything named 'Jobs' other than `allowed`, a job
- * row, a waiting-job badge or an Open-job control.
+ * row, a job in the card slot or behind its "N more" control, or an Open-job
+ * control.
  */
 function expectNoJobUi(root: HTMLElement = document.body, allowed: HTMLElement | null = null) {
   const q = within(root);
@@ -175,8 +184,7 @@ function expectNoJobUi(root: HTMLElement = document.body, allowed: HTMLElement |
   expect(others(q.queryAllByTitle('Jobs'))).toEqual([]);
   expect(others(q.queryAllByText('Jobs'))).toEqual([]);
   expect(q.queryByTestId('job-row')).toBeNull();
-  expect(q.queryByTestId('waiting-job')).toBeNull();
-  expect(q.queryByTestId('more-waiting-job')).toBeNull();
+  for (const testId of ['waiting-job', 'failed-job', 'running-job', 'more-job']) expect(q.queryByTestId(testId), testId).toBeNull();
   // The card's editor opener also reads "Open"; any other Open control is a job's.
   const openControls = [...q.queryAllByRole('button'), ...q.queryAllByRole('link')].filter(
     (control) => control.textContent === 'Open' && control.getAttribute('aria-label') !== 'Open app in VS Code',
@@ -241,20 +249,21 @@ describe('expectNoJobUi', () => {
 });
 
 describe('plugin protocol version 0 compatibility', () => {
-  it('no plugin enabled: renders the Jobs entry but no other job UI or plugin slot, and calls no job IPC', async () => {
+  it('no plugin enabled: renders the Jobs entry and the card Jobs (0) control but no other job UI or plugin slot, and calls no job IPC', async () => {
     const { api, jobSpies, listJobs, scan } = makeApi();
     renderApp(App, api);
     await scan();
 
     expect(card()).toBeTruthy();
     expect(listJobs).toHaveBeenCalledTimes(1);
+    expect(cardJobs().textContent).toBe('Jobs (0)');
     expectNoJobUi(document.body, jobsEntry());
     expect(screen.queryByTestId('plugin-card-slot')).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Plugin pages' })).toBeNull();
     expectNoJobCalls(jobSpies);
   });
 
-  it('only a version 0 plugin enabled: the card shows its badge and page action, the header its Jobs entry, and no other job UI or job IPC', async () => {
+  it('only a version 0 plugin enabled: the card shows its badge, page action and Jobs (0), the header its Jobs entry, and no other job UI or job IPC', async () => {
     const { api, jobSpies, scan } = makeApi({ records: [v0Record], contributions: [v0Contributions] });
     renderApp(App, api);
     await scan(v0CardResult);
@@ -262,8 +271,42 @@ describe('plugin protocol version 0 compatibility', () => {
     const slot = within(card()).getByTestId('plugin-card-slot');
     expect(within(slot).getByText('Lint clean')).toBeTruthy();
     expect(within(slot).getAllByRole('button').map((button) => button.textContent)).toEqual(['Details']);
+    // A version 0 action keeps the link look, not the bordered main button of a version 1 badge.
+    expect(within(slot).getByRole('button', { name: 'Details' }).className).toBe(slotLinkClassName());
+    expect(slot.contains(cardJobs())).toBe(false);
+    expect(cardJobs().textContent).toBe('Jobs (0)');
     expectNoJobUi(slot);
     expectNoJobUi(document.body, jobsEntry());
+    expectNoJobCalls(jobSpies);
+  });
+
+  it.each<[string, ApiOptions]>([
+    ['no plugin', {}],
+    ['only a version 0 plugin', { records: [v0Record], contributions: [v0Contributions] }],
+  ])('%s enabled: the card counts the job records the app already holds, and shows no other job UI', async (_name, options) => {
+    // Records of a plugin that is no longer enabled: one on this repo, one elsewhere.
+    const held = (jobId: string, repo: string, state: PluginJobRecord['state']): PluginJobRecord => ({
+      pluginPath: '/plugins/gone',
+      jobId,
+      actionId: 'ship',
+      input: {},
+      repo,
+      startedAt: '2026-12-01T09:00:00.000Z',
+      state,
+      history: { entries: [], dropped: 0 },
+      lastOpenedAt: null,
+    });
+    const { api, jobSpies, scan } = makeApi({
+      ...options,
+      jobs: [held('one', REPO, 'running'), held('two', REPO, 'done'), held('three', '/code/other', 'done')],
+    });
+    renderApp(App, api);
+    await scan(options.contributions === undefined ? undefined : v0CardResult);
+
+    expect(cardJobs().textContent).toBe('Jobs (2)');
+    expectNoJobUi(document.body, jobsEntry());
+    if (options.contributions === undefined) expect(screen.queryByTestId('plugin-card-slot')).toBeNull();
+    else expect(within(card()).getByTestId('plugin-card-slot').getAttribute('data-slot-kind')).toBe('badge');
     expectNoJobCalls(jobSpies);
   });
 

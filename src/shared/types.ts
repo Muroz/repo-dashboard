@@ -567,9 +567,9 @@ export interface PluginStatusAction {
   target: PluginStatusActionTarget;
 }
 
-/** A valid `status` output. */
+/** A valid `status` output. Its `protocolVersion` is the version the plugin declared, which main validated it against. */
 export interface PluginStatus {
-  protocolVersion: 0;
+  protocolVersion: ProtocolVersion;
   primitives: unknown[];
   actions?: PluginStatusAction[];
 }

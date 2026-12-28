@@ -9,9 +9,11 @@
 // (ADR-0043 clause 8). The last two cover the type filter: its toggles stay put
 // through a Refresh (ADR-0041 clause 6), and their first appearance at a scan
 // end doesn't move the list.
-// The two plugin job cases run the example plugin's sample job: its progress
-// log box keeps its height as lines arrive (ADR-0058 clause 9), and the card
-// slot keeps its height when the waiting badge takes it (ADR-0058 clause 12).
+// The three plugin job cases run the example plugin's sample job: its progress
+// log box keeps its height as lines arrive (ADR-0058 clause 9), the card slot
+// keeps its height when the waiting badge takes it (ADR-0058 clause 12), and
+// the card keeps its height as the slot goes from the plugin badge to the
+// running job to the waiting job (ADR-0062 clause 6).
 // `layoutShift.ts` holds the recorders and the rules.
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -34,7 +36,10 @@ import {
 } from './fixtures/buildFixtures';
 import {
   JOB_STEP_TIMEOUT,
+  WAITING_TEXT,
   buildPluginJobsFixture,
+  jobsCard,
+  jobsControl,
   jobsSlot,
   launchPluginJobsApp,
   startSampleJob,
@@ -449,7 +454,7 @@ test.describe('layout shift', () => {
       await waitForJobsCard(page);
       await recordHeights(page, 'pre[aria-label="Log"]');
       await startSampleJob(page);
-      await jobsSlot(page).getByRole('button', { name: 'Jobs', exact: true }).click();
+      await jobsControl(page).click();
       await page.getByTestId('job-row').getByRole('button').click();
       // By the decision, the job has written every log line.
       await expect(page.getByRole('region', { name: 'Finish the sample job', exact: true })).toBeVisible({ timeout: JOB_STEP_TIMEOUT });
@@ -489,6 +494,58 @@ test.describe('layout shift', () => {
       const heights = (await heightSamples(page)).map((sample) => sample.height);
       expect(heights.length, 'samples during the run').toBeGreaterThan(0);
       expect(heights.filter((height) => Math.abs(height - before!.height) > 0.5)).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // ADR-0062 clause 6: every slot state takes its height from the slot token,
+  // so the card keeps its height as the job takes the slot.
+  test('the card keeps its height as the sample job goes from badge to running to waiting', async () => {
+    const fixture = await buildPluginJobsFixture(base);
+    // Five times slower, the job runs for about 10 seconds before its
+    // decision, so the card shows the running state after the run returns to
+    // the Repos view, even on a loaded machine.
+    const { app, page } = await launchPluginJobsApp(fixture, path.join(base, 'home'), 5);
+    try {
+      await waitForJobsCard(page);
+      const card = jobsCard(page);
+      const slot = jobsSlot(page);
+      await expect(slot).toHaveAttribute('data-slot-kind', 'badge');
+      const before = await card.boundingBox();
+      expect(before, 'the card before the run').not.toBeNull();
+
+      // Records the card's height and the slot's state after every DOM change
+      // while the card is shown. The fixture holds one repo, so its card is
+      // the first. The callback is anonymous, so the TypeScript transform adds
+      // no `__name` call that the page lacks.
+      await page.evaluate(() => {
+        const samples: { height: number; kind: string | null }[] = [];
+        (window as Window & { __cardSamples?: typeof samples }).__cardSamples = samples;
+        new MutationObserver(function () {
+          const shown = document.querySelector('[data-testid="repo-card"]');
+          if (shown === null || shown.getClientRects().length === 0) return;
+          const kind = shown.querySelector('[data-testid="plugin-card-slot"]')?.getAttribute('data-slot-kind') ?? null;
+          samples.push({ height: shown.getBoundingClientRect().height, kind });
+        }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+      });
+
+      await startSampleJob(page);
+      await expect(slot).toHaveAttribute('data-slot-kind', 'running');
+      await expect(slot.getByRole('button', { name: 'Watch Run sample job', exact: true })).toBeVisible();
+      const running = await card.boundingBox();
+      await expect(slot).toHaveAttribute('data-slot-kind', 'waiting', { timeout: JOB_STEP_TIMEOUT });
+      await expect(slot.getByRole('button', { name: `Answer ${WAITING_TEXT}`, exact: true })).toBeVisible();
+      const waiting = await card.boundingBox();
+
+      expect(Math.abs(running!.height - before!.height)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(waiting!.height - before!.height)).toBeLessThanOrEqual(0.5);
+      const samples = await page.evaluate(
+        () => (window as Window & { __cardSamples?: { height: number; kind: string | null }[] }).__cardSamples ?? [],
+      );
+      // The recorder saw each state it claims to check.
+      expect(new Set(samples.map((sample) => sample.kind))).toEqual(new Set(['badge', 'running', 'waiting']));
+      expect(samples.filter((sample) => Math.abs(sample.height - before!.height) > 0.5)).toEqual([]);
     } finally {
       await app.close();
     }

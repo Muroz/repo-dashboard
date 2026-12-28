@@ -29,9 +29,13 @@ export const CACHED_CARD: PluginContribution = {
   statusOnRefresh: false,
 };
 
-export const okStatus = (label: string, actions: PluginStatus['actions'] = []): PageResult => ({
+export const okStatus = (
+  label: string,
+  actions: PluginStatus['actions'] = [],
+  protocolVersion: PluginStatus['protocolVersion'] = 0,
+): PageResult => ({
   ok: true,
-  value: { protocolVersion: 0, primitives: [{ type: 'badge', label, tone: 'success' }], actions },
+  value: { protocolVersion, primitives: [{ type: 'badge', label, tone: 'success' }], actions },
 });
 
 type FailedResult = Extract<PageResult, { ok: false }>;
@@ -120,16 +124,25 @@ export function PluginStoreProvider({
   store,
   openPage = opensNothing,
   openJob,
+  runAction,
   children,
 }: {
   store: PluginStore;
   openPage?: PluginCardContextValue['openPage'] | undefined;
   openJob?: PluginCardContextValue['openJob'] | undefined;
+  runAction?: PluginCardContextValue['runAction'] | undefined;
   children: ReactNode;
 }) {
   const state = useSyncExternalStore(store.subscribe, store.getState);
   return (
-    <PluginCardProvider value={{ state, openPage, ...(openJob === undefined ? {} : { openJob }) }}>
+    <PluginCardProvider
+      value={{
+        state,
+        openPage,
+        ...(openJob === undefined ? {} : { openJob }),
+        ...(runAction === undefined ? {} : { runAction }),
+      }}
+    >
       {children}
     </PluginCardProvider>
   );

@@ -19,6 +19,7 @@ import {
   SAMPLE_LABEL,
   WAITING_TEXT,
   buildPluginJobsFixture,
+  jobsControl,
   jobsSlot,
   launchPluginJobsApp,
   readNetLog,
@@ -57,7 +58,7 @@ test.describe('plugin jobs', () => {
       const waiting = jobsSlot(page).getByTestId('waiting-job');
       await expect(waiting).toContainText('waits at', { timeout: TIMEOUT });
       await expect(waiting).toContainText(WAITING_TEXT);
-      await waiting.getByRole('button', { name: `Open ${WAITING_TEXT}`, exact: true }).click();
+      await waiting.getByRole('button', { name: `Answer ${WAITING_TEXT}`, exact: true }).click();
 
       const job = jobPage(page);
       const decision = job.getByRole('region', { name: 'Finish the sample job', exact: true });
@@ -99,8 +100,9 @@ test.describe('plugin jobs', () => {
       await waitForJobsCard(page);
       await startSampleJob(page);
 
-      // The run's record gives the card its Jobs control.
-      await jobsSlot(page).getByRole('button', { name: 'Jobs', exact: true }).click();
+      // The card's Jobs control counts the run's record.
+      await expect(jobsControl(page)).toHaveText('Jobs (1)');
+      await jobsControl(page).click();
       const rows = page.getByTestId('job-row');
       await expect(rows).toHaveCount(1);
       await rows.getByRole('button').click();
@@ -146,7 +148,7 @@ test.describe('plugin jobs', () => {
 
       const waiting = jobsSlot(page).getByTestId('waiting-job');
       await expect(waiting).toContainText(WAITING_TEXT, { timeout: TIMEOUT });
-      await waiting.getByRole('button', { name: `Open ${WAITING_TEXT}`, exact: true }).click();
+      await waiting.getByRole('button', { name: `Answer ${WAITING_TEXT}`, exact: true }).click();
 
       // ADR-0058 clause 8: the open decision of a waiting job offers Cancel
       // beside its options, with the same confirmation as the progress block.
@@ -184,7 +186,7 @@ test.describe('plugin jobs', () => {
 
       // ADR-0058 clause 13: the repo's job list shows the job as cancelled.
       await job.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Repos', exact: true }).click();
-      await jobsSlot(page).getByRole('button', { name: 'Jobs', exact: true }).click();
+      await jobsControl(page).click();
       const rows = page.getByTestId('job-row');
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText('Run sample job');
@@ -210,7 +212,7 @@ test.describe('plugin jobs', () => {
       // job waits, before the job ends.
       writeFileSync(path.join(fixture.repoDir, '.flows.yaml'), '');
 
-      await waiting.getByRole('button', { name: `Open ${WAITING_TEXT}`, exact: true }).click();
+      await waiting.getByRole('button', { name: `Answer ${WAITING_TEXT}`, exact: true }).click();
       const job = jobPage(page);
       await job.getByRole('region', { name: 'Finish the sample job', exact: true }).getByRole('button', { name: 'Merge', exact: true }).click();
       const outcome = job.getByRole('region', { name: 'Result', exact: true });
@@ -248,7 +250,7 @@ test.describe('plugin jobs', () => {
       // The scan's card result names the decision the job waits on.
       const waiting = jobsSlot(page).getByTestId('waiting-job');
       await expect(waiting).toContainText(WAITING_TEXT, { timeout: TIMEOUT });
-      await waiting.getByRole('button', { name: `Open ${WAITING_TEXT}`, exact: true }).click();
+      await waiting.getByRole('button', { name: `Answer ${WAITING_TEXT}`, exact: true }).click();
 
       const job = jobPage(page);
       const decision = job.getByRole('region', { name: 'Finish the sample job', exact: true });

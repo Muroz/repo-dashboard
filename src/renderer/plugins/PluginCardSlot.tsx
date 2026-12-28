@@ -1,30 +1,41 @@
-// A card's `repo.card` slot (ADR-0049 clauses 9 and 10). It shows the first
-// plugin that applies to the repo, in settings order: its badge, at most two
-// actions, and a +N button that lists the other plugins in a dialog. An action
-// opens one of that plugin's pages, or, with a `{ run }` target, starts one of
-// its declared actions through `PluginActionButton` (ADR-0058 clause 3). A
-// repo with a job record also gets a Jobs control that opens the repo page on
-// its Jobs tab. A
-// job on the repo that waits at a decision, from any enabled plugin, takes the
-// slot ahead of every badge, and the plugins and other waiting jobs go behind
-// +N (ADR-0058 clause 12). The slot's height comes from
-// `--plugin-card-slot-height` in every state, and
-// every dialog is an overlay, so nothing in the slot changes the card's
-// height. Every plugin string renders as a React text child or a `title` or
+// A card's `repo.card` slot (ADR-0049 clauses 9 and 10, ADR-0062). It draws
+// what `selectCardSlot` in `selectors/jobList.ts` picks and ranks nothing
+// itself (ADR-0062 clause 1):
+//
+// - a job waiting at a decision, as a warning badge with an Answer button;
+// - a job that failed since the user last opened it, as an error badge with an
+//   Open button;
+// - a running job, as its action label with a Watch button;
+// - the first applicable plugin's badge. In a version 1 status, its first card
+//   action is the main button and its second, if any, a secondary one beside
+//   it. A version 0 status shows every action in the link look.
+//
+// Every job button opens the job page through the provider's `openJob`. Run
+// actions go through `PluginActionButton`. The other jobs and plugins sit
+// behind one "N more" control whose list opens in a dialog, outside the card.
+// The slot's height comes from `--plugin-card-slot-height` in every state, so
+// switching states never changes the card's height (ADR-0062 clause 6).
+//
+// Every plugin string renders as a React text child or a `title` or
 // `aria-label` attribute, never as markup (ADR-0049 clauses 2, 3 and 16).
 
 import * as Dialog from '@radix-ui/react-dialog';
 import * as stylex from '@stylexjs/stylex';
-import { createContext, Fragment, useContext, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { BadgePrimitive } from '../../shared/pluginViews';
-import type { PluginJobsApi, PluginStatus } from '../../shared/types';
+import type { PluginJobsApi, PluginStatus, PluginStatusAction } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
 import { dialogStyles } from '../components/dialogStyles';
 import { formatRelative } from '../components/repoCard/format';
-import { useOpenRepoPage } from '../components/repoCard/repoPageNav';
 import { rowStyles } from '../components/rowLayout';
 import { PluginCardSlotSkeleton } from '../components/skeletons/PluginCardSlotSkeleton';
-import { selectRunningJobKeys, selectWaitingJobs, type WaitingJob } from '../selectors/jobList';
+import {
+  selectCardSlot,
+  selectRunningJobKeys,
+  type CardSlot,
+  type CardSlotJob,
+  type CardSlotMoreItem,
+} from '../selectors/jobList';
 import { initialJobsState, jobKey, useJobsStore, type JobsState } from '../store/jobsStore';
 import { hasCardSlot, resultKey, type IncomingCardResult, type PluginState } from '../store/pluginStore';
 import { Badge } from './Badge';
@@ -47,7 +58,10 @@ export interface PluginCardContextValue {
    * actions out.
    */
   runAction?: PluginJobsApi['runAction'];
-  /** Opens the job `jobId` of the plugin at `pluginPath`, from an action's Open control. */
+  /**
+   * Opens the job page of job `jobId` of the plugin at `pluginPath`. Without
+   * it, job rows show no Answer, Open or Watch button.
+   */
   openJob?(pluginPath: string, jobId: string): void;
 }
 
@@ -116,6 +130,26 @@ export function firstBadge(primitives: readonly unknown[]): BadgePrimitive | und
   return undefined;
 }
 
+const noSubscribe = (): (() => void) => () => {};
+const noJobs = (): JobsState => initialJobsState;
+
+/** The jobs store's live state, or the empty state when no `JobsStoreProvider` is above. */
+export function useJobsState(): JobsState {
+  const store = useJobsStore();
+  return useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getState ?? noJobs);
+}
+
+/**
+ * What the slot of `repoRealpath` shows, from `selectCardSlot`, or `null` when
+ * no `PluginCardProvider` is above. `RepoCard` reads it for its edge colour.
+ */
+export function useCardSlot(repoRealpath: string): CardSlot<SlotPlugin> | null {
+  const context = useContext(PluginCardContext);
+  const jobs = useJobsState();
+  if (context === null) return null;
+  return selectCardSlot(jobs, context.state, repoRealpath, applicablePlugins(context.state, repoRealpath));
+}
+
 const styles = stylex.create({
   slot: {
     alignItems: 'center',
@@ -145,6 +179,9 @@ const styles = stylex.create({
     fontSize: 'var(--font-size-sm)',
     maxWidth: 'max-content',
   },
+  jobLabel: {
+    fontSize: 'var(--font-size-sm)',
+  },
   more: {
     flexShrink: 0,
     fontSize: 'var(--font-size-sm)',
@@ -170,8 +207,15 @@ const styles = stylex.create({
   },
 });
 
-/** The link look of a slot action, page or run alike. */
-const actionStyle = [controlStyles.link, rowStyles.truncate, styles.action];
+/** The link look of a secondary slot action, of every version 0 slot action and of every job button. */
+const linkStyle = [controlStyles.link, rowStyles.truncate, styles.action];
+
+/** The class names of a slot button in the link look, for tests that check a button keeps it. */
+export const slotLinkClassName = (): string | undefined =>
+  stylex.props(controlStyles.quiet, controlStyles.focusRing, linkStyle).className;
+
+/** The bordered look of the badge's main action. */
+const mainStyle = [controlStyles.button, rowStyles.truncate, styles.action];
 
 export interface PluginCardSlotProps {
   repoRealpath: string;
@@ -181,45 +225,35 @@ export interface PluginCardSlotProps {
   now: Date;
 }
 
-const noSubscribe = (): (() => void) => () => {};
-const noJobs = (): JobsState => initialJobsState;
-
-/** Whether the jobs store holds a record on the repo, from any plugin, enabled or not. */
-function repoHasJobs(jobs: JobsState, repoRealpath: string): boolean {
-  for (const { job } of jobs.jobs.values()) if (job.repo === repoRealpath) return true;
-  return false;
-}
-
 /**
  * Renders no slot unless an enabled plugin declares `repo.card`, a plugin
- * with one awaits review after a hash change (ADR-0049 clauses 9 and 10), an
- * enabled plugin's job on the repo waits at a decision, or the slot has
- * a `RepoPageNavProvider` above it and the repo has a job record. A record keeps the slot even when its plugin is
- * disabled, so the job stays reachable and shows as needing review (ADR-0057
- * clause 15). With or without a slot, it reports the repo's running jobs of
- * enabled plugins as visible while mounted.
+ * with one awaits review after a hash change (ADR-0049 clauses 9 and 10), or
+ * an enabled plugin's job on the repo takes the slot. With or without a slot,
+ * it reports the repo's running jobs of enabled plugins as visible while
+ * mounted.
  */
 export function PluginCardSlot(props: PluginCardSlotProps) {
   const context = useContext(PluginCardContext);
-  const store = useJobsStore();
-  const jobs = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getState ?? noJobs);
-  const openRepoPage = useOpenRepoPage();
-  if (context === null) return null;
-  const { repoRealpath } = props;
-  const openJobs = openRepoPage === null ? null : () => openRepoPage(repoRealpath, { kind: 'jobs' });
-  const showJobs = openJobs !== null && repoHasJobs(jobs, repoRealpath);
-  const waiting = selectWaitingJobs(jobs, context.state, repoRealpath);
+  const jobs = useJobsState();
+  const slot = useCardSlot(props.repoRealpath);
+  if (context === null || slot === null) return null;
   // While the card is mounted, main polls the repo's running jobs every second (ADR-0057 clause 9).
-  const reports = selectRunningJobKeys(jobs, context.state, repoRealpath).map((key) => (
+  const reports = selectRunningJobKeys(jobs, context.state, props.repoRealpath).map((key) => (
     <ReportVisibleJob key={jobKey(key)} pluginPath={key.pluginPath} jobId={key.jobId} />
   ));
-  const showSlot = showJobs || waiting.length > 0 || hasCardSlot(context.state);
+  const showSlot = slot.kind !== 'empty' || hasCardSlot(context.state);
   return (
     <>
       {reports}
-      {showSlot && <SlotContent {...props} context={context} openJobs={showJobs ? openJobs : null} waiting={waiting} />}
+      {showSlot && <SlotContent {...props} context={context} slot={slot} />}
     </>
   );
+}
+
+/** A run action's `STALE` reply, held with the card result whose action sent it. */
+interface StaleRun {
+  source: IncomingCardResult;
+  failure: FailedPluginRunResult;
 }
 
 function SlotContent({
@@ -227,74 +261,66 @@ function SlotContent({
   loading,
   now,
   context,
-  openJobs,
-  waiting,
-}: PluginCardSlotProps & {
-  context: PluginCardContextValue;
-  /** Opens the repo page on its Jobs tab; `null` leaves the Jobs control out. */
-  openJobs: (() => void) | null;
-  waiting: readonly WaitingJob[];
-}) {
-  const plugins = applicablePlugins(context.state, repoRealpath);
-  const [winner, ...otherWaiting] = waiting;
-  // A waiting job goes ahead of every status badge, so then every plugin counts in +N.
-  const first = winner === undefined ? plugins[0] : undefined;
-  const others = winner === undefined ? plugins.slice(1) : plugins;
+  slot,
+}: PluginCardSlotProps & { context: PluginCardContextValue; slot: CardSlot<SlotPlugin> }) {
+  // A new card result for the plugin drops the error, since its actions were checked again.
+  const [stale, setStale] = useState<StaleRun | null>(null);
+  const { actions } = context.state;
 
-  let content;
-  if (winner !== undefined) {
-    content = <WaitingRow waiting={winner} actions={context.state.actions} openJob={context.openJob} />;
-  } else if (first === undefined) {
-    content = loading ? <PluginCardSlotSkeleton /> : null;
-  } else if (first.result === null) {
-    content = <PluginErrorCard oneLine result={NEEDS_REVIEW_RESULT} />;
-  } else if (!first.result.result.ok) {
-    content = <PluginErrorCard oneLine result={first.result.result} />;
-  } else {
-    const { pluginPath } = first;
-    content = (
-      <SlotRow
-        result={first.result}
-        status={first.result.result.value}
-        now={now}
-        onOpen={(pageId) => context.openPage(pluginPath, pageId, repoRealpath)}
-        runAction={(target, label) => {
-          const { runAction, openJob } = context;
-          const declared = context.state.actions.get(pluginPath)?.find((action) => action.id === target);
-          // Main checked the target against the latest `describe`; a plugin
-          // re-described since then may no longer declare it.
-          if (runAction === undefined || declared === undefined) return null;
-          return (
-            <PluginActionButton
-              pluginPath={pluginPath}
-              action={declared}
-              buttonLabel={label}
-              repo={repoRealpath}
-              runAction={runAction}
-              onOpenJob={(jobId) => openJob?.(pluginPath, jobId)}
-              buttonStyle={actionStyle}
-            />
-          );
-        }}
-      />
-    );
+  let content: ReactNode;
+  switch (slot.kind) {
+    case 'waiting':
+    case 'failed':
+    case 'running':
+      content = <JobRow job={slot} actions={actions} openJob={context.openJob} />;
+      break;
+    case 'empty':
+      content = loading ? <PluginCardSlotSkeleton /> : null;
+      break;
+    case 'badge': {
+      const { pluginPath, result } = slot.plugin;
+      if (result === null) content = <PluginErrorCard oneLine result={NEEDS_REVIEW_RESULT} />;
+      else if (!result.result.ok) content = <PluginErrorCard oneLine result={result.result} />;
+      else if (stale !== null && stale.source === result) content = <PluginErrorCard oneLine result={stale.failure} />;
+      else {
+        content = (
+          <SlotRow
+            result={result}
+            status={result.result.value}
+            now={now}
+            onOpen={(pageId) => context.openPage(pluginPath, pageId, repoRealpath)}
+            runAction={(action, style) => {
+              const { runAction, openJob } = context;
+              const { target } = action;
+              if (!('run' in target)) return null;
+              const declared = actions.get(pluginPath)?.find((declaredAction) => declaredAction.id === target.run);
+              // Main checked the target against the latest `describe`; a plugin
+              // re-described since then may no longer declare it.
+              if (runAction === undefined || declared === undefined) return null;
+              return (
+                <PluginActionButton
+                  pluginPath={pluginPath}
+                  action={declared}
+                  buttonLabel={action.label}
+                  repo={repoRealpath}
+                  runAction={runAction}
+                  onOpenJob={(jobId) => openJob?.(pluginPath, jobId)}
+                  onStale={(failure) => setStale({ source: result, failure })}
+                  buttonStyle={style}
+                />
+              );
+            }}
+          />
+        );
+      }
+      break;
+    }
   }
 
   return (
-    <div data-testid="plugin-card-slot" {...stylex.props(styles.slot)}>
+    <div data-testid="plugin-card-slot" data-slot-kind={slot.kind} {...stylex.props(styles.slot)}>
       <div {...stylex.props(styles.main)}>{content}</div>
-      {others.length + otherWaiting.length > 0 && (
-        <MorePlugins plugins={others} waiting={otherWaiting} actions={context.state.actions} openJob={context.openJob} />
-      )}
-      {openJobs !== null && (
-        <button
-          type="button"
-          onClick={openJobs}
-          {...stylex.props(controlStyles.quiet, controlStyles.link, controlStyles.focusRing, styles.more)}
-        >
-          Jobs
-        </button>
-      )}
+      {slot.more.length > 0 && <MoreItems items={slot.more} actions={actions} openJob={context.openJob} />}
     </div>
   );
 }
@@ -311,7 +337,7 @@ function SlotRow({
   now: Date;
   onOpen(pageId: string): void;
   /** The control for a `{ run }` action, which shows the card action's label, or `null` to leave it out. */
-  runAction(actionId: string, label: string): ReactNode;
+  runAction(action: PluginStatusAction, style: stylex.StyleXStyles): ReactNode;
 }) {
   const badge = firstBadge(status.primitives);
   const actions = (status.actions ?? []).slice(0, MAX_SLOT_ACTIONS);
@@ -325,16 +351,21 @@ function SlotRow({
         </span>
       )}
       {actions.map((action, index) => {
+        // In a version 1 status the first action is the main button and the
+        // second a secondary one (ADR-0062 clause 4). Every action of a
+        // version 0 status keeps the link look, so a version 0 slot looks as
+        // it did before version 1.
+        const style = status.protocolVersion !== 0 && index === 0 ? mainStyle : linkStyle;
         const { target } = action;
-        // Labels may repeat, and the list never reorders while shown.
-        if ('run' in target) return <Fragment key={index}>{runAction(target.run, action.label)}</Fragment>;
+        // Labels may repeat, and the list never reorders while shown, so the index is the key.
+        if ('run' in target) return <Fragment key={index}>{runAction(action, style)}</Fragment>;
         return (
           <button
             key={index}
             type="button"
             title={action.label}
             onClick={() => onOpen(target.page)}
-            {...stylex.props(controlStyles.quiet, controlStyles.focusRing, actionStyle)}
+            {...stylex.props(controlStyles.quiet, controlStyles.focusRing, style)}
           >
             {action.label}
           </button>
@@ -346,85 +377,86 @@ function SlotRow({
 
 type DeclaredActions = PluginState['actions'];
 
-/**
- * `<job name> waits at <decision title>`. The job name comes from the decision,
- * or from the action's label when the decision's name is missing or blank.
- */
-export function waitingText({ job, decision }: WaitingJob, actions: DeclaredActions): string {
-  const name = decision.jobName?.trim() ? decision.jobName : actionLabel(actions.get(job.pluginPath), job.actionId);
-  return `${name} waits at ${decision.title}`;
+const JOB_BUTTON: Record<CardSlotJob['kind'], string> = { waiting: 'Answer', failed: 'Open', running: 'Watch' };
+
+/** `<action label> waits at <decision title>`. */
+function waitingText(job: Extract<CardSlotJob, { kind: 'waiting' }>, actions: DeclaredActions): string {
+  return `${actionLabel(actions.get(job.job.pluginPath), job.job.actionId)} waits at ${job.decision.title}`;
 }
 
 /**
- * A waiting job as a one-line warning badge and an Open control that opens
- * its thread by plugin path and job id (ADR-0058 clauses 12 and 15). Without
- * `openJob`, the row has no Open control.
+ * One job as the slot shows it (ADR-0062 clauses 2 and 3): a warning badge
+ * with Answer for a waiting job, an error badge with Open for a failed one,
+ * and the action label with Watch for a running one. The button opens the
+ * job page by plugin path and job id. Without `openJob`, the row has no button.
  */
-function WaitingRow({
-  waiting,
+function JobRow({
+  job,
   actions,
   openJob,
 }: {
-  waiting: WaitingJob;
+  job: CardSlotJob;
   actions: DeclaredActions;
   openJob: PluginCardContextValue['openJob'];
 }) {
-  const text = waitingText(waiting, actions);
-  const { pluginPath, jobId } = waiting.job;
+  const { pluginPath, jobId, actionId } = job.job;
+  const text = job.kind === 'waiting' ? waitingText(job, actions) : actionLabel(actions.get(pluginPath), actionId);
+  const button = JOB_BUTTON[job.kind];
   return (
-    <div data-testid="waiting-job" {...stylex.props(rowStyles.row, styles.content)}>
-      <Badge primitive={{ type: 'badge', label: text, tone: 'warning' }} oneLine />
+    <div data-testid={`${job.kind}-job`} {...stylex.props(rowStyles.row, styles.content)}>
+      {job.kind === 'running' ? (
+        <span title={text} {...stylex.props(rowStyles.truncate, styles.jobLabel)}>
+          {text}
+        </span>
+      ) : (
+        <Badge primitive={{ type: 'badge', label: text, tone: job.kind === 'waiting' ? 'warning' : 'error' }} oneLine />
+      )}
       {openJob !== undefined && (
         <button
           type="button"
-          aria-label={`Open ${text}`}
+          aria-label={`${button} ${text}`}
           onClick={() => openJob(pluginPath, jobId)}
-          {...stylex.props(controlStyles.quiet, controlStyles.focusRing, actionStyle)}
+          {...stylex.props(controlStyles.quiet, controlStyles.focusRing, linkStyle)}
         >
-          Open
+          {button}
         </button>
       )}
     </div>
   );
 }
 
-/** The +N button and the dialog that lists the other waiting jobs and applicable plugins. */
-function MorePlugins({
-  plugins,
-  waiting,
+/** The "N more" button and the dialog that lists the jobs and plugins behind it (ADR-0062 clause 5). */
+function MoreItems({
+  items,
   actions,
   openJob,
 }: {
-  plugins: readonly SlotPlugin[];
-  waiting: readonly WaitingJob[];
+  items: readonly CardSlotMoreItem<SlotPlugin>[];
   actions: DeclaredActions;
   openJob: PluginCardContextValue['openJob'];
 }) {
-  const count = plugins.length + waiting.length;
-  const label =
-    waiting.length === 0 ? `${count} more ${count === 1 ? 'plugin' : 'plugins'}` : `${count} more`;
+  const jobs = items.filter((item): item is CardSlotJob => item.kind !== 'plugin');
+  const plugins = items.flatMap((item) => (item.kind === 'plugin' ? [item.plugin] : []));
+  const title = jobs.length === 0 ? 'More plugins' : plugins.length === 0 ? 'More jobs' : 'More jobs and plugins';
   return (
     <Dialog.Root>
       <Dialog.Trigger asChild>
         <button
           type="button"
-          title={label}
           {...stylex.props(controlStyles.quiet, controlStyles.link, controlStyles.focusRing, styles.more)}
         >
-          {`+${count}`}
+          {`${items.length} more`}
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay {...stylex.props(dialogStyles.overlay)} />
         <Dialog.Content aria-modal="true" aria-describedby={undefined} {...stylex.props(dialogStyles.panel)}>
-          <Dialog.Title {...stylex.props(dialogStyles.title)}>
-            {waiting.length === 0 ? 'More plugins' : plugins.length === 0 ? 'More waiting jobs' : 'More waiting jobs and plugins'}
-          </Dialog.Title>
-          {waiting.length > 0 && (
-            <ul aria-label="Waiting jobs" {...stylex.props(styles.list)}>
-              {waiting.map((job) => (
-                <li key={job.key} data-testid="more-waiting-job">
-                  <WaitingRow waiting={job} actions={actions} openJob={openJob} />
+          <Dialog.Title {...stylex.props(dialogStyles.title)}>{title}</Dialog.Title>
+          {jobs.length > 0 && (
+            <ul aria-label="More jobs" {...stylex.props(styles.list)}>
+              {jobs.map((job) => (
+                <li key={job.key} data-testid="more-job">
+                  <JobRow job={job} actions={actions} openJob={openJob} />
                 </li>
               ))}
             </ul>
@@ -454,7 +486,7 @@ function MorePlugins({
   );
 }
 
-/** A plugin's badge, or the title of its error, in the +N dialog. */
+/** A plugin's badge, or the title of its error, in the "N more" dialog. */
 function PluginSummary({ plugin }: { plugin: SlotPlugin }) {
   const run = plugin.result === null ? NEEDS_REVIEW_RESULT : plugin.result.result;
   if (!run.ok) return <span {...stylex.props(rowStyles.fixed)}>{PLUGIN_ERROR_TITLES[run.kind]}</span>;

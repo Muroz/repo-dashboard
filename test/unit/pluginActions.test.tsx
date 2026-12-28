@@ -812,9 +812,11 @@ describe('the repo.card slot', () => {
     expect(runAction).toHaveBeenCalledWith({ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: {} });
   });
 
-  it("passes Open on a running job to openJob with the plugin's path", async () => {
+  it("passes Open on a waiting job to openJob with the plugin's path", async () => {
     const openJob = vi.fn();
-    const store = createJobsStore(null, jobsLoaded(initialJobsState, [record()]));
+    // A waiting job with no open decision yet leaves the slot to the badge;
+    // a running job or a job at a decision would take the slot itself.
+    const store = createJobsStore(null, jobsLoaded(initialJobsState, [record({ state: 'waiting' })]));
     render(
       <JobsStoreProvider value={store}>
         <PluginCardProvider
