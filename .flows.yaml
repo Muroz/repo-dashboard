@@ -11,6 +11,11 @@ models:
 review:
   # A quarter of the minor findings also go to the main verifier, to compare the two.
   verifierShadowRate: 0.25
+  # The first review round always runs the security reviewer on changes here.
+  securityPaths:
+    - src/main/plugins/**
+    - src/preload/**
+    - protocol/**
 
 delivery:
   agent: claude-code
