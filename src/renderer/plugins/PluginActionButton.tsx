@@ -12,10 +12,15 @@
 // dialog: a press calls `openPage`, one request at a time, and reports a
 // `STALE` reply or a rejection to the caller.
 //
-// Main checks the request again and answers `DUPLICATE` when a running or
-// waiting job with the same input exists (ADR-0057 clause 10). The button then
-// turns into Open for that job. An action with no inputs shows Open in place
-// of its button while the jobs store holds such a job.
+// When `runAction` starts a job, the button adds the job to the jobs store and
+// then calls `onOpenJob` with its id (ADR-0062 clause 10). Main answers
+// `DUPLICATE`, with the existing job's id, when a running or waiting job with
+// the same input exists (ADR-0057 clause 10). The button then calls `onOpenJob`
+// with that id, adds nothing to the store and sends nothing more. A reply that arrives after the button
+// unmounted still adds a started job to the store, but calls neither
+// `onOpenJob` nor `onStale`, so the user stays where they went. An action with
+// no inputs shows Open in place of its button while the jobs store holds a
+// running or waiting job for it.
 //
 // The confirmation and form open in a modal dialog, so nothing here changes
 // the height of the card slot that holds the button (ADR-0049 clause 9).
@@ -28,7 +33,7 @@
 
 import * as Dialog from '@radix-ui/react-dialog';
 import * as stylex from '@stylexjs/stylex';
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fitsSettingField } from '../../shared/pluginSettings';
 import type {
   PluginAction,
@@ -40,7 +45,7 @@ import type {
 } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
 import { dialogStyles } from '../components/dialogStyles';
-import { initialJobsState, isFinishedState, jobKey, useJobsStore, type JobsState, type JobsStore } from '../store/jobsStore';
+import { initialJobsState, useJobsStore, type JobsState, type JobsStore } from '../store/jobsStore';
 import { PluginField, type SaveField } from './PluginFields';
 import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
 
@@ -101,7 +106,11 @@ export interface RunTargetProps {
   /** The repo's realpath for a repo-scope action, `null` for a no-repo one. */
   repo: string | null;
   runAction: PluginJobsApi['runAction'];
-  /** Called with a job id when the user presses Open. Open calls nothing else. */
+  /**
+   * Called with the job id that `runAction` returns, as a started job or as
+   * `DUPLICATE`, and with the running job's id when the user presses Open.
+   * Never called once the button has unmounted.
+   */
   onOpenJob(jobId: string): void;
   /** Extra styles for the trigger and the Open control, such as the card slot's link look. */
   buttonStyle?: stylex.StyleXStyles;
@@ -251,7 +260,6 @@ function RunTargetButton({
   const [step, setStep] = useState<Step>('idle');
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<FailedPluginRunResult | null>(null);
-  const [duplicate, setDuplicate] = useState<string | null>(null);
   // Seeded from every declared field, not only today's form fields: the preset
   // input can change between renders, and a field it stops filling must still
   // start at its default. Run sends only the form fields' values.
@@ -263,6 +271,15 @@ function RunTargetButton({
   // Set on the press that sends `runAction`, so a second press can't send it
   // again before the first reply.
   const sending = useRef(false);
+  // In development, StrictMode runs this effect, its cleanup and the effect
+  // again, so the effect sets the flag back to true after the cleanup cleared it.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const save: SaveField = async (fieldId, value) => {
     valuesRef.current = { ...valuesRef.current, [fieldId]: value };
@@ -289,12 +306,13 @@ function RunTargetButton({
         input,
         ...(presetInput === undefined ? {} : { presetInput }),
       });
-      if (reply.ok) {
-        store?.runReplied(reply);
+      // The store keeps the started job even when the button has gone, so the
+      // job still shows in the Jobs view and the card slot.
+      if (reply.ok) store?.runReplied(reply);
+      if (!mounted.current) return;
+      if (reply.ok || reply.kind === 'DUPLICATE') {
         reset();
-      } else if (reply.kind === 'DUPLICATE') {
-        setDuplicate(reply.jobId);
-        reset();
+        onOpenJob(reply.jobId);
       } else if (reply.kind === 'STALE' && onStale !== undefined) {
         reset();
         onStale(failureOf(reply));
@@ -304,11 +322,12 @@ function RunTargetButton({
       }
     } catch (error) {
       console.error('Could not start a plugin action', error);
+      if (!mounted.current) return;
       setFailure(RUN_THREW);
       setStep('failed');
     } finally {
       sending.current = false;
-      setSubmitting(false);
+      if (mounted.current) setSubmitting(false);
     }
   };
 
@@ -330,11 +349,7 @@ function RunTargetButton({
     void submit(Object.fromEntries(formFields.map((field) => [field.id, input[field.id]!])));
   };
 
-  // A duplicate's job that the store now holds as finished no longer needs Open.
-  const duplicateEntry = duplicate === null ? undefined : jobs.jobs.get(jobKey({ pluginPath, jobId: duplicate }));
-  const shownDuplicate = duplicateEntry !== undefined && isFinishedState(duplicateEntry.job.state) ? null : duplicate;
-  const running = fields.length === 0 ? activeJobFor(jobs, pluginPath, action.id, repo) : null;
-  const openJobId = shownDuplicate ?? running;
+  const openJobId = fields.length === 0 ? activeJobFor(jobs, pluginPath, action.id, repo) : null;
 
   const formReady = formFields.every((field) => fitsSettingField(field, values[field.id]));
   const lastStep = step === 'form' || (step === 'confirming' && !hasForm);
@@ -346,10 +361,7 @@ function RunTargetButton({
           type="button"
           aria-label={`Open ${action.label}`}
           title={action.label}
-          onClick={() => {
-            if (shownDuplicate !== null) setDuplicate(null);
-            onOpenJob(openJobId);
-          }}
+          onClick={() => onOpenJob(openJobId)}
           {...stylex.props(controlStyles.quiet, controlStyles.focusRing, buttonStyle)}
         >
           Open

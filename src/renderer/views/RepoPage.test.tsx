@@ -413,8 +413,7 @@ describe('opening the repo page from a card', () => {
     const panel = () => within(screen.getByRole('tabpanel', { name: 'Alpha' }));
     await click(panel().getByRole('button', { name: 'Ship it' }));
     expect(jobs.runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN_A, actionId: 'ship', repo: REPO, input: {} }]]);
-    // The job runs, so the action shows Open on it.
-    await click(panel().getByRole('button', { name: 'Open Ship' }));
+    // The started job's page opens at once.
     expect(jobs.openJob.mock.calls).toEqual([[{ pluginPath: PLUGIN_A, jobId: 'job-9' }]]);
     expect(screen.queryByRole('tablist')).toBeNull();
     await click(screen.getByRole('button', { name: 'Back' }));

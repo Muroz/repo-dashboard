@@ -815,13 +815,7 @@ describe('App job entry points', () => {
     expect(listHidden()).toBe(true);
   });
 
-  it("opens the job a card action started from the action's Open control, and Back returns to the repo list", async () => {
-    const started = record('job-1');
-    const { jobs, plugins } = await renderApp({
-      enabled: [{ ...FLOW, contributions: [{ kind: 'repo.card', id: 'card', view: 'card' }] }],
-      records: [],
-      jobsOver: { runAction: vi.fn(async () => ({ ok: true as const, jobId: 'job-1', job: started })) },
-    });
+  const showCardAction = (plugins: Awaited<ReturnType<typeof renderApp>>['plugins']) =>
     act(() =>
       plugins.applyResult({
         scanId: 1,
@@ -831,10 +825,18 @@ describe('App job entry points', () => {
         result: { ok: true, value: { protocolVersion: 0, primitives: [], actions: [{ label: 'Build it', target: { run: 'build' } }] } },
       }),
     );
+  const CARD_FLOW: EnabledPlugin = { ...FLOW, contributions: [{ kind: 'repo.card', id: 'card', view: 'card' }] };
+
+  it('opens the job a card action started at once, and Back returns to the repo list', async () => {
+    const started = record('job-1');
+    const { jobs, plugins } = await renderApp({
+      enabled: [CARD_FLOW],
+      records: [],
+      jobsOver: { runAction: vi.fn(async () => ({ ok: true as const, jobId: 'job-1', job: started })) },
+    });
+    showCardAction(plugins);
     await act(async () => void fireEvent.click(within(slot()!).getByRole('button', { name: 'Build it' })));
     expect(jobs.runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'build', repo: REPO, input: {} }]]);
-
-    await act(async () => void fireEvent.click(within(slot()!).getByRole('button', { name: 'Open Build' })));
     expect(jobs.openJob.mock.calls).toEqual([[KEY]]);
     expect(screen.getByRole('region', { name: 'Thread' })).toBeTruthy();
     expect(listHidden()).toBe(true);
@@ -845,7 +847,28 @@ describe('App job entry points', () => {
     expect(listHidden()).toBe(false);
   });
 
-  it("opens a next step's page with the job's repo, and a next step's Open control opens that job", async () => {
+  it('shows the STALE error card when the job a DUPLICATE reply names is no longer in jobs.json', async () => {
+    const { jobs, plugins } = await renderApp({
+      enabled: [CARD_FLOW],
+      records: [],
+      jobsOver: {
+        runAction: vi.fn(async () => ({ ok: false as const, kind: 'DUPLICATE' as const, jobId: 'job-gone', message: 'Running.' })),
+        // Main finds no record for the id, so it answers STALE (ADR-0058 clause 15).
+        openJob: vi.fn(async (): Promise<OpenJobResult> => ({ ok: false, kind: 'STALE', message: 'No job with that key.' })),
+      },
+    });
+    showCardAction(plugins);
+    await act(async () => void fireEvent.click(within(slot()!).getByRole('button', { name: 'Build it' })));
+    await settle();
+    expect(jobs.runAction).toHaveBeenCalledTimes(1);
+    expect(jobs.openJob.mock.calls).toEqual([[{ pluginPath: PLUGIN, jobId: 'job-gone' }]]);
+    const card = screen.getByRole('group', { name: PLUGIN_ERROR_TITLES.STALE });
+    expect(within(card).getByText('No job with that key.')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Thread' })).toBeNull();
+    expect(listHidden()).toBe(true);
+  });
+
+  it("opens a next step's page with the job's repo, and a next step's DUPLICATE reply opens the existing job", async () => {
     const finished = record('job-1', { state: 'done' });
     const nextSteps = [
       { label: 'See detail', target: { page: 'detail' } },
@@ -873,7 +896,7 @@ describe('App job entry points', () => {
     const steps = () => screen.getByRole('group', { name: 'Next steps' });
 
     await act(async () => void fireEvent.click(within(steps()).getByRole('button', { name: 'Build again' })));
-    await act(async () => void fireEvent.click(within(steps()).getByRole('button', { name: 'Open Build' })));
+    expect(jobs.runAction).toHaveBeenCalledTimes(1);
     expect(jobs.openJob.mock.calls).toEqual([[KEY], [{ pluginPath: PLUGIN, jobId: 'job-2' }]]);
 
     await back();

@@ -1313,6 +1313,77 @@ describe('App plugin repo pages', () => {
     expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'fix', repo: REPO, input: {} }]]);
   });
 
+  describe('show the job page as soon as a run action returns a job id', () => {
+    const FIX = { id: 'fix', label: 'Fix', scope: 'repo' } as const;
+    const SYNC = { id: 'sync', label: 'Sync', scope: 'none' } as const;
+    const started = (actionId: string, repo: string | null) => {
+      const job: PluginJobRecord = {
+        pluginPath: PLUGIN,
+        jobId: 'job-5',
+        actionId,
+        input: {},
+        repo,
+        startedAt: '2026-12-01T09:00:00.000Z',
+        state: 'running',
+        history: { entries: [], dropped: 0 },
+        lastOpenedAt: null,
+      };
+      return { ok: true as const, jobId: 'job-5', job };
+    };
+
+    // The job page asks main for the job it shows, and titles it with the declared action label.
+    const expectJobPage = (openJob: ReturnType<typeof vi.fn>, title: string) => {
+      expect(openJob.mock.calls).toEqual([[{ pluginPath: PLUGIN, jobId: 'job-5' }]]);
+      expect(screen.getByRole('heading', { level: 2, name: title })).toBeTruthy();
+      expect(screen.getByLabelText('Job record')).toBeTruthy();
+      expect(listHidden()).toBe(true);
+    };
+
+    it('from a card slot', async () => {
+      const runAction = vi.fn(async () => started('fix', REPO));
+      const openJob = vi.fn(pending);
+      const { scan } = renderApp(vi.fn(pending), {
+        plugin: { ...lint, actions: [FIX] },
+        actions: [{ label: 'Fix all', target: { run: 'fix' } }],
+        jobs: { runAction, openJob },
+      });
+      await scan();
+      await act(async () => void fireEvent.click(slot().getByRole('button', { name: 'Fix all' })));
+      expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'fix', repo: REPO, input: {} }]]);
+      expectJobPage(openJob, 'Fix');
+    });
+
+    it("from a plugin page's actions", async () => {
+      const runAction = vi.fn(async () => started('fix', REPO));
+      const openJob = vi.fn(pending);
+      const withAction: PageResult = {
+        ok: true,
+        value: { protocolVersion: 0, primitives: [], actions: [{ label: 'Fix now', target: { run: 'fix' } }] },
+      };
+      const { scan } = renderApp(vi.fn(async () => withAction), { plugin: { ...lint, actions: [FIX] }, jobs: { runAction, openJob } });
+      await scan();
+      await openFromAction();
+      const pageActions = within(screen.getByRole('group', { name: 'Page actions' }));
+      await act(async () => void fireEvent.click(pageActions.getByRole('button', { name: 'Fix now' })));
+      expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'fix', repo: REPO, input: {} }]]);
+      expect(pageRegion()).toBeNull();
+      expectJobPage(openJob, 'Fix');
+    });
+
+    it("from the Jobs view's actions", async () => {
+      const runAction = vi.fn(async () => started('sync', null));
+      const openJob = vi.fn(pending);
+      const { scan } = renderApp(vi.fn(pending), { plugin: { ...lint, actions: [SYNC] }, jobs: { runAction, openJob } });
+      await scan();
+      await act(async () => void fireEvent.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name: 'Jobs' })));
+      const actions = within(screen.getByRole('group', { name: 'Actions' }));
+      await act(async () => void fireEvent.click(actions.getByRole('button', { name: 'Sync' })));
+      expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'sync', repo: null, input: {} }]]);
+      expect(screen.queryByRole('heading', { level: 2, name: 'Jobs' })).toBeNull();
+      expectJobPage(openJob, 'Sync');
+    });
+  });
+
   it.each<[string, string, unknown[][], string | null]>([
     ['a declared repo.page', 'detail', [[PLUGIN, 'detail', REPO]], null],
     ['a declared nav.page', 'overview', [[PLUGIN, 'overview']], null],

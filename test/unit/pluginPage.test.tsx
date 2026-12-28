@@ -373,15 +373,14 @@ describe('App page action wiring', () => {
   const pageNav = () => within(screen.getByRole('navigation', { name: 'Plugin pages' }));
   const heading = () => screen.getByRole('heading', { level: 2 }).textContent;
 
-  it('keeps a STALE page action in place, and opens another page with one request', async () => {
+  it('keeps a STALE page action in place, opens another page with one request, and opens the job a run action starts', async () => {
+    const boardStatus = status([
+      { label: 'Gone', target: { page: 'other' } },
+      { label: 'Other', target: { page: 'other' } },
+      { label: 'Sync', target: { run: 'sync' } },
+    ]);
     const { openPage, runAction } = await renderApp({
-      board: [
-        status([
-          { label: 'Gone', target: { page: 'other' } },
-          { label: 'Other', target: { page: 'other' } },
-          { label: 'Sync', target: { run: 'sync' } },
-        ]),
-      ],
+      board: [boardStatus, boardStatus],
       other: [
         { ok: false, kind: 'STALE', message: 'Re-described.', stderr: '' },
         status([{ label: 'Back to board', target: { page: 'board' } }]),
@@ -393,9 +392,6 @@ describe('App page action wiring', () => {
     await click(within(actionRow()).getByRole('button', { name: 'Gone' }));
     expect(heading()).toBe('Board');
     expect(rowLabels()).toEqual([`card:${PLUGIN_ERROR_TITLES.STALE}`, 'Other', 'Sync']);
-
-    await click(within(actionRow()).getByRole('button', { name: 'Sync' }));
-    expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'sync', repo: null, input: {} }]]);
 
     await click(within(actionRow()).getByRole('button', { name: 'Other' }));
     expect(heading()).toBe('Other board');
@@ -411,6 +407,14 @@ describe('App page action wiring', () => {
     await click(within(screen.getByRole('toolbar', { name: 'Plugin page' })).getByRole('button', { name: 'Refresh' }));
     expect(openPage.mock.calls.at(-1)).toEqual([PLUGIN, 'other']);
     expect(openPage).toHaveBeenCalledTimes(4);
+
+    await click(pageNav().getByRole('button', { name: 'Board' }));
+    await click(within(actionRow()).getByRole('button', { name: 'Sync' }));
+    expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'sync', repo: null, input: {} }]]);
+    // The job page replaces the board. It is titled from the reply's record, which `started` gives the ship action.
+    expect(heading()).toBe('Ship');
+    expect(screen.getByLabelText('Job record')).toBeTruthy();
+    expect(screen.queryByRole('toolbar', { name: 'Plugin page' })).toBeNull();
   });
 
   it('opens the page with a fixed error card when its request rejects', async () => {

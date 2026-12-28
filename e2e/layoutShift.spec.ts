@@ -417,6 +417,23 @@ test.describe('layout shift', () => {
     }, selector);
   }
 
+  /**
+   * Like `recordHeights`, but records nothing while the element has no box.
+   * A run opens the job page and hides the Repos view, and with it the card
+   * slot, which then reads as 0 high. Only the case that starts a run while it
+   * watches the slot uses this recorder.
+   */
+  async function recordShownHeights(page: Page, selector: string): Promise<void> {
+    await page.evaluate((watched) => {
+      const samples: HeightSample[] = [];
+      (window as HeightRecorder).__heightSamples = samples;
+      new MutationObserver(function () {
+        const element = document.querySelector(watched);
+        if (element !== null && element.getClientRects().length > 0) samples.push({ height: element.getBoundingClientRect().height, children: element.childElementCount });
+      }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+    }, selector);
+  }
+
   const heightSamples = (page: Page): Promise<HeightSample[]> =>
     page.evaluate(() => (window as HeightRecorder).__heightSamples ?? []);
 
@@ -460,7 +477,7 @@ test.describe('layout shift', () => {
       const slot = jobsSlot(page);
       const before = await slot.boundingBox();
       expect(before, 'the slot before the run').not.toBeNull();
-      await recordHeights(page, '[data-testid="plugin-card-slot"]');
+      await recordShownHeights(page, '[data-testid="plugin-card-slot"]');
 
       await startSampleJob(page);
       await expect(slot.getByTestId('waiting-job')).toContainText('waits at', { timeout: JOB_STEP_TIMEOUT });

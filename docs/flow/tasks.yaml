@@ -9345,7 +9345,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-168
-    status: todo
+    status: done
     title: Open the job page as soon as run returns a job id
     description: "Change `PluginActionButton` so that a successful `run` opens that
       job's page at once. A `DUPLICATE` reply opens the existing job's page and

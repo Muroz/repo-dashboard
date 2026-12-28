@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pluginContributions } from '../../src/main/plugins/pluginIpc';
 import {
@@ -31,7 +31,6 @@ import type {
   PluginDescribe,
   PluginJobRecord,
   PluginJobState,
-  PluginJobUpdate,
   PluginRecord,
   PluginRunResult,
   PluginStatus,
@@ -102,8 +101,8 @@ function fillForm() {
 }
 
 describe('pressing an action with a confirmation and inputs', () => {
-  it('shows the confirmation, then the form, and calls runAction once, after submit, with the form values', async () => {
-    const { runAction } = renderButton(FULL);
+  it('shows the confirmation, then the form, and calls runAction and onOpenJob once each, after Run, with the form values', async () => {
+    const { runAction, onOpenJob } = renderButton(FULL);
     await press('Ship it');
 
     expect(within(dialog()).getByText('Ship the main branch to production?')).toBeTruthy();
@@ -120,6 +119,7 @@ describe('pressing an action with a confirmation and inputs', () => {
     await act(async () => {});
     expect(run.disabled).toBe(false);
     expect(runAction).not.toHaveBeenCalled();
+    expect(onOpenJob).not.toHaveBeenCalled();
 
     await press('Run');
     expect(runAction).toHaveBeenCalledTimes(1);
@@ -129,33 +129,48 @@ describe('pressing an action with a confirmation and inputs', () => {
       repo: REPO,
       input: { note: 'v2', count: 3, dry: true },
     });
+    expect(onOpenJob.mock.calls).toEqual([['job-9']]);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('calls nothing when the user cancels at the confirmation', async () => {
-    const { runAction } = renderButton(FULL);
+    const { runAction, onOpenJob } = renderButton(FULL);
     await press('Ship it');
     await press('Cancel');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(runAction).not.toHaveBeenCalled();
+    expect(onOpenJob).not.toHaveBeenCalled();
   });
 
   it('calls nothing when the user closes the confirmation with Escape', async () => {
-    const { runAction } = renderButton(FULL);
+    const { runAction, onOpenJob } = renderButton(FULL);
     await press('Ship it');
     await act(async () => void fireEvent.keyDown(dialog(), { key: 'Escape' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(runAction).not.toHaveBeenCalled();
+    expect(onOpenJob).not.toHaveBeenCalled();
+  });
+
+  it('calls nothing when the user closes the form with Escape', async () => {
+    const { runAction, onOpenJob } = renderButton(FULL);
+    await press('Ship it');
+    await press('Continue');
+    fillForm();
+    await act(async () => void fireEvent.keyDown(dialog(), { key: 'Escape' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(runAction).not.toHaveBeenCalled();
+    expect(onOpenJob).not.toHaveBeenCalled();
   });
 
   it('calls nothing when the user cancels at the form, and starts again from the confirmation with an empty form', async () => {
-    const { runAction } = renderButton(FULL);
+    const { runAction, onOpenJob } = renderButton(FULL);
     await press('Ship it');
     await press('Continue');
     fillForm();
     await press('Cancel');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(runAction).not.toHaveBeenCalled();
+    expect(onOpenJob).not.toHaveBeenCalled();
 
     await press('Ship it');
     await press('Continue');
@@ -494,6 +509,26 @@ describe('steps an action does not declare', () => {
     expect(runAction).not.toHaveBeenCalled();
   });
 
+  const { confirm: _unused, ...INPUTS_ONLY } = FULL;
+  it.each<[string, PluginActionDescriptor, string[], () => void]>([
+    ['inputs only', INPUTS_ONLY, [], fillForm],
+    ['a confirmation only', { id: 'ship', label: 'Ship it', confirm: 'Sure?' }, [], () => {}],
+    ['a confirmation and inputs', FULL, ['Continue'], fillForm],
+  ])('with %s, sends runAction and opens the job only after Run', async (_case, action, steps, fill) => {
+    const { runAction, onOpenJob } = renderButton(action);
+    await press('Ship it');
+    for (const step of steps) await press(step);
+    fill();
+    await act(async () => {});
+    expect(dialog()).toBeTruthy();
+    expect(runAction).not.toHaveBeenCalled();
+    expect(onOpenJob).not.toHaveBeenCalled();
+
+    await press('Run');
+    expect(runAction).toHaveBeenCalledTimes(1);
+    expect(onOpenJob.mock.calls).toEqual([['job-9']]);
+  });
+
   it('runs after the confirmation when there are no inputs, with an empty input', async () => {
     const { runAction } = renderButton({ id: 'ship', label: 'Ship it', confirm: 'Sure?' });
     await press('Ship it');
@@ -513,7 +548,7 @@ describe('steps an action does not declare', () => {
 describe('replies', () => {
   const duplicate: RunActionResult = { ok: false, kind: 'DUPLICATE', jobId: 'job-7', message: 'Already running.' };
 
-  it('starts nothing on DUPLICATE and shows Open for the returned job', async () => {
+  it('opens the existing job on DUPLICATE, starts nothing and sends no second request', async () => {
     const store = createJobsStore(null);
     const { runAction, onOpenJob } = renderButton(FULL, { reply: duplicate, store });
     await press('Ship it');
@@ -521,54 +556,38 @@ describe('replies', () => {
     fillForm();
     await press('Run');
 
+    expect(onOpenJob.mock.calls).toEqual([['job-7']]);
+    await act(async () => {});
     expect(runAction).toHaveBeenCalledTimes(1);
     expect(store.getState().jobs.size).toBe(0);
-    expect(screen.queryByRole('button', { name: 'Ship it' })).toBeNull();
-    await press('Open Ship it');
-    expect(onOpenJob).toHaveBeenCalledWith('job-7');
-    expect(runAction).toHaveBeenCalledTimes(1);
-    // Once opened, the action's own button comes back for a run with other input.
-    expect(screen.getByRole('button', { name: 'Ship it' })).toBeTruthy();
-  });
-
-  it('drops the DUPLICATE Open once the store holds that job as finished', async () => {
-    let push: (update: PluginJobUpdate) => void = () => {};
-    const store = createJobsStore(
-      {
-        listJobs: async () => [],
-        setVisibleJobs: async () => {},
-        onJobUpdate: (listener) => {
-          push = listener;
-          return () => {};
-        },
-      },
-      // The job was started with other input, so only the DUPLICATE reply names it.
-      jobsLoaded(initialJobsState, [record({ jobId: 'job-7', input: { note: 'v1' } })]),
-    );
-    store.start();
-    renderButton(FULL, { reply: duplicate, store });
-    await press('Ship it');
-    await press('Continue');
-    fillForm();
-    await press('Run');
-    expect(screen.getByRole('button', { name: 'Open Ship it' })).toBeTruthy();
-
-    await act(async () => push({ type: 'state', key: { pluginPath: PLUGIN, jobId: 'job-7' }, state: 'done' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // The action's own button stays, for a run with other input.
     expect(screen.queryByRole('button', { name: 'Open Ship it' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Ship it' })).toBeTruthy();
   });
 
-  it('adds a started job to the jobs store and closes the dialog', async () => {
+  it('adds a started job to the jobs store, closes the dialog, and only then opens the job', async () => {
     const store = createJobsStore(null);
-    renderButton({ id: 'ship', label: 'Ship it', confirm: 'Sure?' }, { store });
+    const runReplied = vi.spyOn(store, 'runReplied');
+    const { onOpenJob } = renderButton({ id: 'ship', label: 'Ship it', confirm: 'Sure?' }, { store });
     await press('Ship it');
+    expect(onOpenJob).not.toHaveBeenCalled();
     await press('Run');
+    expect(runReplied.mock.calls).toEqual([[started()]]);
+    expect(onOpenJob.mock.calls).toEqual([['job-9']]);
+    expect(runReplied.mock.invocationCallOrder[0]!).toBeLessThan(onOpenJob.mock.invocationCallOrder[0]!);
     expect([...store.getState().jobs.values()].map((entry) => entry.job.jobId)).toEqual(['job-9']);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it.each(['STALE', 'NEEDS_REVIEW', 'REFUSED'] as const)('shows the error card for %s', async (kind) => {
-    renderButton({ id: 'ship', label: 'Ship it' }, { reply: { ok: false, kind, message: `${kind} <b>text</b>` } });
+  it('opens a started job with no jobs store too', async () => {
+    const { onOpenJob } = renderButton({ id: 'ship', label: 'Ship it' });
+    await press('Ship it');
+    expect(onOpenJob.mock.calls).toEqual([['job-9']]);
+  });
+
+  it.each(['STALE', 'NEEDS_REVIEW', 'REFUSED'] as const)('shows the error card for %s and opens no job', async (kind) => {
+    const { onOpenJob } = renderButton({ id: 'ship', label: 'Ship it' }, { reply: { ok: false, kind, message: `${kind} <b>text</b>` } });
     await press('Ship it');
     const card = within(dialog()).getByRole('group', { name: /Plugin/ });
     expect(card.dataset.kind).toBe(kind);
@@ -576,23 +595,102 @@ describe('replies', () => {
     await press('Close');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('button', { name: 'Ship it' })).toBeTruthy();
+    expect(onOpenJob).not.toHaveBeenCalled();
   });
 
-  it("shows the plugin's own error for FAILED", async () => {
-    renderButton(
+  it("shows the plugin's own error for FAILED and opens no job", async () => {
+    const { onOpenJob } = renderButton(
       { id: 'ship', label: 'Ship it' },
       { reply: { ok: false, kind: 'FAILED', error: { ok: false, kind: 'EXIT', message: 'exit 2', stderr: 'boom' } } },
     );
     await press('Ship it');
     expect(within(dialog()).getByRole('group', { name: 'Plugin exited with an error' }).dataset.kind).toBe('EXIT');
+    expect(onOpenJob).not.toHaveBeenCalled();
   });
 
-  it('shows an error card when the request itself fails', async () => {
+  it('shows an error card when the request itself fails, and opens no job', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    renderButton({ id: 'ship', label: 'Ship it' }, { reply: Promise.reject(new Error('ipc')) });
+    const { onOpenJob } = renderButton({ id: 'ship', label: 'Ship it' }, { reply: Promise.reject(new Error('ipc')) });
     await press('Ship it');
     expect(within(dialog()).getByText('The app could not ask for the action to start. Try again.')).toBeTruthy();
+    expect(onOpenJob).not.toHaveBeenCalled();
     error.mockRestore();
+  });
+});
+
+describe('a reply that arrives after the button unmounted', () => {
+  function renderDeferred(onStale?: () => void) {
+    let answer: (reply: RunActionResult) => void = () => {};
+    let fail: (error: Error) => void = () => {};
+    const runAction = vi.fn(
+      (_request: RunActionRequest) =>
+        new Promise<RunActionResult>((resolve, reject) => {
+          answer = resolve;
+          fail = reject;
+        }),
+    );
+    const onOpenJob = vi.fn();
+    const store = createJobsStore(null);
+    const { unmount } = render(
+      <JobsStoreProvider value={store}>
+        <PluginActionButton
+          pluginPath={PLUGIN}
+          action={{ id: 'ship', label: 'Ship it' }}
+          repo={REPO}
+          runAction={runAction}
+          onOpenJob={onOpenJob}
+          {...(onStale === undefined ? {} : { onStale })}
+        />
+      </JobsStoreProvider>,
+    );
+    return { runAction, onOpenJob, store, unmount, answer: (reply: RunActionResult) => answer(reply), fail: (error: Error) => fail(error) };
+  }
+
+  it('still adds a started job to the store, and opens nothing', async () => {
+    const { runAction, onOpenJob, store, unmount, answer } = renderDeferred();
+    await press('Ship it');
+    expect(runAction).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => answer(started()));
+    expect([...store.getState().jobs.values()].map((entry) => entry.job.jobId)).toEqual(['job-9']);
+    expect(onOpenJob).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, RunActionResult]>([
+    ['DUPLICATE', { ok: false, kind: 'DUPLICATE', jobId: 'job-7', message: 'Already running.' }],
+    ['STALE', { ok: false, kind: 'STALE', message: 'Gone.' }],
+  ])('opens nothing and reports nothing for %s', async (_kind, reply) => {
+    const onStale = vi.fn();
+    const { onOpenJob, store, unmount, answer } = renderDeferred(onStale);
+    await press('Ship it');
+    unmount();
+    await act(async () => answer(reply));
+    expect(onOpenJob).not.toHaveBeenCalled();
+    expect(onStale).not.toHaveBeenCalled();
+    expect(store.getState().jobs.size).toBe(0);
+  });
+
+  it('opens nothing when the request rejects', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { onOpenJob, unmount, fail } = renderDeferred();
+    await press('Ship it');
+    unmount();
+    await act(async () => fail(new Error('ipc')));
+    expect(onOpenJob).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    error.mockRestore();
+  });
+
+  it('opens the job when the button stays mounted under StrictMode', async () => {
+    const runAction = vi.fn(async (_request: RunActionRequest) => started());
+    const onOpenJob = vi.fn();
+    render(
+      <StrictMode>
+        <PluginActionButton pluginPath={PLUGIN} action={{ id: 'ship', label: 'Ship it' }} repo={REPO} runAction={runAction} onOpenJob={onOpenJob} />
+      </StrictMode>,
+    );
+    await press('Ship it');
+    expect(onOpenJob.mock.calls).toEqual([['job-9']]);
   });
 });
 

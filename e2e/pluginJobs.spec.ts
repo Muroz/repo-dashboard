@@ -292,15 +292,15 @@ test.describe('plugin jobs', () => {
       await plugins.getByRole('button', { name: 'Enable', exact: true }).click();
       await expect(plugins.getByRole('list', { name: 'Plugins' })).toContainText('Enabled');
 
-      // The approved describe declares a no-repo action, so the Jobs view shows a run button for it.
+      // The approved describe declares a no-repo action, so the Jobs view shows
+      // a run button for it. The run opens the job's page at once (ADR-0062
+      // clause 10).
       await jobsNav.click();
       const list = page.getByRole('region', { name: 'Jobs', exact: true });
       await list.getByRole('button', { name: 'Run sample job without a repo', exact: true }).click();
-      const rows = list.getByTestId('job-row');
-      await expect(rows).toHaveCount(1, { timeout: TIMEOUT });
-      await rows.getByRole('button').click();
 
       const job = page.getByRole('region', { name: 'Run sample job without a repo', exact: true });
+      await expect(job).toBeVisible({ timeout: TIMEOUT });
       const decision = job.getByRole('region', { name: 'Finish the sample job', exact: true });
       await decision.getByRole('button', { name: 'Merge', exact: true }).click({ timeout: TIMEOUT });
       const outcome = job.getByRole('region', { name: 'Outcome', exact: true });
