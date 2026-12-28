@@ -8382,7 +8382,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-155
-    status: todo
+    status: done
     title: Check preset input again in main before run, merge it with the form
       values and pass one --input argument
     description: Let the `run` IPC request carry the preset input of the pressed

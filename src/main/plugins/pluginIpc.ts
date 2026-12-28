@@ -14,6 +14,7 @@
 // jobs.
 
 import { readdir } from 'node:fs/promises';
+import { actionTargetErrors, type ActionPlace, type DescribeForChecks } from '../../../protocol/validate.mjs';
 import { fitsSettingField } from '../../shared/pluginSettings';
 import {
   IPC_CHANNELS,
@@ -589,6 +590,35 @@ export function inputFitsAction(action: PluginAction, input: Record<string, unkn
   );
 }
 
+/** Whether every key of `input` is a declared input id of the action, with a value of its field's type. */
+function inputKeysFit(action: PluginAction, input: Record<string, unknown>): boolean {
+  const fields = new Map((action.inputs ?? []).map((field) => [field.id, field]));
+  return Object.entries(input).every(([key, value]) => {
+    const field = fields.get(key);
+    return field !== undefined && fitsSettingField(field, value);
+  });
+}
+
+/**
+ * Why `presetInput` no longer fits action `actionId` in `describe`, or `null`
+ * when it fits. It runs the same `actionTargetErrors` check the runner runs when
+ * it reads the plugin output that printed this target (ADR-0046 clause 4, ADR-0061 clause 5),
+ * so an undeclared field, a value of another type and a `select` value outside
+ * its options all fail.
+ */
+function presetInputError(
+  describe: PluginDescribe,
+  actionId: string,
+  presetInput: Record<string, unknown>,
+  place: ActionPlace,
+): string | null {
+  // `PluginDescribe` leaves `actions` untyped; the describe schema has already
+  // checked the shape. `actionTargetErrors` checks each value's type itself.
+  const target = { run: actionId, input: presetInput as Record<string, string | number | boolean> };
+  const [first] = actionTargetErrors(describe as DescribeForChecks, [{ target }], place);
+  return first ?? null;
+}
+
 /** Builds the `plugin:jobUpdate` sender for the windows `targets` returns, skipping any already closed. */
 export function jobUpdateSender(
   targets: () => readonly { send(channel: string, update: PluginJobUpdate): void; isDestroyed(): boolean }[],
@@ -606,7 +636,10 @@ export function jobUpdateSender(
  * `jobs.json`, the action is not in the describe `resolveDescribe` gives, or
  * the repo is not in the latest scan (ADR-0047 clause 8, ADR-0056 clause 8,
  * ADR-0057 clause 16). With no such describe they return its `STALE` or
- * `NEEDS_REVIEW`. `openJob` checks only `jobs.json`, and `setVisibleJobs` drops keys not
+ * `NEEDS_REVIEW`. `runAction` also returns `STALE` when its `presetInput` no
+ * longer fits the action in that describe, or when the form values merged with
+ * the preset input do not hold exactly the action's declared inputs.
+ * `openJob` checks only `jobs.json`, and `setVisibleJobs` drops keys not
  * in it. `run`,
  * `answer`, `cancel` and `message` go out only from these handlers, which a
  * user's press starts (ADR-0057 clause 6). The file starts no timer; polling
@@ -679,8 +712,14 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
 
   ipcMain.handle(IPC_CHANNELS.pluginRunAction, async (_event, request): Promise<RunActionResult> => {
     if (!isObject(request)) return refuse('STALE', 'The request is malformed.');
-    const { pluginPath, actionId, repo, input } = request;
-    if (!isText(pluginPath) || !isText(actionId) || !(repo === null || isText(repo)) || !isObject(input)) {
+    const { pluginPath, actionId, repo, input, presetInput } = request;
+    if (
+      !isText(pluginPath) ||
+      !isText(actionId) ||
+      !(repo === null || isText(repo)) ||
+      !isObject(input) ||
+      !(presetInput === undefined || isObject(presetInput))
+    ) {
       return refuse('STALE', 'The request is malformed.');
     }
     const plugin = approvedPlugin(pluginPath);
@@ -693,9 +732,17 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
     if (action.scope === 'repo' && repo === null) return refuse('STALE', 'This action runs on a repo, and the request names none.');
     if (action.scope === 'none' && repo !== null) return refuse('STALE', 'This action runs on no repo, and the request names one.');
     if (repo !== null && deps.scannedRepos.get(repo) === undefined) return refuse('STALE', 'The repo is not in the latest scan.');
-    if (!inputFitsAction(action, input)) return refuse('STALE', "The input does not match the action's declared inputs.");
+    // The preset input passed the plugin's describe when the plugin printed it,
+    // but the describe may have changed since (ADR-0061 clause 8).
+    if (presetInput !== undefined && presetInputError(describe, actionId, presetInput, repo === null ? 'none' : 'repo') !== null) {
+      return refuse('STALE', "The preset input no longer fits the action's declared inputs.");
+    }
+    // Only a checked preset input is merged, and its values win (ADR-0061 clause 9).
+    const merged = { ...input, ...presetInput };
+    if (!inputKeysFit(action, merged)) return refuse('STALE', "The input does not match the action's declared inputs.");
+    if (!inputFitsAction(action, merged)) return refuse('STALE', 'The input does not fill every declared input of the action.');
 
-    const values = input as Record<string, PluginSettingValue>;
+    const values = merged as Record<string, PluginSettingValue>;
     const call = { verb: 'run' as const, actionId, ...(repo === null ? {} : { repoRealpath: repo }), input: values };
     const runFailure: { error?: RunFailure } = {};
     // startJob runs the duplicate check and stores the record in its write

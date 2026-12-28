@@ -215,8 +215,13 @@ const api: RepoDashboardApi = {
   },
   // Each call copies only the request's own fields, as the calls above do.
   jobs: {
-    runAction({ pluginPath, actionId, repo, input }) {
-      return ipcRenderer.invoke(IPC_CHANNELS.pluginRunAction, { pluginPath, actionId, repo, input });
+    // Main checks `presetInput` and merges it into `input`. Leave the key out
+    // when it is undefined, so a request without one keeps the four-field shape.
+    runAction({ pluginPath, actionId, repo, input, presetInput }) {
+      return ipcRenderer.invoke(
+        IPC_CHANNELS.pluginRunAction,
+        presetInput === undefined ? { pluginPath, actionId, repo, input } : { pluginPath, actionId, repo, input, presetInput },
+      );
     },
     answer({ pluginPath, jobId, decisionId, choice, notes }) {
       return ipcRenderer.invoke(

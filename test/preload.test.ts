@@ -431,6 +431,12 @@ describe('preload jobs bridge', () => {
       args: ['plugin:runAction', { pluginPath: '/p/jobs', actionId: 'build', repo: '/repos/a', input: { label: 'x' } }],
     },
     {
+      method: 'runAction with preset input',
+      call: () =>
+        api.jobs.runAction({ pluginPath: '/p/jobs', actionId: 'build', repo: null, input: { label: 'x' }, presetInput: { count: 2 } }),
+      args: ['plugin:runAction', { pluginPath: '/p/jobs', actionId: 'build', repo: null, input: { label: 'x' }, presetInput: { count: 2 } }],
+    },
+    {
       method: 'answer with notes',
       call: () => api.jobs.answer({ ...key, decisionId: 'gate', choice: 'revise', notes: 'why' }),
       args: ['plugin:answer', { ...key, decisionId: 'gate', choice: 'revise', notes: 'why' }],

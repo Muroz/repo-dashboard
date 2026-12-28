@@ -672,8 +672,17 @@ export interface RunActionRequest {
   actionId: string;
   /** A realpath from the latest scan for a `repo`-scope action, `null` for a `none`-scope one. */
   repo: string | null;
-  /** The form values keyed by input id. Every declared input, and nothing else. */
+  /**
+   * The form values keyed by input id. Together with `presetInput` they must
+   * fill every declared input, and hold nothing else.
+   */
   input: Record<string, PluginSettingValue>;
+  /**
+   * The preset input of the pressed `{ run, input }` target, as the plugin
+   * printed it. Main checks it against the latest `describe` and merges it over
+   * `input`, so a preset value wins on a shared field (ADR-0061 clauses 8 and 9).
+   */
+  presetInput?: Record<string, PluginSettingValue>;
 }
 
 /** What the renderer sends to answer a job's open decision. */

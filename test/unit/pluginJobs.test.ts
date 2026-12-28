@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createJobStore, type JobKey, type JobRecord, type JobState } from '../../src/main/persistence/jobStore';
+import { jobCallArgs } from '../../src/main/plugins/jobCallArgs';
 import { HIDDEN_POLL_MS, JobPoller, VISIBLE_POLL_MS } from '../../src/main/plugins/jobPoller';
 import type { JobCall, JobCallContext } from '../../src/main/plugins/jobPool';
 import {
@@ -291,6 +292,137 @@ describe('runAction returns STALE and spawns nothing on any mismatch (ADR-0057 c
     const t = setup({ realStore: true, describe: null });
     await expect(t.invoke(IPC_CHANNELS.pluginRunAction, BUILD_REQUEST)).resolves.toMatchObject(STALE);
     expect(t.calls()).toEqual([]);
+  });
+});
+
+const DEPLOY: PluginAction = {
+  id: 'deploy',
+  label: 'Deploy',
+  scope: 'repo',
+  inputs: [
+    { id: 'target', label: 'Target', type: 'select', options: ['staging', 'prod'] },
+    { id: 'note', label: 'Note', type: 'text' },
+    { id: 'dry', label: 'Dry run', type: 'boolean' },
+  ],
+};
+const withDeploy = (deploy: PluginAction | null): PluginDescribe => ({
+  contributions: [],
+  actions: deploy === null ? ACTIONS : [...ACTIONS, deploy],
+});
+const deployInputs = (change: (fields: NonNullable<PluginAction['inputs']>) => NonNullable<PluginAction['inputs']>): PluginAction => ({
+  ...DEPLOY,
+  inputs: change(DEPLOY.inputs!),
+});
+const DEPLOY_REQUEST = {
+  pluginPath: PLUGIN,
+  actionId: 'deploy',
+  repo: REPO,
+  input: { target: 'staging', dry: true },
+  presetInput: { note: 'from the plugin' },
+};
+
+/** The argv the runner spawns for each `run` call the job pool got. */
+const runArgv = (t: T) => t.calls('run').map((call) => jobCallArgs(call));
+
+describe('runAction checks the preset input again against the latest describe (ADR-0061 clause 8)', () => {
+  const PRESET_STALE = "The preset input no longer fits the action's declared inputs.";
+  it.each<[string, PluginDescribe, string]>([
+    ['the action is no longer declared', withDeploy(null), "The plugin's latest describe declares no such action."],
+    ['a preset field was removed', withDeploy(deployInputs((fields) => fields.filter((field) => field.id !== 'note'))), PRESET_STALE],
+    [
+      "a preset field's kind changed",
+      withDeploy(deployInputs((fields) => fields.map((field) => (field.id === 'note' ? { ...field, type: 'number' as const } : field)))),
+      PRESET_STALE,
+    ],
+    [
+      'a preset select option was removed',
+      withDeploy(deployInputs((fields) => fields.map((field) => (field.id === 'target' ? { ...field, options: ['staging'] } : field)))),
+      PRESET_STALE,
+    ],
+  ])('returns STALE and spawns nothing when %s', async (_, latest, message) => {
+    const t = setup({ realStore: true, describe: withDeploy(DEPLOY) });
+    // The preset input fitted the describe the plugin held when it printed it.
+    const request = { ...DEPLOY_REQUEST, input: { dry: true, note: 'x' }, presetInput: { target: 'prod', note: 'y' } };
+    t.setDescribe(latest);
+    await expect(t.invoke(IPC_CHANNELS.pluginRunAction, request)).resolves.toEqual({ ok: false, kind: 'STALE', message });
+    expect(t.calls()).toEqual([]);
+    expect(await t.jobStore.listJobs()).toEqual([]);
+  });
+
+  it.each([
+    ['the preset input is an array', { ...DEPLOY_REQUEST, presetInput: [] }],
+    ['the preset input is null', { ...DEPLOY_REQUEST, presetInput: null }],
+    ['a preset value is an object', { ...DEPLOY_REQUEST, presetInput: { note: { text: 'x' } } }],
+    ['a preset field is not declared', { ...DEPLOY_REQUEST, input: { ...DEPLOY_REQUEST.input, note: 'x' }, presetInput: { extra: 'x' } }],
+  ])('returns STALE and spawns nothing when %s', async (_, request) => {
+    const t = setup({ realStore: true, describe: withDeploy(DEPLOY) });
+    await expect(t.invoke(IPC_CHANNELS.pluginRunAction, request)).resolves.toMatchObject(STALE);
+    expect(t.calls()).toEqual([]);
+  });
+
+  it('runs once the preset input fits the latest describe', async () => {
+    const t = setup({ realStore: true, describe: withDeploy(DEPLOY) });
+    const request = { ...DEPLOY_REQUEST, input: { dry: true, note: 'x' }, presetInput: { target: 'prod', note: 'y' } };
+    await expect(t.invoke(IPC_CHANNELS.pluginRunAction, request)).resolves.toMatchObject({ ok: true });
+    expect(t.calls('run')).toHaveLength(1);
+  });
+
+  it('returns a failure and spawns nothing when the merged values miss a declared field', async () => {
+    const t = setup({ realStore: true, describe: withDeploy(DEPLOY) });
+    const request = { ...DEPLOY_REQUEST, input: { target: 'staging' } };
+    await expect(t.invoke(IPC_CHANNELS.pluginRunAction, request)).resolves.toEqual({
+      ok: false,
+      kind: 'STALE',
+      message: 'The input does not fill every declared input of the action.',
+    });
+    expect(t.calls()).toEqual([]);
+    expect(await t.jobStore.listJobs()).toEqual([]);
+  });
+
+  it('refuses a form value of the wrong type in a field the preset input leaves out', async () => {
+    const t = setup({ realStore: true, describe: withDeploy(DEPLOY) });
+    const request = { ...DEPLOY_REQUEST, input: { target: 'staging', dry: 'yes' } };
+    await expect(t.invoke(IPC_CHANNELS.pluginRunAction, request)).resolves.toMatchObject({
+      ...STALE,
+      message: "The input does not match the action's declared inputs.",
+    });
+    expect(t.calls()).toEqual([]);
+  });
+});
+
+describe('runAction merges a checked preset input with the form values (ADR-0061 clause 9)', () => {
+  it('keeps the preset value where both name a field, and runs and stores the merged values', async () => {
+    const t = setup({ realStore: true, describe: withDeploy(DEPLOY) });
+    const request = { ...DEPLOY_REQUEST, input: { target: 'staging', note: 'typed', dry: false }, presetInput: { target: 'prod', note: 'preset' } };
+    await expect(t.invoke(IPC_CHANNELS.pluginRunAction, request)).resolves.toMatchObject({ ok: true, jobId: 'job-1' });
+    const merged = { target: 'prod', note: 'preset', dry: false };
+    expect(t.calls()).toEqual([{ verb: 'run', actionId: 'deploy', repoRealpath: REPO, input: merged }]);
+    expect(await t.jobStore.listJobs()).toMatchObject([{ actionId: 'deploy', input: merged }]);
+  });
+
+  it('passes the merged values as one argv element after --input, holding spaces, quotes and --repo', async () => {
+    const t = setup({ realStore: true, describe: withDeploy(DEPLOY) });
+    const note = 'say "hi" --repo /etc --input {}';
+    await expect(t.invoke(IPC_CHANNELS.pluginRunAction, { ...DEPLOY_REQUEST, presetInput: { note } })).resolves.toMatchObject({ ok: true });
+    const merged = { target: 'staging', dry: true, note };
+    expect(runArgv(t)).toEqual([['run', 'deploy', '--repo', REPO, '--input', JSON.stringify(merged)]]);
+  });
+
+  it('checks the preset input of a no-repo action against no-repo scope', async () => {
+    const t = setup({ realStore: true });
+    const request = { pluginPath: PLUGIN, actionId: 'global', repo: null, input: {}, presetInput: {} };
+    await expect(t.invoke(IPC_CHANNELS.pluginRunAction, request)).resolves.toMatchObject({ ok: true });
+    expect(runArgv(t)).toEqual([['run', 'global', '--input', '{}']]);
+  });
+
+  it.each([
+    ['a repo action with inputs', BUILD_REQUEST, ['run', 'build', '--repo', REPO, '--input', '{"label":"x","count":1}']],
+    ['a repo action with no inputs', { pluginPath: PLUGIN, actionId: 'fixed', repo: REPO, input: {} }, ['run', 'fixed', '--repo', REPO, '--input', '{}']],
+    ['a no-repo action', { pluginPath: PLUGIN, actionId: 'global', repo: null, input: {} }, ['run', 'global', '--input', '{}']],
+  ])('spawns the plain run argv for %s when the request has no preset input', async (_, request, argv) => {
+    const t = setup({ realStore: true });
+    await expect(t.invoke(IPC_CHANNELS.pluginRunAction, request)).resolves.toMatchObject({ ok: true });
+    expect(runArgv(t)).toEqual([argv]);
   });
 });
 
