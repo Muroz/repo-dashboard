@@ -4,7 +4,9 @@
 // skips those checks for a plugin not yet approved. After each run it validates stdout with
 // `protocol/validate.mjs`, the checker plugin authors run too (ADR-0046
 // clause 4), against the schemas of the protocol version stored at approval
-// only (ADR-0055 clauses 6 and 11). Every failure becomes a `PluginRunResult` error, and no part of an
+// only (ADR-0055 clauses 6 and 11). It also runs that file's checks against
+// the describe: `describeErrors` on each describe and `actionTargetErrors` on
+// each status's actions (ADR-0061). Every failure becomes a `PluginRunResult` error, and no part of an
 // output that fails reaches the caller (ADR-0047 clauses 7, 8, 10 and 11).
 //
 // Plugin stdout and stderr are hostile: they may echo repo content (ADR-0047
@@ -29,7 +31,8 @@ import { recordSpawn } from '../e2eLog';
 import { pluginProtocolVersion, type SettingsStore } from '../persistence/settingsStore';
 import type { ScannedRepos } from '../scannedRepos';
 import { declaredSettingFields, declaredSettingValues } from '../../shared/pluginSettings';
-import { actionTargetError } from './actionTargets';
+import { describeErrors, type DescribeForChecks } from '../../../protocol/validate.mjs';
+import { actionTargetError, contributionPlace } from './actionTargets';
 import { hashesMatch, hashPluginFiles } from './pluginHash';
 import { declaredProtocolVersion, validateProtocol, validationErrorText } from './protocolSchemas';
 import { getLoadedShellEnv } from './shellEnv';
@@ -209,10 +212,27 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
     const env = pluginSettingsEnv(describe, record);
     const output = await spawnJson(commandPath, args, env);
     if (!output.ok) return output;
-    const result = validated<PluginStatus>(output, 'status.schema.json', pluginProtocolVersion(record));
+    const version = pluginProtocolVersion(record);
+    const kinds = new Set(describe.contributions.filter((contribution) => contribution.view === viewId).map((c) => c.kind));
+    const result = validated<PluginStatus>(output, statusSchemaName(version, kinds), version);
     if (!result.ok) return result;
-    const badTarget = actionTargetError(describe, result.value);
-    return badTarget === null ? result : fail('SCHEMA', badTarget);
+    // One view may back contributions in both places, so its actions must fit
+    // each. A version 1 view with no place, such as one only a
+    // settings.section names, may return no actions at all: the runner
+    // refuses page and run targets alike with SCHEMA. Version 0 allows only
+    // page targets, which fit either place, so such a view still gets the
+    // page check.
+    const actions = result.value.actions ?? [];
+    const places = new Set([...kinds].map(contributionPlace).filter((place) => place !== null));
+    if (places.size === 0 && version === 0) places.add('repo');
+    if (places.size === 0 && actions.length > 0) {
+      return fail('SCHEMA', '/actions: the view backs no repo.card, repo.page or nav.page, so it can have no actions', output.stderr);
+    }
+    for (const place of places) {
+      const badTarget = actionTargetError(describe, actions, place, '/actions');
+      if (badTarget !== null) return fail('SCHEMA', badTarget, output.stderr);
+    }
+    return result;
   };
 
   return {
@@ -472,10 +492,31 @@ async function spawnJson(commandPath: string, args: string[], settingsEnv: Setti
   }
 }
 
-/** Checks `output` against the `schemaName` schema of protocol `version` only. */
+/**
+ * The schema for a `status` of a view that backs contributions of `kinds`.
+ * Version 0 has one status schema for every view (ADR-0055 clause 2). In
+ * version 1 a page view takes the page schema, which allows more actions, but
+ * a view that also backs a `repo.card` takes the card schema, so its output
+ * fits the card slot too.
+ */
+function statusSchemaName(version: ProtocolVersion, kinds: ReadonlySet<string>): string {
+  if (version === 0 || kinds.has('repo.card')) return 'status.schema.json';
+  return kinds.has('repo.page') || kinds.has('nav.page') ? 'page-status.schema.json' : 'status.schema.json';
+}
+
+/**
+ * Checks `output` against the `schemaName` schema of protocol `version` only.
+ * A `describe` must also pass `describeErrors`, which checks what the schema
+ * can't (ADR-0061 clause 6).
+ */
 function validated<T>(output: JsonOutput, schemaName: string, version: ProtocolVersion): PluginRunResult<T> {
   const outcome = validateProtocol(schemaName, output.value, version);
-  return outcome.ok ? { ok: true, value: output.value as T } : fail('SCHEMA', validationErrorText(outcome), output.stderr);
+  if (!outcome.ok) return fail('SCHEMA', validationErrorText(outcome), output.stderr);
+  if (schemaName === 'describe.schema.json') {
+    const [first] = describeErrors(output.value as DescribeForChecks);
+    if (first !== undefined) return fail('SCHEMA', first, output.stderr);
+  }
+  return { ok: true, value: output.value as T };
 }
 
 /** Starts the plugin and collects its output, or returns why the run failed. */

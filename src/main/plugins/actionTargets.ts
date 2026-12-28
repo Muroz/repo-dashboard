@@ -1,37 +1,52 @@
-// Checks the targets of a `status` output's actions against the plugin's latest
-// valid `describe`, which a schema can't do because the two come from separate
-// runs.
+// Checks action targets against the plugin's latest valid `describe`, which a
+// schema can't do because the two come from separate runs. The check itself is
+// `actionTargetErrors` in `protocol/validate.mjs`, where all validation code
+// lives (ADR-0046 clause 4, ADR-0061 clauses 4 and 5).
 
-import type { PluginDescribe, PluginStatus } from '../../shared/types';
+import { actionTargetErrors, type ActionPlace, type DescribeForChecks } from '../../../protocol/validate.mjs';
+import type { PluginDescribe, PluginStatusAction } from '../../shared/types';
 
-const PAGE_KINDS = new Set(['repo.page', 'nav.page']);
-
-// The schema allows exactly one of `page` and `run`; this shape lets the code
-// test either key.
-type ActionTarget = { page: string; run?: undefined } | { run: string; page?: undefined };
+export type { ActionPlace };
 
 /**
- * A message naming the first action in `status` whose target `describe`
- * doesn't back, or `null` when every target is backed. A `page` target must
- * name a `repo.page` or `nav.page` contribution. A `run` target must name an
- * action that `describe` declares with `scope: 'repo'` (ADR-0058 clause 3).
- * Both arguments must already have passed the schemas of one protocol version.
+ * Where an action from a view of contribution `kind` appears: `"repo"` for
+ * `repo.card` and `repo.page`, `"none"` for `nav.page`, and `null` for any
+ * other kind, which shows no actions. A place says whether an action runs for
+ * one repo (`"repo"`) or for no repo (`"none"`); a `run` target's action must
+ * have a `scope` that matches it (ADR-0061 clause 4).
  */
-export function actionTargetError(describe: PluginDescribe, status: PluginStatus): string | null {
-  const pages = new Set(
-    describe.contributions.filter((contribution) => PAGE_KINDS.has(contribution.kind)).map((contribution) => contribution.id),
-  );
-  const declared = Array.isArray(describe.actions) ? (describe.actions as { id: string; scope: string }[]) : [];
-  const repoActions = new Set(declared.filter((action) => action.scope === 'repo').map((action) => action.id));
-
-  const actions = status.actions ?? [];
-  for (const [index, action] of actions.entries()) {
-    const target = action.target as ActionTarget;
-    if (target.run !== undefined) {
-      if (!repoActions.has(target.run)) return `/actions/${index}/target/run names no action with repo scope in the latest describe`;
-    } else if (!pages.has(target.page)) {
-      return `/actions/${index}/target/page names no repo.page or nav.page in the latest describe`;
-    }
-  }
+export function contributionPlace(kind: string): ActionPlace | null {
+  if (kind === 'repo.card' || kind === 'repo.page') return 'repo';
+  if (kind === 'nav.page') return 'none';
   return null;
+}
+
+// `actionTargetErrors` messages read `/<index>/target: <problem>`, where the
+// problem starts with the target key it concerns.
+const TARGET_ERROR = /^\/(\d+)\/target: (page|run|input) /;
+
+/**
+ * The first target in `actions` that `describe` doesn't back at `place`, as a
+ * message, or `null` when every target is backed. `pointer` is a prefix that
+ * locates `actions` in the output, for example `/actions`, so the message
+ * reads like `/actions/1/target/page names ...`. A bad page or run id keeps the
+ * wording the app used before preset input existed; a bad preset input gives
+ * the problem `actionTargetErrors` reports. Both values must already have
+ * passed the schemas of one protocol version.
+ */
+export function actionTargetError(
+  describe: PluginDescribe,
+  actions: readonly PluginStatusAction[],
+  place: ActionPlace,
+  pointer: string,
+): string | null {
+  // `PluginDescribe` leaves `actions` untyped; the describe schema has
+  // already checked the shape that `actionTargetErrors` reads.
+  const [first] = actionTargetErrors(describe as DescribeForChecks, actions, place);
+  if (first === undefined) return null;
+  const match = TARGET_ERROR.exec(first);
+  if (match === null || match[2] === 'input') return `${pointer}${first}`;
+  const at = `${pointer}/${match[1]}/target`;
+  if (match[2] === 'page') return `${at}/page names no repo.page or nav.page in the latest describe`;
+  return `${at}/run names no action with ${place === 'repo' ? 'repo' : 'no-repo'} scope in the latest describe`;
 }

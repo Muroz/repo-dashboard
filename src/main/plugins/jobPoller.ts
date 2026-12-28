@@ -16,9 +16,10 @@
 // poller keeps it and reads on. So does a recovered decision the user answered
 // or cancelled, even when it ends the batch (ADR-0060). Event contents are hostile plugin output
 // that the runner has already checked against the version 1 schema
-// (ADR-0057 clause 17).
+// (ADR-0057 clause 17). The poller also checks each `done` event's next steps
+// against the latest describe, and applies none of a batch that fails.
 
-import type { PluginDecision, PluginJobEvent, PluginRecord, PluginRunResult } from '../../shared/types';
+import type { PluginDecision, PluginDescribe, PluginJobEvent, PluginRecord, PluginRunResult } from '../../shared/types';
 import {
   FINISHED_JOB_STATES,
   type FinishedJobState,
@@ -28,6 +29,7 @@ import {
   type JobStore,
 } from '../persistence/jobStore';
 import type { SettingsStore } from '../persistence/settingsStore';
+import { actionTargetError, type ActionPlace } from './actionTargets';
 import type { JobPool } from './jobPool';
 import type { PluginRegistry } from './registry';
 
@@ -104,6 +106,30 @@ const keyString = (key: JobKey): string => JSON.stringify([key.pluginPath, key.j
 const isPolledState = (state: JobState): boolean => state === 'running' || state === 'cancelling';
 
 const isFinishedState = (value: unknown): value is FinishedJobState => (FINISHED_JOB_STATES as readonly unknown[]).includes(value);
+
+/**
+ * The first problem with the next steps of any `done` event in `events`, or
+ * `null` when there is none. Each target must be backed by `describe` at
+ * `place`, the job's place (ADR-0061 clause 4).
+ */
+function nextStepsError(events: readonly PluginJobEvent[], describe: PluginDescribe, place: ActionPlace): string | null {
+  for (const [index, event] of events.entries()) {
+    if (event.kind !== 'done' || event.nextSteps === undefined) continue;
+    const problem = actionTargetError(describe, event.nextSteps, place, `Event ${index + 1}: /nextSteps`);
+    if (problem !== null) return problem;
+  }
+  return null;
+}
+
+/** `events` with the next steps taken off every `done` event. */
+function withoutNextSteps(events: PluginJobEvent[]): PluginJobEvent[] {
+  return events.map((event) => {
+    if (event.kind !== 'done' || event.nextSteps === undefined) return event;
+    const copy = { ...event };
+    delete copy.nextSteps;
+    return copy;
+  });
+}
 
 export class JobPoller {
   private readonly deps: JobPollerDeps;
@@ -370,7 +396,7 @@ export class JobPoller {
     this.kept.set(id, kept);
     const after = kept.lastSeq;
     const resolved = plugins.resolveDescribe(key.pluginPath);
-    const result = await jobPool.submitJobCall(
+    let result: PluginRunResult<PluginJobEvent[]> = await jobPool.submitJobCall(
       plugin,
       { verb: 'events', jobId: key.jobId, after },
       { store: plugins.getStore(), describe: resolved.ok ? resolved.describe : null },
@@ -379,6 +405,17 @@ export class JobPoller {
     // advanced, so a later poll asks for these events again.
     if (!this.current(entry)) return false;
 
+    // Next steps that fail the check make the whole output invalid, as a
+    // schema failure would, so no event of it is applied. With no describe,
+    // for example for a job resumed at launch, the poller can't check them
+    // and must not run describe itself (ADR-0057 clause 7). It drops them, so
+    // the job can still end and no unchecked target reaches the renderer.
+    if (result.ok && !resolved.ok) {
+      result = { ok: true, value: withoutNextSteps(result.value) };
+    } else if (result.ok && resolved.ok) {
+      const badStep = nextStepsError(result.value, resolved.describe, record.repo === null ? 'none' : 'repo');
+      if (badStep !== null) result = { ok: false, kind: 'SCHEMA', message: badStep, stderr: '' };
+    }
     if (!result.ok) {
       onUpdate({ type: 'error', key, error: result });
       // The runner found a plugin file changed, so the plugin needs a new review.

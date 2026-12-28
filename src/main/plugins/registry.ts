@@ -26,6 +26,7 @@ import type {
   PluginSummary,
   ProtocolVersion,
 } from '../../shared/types';
+import { describeErrors, type DescribeForChecks } from '../../../protocol/validate.mjs';
 import { pluginProtocolVersion, type SettingsStore } from '../persistence/settingsStore';
 import { hashPluginFile, readPluginFileCapped } from './pluginFiles';
 import { MANIFEST_FILE, MANIFEST_MAX_BYTES } from './pluginHash';
@@ -171,6 +172,10 @@ async function checkFolder(folder: string): Promise<FolderCheck> {
   }
   const outcome = validateProtocol('manifest.schema.json', manifest, declared.version);
   if (!outcome.ok) return refuse(`${MANIFEST_FILE} breaks the manifest schema: ${validationErrorText(outcome)}`);
+  // The manifest stands in for `describe` on the review screen, so it gets the
+  // describe check the schema can't make (ADR-0061 clause 6).
+  const [badDescribe] = describeErrors(manifest as DescribeForChecks);
+  if (badDescribe !== undefined) return refuse(`${MANIFEST_FILE} breaks the manifest schema: ${badDescribe}`);
 
   const { command } = manifest as { command: string };
   let realFolder: string;

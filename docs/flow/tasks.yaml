@@ -8305,7 +8305,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-154
-    status: todo
+    status: done
     title: Validate page statuses, card statuses and done next steps in main with
       the new schema and target checks
     description: Make the main process validate a v1 `repo.page` or `nav.page`

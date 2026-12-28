@@ -93,6 +93,7 @@ interface Setup {
   jobStore?: JobPollerDeps['jobStore'];
   resolveDescribe?: JobPollerDeps['plugins']['resolveDescribe'];
   getStore?: JobPollerDeps['plugins']['getStore'];
+  onJobEnded?: JobPollerDeps['onJobEnded'];
 }
 
 function setup(options: Setup = {}) {
@@ -162,6 +163,7 @@ function setup(options: Setup = {}) {
     jobStore,
     plugins: { getStore: options.getStore ?? (() => settings), resolveDescribe } as unknown as JobPollerDeps['plugins'],
     onUpdate: (update) => updates.push(update),
+    ...(options.onJobEnded === undefined ? {} : { onJobEnded: options.onJobEnded }),
   });
   const calls = (jobId?: string) =>
     submitJobCall.mock.calls.map(([, call]) => call).filter((call) => jobId === undefined || ('jobId' in call && call.jobId === jobId));
@@ -421,6 +423,99 @@ describe('each poll', () => {
     expect(kept.filter((e) => e.kind === 'progress').map((e) => e.seq)).toEqual([50, 100, 150, 200, 250]);
     // Order stays as the plugin sent it.
     expect(kept.map((e) => e.seq)).toEqual([...kept.map((e) => e.seq)].sort((a, b) => a - b));
+  });
+});
+
+// ADR-0061 clause 4: next steps are checked against the latest describe at the job's place.
+describe('done next steps', () => {
+  const STEPS_DESCRIBE: PluginDescribe = {
+    contributions: [{ kind: 'repo.page', id: 'detail' }],
+    actions: [
+      { id: 'build', label: 'Build', scope: 'repo' },
+      { id: 'sync-all', label: 'Sync all', scope: 'none' },
+    ],
+  };
+  const resolveDescribe = (): ResolvedDescribe => ({ ok: true, describe: STEPS_DESCRIBE });
+  const repoJob = (): JobRecord => ({ ...job('job-1', 'running'), repo: '/repos/a' });
+  const doneWith = (nextSteps: unknown[]) => event(2, 'done', { outcome: 'done', summary: 'Built', nextSteps });
+  const stepTo = (run: string) => ({ label: 'Next', target: { run } });
+
+  it.each([
+    ['a repo job', repoJob(), 'build'],
+    ['a no-repo job', job('job-1', 'running'), 'sync-all'],
+  ])('passes the next steps of %s to the renderer with the done event', async (_case, record, run) => {
+    const done = doneWith([stepTo(run), { label: 'Open', target: { page: 'detail' } }]);
+    const onJobEnded = vi.fn();
+    const t = setup({ records: [record], resolveDescribe, onJobEnded, respond: () => ({ ok: true, value: [event(1), done] }) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.updates).toEqual([{ type: 'events', key: KEY, events: [event(1), done], state: 'done' }]);
+    expect(t.poller.getEvents(KEY).at(-1)).toEqual(done);
+    // jobs.json gets the outcome and summary only.
+    expect(t.memory.setDone).toHaveBeenCalledWith(KEY, 'done', 'done', 'Built');
+    expect(onJobEnded).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a repo job', 'sync-all', repoJob(), 'run names no action with repo scope in the latest describe'],
+    ['a no-repo job', 'build', job('job-1', 'running'), 'run names no action with no-repo scope in the latest describe'],
+    ['a repo job', 'deploy', repoJob(), 'run names no action with repo scope in the latest describe'],
+  ])('treats the whole batch of %s as a SCHEMA failure for a next step to %s', async (_case, run, record, why) => {
+    const onJobEnded = vi.fn();
+    const t = setup({
+      records: [record],
+      resolveDescribe,
+      onJobEnded,
+      respond: () => ({ ok: true, value: [event(1, 'log'), doneWith([{ label: 'Open', target: { page: 'detail' } }, stepTo(run)])] }),
+    });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.updates).toEqual([
+      { type: 'error', key: KEY, error: { ok: false, kind: 'SCHEMA', message: `Event 2: /nextSteps/1/target/${why}`, stderr: '' } },
+    ]);
+    expect(t.poller.getEvents(KEY)).toEqual([]);
+    expect(t.memory.setState).not.toHaveBeenCalled();
+    expect(t.memory.setDone).not.toHaveBeenCalled();
+    expect(t.memory.stored.get(k(KEY))!.state).toBe('running');
+    expect(onJobEnded).not.toHaveBeenCalled();
+
+    // As for any invalid events output, the next poll asks for the same events again.
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls().map((call) => ('after' in call ? call.after : -1))).toEqual([0, 0]);
+  });
+
+  it.each([
+    ['a repo job', repoJob()],
+    ['a no-repo job', job('job-1', 'running')],
+  ])('ends %s resumed with no describe and passes on its done event without next steps', async (_case, record) => {
+    const onJobEnded = vi.fn();
+    const t = setup({
+      records: [record],
+      resolveDescribe: () => ({ ok: false, kind: 'STALE', message: 'none' }),
+      onJobEnded,
+      respond: () => ({ ok: true, value: [event(1, 'log'), doneWith([stepTo('sync-all'), stepTo('deploy')])] }),
+    });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    const done = event(2, 'done', { outcome: 'done', summary: 'Built' });
+    expect(t.updates).toEqual([{ type: 'events', key: KEY, events: [event(1, 'log'), done], state: 'done' }]);
+    expect(t.poller.getEvents(KEY).at(-1)).not.toHaveProperty('nextSteps');
+    expect(t.memory.setDone).toHaveBeenCalledWith(KEY, 'done', 'done', 'Built');
+    expect(onJobEnded).toHaveBeenCalledTimes(1);
+    // The job ended, so no poll follows.
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.calls()).toHaveLength(1);
+  });
+
+  it('applies a done event with no next steps when the app holds no describe', async () => {
+    const done = event(1, 'done', { outcome: 'done', summary: 'Built' });
+    const t = setup({ resolveDescribe: () => ({ ok: false, kind: 'STALE', message: 'none' }), respond: () => ({ ok: true, value: [done] }) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(t.updates).toEqual([{ type: 'events', key: KEY, events: [done], state: 'done' }]);
   });
 });
 

@@ -549,16 +549,23 @@ export interface PluginDescribe {
 }
 
 /**
- * A card action's target: a page of the same plugin, or, in a version 1
- * plugin, an action its `describe` declares with repo scope (ADR-0058 clause 3).
+ * An action's target: a page of the same plugin, or, in a version 1 plugin, an
+ * action its `describe` declares, with optional preset input keyed by input id
+ * (ADR-0061 clause 3). Treat every value in `input` as hostile.
  */
-export type PluginStatusActionTarget = { page: string } | { run: string };
+export type PluginStatusActionTarget = { page: string } | { run: string; input?: Record<string, string | number | boolean> };
+
+/** One action of a `status` output or of a `done` event's next steps. Treat `label` as hostile text. */
+export interface PluginStatusAction {
+  label: string;
+  target: PluginStatusActionTarget;
+}
 
 /** A valid `status` output. */
 export interface PluginStatus {
   protocolVersion: 0;
   primitives: unknown[];
-  actions?: { label: string; target: PluginStatusActionTarget }[];
+  actions?: PluginStatusAction[];
 }
 
 /** A valid version 1 `run` output. `jobId` matches the `run` schema's pattern. */
@@ -572,12 +579,28 @@ export interface PluginRunOutput {
  * payload fields, which `protocol/schemas/v1/events.schema.json` lists. Treat
  * every string in it as hostile text (ADR-0057 clause 17).
  */
-export interface PluginJobEvent {
+export type PluginJobEvent = PluginDoneEvent | PluginOtherJobEvent;
+
+interface PluginJobEventBase {
   seq: number;
   time: string;
   jobId: string;
-  kind: 'progress' | 'log' | 'decision' | 'message' | 'done';
   [payload: string]: unknown;
+}
+
+/** A valid `done` event. */
+export interface PluginDoneEvent extends PluginJobEventBase {
+  kind: 'done';
+  /**
+   * Actions to offer once the job ends, at most 3. Main forwards them only
+   * after `actionTargetErrors` backs each target against the latest describe
+   * (ADR-0061 clause 4). `jobs.json` never stores them.
+   */
+  nextSteps?: PluginStatusAction[];
+}
+
+export interface PluginOtherJobEvent extends PluginJobEventBase {
+  kind: 'progress' | 'log' | 'decision' | 'message';
 }
 
 /**

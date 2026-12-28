@@ -40,7 +40,7 @@ import { ensureShellEnv } from '../../src/main/plugins/shellEnv';
 import { detectProjectTypes } from '../../src/main/project/detectProjectTypes';
 import { runScan } from '../../src/main/scan/orchestrator';
 import { walkRoots, type FoundRepo } from '../../src/main/scan/walker';
-import { IPC_CHANNELS, type PluginRecord, type PluginStatus, type ScanEvent } from '../../src/shared/types';
+import { IPC_CHANNELS, type PluginDescribe, type PluginRecord, type PluginStatus, type ScanEvent } from '../../src/shared/types';
 import { createFixture } from '../main/scan/fixtures';
 import { SCRIPT_TEST_TIMEOUT_MS } from '../scriptTimeout';
 
@@ -1271,6 +1271,19 @@ describe('protocol versions (ADR-0055 clauses 1 and 11)', () => {
     });
   });
 
+  // ADR-0061 clause 6.
+  it('refuses a version 1 manifest whose select default is not one of its options', async () => {
+    const { registry, store } = await setup();
+    const { folder, manifestFile } = folderPlugin();
+    const inputs = [{ id: 'target', label: 'Target', type: 'select', options: ['debug', 'release'], default: 'fast' }];
+    writeFileSync(manifestFile, JSON.stringify({ ...DESCRIBE_V1, actions: [{ id: 'build', label: 'Build', scope: 'repo', inputs }], command: 'bin/plugin' }));
+    await expect(registry.addPickedPlugin(folder)).resolves.toEqual({
+      ok: false,
+      message: 'dashboard-plugin.json breaks the manifest schema: /actions/0/inputs/0/default: "fast" is not one of ["debug","release"]',
+    });
+    expect(store.get().plugins).toEqual([]);
+  });
+
   // ADR-0057 clause 13: enabling runs no setup or health check.
   it.each([
     ['a folder', 0],
@@ -1359,11 +1372,13 @@ describe('status action targets against the approved describe', () => {
   const runStatus = (version: number) =>
     ({ protocolVersion: version, primitives: [], actions: [{ label: 'Build', target: { run: 'a' } }] }) as unknown as PluginStatus;
   const runError = '/actions/0/target/run names no action with repo scope in the latest describe';
+  const targetError = (describeOut: PluginDescribe, status: PluginStatus) =>
+    actionTargetError(describeOut, status.actions ?? [], 'repo', '/actions');
 
   it('accepts a version 1 run target that names a declared action with repo scope', async () => {
     const describeOut = await approvedDescribe(actionsDescribe([{ id: 'a', label: 'A', scope: 'repo' }]));
     expect(validateProtocol('status.schema.json', runStatus(1), 1)).toEqual({ ok: true });
-    expect(actionTargetError(describeOut, runStatus(1))).toBeNull();
+    expect(targetError(describeOut, runStatus(1))).toBeNull();
   });
 
   it.each([
@@ -1371,7 +1386,7 @@ describe('status action targets against the approved describe', () => {
     ['has scope none', actionsDescribe([{ id: 'a', label: 'A', scope: 'none' }])],
     ['is missing because describe declares no actions', { ...DESCRIBE, protocolVersion: 1 }],
   ])('gives an error for a version 1 run target whose action %s', async (_case, describeOut) => {
-    expect(actionTargetError(await approvedDescribe(describeOut), runStatus(1))).toBe(runError);
+    expect(targetError(await approvedDescribe(describeOut), runStatus(1))).toBe(runError);
   });
 
   it('gives an error for a page target that names no page, after an accepted action', async () => {
@@ -1383,7 +1398,7 @@ describe('status action targets against the approved describe', () => {
         { label: 'Open', target: { page: 'card' } },
       ],
     } as unknown as PluginStatus;
-    expect(actionTargetError(describeOut, status)).toBe('/actions/1/target/page names no repo.page or nav.page in the latest describe');
+    expect(targetError(describeOut, status)).toBe('/actions/1/target/page names no repo.page or nav.page in the latest describe');
   });
 
   it('fails version 0 validation for a version 0 status with a run target', () => {

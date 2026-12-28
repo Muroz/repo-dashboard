@@ -1310,6 +1310,201 @@ describe('protocol versions (ADR-0055 clauses 6 and 11)', () => {
     });
   });
 
+  // ADR-0061 clauses 2, 4 and 5.
+  describe('status schema and target place by contribution kind', () => {
+    const PAGES_DESCRIBE = {
+      ...DESCRIBE_V1,
+      contributions: [
+        ...DESCRIBE.contributions,
+        { kind: 'nav.page', id: 'overview', title: 'Overview', view: 'overview-view' },
+        { kind: 'nav.page', id: 'shared-nav', title: 'Shared', view: 'summary' },
+        { kind: 'settings.section', id: 'prefs', title: 'Prefs', view: 'prefs-view' },
+      ],
+      actions: [
+        {
+          id: 'build',
+          label: 'Build',
+          scope: 'repo',
+          inputs: [{ id: 'target', label: 'Target', type: 'select', options: ['debug', 'release'] }],
+        },
+        { id: 'sync-all', label: 'Sync all', scope: 'none' },
+      ],
+    };
+    const openDetail = { label: 'Open', target: { page: 'detail' } };
+    const actionsOf = (count: number) => Array.from({ length: count }, () => openDetail);
+    const statusWith = (actions: unknown[]) => ({ ...STATUS_V1, actions });
+    const statusOf = async (viewId: string, statusOut: unknown, describeOut: unknown = PAGES_DESCRIBE) => {
+      const stub = stubIn({ describe: describeOut, status: statusOut });
+      const { runner } = runnerFor([{ ...(await approved(stub.file)), protocolVersion: 1 }]);
+      return runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId });
+    };
+
+    it.each([
+      ['repo.page', 'detail-view'],
+      ['nav.page', 'overview-view'],
+    ])('validates a %s view against page-status.schema.json and returns 8 actions', async (_kind, viewId) => {
+      const out = statusWith(actionsOf(8));
+      await expect(statusOf(viewId, out)).resolves.toEqual({ ok: true, value: out });
+      expect(validateCalls.at(-1)).toEqual(['page-status.schema.json', out, 1]);
+    });
+
+    it('returns SCHEMA for 9 actions on a page view', async () => {
+      await expect(statusOf('detail-view', statusWith(actionsOf(9)))).resolves.toEqual({
+        ok: false,
+        kind: 'SCHEMA',
+        message: '/actions must have at most 8 items',
+        stderr: '',
+      });
+    });
+
+    it('validates a repo.card view against status.schema.json and returns SCHEMA for 3 actions', async () => {
+      const out = statusWith(actionsOf(3));
+      await expect(statusOf('card-only', out, { ...PAGES_DESCRIBE, contributions: [...PAGES_DESCRIBE.contributions, { kind: 'repo.card', id: 'card-2', title: 'C', view: 'card-only' }] })).resolves.toEqual({
+        ok: false,
+        kind: 'SCHEMA',
+        message: '/actions must have at most 2 items',
+        stderr: '',
+      });
+      expect(validateCalls.at(-1)).toEqual(['status.schema.json', out, 1]);
+    });
+
+    it('takes the card schema for a view that backs both a repo.card and a nav.page', async () => {
+      await expect(statusOf('summary', statusWith(actionsOf(3)))).resolves.toMatchObject({ ok: false, kind: 'SCHEMA', message: '/actions must have at most 2 items' });
+      expect(validateCalls.at(-1)?.[0]).toBe('status.schema.json');
+    });
+
+    it('checks the targets of a view that backs both places against each place', async () => {
+      // `build` fits the repo.card, but the nav.page needs a no-repo action.
+      const out = statusWith([{ label: 'Build', target: { run: 'build' } }]);
+      await expect(statusOf('summary', out)).resolves.toEqual({
+        ok: false,
+        kind: 'SCHEMA',
+        message: '/actions/0/target/run names no action with no-repo scope in the latest describe',
+        stderr: '',
+      });
+    });
+
+    it.each([
+      ['repo.page', 'detail-view', 'build', 'sync-all', 'repo'],
+      ['nav.page', 'overview-view', 'sync-all', 'build', 'no-repo'],
+    ])('checks a %s run target at its place', async (_kind, viewId, fits, misfits, scope) => {
+      const good = statusWith([{ label: 'Go', target: { run: fits } }]);
+      await expect(statusOf(viewId, good)).resolves.toEqual({ ok: true, value: good });
+      await expect(statusOf(viewId, statusWith([{ label: 'Go', target: { run: misfits } }]))).resolves.toEqual({
+        ok: false,
+        kind: 'SCHEMA',
+        message: `/actions/0/target/run names no action with ${scope} scope in the latest describe`,
+        stderr: '',
+      });
+    });
+
+    it.each([
+      ['a misfit run target', 'detail-view', [{ label: 'Go', target: { run: 'sync-all' } }]],
+      ['actions on a view that backs no card or page', 'prefs-view', [openDetail]],
+    ])('keeps the plugin stderr on the SCHEMA failure for %s', async (_case, viewId, actions) => {
+      const stub = stubIn({ describe: PAGES_DESCRIBE, status: statusWith(actions), before: "process.stderr.write('why');" });
+      const { runner } = runnerFor([{ ...(await approved(stub.file)), protocolVersion: 1 }]);
+      await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId })).resolves.toMatchObject({
+        ok: false,
+        kind: 'SCHEMA',
+        stderr: 'why',
+      });
+    });
+
+    it('returns a preset input that fits its fields', async () => {
+      const out = statusWith([{ label: 'Release', target: { run: 'build', input: { target: 'release' } } }]);
+      await expect(statusOf('detail-view', out)).resolves.toEqual({ ok: true, value: out });
+    });
+
+    it('returns SCHEMA and no value for a preset input that holds an undeclared field', async () => {
+      const out = statusWith([openDetail, { label: 'Release', target: { run: 'build', input: { target: 'release', env: 'prod' } } }]);
+      const result = await statusOf('detail-view', out);
+      expect(result).toEqual({
+        ok: false,
+        kind: 'SCHEMA',
+        message: '/actions/1/target: input "env" is not a field of action "build"',
+        stderr: '',
+      });
+      expect(result).not.toHaveProperty('value');
+    });
+
+    it('returns SCHEMA for actions on a view that backs no card or page, and passes one with none', async () => {
+      await expect(statusOf('prefs-view', statusWith([openDetail]))).resolves.toEqual({
+        ok: false,
+        kind: 'SCHEMA',
+        message: '/actions: the view backs no repo.card, repo.page or nav.page, so it can have no actions',
+        stderr: '',
+      });
+      expect(validateCalls.at(-1)?.[0]).toBe('status.schema.json');
+      await expect(statusOf('prefs-view', STATUS_V1)).resolves.toEqual({ ok: true, value: STATUS_V1 });
+    });
+
+    it('validates a version 0 page view against the version 0 status schema', async () => {
+      const stub = stubIn({ status: { ...STATUS, actions: actionsOf(3) } });
+      const { runner } = runnerFor([await approved(stub.file)]);
+      await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'detail-view' })).resolves.toMatchObject({
+        ok: false,
+        kind: 'SCHEMA',
+        message: '/actions must have at most 2 items',
+      });
+      expect(validateCalls.at(-1)?.[0]).toBe('status.schema.json');
+      expect(validateCalls.at(-1)?.[2]).toBe(0);
+    });
+
+    it.each([
+      ['returns a declared page action', 'detail', true],
+      ['returns SCHEMA for an undeclared page action', 'nowhere', false],
+    ])('%s on a version 0 view that backs no card or page', async (_case, page, ok) => {
+      const describe = { ...DESCRIBE, contributions: [...DESCRIBE.contributions, { kind: 'settings.section', id: 'prefs', title: 'Prefs', view: 'prefs-view' }] };
+      const out = { ...STATUS, actions: [{ label: 'Open', target: { page } }] };
+      const stub = stubIn({ describe, status: out });
+      const { runner } = runnerFor([await approved(stub.file)]);
+      await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'prefs-view' })).resolves.toEqual(
+        ok
+          ? { ok: true, value: out }
+          : { ok: false, kind: 'SCHEMA', message: '/actions/0/target/page names no repo.page or nav.page in the latest describe', stderr: '' },
+      );
+    });
+  });
+
+  // ADR-0061 clause 6.
+  describe('describe checks beyond the schema', () => {
+    const BAD_DEFAULT = {
+      ...DESCRIBE_V1,
+      actions: [
+        {
+          id: 'build',
+          label: 'Build',
+          scope: 'repo',
+          inputs: [{ id: 'target', label: 'Target', type: 'select', options: ['debug', 'release'], default: 'fast' }],
+        },
+      ],
+    };
+    const message = '/actions/0/inputs/0/default: "fast" is not one of ["debug","release"]';
+
+    it('returns SCHEMA for a describe whose select default is not one of its options, and keeps no describe', async () => {
+      const stub = stubIn({ describe: BAD_DEFAULT });
+      const { runner } = runnerFor([{ ...(await approved(stub.file)), protocolVersion: 1 }]);
+      await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toEqual({ ok: false, kind: 'SCHEMA', message, stderr: '' });
+      expect(runner.latestDescribe(stub.file)).toBeNull();
+      // A status call runs describe first, gets the same failure and runs no status.
+      await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'summary' })).resolves.toMatchObject({ kind: 'SCHEMA', message });
+      expect(stub.calls().map((call) => call.args)).toEqual([['describe'], ['describe']]);
+    });
+
+    it('returns SCHEMA from describeForReview for the same describe', async () => {
+      const stub = stubIn({ describe: BAD_DEFAULT });
+      await expect(describeForReview(stub.file, 'declared')).resolves.toEqual({ ok: false, kind: 'SCHEMA', message, stderr: '' });
+    });
+
+    it('returns a describe whose select default is one of its options', async () => {
+      const good = { ...BAD_DEFAULT, actions: [{ ...BAD_DEFAULT.actions[0]!, inputs: [{ ...BAD_DEFAULT.actions[0]!.inputs[0]!, default: 'release' }] }] };
+      const stub = stubIn({ describe: good });
+      const { runner } = runnerFor([{ ...(await approved(stub.file)), protocolVersion: 1 }]);
+      await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toEqual({ ok: true, value: good });
+    });
+  });
+
   describe('describeForReview', () => {
     it.each([
       ['0', DESCRIBE, 0],
