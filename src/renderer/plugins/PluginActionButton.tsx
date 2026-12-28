@@ -2,7 +2,11 @@
 // and 5). The press shows the action's confirmation text first, when it has
 // some, then its input form, when it has fields, built from the same field
 // controls as plugin settings. `runAction` is called once, only after the last
-// step is accepted; cancelling any step calls nothing (ADR-0057 clause 6).
+// step is accepted; cancelling any step calls nothing (ADR-0057 clause 6). A
+// `{ run, input }` target's preset input goes in the request as `presetInput`,
+// apart from the form values. A `{ page }` target's button opens no dialog: a
+// press calls `openPage`, one request at a time, and reports a `STALE` reply or
+// a rejection to the caller.
 //
 // Main checks the request again and answers `DUPLICATE` when a running or
 // waiting job with the same input exists (ADR-0057 clause 10). The button then
@@ -24,7 +28,9 @@ import { fitsSettingField } from '../../shared/pluginSettings';
 import type {
   PluginAction,
   PluginJobsApi,
+  PluginRunResult,
   PluginSettingValue,
+  PluginStatus,
   RunActionResult,
 } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
@@ -50,7 +56,21 @@ const styles = stylex.create({
 /** What the button needs from a describe's action. */
 export type PluginActionDescriptor = Pick<PluginAction, 'id' | 'label' | 'confirm' | 'inputs'>;
 
-export interface PluginActionButtonProps {
+/** A button for a `{ run }` or `{ run, input }` target, or one for a `{ page }` target. */
+export type PluginActionButtonProps = RunTargetProps | PageTargetProps;
+
+/** A `{ page }` target's button. Showing the page is the caller's job. */
+export interface PageTargetProps {
+  buttonLabel: string;
+  /** Asks main for the page and resolves to its reply. */
+  openPage(): Promise<PluginRunResult<PluginStatus>>;
+  /** Called with the `STALE` reply, or with `PAGE_REQUEST_FAILED` when `openPage` rejects. Other replies call nothing. */
+  onStale(failure: FailedPluginRunResult): void;
+  buttonStyle?: stylex.StyleXStyles;
+}
+
+/** A `{ run }` or `{ run, input }` target's button, which may open the confirmation and form dialog. */
+export interface RunTargetProps {
   pluginPath: string;
   action: PluginActionDescriptor;
   /**
@@ -66,6 +86,18 @@ export interface PluginActionButtonProps {
   onOpenJob(jobId: string): void;
   /** Extra styles for the trigger and the Open control, such as the card slot's link look. */
   buttonStyle?: stylex.StyleXStyles;
+  /**
+   * The `input` of a `{ run, input }` target, as the plugin printed it. The
+   * button sends it as the request's `presetInput`, next to the form values,
+   * and main checks it again before it merges the two (ADR-0061 clauses 8 and 9).
+   */
+  presetInput?: Record<string, PluginSettingValue> | undefined;
+  /**
+   * Called with the `STALE` reply when `runAction` returns one. With it, the
+   * dialog closes and the caller shows the error; without it, the dialog
+   * shows the error card.
+   */
+  onStale?(failure: FailedPluginRunResult): void;
 }
 
 /**
@@ -116,7 +148,51 @@ function initialValues(fields: NonNullable<PluginActionDescriptor['inputs']>): R
 
 type Step = 'idle' | 'confirming' | 'form' | 'failed';
 
-export function PluginActionButton({
+// Fixed text, so it never repeats what the rejection held.
+export const PAGE_REQUEST_FAILED: FailedPluginRunResult = {
+  ok: false,
+  kind: 'SPAWN',
+  message: 'The app could not ask main to open this plugin page.',
+  stderr: '',
+};
+
+export function PluginActionButton(props: PluginActionButtonProps) {
+  return 'openPage' in props ? <PageTargetButton {...props} /> : <RunTargetButton {...props} />;
+}
+
+function PageTargetButton({ buttonLabel, openPage, onStale, buttonStyle }: PageTargetProps) {
+  const [opening, setOpening] = useState(false);
+  // Set on the press that asks for the page, so a second press can't ask again before the reply.
+  const sending = useRef(false);
+  const press = async () => {
+    if (sending.current) return;
+    sending.current = true;
+    setOpening(true);
+    try {
+      const reply = await openPage();
+      if (!reply.ok && reply.kind === 'STALE') onStale(reply);
+    } catch (error) {
+      console.error('Could not open a plugin page', error);
+      onStale(PAGE_REQUEST_FAILED);
+    } finally {
+      sending.current = false;
+      setOpening(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      title={buttonLabel}
+      disabled={opening}
+      onClick={() => void press()}
+      {...stylex.props(controlStyles.quiet, controlStyles.focusRing, buttonStyle)}
+    >
+      {buttonLabel}
+    </button>
+  );
+}
+
+function RunTargetButton({
   pluginPath,
   action,
   buttonLabel = action.label,
@@ -124,7 +200,9 @@ export function PluginActionButton({
   runAction,
   onOpenJob,
   buttonStyle,
-}: PluginActionButtonProps) {
+  presetInput,
+  onStale,
+}: RunTargetProps) {
   const store = useJobsStore();
   const jobs = useJobsState(store);
   const fields = action.inputs ?? [];
@@ -160,13 +238,22 @@ export function PluginActionButton({
     sending.current = true;
     setSubmitting(true);
     try {
-      const reply = await runAction({ pluginPath, actionId: action.id, repo, input });
+      const reply = await runAction({
+        pluginPath,
+        actionId: action.id,
+        repo,
+        input,
+        ...(presetInput === undefined ? {} : { presetInput }),
+      });
       if (reply.ok) {
         store?.runReplied(reply);
         reset();
       } else if (reply.kind === 'DUPLICATE') {
         setDuplicate(reply.jobId);
         reset();
+      } else if (reply.kind === 'STALE' && onStale !== undefined) {
+        reset();
+        onStale(failureOf(reply));
       } else {
         setFailure(failureOf(reply));
         setStep('failed');

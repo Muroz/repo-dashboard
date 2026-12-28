@@ -22,7 +22,7 @@ import { NoteLinksProvider } from './notes/NoteLinks';
 import { JobListPage, scopeActions } from './plugins/JobListPage';
 import { JobThreadPage } from './plugins/JobThreadPage';
 import { PluginCardProvider } from './plugins/PluginCardSlot';
-import { PluginNavPage } from './plugins/PluginNavPage';
+import { PAGE_UNREACHABLE_MESSAGE, PluginNavPage } from './plugins/PluginNavPage';
 import { PluginRepoPage } from './plugins/PluginRepoPage';
 import { isPluginEnabled, selectJobList } from './selectors/jobList';
 import { createJobsStore, JobsStoreProvider, type JobsStore } from './store/jobsStore';
@@ -139,6 +139,38 @@ const MISSING_PAGE: PluginRunResult<PluginStatus> = {
   stderr: '',
 };
 const answerMissingPage = () => Promise.resolve(MISSING_PAGE);
+
+const PAGE_NEEDS_REPO: PluginRunResult<PluginStatus> = {
+  ok: false,
+  kind: 'STALE',
+  message: 'This page shows one repo, and the action that opens it has none.',
+  stderr: '',
+};
+
+const PAGE_UNREACHABLE: PluginRunResult<PluginStatus> = {
+  ok: false,
+  kind: 'SPAWN',
+  message: PAGE_UNREACHABLE_MESSAGE,
+  stderr: '',
+};
+
+/**
+ * A page reply that an action button already asked for, held until the page
+ * it opens asks for it. `key` joins the plugin path, the page id and, for a
+ * repo page, the repo realpath with NUL. NUL can't appear in any of them, so
+ * a nav page's key never matches a repo page's.
+ */
+interface PreloadedPage {
+  key: string;
+  answer: Promise<PluginRunResult<PluginStatus>>;
+}
+
+/** The held reply for `key`, used once. Any request clears what is held, so a later Refresh asks main again. */
+function takePreloaded(held: { current: PreloadedPage | null }, key: string): Promise<PluginRunResult<PluginStatus>> | null {
+  const page = held.current;
+  held.current = null;
+  return page?.key === key ? page.answer : null;
+}
 
 const isNavPage = (entry: NavPage, page: OpenNavPage | null): boolean =>
   page !== null && entry.pluginPath === page.pluginPath && entry.id === page.pageId;
@@ -290,7 +322,15 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
   const listedEntries = useMemo(() => selectListedEntries(state), [state]);
   const rootErrors = useMemo(() => Object.values(state.rootErrors), [state.rootErrors]);
 
-  const [chosenView, setView] = useState<View>('repos');
+  const [chosenView, setChosenView] = useState<View>('repos');
+  // Bumped by every `setView` call, even one that keeps the view shown, and by
+  // every page request from an action button. A page reply that arrives after a bump finds the user has moved
+  // on, so `openActionPage` doesn't navigate for it.
+  const navigation = useRef(0);
+  const setView = useCallback((next: View) => {
+    navigation.current += 1;
+    setChosenView(next);
+  }, []);
   const [openNavPage, setOpenNavPage] = useState<OpenNavPage | null>(null);
   const [openRepoPage, setOpenRepoPage] = useState<OpenRepoPage | null>(null);
   const navPage = chosenView === 'pluginPage' ? pageEntries.find((entry) => isNavPage(entry, openNavPage)) : undefined;
@@ -321,35 +361,80 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
     setOpenRepoPage(null);
     setJobsRepo(null);
     setOpenJob(null);
-  }, [pageGone]);
-  const showJob = useCallback((pluginPath: string, jobId: string, fromList: OpenJob['fromList']) => {
-    setOpenJob({ pluginPath, jobId, fromList });
-    setView('job');
-  }, []);
-  const showRepoJobs = useCallback((repoRealpath: string) => {
-    setJobsRepo(repoRealpath);
-    setView('repoJobs');
-  }, []);
+  }, [pageGone, setView]);
+  const showJob = useCallback(
+    (pluginPath: string, jobId: string, fromList: OpenJob['fromList']) => {
+      setOpenJob({ pluginPath, jobId, fromList });
+      setView('job');
+    },
+    [setView],
+  );
+  const showRepoJobs = useCallback(
+    (repoRealpath: string) => {
+      setJobsRepo(repoRealpath);
+      setView('repoJobs');
+    },
+    [setView],
+  );
   const backFromJob = useCallback(() => {
     const list = openJob?.fromList;
     setOpenJob(null);
     if (list === undefined) setView('repos');
     else if (list.repo === null) setView('jobs');
     else showRepoJobs(list.repo);
-  }, [openJob, showRepoJobs]);
+  }, [openJob, showRepoJobs, setView]);
+  const preloadedPage = useRef<PreloadedPage | null>(null);
+  // Bumped by each page an action button opens, so the page mounts afresh and
+  // reads the reply even when it is the page already shown.
+  const [pageVisit, setPageVisit] = useState(0);
   // A `nav.page` takes no repo, so this never passes one (ADR-0049 clause 14).
   const openNavPageView = useCallback(
-    (pluginPath: string, pageId: string) => api.plugins.openPage(pluginPath, pageId),
+    (pluginPath: string, pageId: string) =>
+      takePreloaded(preloadedPage, `${pluginPath}\0${pageId}`) ?? api.plugins.openPage(pluginPath, pageId),
     [api],
   );
   const openRepoPageView = useCallback(
-    (pluginPath: string, pageId: string, repoRealpath: string) => api.plugins.openPage(pluginPath, pageId, repoRealpath),
+    (pluginPath: string, pageId: string, repoRealpath: string) =>
+      takePreloaded(preloadedPage, `${pluginPath}\0${pageId}\0${repoRealpath}`) ??
+      api.plugins.openPage(pluginPath, pageId, repoRealpath),
     [api],
+  );
+  // A page action or next step asks main for its page before showing it, so
+  // a `STALE` reply can replace only the pressed button (ADR-0049 clause 14).
+  // Any other reply opens the page, which shows it without asking again,
+  // unless App navigated or another page action asked for a page while App
+  // waited. A `nav.page` opens with no repo. A `repo.page` needs
+  // the action's repo. When the repo is missing, or the plugin no longer
+  // declares the page, App returns a `STALE` reply and doesn't call main.
+  const openActionPage = useCallback(
+    async (pluginPath: string, pageId: string, repo: string | null): Promise<PluginRunResult<PluginStatus>> => {
+      const nav = pageEntries.some((entry) => isNavPage(entry, { pluginPath, pageId }));
+      if (!nav && findRepoPage(pluginState, { pluginPath, pageId }) === undefined) return MISSING_PAGE;
+      if (!nav && repo === null) return PAGE_NEEDS_REPO;
+      const request = ++navigation.current;
+      const answer = (
+        nav || repo === null ? api.plugins.openPage(pluginPath, pageId) : api.plugins.openPage(pluginPath, pageId, repo)
+      ).catch(() => PAGE_UNREACHABLE);
+      const reply = await answer;
+      if ((!reply.ok && reply.kind === 'STALE') || request !== navigation.current) return reply;
+      setPageVisit((count) => count + 1);
+      if (nav || repo === null) {
+        preloadedPage.current = { key: `${pluginPath}\0${pageId}`, answer };
+        setOpenNavPage({ pluginPath, pageId });
+        setView('pluginPage');
+      } else {
+        preloadedPage.current = { key: `${pluginPath}\0${pageId}\0${repo}`, answer };
+        setOpenRepoPage({ pluginPath, pageId, repoRealpath: repo, missing: false });
+        setView('repoPage');
+      }
+      return reply;
+    },
+    [api, pageEntries, pluginState, setView],
   );
   const backToRepos = useCallback(() => {
     setView('repos');
     setOpenRepoPage(null);
-  }, []);
+  }, [setView]);
 
   // A card action may name a `nav.page` of the same plugin (ADR-0049 clause
   // 11). Main answers `STALE` to a `nav.page` opened with a repo, so that
@@ -371,7 +456,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
       openJob: (pluginPath: string, jobId: string) => showJob(pluginPath, jobId, undefined),
       openJobList: showRepoJobs,
     }),
-    [pluginState, pageEntries, api, showJob, showRepoJobs],
+    [pluginState, pageEntries, api, showJob, showRepoJobs, setView],
   );
 
   // Settings reads the roots only on mount. Bump `rootsAdded` after a picker
@@ -382,7 +467,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
     if (roots !== null) setRootsAdded((count) => count + 1);
     return roots;
   }, [api]);
-  const openSettings = useCallback(() => setView('settings'), []);
+  const openSettings = useCallback(() => setView('settings'), [setView]);
 
   const [allowFastForward, setAllowFastForward] = useState(false);
   useEffect(() => {
@@ -547,23 +632,35 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
       {navPage !== undefined && (
         <PluginNavPage
           // A new key for another page, so its first call and result start fresh.
-          key={`${navPage.pluginPath}\0${navPage.id}`}
+          key={`${navPage.pluginPath}\0${navPage.id}\0${pageVisit}`}
           openPage={openNavPageView}
           pluginPath={navPage.pluginPath}
           pageId={navPage.id}
           title={navPage.title ?? navPage.id}
+          actionHandlers={{
+            declared: pluginState.actions.get(navPage.pluginPath),
+            runAction: api.jobs.runAction,
+            onOpenJob: (jobId) => showJob(navPage.pluginPath, jobId, undefined),
+            openPage: (pageId) => openActionPage(navPage.pluginPath, pageId, null),
+          }}
         />
       )}
       {repoPageShown && openRepoPage !== null && (
         <PluginRepoPage
           // A new key for another page or repo, so its call and result start fresh.
-          key={`${openRepoPage.pluginPath}\0${openRepoPage.pageId}\0${openRepoPage.repoRealpath}`}
+          key={`${openRepoPage.pluginPath}\0${openRepoPage.pageId}\0${openRepoPage.repoRealpath}\0${pageVisit}`}
           openPage={openRepoPage.missing ? answerMissingPage : openRepoPageView}
           pluginPath={openRepoPage.pluginPath}
           pageId={openRepoPage.pageId}
           repoRealpath={openRepoPage.repoRealpath}
           title={repoPage?.title ?? openRepoPage.pageId}
           repoName={state.entries.get(openRepoPage.repoRealpath)?.name ?? openRepoPage.repoRealpath}
+          actionHandlers={{
+            declared: pluginState.actions.get(openRepoPage.pluginPath),
+            runAction: api.jobs.runAction,
+            onOpenJob: (jobId) => showJob(openRepoPage.pluginPath, jobId, undefined),
+            openPage: (pageId) => openActionPage(openRepoPage.pluginPath, pageId, openRepoPage.repoRealpath),
+          }}
           onBack={backToRepos}
         />
       )}
@@ -596,6 +693,8 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
           needsReview={!isPluginEnabled(pluginState, openJob.pluginPath)}
           jobs={api.jobs}
           openLink={api.plugins.openLink}
+          onOpenJob={(jobId) => showJob(openJob.pluginPath, jobId, openJob.fromList)}
+          openPage={(pageId, repo) => openActionPage(openJob.pluginPath, pageId, repo)}
           onBack={backFromJob}
         />
       )}

@@ -2,13 +2,15 @@
 // and the page's view below it. The page calls `openPage` with no repo once
 // when it mounts and once per Refresh click, and never on a timer (ADR-0047
 // clause 13). The title and every value in the result came from the plugin,
-// so they render only as React text children, through PluginView or through
-// PluginErrorCard (ADR-0049 clauses 1 to 3).
+// so they render only as React text children, through PluginView,
+// PluginActionRow or PluginErrorCard (ADR-0049 clauses 1 to 3). The status's
+// actions draw as buttons above the primitives (ADR-0062 clause 7).
 
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useState } from 'react';
 import type { PluginRunResult, PluginStatus } from '../../shared/types';
 import { RefreshButton } from '../components/RefreshButton';
+import { PluginActionRow, type PluginActionHandlers } from './PluginActionRow';
 import { PluginErrorCard } from './PluginErrorCard';
 import { PluginView } from './PluginView';
 
@@ -55,9 +57,11 @@ export interface PluginNavPageProps {
   pageId: string;
   /** The page title from the plugin's `describe`, or the page id when the plugin gives no title. */
   title: string;
+  /** What the status's action buttons call. Their run targets get no repo. */
+  actionHandlers: PluginActionHandlers;
 }
 
-export function PluginNavPage({ openPage, pluginPath, pageId, title }: PluginNavPageProps) {
+export function PluginNavPage({ openPage, pluginPath, pageId, title, actionHandlers }: PluginNavPageProps) {
   const titleId = useId();
   const [refreshes, setRefreshes] = useState(0);
   // `null` while a call runs. A Refresh clears the last result, so the page
@@ -94,7 +98,16 @@ export function PluginNavPage({ openPage, pluginPath, pageId, title }: PluginNav
           Loading…
         </p>
       ) : result.ok ? (
-        <PluginView primitives={result.value.primitives} />
+        <>
+          <PluginActionRow
+            label="Page actions"
+            pluginPath={pluginPath}
+            actions={result.value.actions}
+            repo={null}
+            handlers={actionHandlers}
+          />
+          <PluginView primitives={result.value.primitives} />
+        </>
       ) : (
         <PluginErrorCard result={result} />
       )}

@@ -1,20 +1,109 @@
 // @vitest-environment jsdom
 // A plugin page draws exactly the primitives the plugin returns: given an
 // empty result, the repo page and the nav page show their own chrome and
-// nothing else, with no empty-state message (ADR-0058 clause 14).
+// nothing else, with no empty-state message (ADR-0058 clause 14). A page
+// status's actions draw as buttons above the primitives, and a `STALE` reply
+// to one of them replaces only that button (ADR-0062 clause 7).
 
-import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PluginRunResult, PluginStatus } from '../../src/shared/types';
-import { PluginNavPage } from '../../src/renderer/plugins/PluginNavPage';
+import '../../src/renderer/notes/testDom';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
+import type {
+  PluginAction,
+  PluginRunResult,
+  PluginsApi,
+  PluginStatus,
+  PluginStatusAction,
+  RepoDashboardApi,
+  RunActionRequest,
+  RunActionResult,
+  ScanEvent,
+} from '../../src/shared/types';
+import { App } from '../../src/renderer/App';
+import { PAGE_REQUEST_FAILED } from '../../src/renderer/plugins/PluginActionButton';
+import { ACTION_NOT_DECLARED, type PluginActionHandlers } from '../../src/renderer/plugins/PluginActionRow';
+import { PLUGIN_ERROR_TITLES } from '../../src/renderer/plugins/PluginErrorCard';
+import { PAGE_UNREACHABLE_MESSAGE, PluginNavPage } from '../../src/renderer/plugins/PluginNavPage';
 import { PluginRepoPage } from '../../src/renderer/plugins/PluginRepoPage';
+import { createJobsStore, JobsStoreProvider } from '../../src/renderer/store/jobsStore';
+import { createPluginStore, type EnabledPlugin } from '../../src/renderer/store/pluginStore';
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
-const EMPTY: PluginRunResult<PluginStatus> = { ok: true, value: { protocolVersion: 0, primitives: [] } };
+const PLUGIN = '/plugins/alpha';
+const REPO = '/code/app';
+type PageResult = PluginRunResult<PluginStatus>;
+
+const EMPTY: PageResult = { ok: true, value: { protocolVersion: 0, primitives: [] } };
 const settle = () => act(async () => {});
+const pending = () => new Promise<never>(() => {});
+
+const DECLARED: PluginAction[] = [
+  { id: 'ship', label: 'Ship', scope: 'repo' },
+  { id: 'lint', label: 'Lint', scope: 'repo' },
+];
+
+const status = (actions?: PluginStatusAction[]): PageResult => ({
+  ok: true,
+  value: {
+    protocolVersion: 0,
+    primitives: [{ type: 'badge', label: 'Primitive badge', tone: 'neutral' }],
+    ...(actions === undefined ? {} : { actions }),
+  },
+});
+
+const started = (jobId = 'job-9'): RunActionResult => ({
+  ok: true,
+  jobId,
+  job: { pluginPath: PLUGIN, jobId, actionId: 'ship', input: {}, repo: REPO, startedAt: '2026-12-01T00:00:00.000Z', state: 'running' },
+});
+
+interface MockHandlers extends PluginActionHandlers {
+  runAction: Mock<PluginActionHandlers['runAction']>;
+  onOpenJob: Mock<PluginActionHandlers['onOpenJob']>;
+  openPage: Mock<PluginActionHandlers['openPage']>;
+}
+
+function handlers(over: Partial<MockHandlers> = {}): MockHandlers {
+  return {
+    declared: DECLARED,
+    runAction: vi.fn(async (_request: RunActionRequest): Promise<RunActionResult> => started()),
+    onOpenJob: vi.fn(),
+    openPage: vi.fn(async (_pageId: string): Promise<PageResult> => EMPTY),
+    ...over,
+  };
+}
+
+function renderRepoPage(result: PageResult, actionHandlers = handlers()) {
+  const openPage = vi.fn().mockResolvedValue(result);
+  const store = createJobsStore(null);
+  render(
+    <JobsStoreProvider value={store}>
+      <PluginRepoPage
+        openPage={openPage}
+        pluginPath={PLUGIN}
+        pageId="overview"
+        repoRealpath={REPO}
+        title="Overview"
+        repoName="app"
+        actionHandlers={actionHandlers}
+        onBack={() => {}}
+      />
+    </JobsStoreProvider>,
+  );
+  return { openPage, store, actionHandlers };
+}
+
+function renderNavPage(result: PageResult, actionHandlers = handlers()) {
+  const openPage = vi.fn().mockResolvedValue(result);
+  render(
+    <PluginNavPage openPage={openPage} pluginPath={PLUGIN} pageId="board" title="Board" actionHandlers={actionHandlers} />,
+  );
+  return { openPage, actionHandlers };
+}
 
 /** The page's region, with the visible text of each element that holds text, in order. */
 function pageTexts(): string[] {
@@ -24,20 +113,15 @@ function pageTexts(): string[] {
     .map((element) => element.textContent!.trim());
 }
 
+const actionRow = () => screen.getByRole('group', { name: 'Page actions' });
+const rowLabels = () =>
+  [...actionRow().children].map((child) => (child.getAttribute('role') === 'group' ? `card:${child.getAttribute('aria-label')}` : child.textContent));
+const isBefore = (first: Element, second: Element) => (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+const click = (element: Element) => act(async () => void fireEvent.click(element));
+
 describe('a plugin page with no primitives', () => {
   it('the repo page shows only its Back button, title and repo name', async () => {
-    const openPage = vi.fn().mockResolvedValue(EMPTY);
-    render(
-      <PluginRepoPage
-        openPage={openPage}
-        pluginPath="/plugins/alpha"
-        pageId="overview"
-        repoRealpath="/code/app"
-        title="Overview"
-        repoName="app"
-        onBack={() => {}}
-      />,
-    );
+    const { openPage } = renderRepoPage(EMPTY);
     await settle();
     expect(openPage).toHaveBeenCalledOnce();
     expect(screen.queryByRole('status')).toBeNull();
@@ -46,12 +130,424 @@ describe('a plugin page with no primitives', () => {
   });
 
   it('the nav page shows only its title and Refresh button', async () => {
-    const openPage = vi.fn().mockResolvedValue(EMPTY);
-    render(<PluginNavPage openPage={openPage} pluginPath="/plugins/alpha" pageId="board" title="Board" />);
+    const { openPage } = renderNavPage(EMPTY);
     await settle();
     expect(openPage).toHaveBeenCalledOnce();
     expect(screen.queryByRole('status')).toBeNull();
     expect(pageTexts()).toEqual(['Board', 'Refresh']);
     expect(screen.getByRole('region').textContent).toBe('BoardRefresh');
+  });
+});
+
+describe('page status actions', () => {
+  // Eight, the schema's limit, with page targets, run targets and preset input mixed.
+  const EIGHT: PluginStatusAction[] = [
+    { label: 'One', target: { page: 'p1' } },
+    { label: 'Two', target: { run: 'ship' } },
+    { label: 'Three', target: { page: 'p3' } },
+    { label: 'Four', target: { run: 'lint', input: { strict: true } } },
+    { label: 'Five', target: { page: 'p5' } },
+    { label: 'Six', target: { run: 'ship', input: { env: 'prod' } } },
+    { label: 'Seven', target: { page: 'p7' } },
+    { label: 'Eight', target: { run: 'lint' } },
+  ];
+  const LABELS = EIGHT.map((action) => action.label);
+
+  it('draws all 8 actions of a repo.page status in output order, above the primitives', async () => {
+    renderRepoPage(status(EIGHT));
+    await settle();
+    expect(rowLabels()).toEqual(LABELS);
+    expect(within(actionRow()).getAllByRole('button').map((button) => button.textContent)).toEqual(LABELS);
+    expect(isBefore(actionRow(), screen.getByText('Primitive badge'))).toBe(true);
+  });
+
+  it('draws the actions of a nav.page status in output order, above the primitives', async () => {
+    renderNavPage(status(EIGHT.slice(0, 3)));
+    await settle();
+    expect(rowLabels()).toEqual(['One', 'Two', 'Three']);
+    expect(isBefore(actionRow(), screen.getByText('Primitive badge'))).toBe(true);
+  });
+
+  it.each([
+    ['repo', renderRepoPage],
+    ['nav', renderNavPage],
+  ] as const)('draws no action row on a %s page whose status has no actions key', async (_kind, renderPage) => {
+    renderPage(status());
+    await settle();
+    expect(screen.getByText('Primitive badge')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Page actions' })).toBeNull();
+  });
+
+  it('draws a hostile label as text, not markup', async () => {
+    renderRepoPage(status([{ label: '<img src=x onerror=alert(1)>', target: { page: 'p1' } }]));
+    await settle();
+    expect(within(actionRow()).getByRole('button').textContent).toBe('<img src=x onerror=alert(1)>');
+    expect(actionRow().querySelector('img')).toBeNull();
+  });
+
+  it('opens a page target through openPage with its page id, and a run target through runAction with the repo', async () => {
+    const { actionHandlers } = renderRepoPage(status(EIGHT));
+    await settle();
+    await click(within(actionRow()).getByRole('button', { name: 'Three' }));
+    expect(actionHandlers.openPage.mock.calls).toEqual([['p3']]);
+    await click(within(actionRow()).getByRole('button', { name: 'Two' }));
+    expect(actionHandlers.runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: {} }]]);
+  });
+
+  it("passes a run target's preset input to the button, which sends it as presetInput", async () => {
+    const { actionHandlers } = renderRepoPage(status(EIGHT));
+    await settle();
+    await click(within(actionRow()).getByRole('button', { name: 'Four' }));
+    expect(actionHandlers.runAction.mock.calls).toEqual([
+      [{ pluginPath: PLUGIN, actionId: 'lint', repo: REPO, input: {}, presetInput: { strict: true } }],
+    ]);
+  });
+
+  it('runs a nav page run target with no repo', async () => {
+    const { actionHandlers } = renderNavPage(status([{ label: 'Go', target: { run: 'ship' } }]));
+    await settle();
+    await click(within(actionRow()).getByRole('button', { name: 'Go' }));
+    expect(actionHandlers.runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'ship', repo: null, input: {} }]]);
+  });
+
+  const THREE: PluginStatusAction[] = [
+    { label: 'Details', target: { page: 'detail' } },
+    { label: 'Ship', target: { run: 'ship' } },
+    { label: 'Lint', target: { run: 'lint' } },
+  ];
+
+  it('swaps only the pressed button for the error card when its run request returns STALE, and starts nothing', async () => {
+    const stale: RunActionResult = { ok: false, kind: 'STALE', message: 'The action is <b>gone</b>.' };
+    const actionHandlers = handlers({ runAction: vi.fn(async () => stale) });
+    const { store } = renderRepoPage(status(THREE), actionHandlers);
+    await settle();
+    await click(within(actionRow()).getByRole('button', { name: 'Ship' }));
+
+    expect(actionHandlers.runAction).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(store.getState().jobs.size).toBe(0);
+    expect(rowLabels()).toEqual(['Details', `card:${PLUGIN_ERROR_TITLES.STALE}`, 'Lint']);
+    const card = within(actionRow()).getByRole('group', { name: PLUGIN_ERROR_TITLES.STALE });
+    expect(within(card).getByText('The action is <b>gone</b>.')).toBeTruthy();
+    expect(actionHandlers.openPage).not.toHaveBeenCalled();
+  });
+
+  it('swaps only the pressed button for the error card when its page request returns STALE', async () => {
+    const stale: PageResult = { ok: false, kind: 'STALE', message: 'No such page.', stderr: '' };
+    const actionHandlers = handlers({ openPage: vi.fn(async () => stale) });
+    renderRepoPage(status(THREE), actionHandlers);
+    await settle();
+    await click(within(actionRow()).getByRole('button', { name: 'Details' }));
+    expect(rowLabels()).toEqual([`card:${PLUGIN_ERROR_TITLES.STALE}`, 'Ship', 'Lint']);
+    expect(screen.getByText('No such page.')).toBeTruthy();
+    expect(actionHandlers.runAction).not.toHaveBeenCalled();
+  });
+
+  it('keeps a page button when its page request returns another failure, since the page shows that one', async () => {
+    const failed: PageResult = { ok: false, kind: 'EXIT', message: 'exit 1', stderr: '' };
+    const actionHandlers = handlers({ openPage: vi.fn(async () => failed) });
+    renderRepoPage(status(THREE), actionHandlers);
+    await settle();
+    await click(within(actionRow()).getByRole('button', { name: 'Details' }));
+    expect(rowLabels()).toEqual(['Details', 'Ship', 'Lint']);
+  });
+
+  it('shows a fixed error card in place of a page button whose request rejects', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const actionHandlers = handlers({ openPage: vi.fn(async () => Promise.reject(new Error('<b>ipc</b>'))) });
+    renderRepoPage(status(THREE), actionHandlers);
+    await settle();
+    await click(within(actionRow()).getByRole('button', { name: 'Details' }));
+    expect(rowLabels()).toEqual([`card:${PLUGIN_ERROR_TITLES[PAGE_REQUEST_FAILED.kind]}`, 'Ship', 'Lint']);
+    expect(screen.getByText(PAGE_REQUEST_FAILED.message)).toBeTruthy();
+    expect(screen.queryByText('<b>ipc</b>')).toBeNull();
+  });
+
+  it('asks for a page once when its button is pressed twice before the reply', async () => {
+    const actionHandlers = handlers({ openPage: vi.fn(pending) });
+    renderRepoPage(status(THREE), actionHandlers);
+    await settle();
+    const details = within(actionRow()).getByRole('button', { name: 'Details' });
+    await act(async () => {
+      fireEvent.click(details);
+      fireEvent.click(details);
+    });
+    expect(actionHandlers.openPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a STALE card in place of a run target the latest describe no longer declares', async () => {
+    renderRepoPage(status(THREE), handlers({ declared: [DECLARED[0]!] }));
+    await settle();
+    expect(rowLabels()).toEqual(['Details', 'Ship', `card:${PLUGIN_ERROR_TITLES.STALE}`]);
+    expect(screen.getByText(ACTION_NOT_DECLARED.message)).toBeTruthy();
+  });
+});
+
+describe('App page action wiring', () => {
+  const NAV: EnabledPlugin = {
+    path: PLUGIN,
+    contributions: [
+      { kind: 'nav.page', id: 'board', title: 'Board', view: 'board' },
+      { kind: 'nav.page', id: 'other', title: 'Other board', view: 'other' },
+      { kind: 'repo.card', id: 'card', view: 'card' },
+      { kind: 'repo.page', id: 'detail', title: 'Detail', view: 'detail' },
+    ],
+    actions: [
+      { id: 'sync', label: 'Sync all', scope: 'none' },
+      { id: 'ship', label: 'Ship', scope: 'repo' },
+    ],
+  };
+
+  /**
+   * Replies by `pageId` or `pageId@repo`, used in order. An `Error` rejects, a
+   * promise answers when it settles, and past the end the call never answers.
+   */
+  async function renderApp(pages: Record<string, (PageResult | Error | Promise<PageResult>)[]>) {
+    const replies = new Map(Object.entries(pages).map(([key, list]) => [key, [...list]]));
+    const openPage = vi.fn<PluginsApi['openPage']>(async (_path, pageId, repo) => {
+      const reply = replies.get(`${pageId}${repo === undefined ? '' : `@${repo}`}`)?.shift();
+      if (reply instanceof Error) throw reply;
+      return reply ?? pending();
+    });
+    const runAction = vi.fn<RepoDashboardApi['jobs']['runAction']>(async () => started());
+    let send: (event: ScanEvent) => void = () => {};
+    const plugins: Partial<PluginsApi> = {
+      list: async () => [],
+      summaries: async () => [],
+      openPage,
+      onCardResult: () => () => {},
+    };
+    const jobs: Partial<RepoDashboardApi['jobs']> = {
+      runAction,
+      listJobs: async () => [],
+      setVisibleJobs: async () => {},
+      onJobUpdate: () => () => {},
+      openJob: pending,
+    };
+    const answers: Partial<RepoDashboardApi> = {
+      onScanEvent: (listener) => {
+        send = listener;
+        return () => {};
+      },
+      onHostCounts: () => () => {},
+      startScan: () => {},
+      getShowHostCounts: async () => false,
+      listGroups: async () => ({ groups: [], members: [] }),
+      getListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
+      updateListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
+      plugins: new Proxy(plugins as PluginsApi, { get: (target, name) => Reflect.get(target, name) ?? pending }),
+      jobs: jobs as RepoDashboardApi['jobs'],
+    };
+    const api = new Proxy({} as RepoDashboardApi, { get: (_target, name) => Reflect.get(answers, name) ?? pending });
+    const store = createPluginStore();
+    store.setContributions([NAV]);
+    render(<App api={api} plugins={store} />);
+    await act(async () => {
+      send({ type: 'scanStarted', roots: ['/code'], scanId: 1 });
+      send({ type: 'repoFound', id: REPO, name: 'app', path: REPO, realpath: REPO, displayPath: REPO, maybeWorktree: false });
+      send({
+        type: 'repoDetails',
+        scanId: 1,
+        id: REPO,
+        details: {
+          head: { kind: 'branch', name: 'main' },
+          changes: { staged: 0, modified: 0, untracked: 0 },
+          upstream: null,
+          lastCommit: null,
+          remoteUrl: null,
+          webPageUrl: null,
+          normalizedRemoteUrl: null,
+          worktrees: [],
+          projectTypes: [],
+        },
+      });
+      send({ type: 'scanFinished' });
+    });
+    await settle();
+    return { openPage, runAction, store };
+  }
+
+  const pageNav = () => within(screen.getByRole('navigation', { name: 'Plugin pages' }));
+  const heading = () => screen.getByRole('heading', { level: 2 }).textContent;
+
+  it('keeps a STALE page action in place, and opens another page with one request', async () => {
+    const { openPage, runAction } = await renderApp({
+      board: [
+        status([
+          { label: 'Gone', target: { page: 'other' } },
+          { label: 'Other', target: { page: 'other' } },
+          { label: 'Sync', target: { run: 'sync' } },
+        ]),
+      ],
+      other: [
+        { ok: false, kind: 'STALE', message: 'Re-described.', stderr: '' },
+        status([{ label: 'Back to board', target: { page: 'board' } }]),
+      ],
+    });
+    await click(pageNav().getByRole('button', { name: 'Board' }));
+    expect(openPage.mock.calls).toEqual([[PLUGIN, 'board']]);
+
+    await click(within(actionRow()).getByRole('button', { name: 'Gone' }));
+    expect(heading()).toBe('Board');
+    expect(rowLabels()).toEqual([`card:${PLUGIN_ERROR_TITLES.STALE}`, 'Other', 'Sync']);
+
+    await click(within(actionRow()).getByRole('button', { name: 'Sync' }));
+    expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'sync', repo: null, input: {} }]]);
+
+    await click(within(actionRow()).getByRole('button', { name: 'Other' }));
+    expect(heading()).toBe('Other board');
+    expect(rowLabels()).toEqual(['Back to board']);
+    // The page reuses the reply its button asked for.
+    expect(openPage.mock.calls).toEqual([
+      [PLUGIN, 'board'],
+      [PLUGIN, 'other'],
+      [PLUGIN, 'other'],
+    ]);
+
+    // The reply is used once, so Refresh asks main again.
+    await click(within(screen.getByRole('toolbar', { name: 'Plugin page' })).getByRole('button', { name: 'Refresh' }));
+    expect(openPage.mock.calls.at(-1)).toEqual([PLUGIN, 'other']);
+    expect(openPage).toHaveBeenCalledTimes(4);
+  });
+
+  it('opens the page with a fixed error card when its request rejects', async () => {
+    const { openPage } = await renderApp({
+      board: [status([{ label: 'Other', target: { page: 'other' } }])],
+      other: [new Error('<b>ipc</b>')],
+    });
+    await click(pageNav().getByRole('button', { name: 'Board' }));
+    await click(within(actionRow()).getByRole('button', { name: 'Other' }));
+    expect(heading()).toBe('Other board');
+    expect(screen.getByText(PAGE_UNREACHABLE_MESSAGE)).toBeTruthy();
+    expect(screen.queryByText('<b>ipc</b>')).toBeNull();
+    expect(openPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens the page with the error card when its request returns a failure other than STALE, asking main once', async () => {
+    const { openPage } = await renderApp({
+      board: [status([{ label: 'Other', target: { page: 'other' } }])],
+      other: [{ ok: false, kind: 'EXIT', message: 'The plugin exited with code 3.', stderr: '' }],
+    });
+    await click(pageNav().getByRole('button', { name: 'Board' }));
+    await click(within(actionRow()).getByRole('button', { name: 'Other' }));
+    expect(heading()).toBe('Other board');
+    const card = screen.getByRole('group', { name: PLUGIN_ERROR_TITLES.EXIT });
+    expect(within(card).getByText('The plugin exited with code 3.')).toBeTruthy();
+    expect(openPage.mock.calls).toEqual([
+      [PLUGIN, 'board'],
+      [PLUGIN, 'other'],
+    ]);
+  });
+
+  const viewTab = (name: string) => within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name });
+  it.each([
+    {
+      move: 'the Repos tab',
+      press: () => click(viewTab('Repos')),
+      shown: () => expect(viewTab('Repos').getAttribute('aria-current')).toBe('page'),
+    },
+    {
+      move: "the page's own nav entry",
+      press: () => click(pageNav().getByRole('button', { name: 'Board' })),
+      shown: () => expect(heading()).toBe('Board'),
+    },
+    {
+      move: 'another page action',
+      press: () => click(within(actionRow()).getByRole('button', { name: 'Board again' })),
+      shown: () => expect(rowLabels()).toEqual(['Fresh']),
+    },
+  ])("doesn't open the page when its reply arrives after the user pressed $move", async ({ press, shown }) => {
+    let answer: (reply: PageResult) => void = () => {};
+    const late = new Promise<PageResult>((resolve) => (answer = resolve));
+    const { openPage } = await renderApp({
+      board: [
+        status([
+          { label: 'Other', target: { page: 'other' } },
+          { label: 'Board again', target: { page: 'board' } },
+        ]),
+        status([{ label: 'Fresh', target: { page: 'other' } }]),
+      ],
+      other: [late],
+    });
+    await click(pageNav().getByRole('button', { name: 'Board' }));
+    await click(within(actionRow()).getByRole('button', { name: 'Other' }));
+    await press();
+    shown();
+    const calls = openPage.mock.calls.length;
+
+    await act(async () => answer(status([{ label: 'Late', target: { page: 'board' } }])));
+    shown();
+    expect(screen.queryByRole('heading', { name: 'Other board' })).toBeNull();
+    expect(screen.queryByText('Late')).toBeNull();
+    expect(openPage).toHaveBeenCalledTimes(calls);
+  });
+
+  it("opens a repo page action's repo.page with the page's repo, even when it is the page already shown", async () => {
+    const { openPage, store } = await renderApp({
+      [`detail@${REPO}`]: [
+        status([{ label: 'Self', target: { page: 'detail' } }]),
+        status([{ label: 'Again', target: { page: 'detail' } }]),
+      ],
+    });
+    act(() =>
+      store.applyResult({
+        scanId: 1,
+        pluginPath: PLUGIN,
+        viewId: 'card',
+        repoRealpath: REPO,
+        result: { ok: true, value: { protocolVersion: 0, primitives: [], actions: [{ label: 'Open detail', target: { page: 'detail' } }] } },
+      }),
+    );
+    await click(within(screen.getByTestId('plugin-card-slot')).getByRole('button', { name: 'Open detail' }));
+    expect(heading()).toBe('Detail');
+
+    // A page that opens itself mounts again and shows the new reply.
+    await click(within(actionRow()).getByRole('button', { name: 'Self' }));
+    expect(rowLabels()).toEqual(['Again']);
+    expect(openPage.mock.calls).toEqual([
+      [PLUGIN, 'detail', REPO],
+      [PLUGIN, 'detail', REPO],
+    ]);
+  });
+
+  it('opens a nav.page target from a repo page with no repo', async () => {
+    const { openPage, store } = await renderApp({
+      [`detail@${REPO}`]: [status([{ label: 'Board', target: { page: 'board' } }])],
+      board: [status()],
+    });
+    act(() =>
+      store.applyResult({
+        scanId: 1,
+        pluginPath: PLUGIN,
+        viewId: 'card',
+        repoRealpath: REPO,
+        result: { ok: true, value: { protocolVersion: 0, primitives: [], actions: [{ label: 'Open detail', target: { page: 'detail' } }] } },
+      }),
+    );
+    await click(within(screen.getByTestId('plugin-card-slot')).getByRole('button', { name: 'Open detail' }));
+    await click(within(actionRow()).getByRole('button', { name: 'Board' }));
+    expect(heading()).toBe('Board');
+    expect(openPage.mock.calls).toEqual([
+      [PLUGIN, 'detail', REPO],
+      [PLUGIN, 'board'],
+    ]);
+  });
+
+  it('answers STALE without asking main for a page the plugin no longer declares, or a repo.page from a nav page', async () => {
+    const { openPage } = await renderApp({
+      board: [
+        status([
+          { label: 'Missing', target: { page: 'nowhere' } },
+          { label: 'Detail', target: { page: 'detail' } },
+        ]),
+      ],
+    });
+    await click(pageNav().getByRole('button', { name: 'Board' }));
+    await click(within(actionRow()).getByRole('button', { name: 'Missing' }));
+    await click(within(actionRow()).getByRole('button', { name: 'Detail' }));
+    expect(rowLabels()).toEqual([`card:${PLUGIN_ERROR_TITLES.STALE}`, `card:${PLUGIN_ERROR_TITLES.STALE}`]);
+    expect(screen.getByText("The plugin's latest describe declares no such page.")).toBeTruthy();
+    expect(screen.getByText('This page shows one repo, and the action that opens it has none.')).toBeTruthy();
+    expect(openPage.mock.calls).toEqual([[PLUGIN, 'board']]);
   });
 });

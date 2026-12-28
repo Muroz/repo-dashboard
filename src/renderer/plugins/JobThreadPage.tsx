@@ -1,8 +1,8 @@
 // One job's page, which App shows in place of the repo list. It builds the
 // job's thread from the events the jobs store holds: each `message` event's
 // message, each decision at its `seq` with the user's accepted answer, a
-// progress block while the job runs, and the outcome and
-// summary last. Above the thread it shows the record's action, input, state
+// progress block while the job runs, then the outcome and summary, and under
+// them the `done` event's next steps as buttons (ADR-0062 clause 7). Above the thread it shows the record's action, input, state
 // and start time, so a job with no events this session still shows what
 // `jobs.json` holds (ADR-0056 clause 3).
 //
@@ -32,7 +32,10 @@ import type {
   PluginDecision,
   PluginJobState,
   PluginJobsApi,
+  PluginRunResult,
   PluginsApi,
+  PluginStatus,
+  PluginStatusAction,
 } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
 import {
@@ -49,6 +52,7 @@ import {
 } from '../store/jobsStore';
 import { Badge } from './Badge';
 import { answerFailureCard } from './DecisionBlock';
+import { PluginActionRow, type PluginActionHandlers } from './PluginActionRow';
 import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
 import type { PluginViewJob } from './PluginView';
 import { ProgressBlock } from './ProgressBlock';
@@ -109,6 +113,12 @@ export interface JobThreadView {
   progress: { phase: string; fraction: number | undefined; lines: string[] } | null;
   /** Whether the job's `done` event has arrived. */
   done: boolean;
+  /**
+   * The next steps of the job's `done` event. Only main's in-memory events
+   * carry them, never `jobs.json`, so a job that finished in an earlier
+   * session has none.
+   */
+  nextSteps: PluginStatusAction[] | undefined;
 }
 
 // Main checked the event against the version 1 schema; this shallow check only
@@ -168,6 +178,7 @@ export function buildJobThread(entry: JobEntry): JobThreadView {
   let fraction: number | undefined;
   const lines: string[] = [];
   let done = false;
+  let nextSteps: PluginStatusAction[] | undefined;
   for (const event of entry.events) {
     placeBefore(event.seq);
     switch (event.kind) {
@@ -190,6 +201,7 @@ export function buildJobThread(entry: JobEntry): JobThreadView {
         break;
       case 'done':
         done = true;
+        nextSteps = event.nextSteps;
         break;
     }
   }
@@ -202,6 +214,7 @@ export function buildJobThread(entry: JobEntry): JobThreadView {
     thread: { type: 'thread', id: jobId, acceptsText: false, messages },
     progress: isActive(state) && !done ? { phase: phase ?? JOB_STATE_LABELS[state], fraction, lines } : null,
     done,
+    nextSteps,
   };
 }
 
@@ -295,16 +308,34 @@ export interface JobThreadPageProps {
   /** True when the job's plugin is not enabled (ADR-0056 clause 6). */
   needsReview: boolean;
   /** `window.repoDashboard.jobs`. */
-  jobs: Pick<PluginJobsApi, 'openJob' | 'answer' | 'cancel' | 'message'>;
+  jobs: Pick<PluginJobsApi, 'openJob' | 'answer' | 'cancel' | 'message' | 'runAction'>;
   /** `window.repoDashboard.plugins.openLink`. */
   openLink: PluginsApi['openLink'];
+  /** Opens another job of the same plugin, from a next step's Open control. */
+  onOpenJob(jobId: string): void;
+  /**
+   * Asks main for a page of the same plugin, for a next step's page target,
+   * with the job's repo or `null`. Unless the reply is `STALE`, the caller
+   * also shows the page.
+   */
+  openPage(pageId: string, repo: string | null): Promise<PluginRunResult<PluginStatus>>;
   onBack(): void;
 }
 
 const noSubscribe = (): (() => void) => () => {};
 const noJobs = (): JobsState => initialJobsState;
 
-export function JobThreadPage({ pluginPath, jobId, actions, needsReview, jobs, openLink, onBack }: JobThreadPageProps) {
+export function JobThreadPage({
+  pluginPath,
+  jobId,
+  actions,
+  needsReview,
+  jobs,
+  openLink,
+  onOpenJob,
+  openPage,
+  onBack,
+}: JobThreadPageProps) {
   const titleId = useId();
   const store = useJobsStore();
   const jobsState = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getState ?? noJobs);
@@ -363,6 +394,12 @@ export function JobThreadPage({ pluginPath, jobId, actions, needsReview, jobs, o
             needsReview={needsReview}
             jobs={needsReview ? HELD_JOBS : jobs}
             openLink={needsReview ? heldLink : openLink}
+            handlers={{
+              declared: actions,
+              runAction: jobs.runAction,
+              onOpenJob,
+              openPage: (pageId) => openPage(pageId, entry.job.repo),
+            }}
           />
         )
       )}
@@ -394,11 +431,12 @@ interface JobThreadProps {
   needsReview: boolean;
   jobs: PluginViewJob['jobs'];
   openLink: PluginsApi['openLink'];
+  handlers: PluginActionHandlers;
 }
 
-function JobThread({ entry, cancellable, needsReview, jobs, openLink }: JobThreadProps) {
-  const { thread, progress, done } = buildJobThread(entry);
-  const { pluginPath, jobId, state, outcome, summary } = entry.job;
+function JobThread({ entry, cancellable, needsReview, jobs, openLink, handlers }: JobThreadProps) {
+  const { thread, progress, done, nextSteps } = buildJobThread(entry);
+  const { pluginPath, jobId, state, outcome, summary, repo } = entry.job;
   const job: PluginViewJob = { pluginPath, jobId, state, done, cancellable, jobs, openLink };
   const finished = isFinishedState(state) || done;
   return (
@@ -428,6 +466,10 @@ function JobThread({ entry, cancellable, needsReview, jobs, openLink }: JobThrea
           )}
           {summary !== undefined && <p {...stylex.props(styles.summaryText)}>{summary}</p>}
         </section>
+      )}
+      {/* A plugin that needs review gets no calls, so its next steps stay hidden. */}
+      {!needsReview && (
+        <PluginActionRow label="Next steps" pluginPath={pluginPath} actions={nextSteps} repo={repo} handlers={handlers} />
       )}
     </>
   );

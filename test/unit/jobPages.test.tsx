@@ -16,7 +16,9 @@ import type {
   PluginJobEvent,
   PluginJobRecord,
   PluginJobsApi,
+  PluginRunResult,
   PluginsApi,
+  PluginStatus,
   RepoDashboardApi,
   ScanEvent,
 } from '../../src/shared/types';
@@ -287,14 +289,20 @@ function showThread({
   api = jobsApi(),
   needsReview = false,
   strict = false,
+  openPage = vi.fn(async (_pageId: string, _repo: string | null): Promise<PluginRunResult<PluginStatus>> => ({
+    ok: true,
+    value: { protocolVersion: 0, primitives: [] },
+  })),
 }: {
   state: JobsState;
   api?: JobsMock;
   needsReview?: boolean;
   strict?: boolean;
+  openPage?: Mock<(pageId: string, repo: string | null) => Promise<PluginRunResult<PluginStatus>>>;
 }) {
   const store = storeWith(api, state);
   const openLink = vi.fn<PluginsApi['openLink']>(async () => ({ ok: true }));
+  const onOpenJob = vi.fn();
   const page = (
     <JobThreadPage
       {...KEY}
@@ -302,11 +310,13 @@ function showThread({
       needsReview={needsReview}
       jobs={api}
       openLink={openLink}
+      onOpenJob={onOpenJob}
+      openPage={openPage}
       onBack={vi.fn()}
     />
   );
   const result = render(provide(store, strict ? <StrictMode>{page}</StrictMode> : page));
-  return { ...result, api, store, openLink };
+  return { ...result, api, store, openLink, onOpenJob, openPage };
 }
 
 const messageItems = () => [...screen.getByRole('list', { name: 'Messages' }).children] as HTMLElement[];
@@ -459,6 +469,103 @@ describe('JobThreadPage with no events', () => {
   });
 });
 
+describe('JobThreadPage next steps', () => {
+  const STEPS = [
+    { label: 'See detail', target: { page: 'detail' } },
+    { label: 'Build again', target: { run: 'build' } },
+    { label: 'Build dev', target: { run: 'build', input: { branch: 'dev' } } },
+  ];
+  const DONE_WITH_STEPS = event(6, 'done', { outcome: 'done', summary: 'All built.', nextSteps: STEPS });
+  const steps = () => screen.queryByRole('group', { name: 'Next steps' });
+
+  it("draws a live done event's next steps in order under the outcome and summary", async () => {
+    const running = record('job-1', { state: 'running' });
+    const { api, openPage } = showThread({ state: stateWith(running, [EVENTS[0]!, DONE_WITH_STEPS], 'done') });
+    await settle();
+    const outcome = screen.getByRole('region', { name: 'Outcome' });
+    expect(within(outcome).getByText('All built.')).toBeTruthy();
+    expect(within(steps()!).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'See detail',
+      'Build again',
+      'Build dev',
+    ]);
+    expect(outcome.compareDocumentPosition(steps()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await act(async () => void fireEvent.click(within(steps()!).getByRole('button', { name: 'See detail' })));
+    expect(openPage.mock.calls).toEqual([['detail', REPO]]);
+    await act(async () => void fireEvent.click(within(steps()!).getByRole('button', { name: 'Build dev' })));
+    expect(api.runAction.mock.calls).toEqual([
+      [{ pluginPath: PLUGIN, actionId: 'build', repo: REPO, input: {}, presetInput: { branch: 'dev' } }],
+    ]);
+  });
+
+  it("draws the next steps of a done event that main's openJob reply holds from this session", async () => {
+    const done = record('job-1', { state: 'done' });
+    const api = jobsApi({ openJob: vi.fn(async (): Promise<OpenJobResult> => ({ ok: true, job: done, events: [DONE_WITH_STEPS] })) });
+    showThread({ state: initialJobsState, api });
+    await settle();
+    expect(within(steps()!).getAllByRole('button')).toHaveLength(3);
+  });
+
+  it('opens a no-repo job page target with no repo', async () => {
+    const free = record('job-1', { state: 'running', repo: null, actionId: 'sync' });
+    const { openPage } = showThread({ state: stateWith(free, [DONE_WITH_STEPS], 'done') });
+    await settle();
+    await act(async () => void fireEvent.click(within(steps()!).getByRole('button', { name: 'See detail' })));
+    expect(openPage.mock.calls).toEqual([['detail', null]]);
+  });
+
+  it('draws no next-step buttons for a job that finished in an earlier session', async () => {
+    const finished = record('job-1', { state: 'done', outcome: 'done', summary: 'All built.' });
+    const api = jobsApi({ openJob: vi.fn(async (): Promise<OpenJobResult> => ({ ok: true, job: finished, events: [] })) });
+    showThread({ state: stateWith(finished), api });
+    await settle();
+    expect(screen.getByRole('region', { name: 'Outcome' })).toBeTruthy();
+    expect(steps()).toBeNull();
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Back']);
+  });
+
+  it('draws no next-step buttons for a done event without next steps', async () => {
+    showThread({ state: stateWith(record('job-1'), [DONE], 'done') });
+    await settle();
+    expect(steps()).toBeNull();
+  });
+
+  it.each([
+    { target: 'page', label: 'See detail', shown: ['card', 'Build again', 'Build dev'] },
+    { target: 'run', label: 'Build again', shown: ['See detail', 'card', 'Build dev'] },
+  ])(
+    'swaps only a next step with a $target target for the error card when its request returns STALE, and starts nothing',
+    async ({ label, shown }) => {
+      const stale = { ok: false as const, kind: 'STALE' as const, message: 'The <b>step</b> is gone.' };
+      const api = jobsApi({ runAction: vi.fn(async () => stale) });
+      const openPage = vi.fn(async (): Promise<PluginRunResult<PluginStatus>> => ({ ...stale, stderr: '' }));
+      const running = record('job-1', { state: 'running' });
+      const { store, onOpenJob } = showThread({ state: stateWith(running, [DONE_WITH_STEPS], 'done'), api, openPage });
+      await settle();
+      const jobsBefore = store.getState().jobs.size;
+      await act(async () => void fireEvent.click(within(steps()!).getByRole('button', { name: label })));
+
+      const children = [...steps()!.children].map((child) =>
+        child.getAttribute('aria-label') === PLUGIN_ERROR_TITLES.STALE ? 'card' : child.textContent,
+      );
+      expect(children).toEqual(shown);
+      expect(within(steps()!).getByText('The <b>step</b> is gone.')).toBeTruthy();
+      expect(openPage.mock.calls.length + api.runAction.mock.calls.length).toBe(1);
+      expect(onOpenJob).not.toHaveBeenCalled();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(store.getState().jobs.size).toBe(jobsBefore);
+    },
+  );
+
+  it("draws no next-step buttons for a disabled plugin's job", async () => {
+    showThread({ state: stateWith(record('job-1'), [DONE_WITH_STEPS], 'done'), needsReview: true });
+    await settle();
+    expect(screen.getByRole('region', { name: 'Outcome' })).toBeTruthy();
+    expect(steps()).toBeNull();
+  });
+});
+
 describe('JobThreadPage failures', () => {
   it('shows a STALE openJob reply as an error card in place of the thread', async () => {
     const api = jobsApi({
@@ -543,10 +650,12 @@ describe('App job entry points', () => {
     enabled,
     records,
     jobsOver = {},
+    pluginsOver = {},
   }: {
     enabled: EnabledPlugin[];
     records: PluginJobRecord[];
     jobsOver?: Partial<JobsMocks>;
+    pluginsOver?: Partial<PluginsApi>;
   }) {
     let send: (event: ScanEvent) => void = () => {};
     const jobs = jobsApi({ listJobs: vi.fn(async () => records), ...jobsOver });
@@ -561,7 +670,7 @@ describe('App job entry points', () => {
       listGroups: async () => ({ groups: [], members: [] }),
       getListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
       updateListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
-      plugins: basePlugins,
+      plugins: { ...basePlugins, ...pluginsOver },
       jobs,
     };
     const api = new Proxy({} as RepoDashboardApi, { get: (_target, name) => Reflect.get(answers, name) ?? pending });
@@ -700,6 +809,46 @@ describe('App job entry points', () => {
     expect(screen.queryByRole('region', { name: 'Thread' })).toBeNull();
     expect(screen.queryAllByTestId('job-row')).toEqual([]);
     expect(listHidden()).toBe(false);
+  });
+
+  it("opens a next step's page with the job's repo, and a next step's Open control opens that job", async () => {
+    const finished = record('job-1', { state: 'done' });
+    const nextSteps = [
+      { label: 'See detail', target: { page: 'detail' } },
+      { label: 'Build again', target: { run: 'build' } },
+    ];
+    const openPage = vi.fn<PluginsApi['openPage']>(async () => ({
+      ok: true,
+      value: { protocolVersion: 0, primitives: [badge('Detail body')] },
+    }));
+    const { jobs } = await renderApp({
+      enabled: [{ ...FLOW, contributions: [{ kind: 'repo.page', id: 'detail', title: 'Detail', view: 'detail' }] }],
+      records: [finished],
+      jobsOver: {
+        openJob: vi.fn(async (): Promise<OpenJobResult> => ({
+          ok: true,
+          job: finished,
+          events: [event(1, 'done', { outcome: 'done', nextSteps })],
+        })),
+        runAction: vi.fn(async () => ({ ok: false as const, kind: 'DUPLICATE' as const, jobId: 'job-2', message: 'Running.' })),
+      },
+      pluginsOver: { openPage },
+    });
+    await act(async () => void fireEvent.click(slotJobs()!));
+    await act(async () => void fireEvent.click(within(screen.getByTestId('job-row')).getByRole('button')));
+    const steps = () => screen.getByRole('group', { name: 'Next steps' });
+
+    await act(async () => void fireEvent.click(within(steps()).getByRole('button', { name: 'Build again' })));
+    await act(async () => void fireEvent.click(within(steps()).getByRole('button', { name: 'Open Build' })));
+    expect(jobs.openJob.mock.calls).toEqual([[KEY], [{ pluginPath: PLUGIN, jobId: 'job-2' }]]);
+
+    await back();
+    await act(async () => void fireEvent.click(within(screen.getByTestId('job-row')).getByRole('button')));
+    await act(async () => void fireEvent.click(within(steps()).getByRole('button', { name: 'See detail' })));
+    expect(screen.getByRole('heading', { level: 2, name: 'Detail' })).toBeTruthy();
+    expect(screen.getByText('Detail body')).toBeTruthy();
+    // The page shows the reply its button asked for, without asking again.
+    expect(openPage.mock.calls).toEqual([[PLUGIN, 'detail', REPO]]);
   });
 
   it('replaces the Jobs page with the repo list once its plugin is disabled and no no-repo record exists', async () => {

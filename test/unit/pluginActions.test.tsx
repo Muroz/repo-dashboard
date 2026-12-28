@@ -4,7 +4,12 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pluginContributions } from '../../src/main/plugins/pluginIpc';
-import { activeJobFor, PluginActionButton, type PluginActionDescriptor } from '../../src/renderer/plugins/PluginActionButton';
+import {
+  activeJobFor,
+  PAGE_REQUEST_FAILED,
+  PluginActionButton,
+  type PluginActionDescriptor,
+} from '../../src/renderer/plugins/PluginActionButton';
 import { PluginCardProvider, PluginCardSlot } from '../../src/renderer/plugins/PluginCardSlot';
 import {
   createJobsStore,
@@ -27,6 +32,7 @@ import type {
   PluginJobState,
   PluginJobUpdate,
   PluginRecord,
+  PluginRunResult,
   PluginStatus,
   RunActionRequest,
   RunActionResult,
@@ -169,6 +175,106 @@ describe('pressing an action with a confirmation and inputs', () => {
     expect(runAction).toHaveBeenCalledTimes(1);
     await act(async () => answer(started()));
     expect(runAction).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a run target with preset input', () => {
+  it('sends the preset input as presetInput, apart from the form values, and leaves it out when there is none', async () => {
+    const runAction = vi.fn(async (_request: RunActionRequest) => started());
+    const { rerender } = render(
+      <PluginActionButton
+        pluginPath={PLUGIN}
+        action={FULL}
+        repo={REPO}
+        runAction={runAction}
+        onOpenJob={() => {}}
+        presetInput={{ count: 5, note: 'preset <b>note</b>' }}
+      />,
+    );
+    await press('Ship it');
+    await press('Continue');
+    fillForm();
+    await press('Run');
+    expect(runAction.mock.calls).toEqual([
+      [
+        {
+          pluginPath: PLUGIN,
+          actionId: 'ship',
+          repo: REPO,
+          input: { note: 'v2', count: 3, dry: true },
+          presetInput: { count: 5, note: 'preset <b>note</b>' },
+        },
+      ],
+    ]);
+
+    rerender(<PluginActionButton pluginPath={PLUGIN} action={{ id: 'ship', label: 'Ship it' }} repo={REPO} runAction={runAction} onOpenJob={() => {}} />);
+    await press('Ship it');
+    expect(runAction.mock.calls[1]).toEqual([{ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: {} }]);
+    expect(Object.hasOwn(runAction.mock.calls[1]![0], 'presetInput')).toBe(false);
+  });
+
+  it('hands a STALE reply to onStale and closes the dialog, when the caller gives onStale', async () => {
+    const onStale = vi.fn();
+    const runAction = vi.fn(async (): Promise<RunActionResult> => ({ ok: false, kind: 'STALE', message: 'Gone.' }));
+    render(
+      <PluginActionButton
+        pluginPath={PLUGIN}
+        action={{ id: 'ship', label: 'Ship it', confirm: 'Sure?' }}
+        repo={REPO}
+        runAction={runAction}
+        onOpenJob={() => {}}
+        onStale={onStale}
+      />,
+    );
+    await press('Ship it');
+    await press('Run');
+    expect(onStale.mock.calls).toEqual([[{ ok: false, kind: 'STALE', message: 'Gone.', stderr: '' }]]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each(['NEEDS_REVIEW', 'REFUSED'] as const)('still shows %s in the dialog when the caller gives onStale', async (kind) => {
+    const onStale = vi.fn();
+    render(
+      <PluginActionButton
+        pluginPath={PLUGIN}
+        action={{ id: 'ship', label: 'Ship it' }}
+        repo={REPO}
+        runAction={async () => ({ ok: false, kind, message: 'No.' })}
+        onOpenJob={() => {}}
+        onStale={onStale}
+      />,
+    );
+    await press('Ship it');
+    expect(within(dialog()).getByRole('group', { name: /Plugin/ }).dataset.kind).toBe(kind);
+    expect(onStale).not.toHaveBeenCalled();
+  });
+});
+
+describe('a page target', () => {
+  type PageReply = PluginRunResult<PluginStatus>;
+  const shown: PageReply = { ok: true, value: { protocolVersion: 0, primitives: [] } };
+  const stale: PageReply = { ok: false, kind: 'STALE', message: 'No such page.', stderr: '' };
+  const exit: PageReply = { ok: false, kind: 'EXIT', message: 'exit 1', stderr: '' };
+
+  it.each([
+    { reply: 'a shown page', answer: async () => shown, reported: null },
+    { reply: 'a failure other than STALE', answer: async () => exit, reported: null },
+    { reply: 'STALE', answer: async () => stale, reported: stale },
+    { reply: 'a rejection', answer: async () => Promise.reject(new Error('ipc')), reported: PAGE_REQUEST_FAILED },
+  ])('asks for the page once with no dialog, and reports $reply only if it is STALE or a rejection', async ({ answer, reported }) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const openPage = vi.fn(answer);
+    const onStale = vi.fn();
+    render(<PluginActionButton buttonLabel="See <b>detail</b>" openPage={openPage} onStale={onStale} />);
+    const button = screen.getByRole('button', { name: 'See <b>detail</b>' });
+    await act(async () => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    expect(openPage).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onStale.mock.calls).toEqual(reported === null ? [] : [[reported]]);
+    vi.restoreAllMocks();
   });
 });
 

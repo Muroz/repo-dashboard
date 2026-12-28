@@ -4,12 +4,14 @@
 // clause 13). Main checks all three ids again and answers `STALE` when one no
 // longer matches (ADR-0049 clause 14). The title and every value in the result
 // came from the plugin, so they render only as React text children, through
-// PluginView or through PluginErrorCard (ADR-0049 clauses 1 to 3).
+// PluginView, PluginActionRow or PluginErrorCard (ADR-0049 clauses 1 to 3).
+// The status's actions draw as buttons above the primitives (ADR-0062 clause 7).
 
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { PluginRunResult, PluginStatus } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
+import { PluginActionRow, type PluginActionHandlers } from './PluginActionRow';
 import { PluginErrorCard } from './PluginErrorCard';
 import { PAGE_UNREACHABLE_MESSAGE } from './PluginNavPage';
 import { PluginView } from './PluginView';
@@ -71,6 +73,8 @@ export interface PluginRepoPageProps {
   title: string;
   /** The repo's name as the scan found it, or its realpath when the scan has no entry for it. */
   repoName: string;
+  /** What the status's action buttons call. Their run targets get this page's repo. */
+  actionHandlers: PluginActionHandlers;
   onBack(): void;
 }
 
@@ -79,7 +83,16 @@ interface Call {
   answer: Promise<PageResult>;
 }
 
-export function PluginRepoPage({ openPage, pluginPath, pageId, repoRealpath, title, repoName, onBack }: PluginRepoPageProps) {
+export function PluginRepoPage({
+  openPage,
+  pluginPath,
+  pageId,
+  repoRealpath,
+  title,
+  repoName,
+  actionHandlers,
+  onBack,
+}: PluginRepoPageProps) {
   const titleId = useId();
   // `null` while the call runs.
   const [result, setResult] = useState<PageResult | null>(null);
@@ -126,7 +139,16 @@ export function PluginRepoPage({ openPage, pluginPath, pageId, repoRealpath, tit
           Loading…
         </p>
       ) : result.ok ? (
-        <PluginView primitives={result.value.primitives} />
+        <>
+          <PluginActionRow
+            label="Page actions"
+            pluginPath={pluginPath}
+            actions={result.value.actions}
+            repo={repoRealpath}
+            handlers={actionHandlers}
+          />
+          <PluginView primitives={result.value.primitives} />
+        </>
       ) : (
         <PluginErrorCard result={result} />
       )}

@@ -8439,7 +8439,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-156
-    status: todo
+    status: done
     title: Draw page status actions above the primitives and done next steps under
       the job result
     description: Draw the actions of a `repo.page` or `nav.page` status as buttons
