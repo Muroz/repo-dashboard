@@ -24,7 +24,7 @@ import { JobThreadPage } from './plugins/JobThreadPage';
 import { PluginCardProvider } from './plugins/PluginCardSlot';
 import { PAGE_UNREACHABLE_MESSAGE, PluginNavPage } from './plugins/PluginNavPage';
 import { PluginRepoPage } from './plugins/PluginRepoPage';
-import { isPluginEnabled } from './selectors/jobList';
+import { isPluginEnabled, selectWaitingCount } from './selectors/jobList';
 import { createJobsStore, JobsStoreProvider, type JobsStore } from './store/jobsStore';
 import {
   createPluginStore,
@@ -94,6 +94,20 @@ const styles = stylex.create({
     },
     color: 'var(--color-text)',
     fontWeight: 'var(--font-weight-semibold)',
+  },
+  jobsNavButton: {
+    alignItems: 'center',
+    display: 'inline-flex',
+    gap: 'var(--space-3)',
+  },
+  waitingCount: {
+    backgroundColor: 'var(--color-status-warning-bg)',
+    borderRadius: 'var(--radius-pill)',
+    color: 'var(--color-status-warning-fg)',
+    fontSize: 'var(--font-size-sm)',
+    fontWeight: 'var(--font-weight-semibold)',
+    lineHeight: 'var(--line-height-tight)',
+    paddingInline: 'var(--space-3)',
   },
   // Its own full-width line under the title row.
   pluginNav: {
@@ -212,6 +226,9 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
   const pageEntries = useMemo(() => navPages(pluginState), [pluginState]);
   const jobsStore = useMemo(() => givenJobs ?? createJobsStore(api.jobs), [givenJobs, api]);
   useEffect(() => jobsStore.start(), [jobsStore]);
+  const jobsState = useSyncExternalStore(jobsStore.subscribe, jobsStore.getState);
+  // The nav count and the Repos waiting line both show this one number (ADR-0064 clause 4).
+  const waitingCount = selectWaitingCount(jobsState, pluginState);
 
   // Main reconciles notes before it sends `scanFinished`, so notes reload then.
   const [scansFinished, setScansFinished] = useState(0);
@@ -465,6 +482,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
     return roots;
   }, [api]);
   const openSettings = useCallback(() => setView('settings'), [setView]);
+  const openJobs = useCallback(() => setView('jobs'), [setView]);
 
   const [allowFastForward, setAllowFastForward] = useState(false);
   useEffect(() => {
@@ -529,10 +547,21 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
           <button
             type="button"
             aria-current={view === 'jobs' ? 'page' : undefined}
-            onClick={() => setView('jobs')}
-            {...stylex.props(styles.navButton, controlStyles.focusRing, view === 'jobs' && styles.navButtonCurrent)}
+            aria-label={waitingCount > 0 ? `Jobs, ${waitingCount} waiting for your answer` : undefined}
+            onClick={openJobs}
+            {...stylex.props(
+              styles.navButton,
+              styles.jobsNavButton,
+              controlStyles.focusRing,
+              view === 'jobs' && styles.navButtonCurrent,
+            )}
           >
             Jobs
+            {waitingCount > 0 && (
+              <span data-testid="jobs-waiting-count" {...stylex.props(styles.waitingCount)}>
+                {waitingCount}
+              </span>
+            )}
           </button>
           <IconButton
             icon={GearIcon}
@@ -604,6 +633,8 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
                               onPrefsChange={updateListPrefs}
                               onAddRoot={addRoot}
                               onOpenSettings={openSettings}
+                              waitingCount={waitingCount}
+                              onOpenJobs={openJobs}
                             />
                           </PluginCardProvider>
                         </GroupsProvider>

@@ -574,11 +574,15 @@ test.describe('read-only and offline', () => {
     // no version 1 plugin enabled, the app writes no job records, shows no job
     // UI except the Jobs entry and its view, and makes no job call, even after
     // the user opens the Jobs view. Job calls go through the plugin runner, so
-    // the spawn log's `plugin` lines would show them.
+    // the spawn log's `plugin` lines would show them. With no job waiting, the
+    // Jobs entry shows no waiting count and the Repos view no waiting line
+    // (ADR-0064 clause 4).
     const root = path.join(ws.base, 'repos');
     buildFixtureTree(root, ws.configDir);
     writeFixtureSettings(ws.userDataDir, { roots: [root] });
+    const before = snapshotTree(root);
     const app = await launchWithSpawnLog(ws);
+    const requested = watchNetworkUrls(app);
     try {
       const page = await app.firstWindow();
       await waitForListing(page, Object.values(FIXTURE_REPOS));
@@ -586,6 +590,9 @@ test.describe('read-only and offline', () => {
       await waitForListing(page, Object.values(FIXTURE_REPOS));
       await expect(page.getByTestId('repo-card')).toHaveCount(Object.values(FIXTURE_REPOS).length);
       await expectOnlyJobsNavEntry(page);
+      await expect(page.getByTestId('jobs-waiting-count')).toHaveCount(0);
+      await expect(page.getByTestId('jobs-waiting-line')).toHaveCount(0);
+      await expect(page.getByText(/waiting for your answer/)).toHaveCount(0);
       // The slot's Jobs control and a waiting job's Open control.
       const cards = page.getByTestId('repo-card');
       await expect(cards.getByRole('button', { name: /Jobs/ })).toHaveCount(0);
@@ -597,11 +604,15 @@ test.describe('read-only and offline', () => {
       await expect(jobs).toHaveAttribute('aria-current', 'page');
       await expect(page.getByRole('heading', { level: 3 })).toHaveText(['Waiting for you', 'Running', 'Finished']);
       await expect(page.getByTestId('job-row')).toHaveCount(0);
+      await expect(page.getByTestId('jobs-waiting-count')).toHaveCount(0);
+      expect(requested.all.length).toBeGreaterThan(0);
+      expect(requested.network).toEqual([]);
     } finally {
       await app.close();
     }
     // Read after the app quits, so a file or process from any point counts.
     expect(existsSync(path.join(ws.userDataDir, 'jobs.json'))).toBe(false);
+    expect(snapshotTree(root)).toEqual(before);
     expect(spawnsOf('plugin')).toEqual([]);
     expect(spawnsOf('shellEnv')).toEqual([]);
   });

@@ -8647,7 +8647,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-159
-    status: todo
+    status: done
     title: Waiting count on the Jobs nav button and a waiting line above the Repos list
     description: Show the count of jobs that wait for the user on the Jobs nav
       button. Show the line "N jobs are waiting for your answer" above the Repos

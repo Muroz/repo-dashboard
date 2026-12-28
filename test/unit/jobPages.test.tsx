@@ -706,7 +706,9 @@ describe('App job entry points', () => {
     return { jobs, plugins };
   }
 
-  const jobsNav = () => within(screen.getByRole('navigation', { name: 'Views' })).queryByRole('button', { name: 'Jobs' });
+  // While jobs wait, the entry's name also gives their count.
+  const jobsNav = () =>
+    within(screen.getByRole('navigation', { name: 'Views' })).queryByRole('button', { name: /^Jobs(, \d+ waiting for your answer)?$/ });
   const slot = () => screen.queryByTestId('plugin-card-slot');
   const slotJobs = () => (slot() === null ? null : within(slot()!).queryByRole('button', { name: 'Jobs' }));
 

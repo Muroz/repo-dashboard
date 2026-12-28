@@ -25,6 +25,7 @@ import type {
 } from '../../shared/types';
 import { App } from '../App';
 import { createScanStore } from '../store/scanStore';
+import { RepoList } from './RepoList';
 import { chooseOption } from './selectTesting';
 
 // jsdom does no layout, so it has no `scrollIntoView`, which Radix calls on the
@@ -1163,5 +1164,65 @@ describe('App notes', () => {
     expect(within(cardFor('alpha')).getByRole<HTMLButtonElement>('button', { name: 'Add note for alpha' }).disabled).toBe(
       true,
     );
+  });
+});
+
+describe('waiting line', () => {
+  const PREFS: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [] };
+
+  function renderList(waitingCount: number, onOpenJobs = vi.fn(), finishedRoots: string[] | null = null) {
+    render(
+      <RepoList
+        entries={[]}
+        rootErrors={[]}
+        folderErrors={new Map()}
+        finishedRoots={finishedRoots}
+        lastFinishedScanRepos={[]}
+        finding
+        prefs={PREFS}
+        onPrefsChange={() => {}}
+        onAddRoot={async () => null}
+        onOpenSettings={() => {}}
+        waitingCount={waitingCount}
+        onOpenJobs={onOpenJobs}
+      />,
+    );
+    return onOpenJobs;
+  }
+  const line = () => screen.queryByTestId('jobs-waiting-line');
+
+  it('shows no line when no job waits', () => {
+    renderList(0);
+    expect(line()).toBeNull();
+    expect(screen.queryByText(/waiting for your answer/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open Jobs' })).toBeNull();
+  });
+
+  it('says "1 job is" for one waiting job', () => {
+    renderList(1);
+    expect(within(line()!).getByText('1 job is waiting for your answer')).toBeTruthy();
+  });
+
+  it.each([2, 3])('says "%i jobs are" for more than one waiting job', (n) => {
+    renderList(n);
+    expect(within(line()!).getByText(`${n} jobs are waiting for your answer`)).toBeTruthy();
+  });
+
+  it('puts the line above the search box and the list', () => {
+    renderList(3);
+    const following = line()!.compareDocumentPosition(searchBox());
+    expect(following & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(line()!.compareDocumentPosition(screen.getByLabelText('Finding repositories')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows the line above an empty state too', () => {
+    renderList(2, vi.fn(), []);
+    expect(within(line()!).getByText('2 jobs are waiting for your answer')).toBeTruthy();
+  });
+
+  it('calls onOpenJobs when the user presses Open Jobs', () => {
+    const onOpenJobs = renderList(3);
+    fireEvent.click(within(line()!).getByRole('button', { name: 'Open Jobs' }));
+    expect(onOpenJobs).toHaveBeenCalledTimes(1);
   });
 });

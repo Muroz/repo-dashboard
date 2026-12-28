@@ -10,7 +10,9 @@ import type {
   NoteRecord,
   PluginCardResult,
   PluginContributions,
+  PluginJobRecord,
   PluginJobsApi,
+  PluginJobUpdate,
   PluginRecord,
   PluginRunResult,
   PluginsApi,
@@ -1080,6 +1082,105 @@ describe('App header', () => {
       fireEvent.mouseLeave(button);
       expect(header.queryByRole('tooltip')).toBeNull();
     }
+  });
+});
+
+describe('App waiting count', () => {
+  const PLUGIN = '/plugins/flow';
+  const record = (jobId: string, state: PluginJobRecord['state']): PluginJobRecord => ({
+    pluginPath: PLUGIN,
+    jobId,
+    actionId: 'build',
+    input: {},
+    repo: jobId === 'none' ? null : '/code/app',
+    startedAt: '2026-12-01T09:00:00.000Z',
+    state,
+  });
+
+  // App builds its own jobs store from `api.jobs`, so these tests feed it
+  // through `listJobs` and `onJobUpdate`, the way main does.
+  async function renderApp(records: PluginJobRecord[]) {
+    let push: (update: PluginJobUpdate) => void = () => {};
+    const jobs: PluginJobsApi = {
+      ...baseJobs,
+      listJobs: async () => records,
+      onJobUpdate: (listener) => {
+        push = listener;
+        return () => {};
+      },
+    };
+    const withJobs = new Proxy(api, {
+      get: (target, name, receiver) => (name === 'jobs' ? jobs : Reflect.get(target, name, receiver)),
+    });
+    const plugins = createPluginStore();
+    plugins.setContributions([{ path: PLUGIN, contributions: [] }]);
+    render(<App api={withJobs} plugins={plugins} />);
+    await act(async () => {});
+    return (update: PluginJobUpdate) => act(() => push(update));
+  }
+
+  const jobsNav = () =>
+    within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name: /^Jobs/ });
+  const badge = () => screen.queryByTestId('jobs-waiting-count');
+  const line = () => screen.queryByTestId('jobs-waiting-line');
+  /** The number at the start of the waiting line's text. */
+  const lineCount = () =>
+    Number(/^(\d+) jobs? (is|are) waiting for your answer$/.exec(line()?.firstElementChild?.textContent ?? '')?.[1]);
+
+  it('shows no count and no waiting line when no job waits', async () => {
+    await renderApp([record('a', 'running'), record('b', 'done')]);
+    expect(badge()).toBeNull();
+    expect(line()).toBeNull();
+    expect(jobsNav().getAttribute('aria-label')).toBeNull();
+    expect(jobsNav().textContent).toBe('Jobs');
+  });
+
+  it.each([
+    [1, '1 job is waiting for your answer'],
+    [2, '2 jobs are waiting for your answer'],
+  ])('shows %i in the nav count and the same number in the waiting line', async (n, text) => {
+    const waiting = Array.from({ length: n }, (_, i) => record(i === 0 ? 'none' : `w${i}`, 'waiting'));
+    await renderApp([...waiting, record('r', 'running')]);
+    expect(within(jobsNav()).getByTestId('jobs-waiting-count').textContent).toBe(String(n));
+    expect(jobsNav().getAttribute('aria-label')).toBe(`Jobs, ${n} waiting for your answer`);
+    expect(within(line()!).getByText(text)).toBeTruthy();
+    expect(lineCount()).toBe(Number(badge()!.textContent));
+  });
+
+  it('opens the Jobs view from Open Jobs on the waiting line', async () => {
+    await renderApp([record('a', 'waiting')]);
+    expect(jobsNav().getAttribute('aria-current')).toBeNull();
+    fireEvent.click(within(line()!).getByRole('button', { name: 'Open Jobs' }));
+    expect(jobsNav().getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('heading', { level: 2, name: 'Jobs' })).toBeTruthy();
+  });
+
+  it('updates the nav count and the waiting line together as waiting jobs run and finish', async () => {
+    const a = record('a', 'waiting');
+    const b = record('b', 'waiting');
+    const push = await renderApp([a, b]);
+    expect(badge()!.textContent).toBe('2');
+    expect(lineCount()).toBe(2);
+
+    push({ type: 'state', key: a, state: 'running' });
+    expect(badge()!.textContent).toBe('1');
+    expect(lineCount()).toBe(1);
+
+    push({ type: 'state', key: b, state: 'done' });
+    expect(badge()).toBeNull();
+    expect(line()).toBeNull();
+
+    push({ type: 'state', key: a, state: 'waiting' });
+    expect(badge()!.textContent).toBe('1');
+    push({ type: 'state', key: a, state: 'failed' });
+    expect(badge()).toBeNull();
+    expect(line()).toBeNull();
+  });
+
+  it('leaves out a waiting job whose plugin is not enabled', async () => {
+    await renderApp([record('a', 'waiting'), { ...record('b', 'waiting'), pluginPath: '/plugins/off' }]);
+    expect(badge()!.textContent).toBe('1');
+    expect(lineCount()).toBe(1);
   });
 });
 

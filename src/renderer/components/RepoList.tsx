@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { GroupList, ListPrefs, RepoEntry } from '../../shared/types';
 import { selectListView } from '../selectors/listView';
 import { selectSections, UNGROUPED_ID, type RepoSection } from '../selectors/repoList';
+import { controlStyles } from './controlStyles';
 import { Disclosure } from './Disclosure';
 import type { FolderError, FolderErrorGroup, RootError } from '../store/scanStore';
 import { FolderErrorList } from './FolderErrors';
@@ -90,7 +91,55 @@ const styles = stylex.create({
     margin: 0,
     paddingInline: 'var(--space-3)',
   },
+  // One line whatever the count, so its height never depends on the text (ADR-0019 clause 2).
+  waiting: {
+    alignItems: 'center',
+    backgroundColor: 'var(--color-status-warning-bg)',
+    borderRadius: 'var(--radius-md)',
+    color: 'var(--color-status-warning-fg)',
+    display: 'flex',
+    fontSize: 'var(--font-size-md)',
+    gap: 'var(--space-4)',
+    lineHeight: 'var(--line-height-tight)',
+    marginBottom: 'var(--space-5)',
+    paddingBlock: 'var(--space-3)',
+    paddingInline: 'var(--space-5)',
+  },
+  waitingText: {
+    flexGrow: 1,
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  waitingButton: {
+    flexShrink: 0,
+  },
 });
+
+/** The waiting line's text, singular for one job. */
+export function waitingLineText(count: number): string {
+  return count === 1 ? '1 job is waiting for your answer' : `${count} jobs are waiting for your answer`;
+}
+
+function WaitingLine({ count, onOpenJobs }: { count: number; onOpenJobs(): void }) {
+  if (count <= 0) return null;
+  const text = waitingLineText(count);
+  return (
+    <div data-testid="jobs-waiting-line" {...stylex.props(styles.waiting)}>
+      <span title={text} {...stylex.props(styles.waitingText)}>
+        {text}
+      </span>
+      <button
+        type="button"
+        onClick={onOpenJobs}
+        {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.waitingButton)}
+      >
+        Open Jobs
+      </button>
+    </div>
+  );
+}
 
 function Cards({ entries, label }: { entries: readonly RepoEntry[]; label: string }) {
   return (
@@ -171,6 +220,13 @@ export interface RepoListProps {
   onPrefsChange(patch: Partial<ListPrefs>): void;
   onAddRoot: RepoListEmptyStateProps['onAddRoot'];
   onOpenSettings(): void;
+  /**
+   * The jobs waiting for the user's answer, from `selectWaitingCount`, the
+   * same number the Jobs nav count shows (ADR-0064 clause 4). Above 0 the list
+   * shows a waiting line with an Open Jobs button; at 0 it shows none.
+   */
+  waitingCount?: number;
+  onOpenJobs?(): void;
 }
 
 export function RepoList({
@@ -191,7 +247,10 @@ export function RepoList({
   onPrefsChange,
   onAddRoot,
   onOpenSettings,
+  waitingCount = 0,
+  onOpenJobs = () => {},
 }: RepoListProps) {
+  const waitingLine = <WaitingLine count={waitingCount} onOpenJobs={onOpenJobs} />;
   const scanErrorAlert = scanError !== null && (
     <p role="alert" {...stylex.props(styles.error, styles.scanError)}>
       {scanError}
@@ -247,6 +306,7 @@ export function RepoList({
     // shows. Folder errors still show: they explain why a root looks empty.
     return (
       <>
+        {waitingLine}
         {scanErrorAlert}
         <FolderErrorList folderErrors={folderErrors} />
         <RepoListEmptyState
@@ -261,6 +321,7 @@ export function RepoList({
 
   return (
     <section>
+      {waitingLine}
       {scanErrorAlert}
       {rootErrors.length > 0 && (
         <div {...stylex.props(styles.rootErrors)}>

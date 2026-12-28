@@ -215,6 +215,17 @@ describe('selectWaitingCount', () => {
     expect(count(records, initialPluginState)).toBe(0);
     expect(count(records, { ...plugins, needsReview: new Set([PLUGIN]) })).toBe(0);
   });
+
+  it.each(['running', 'done', 'failed', 'cancelled'] as const)(
+    'drops a waiting job from the count once a push moves it to %s',
+    (next) => {
+      const records = [job('a', 'waiting', time, REPO), job('b', 'waiting', time, null)];
+      const loaded = jobsLoaded(initialJobsState, records);
+      expect(selectWaitingCount(loaded, plugins)).toBe(2);
+      const moved = applyPush(loaded, { type: 'state', key: records[0]!, state: next });
+      expect(selectWaitingCount(moved, plugins)).toBe(1);
+    },
+  );
 });
 
 describe('isPluginEnabled', () => {
