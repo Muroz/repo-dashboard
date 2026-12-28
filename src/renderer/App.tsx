@@ -19,12 +19,12 @@ import { useGroups } from './hooks/useGroups';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';
-import { JobListPage, scopeActions } from './plugins/JobListPage';
+import { JobListPage } from './plugins/JobListPage';
 import { JobThreadPage } from './plugins/JobThreadPage';
 import { PluginCardProvider } from './plugins/PluginCardSlot';
 import { PAGE_UNREACHABLE_MESSAGE, PluginNavPage } from './plugins/PluginNavPage';
 import { PluginRepoPage } from './plugins/PluginRepoPage';
-import { isPluginEnabled, selectJobList } from './selectors/jobList';
+import { isPluginEnabled } from './selectors/jobList';
 import { createJobsStore, JobsStoreProvider, type JobsStore } from './store/jobsStore';
 import {
   createPluginStore,
@@ -36,6 +36,7 @@ import {
 } from './store/pluginStore';
 import { createScanStore, selectListedEntries, type ScanStore } from './store/scanStore';
 import { createWorktreeRowsStore, worktreeListsFromScan } from './store/worktreeRowsStore';
+import { JobsView } from './views/JobsView';
 import { OrphanedNotesView } from './views/OrphanedNotes';
 import { SettingsView } from './views/Settings';
 
@@ -111,11 +112,15 @@ const styles = stylex.create({
 
 type View = 'repos' | 'orphans' | 'settings' | 'pluginPage' | 'repoPage' | 'jobs' | 'repoJobs' | 'job';
 
-/** Which job's thread is open, and the job list Back returns to: a repo's, the no-repo one, or none. */
+/** Which job's thread is open, and the job list Back returns to: a repo's, the Jobs view, or none. */
 interface OpenJob {
   pluginPath: string;
   jobId: string;
-  /** `undefined` when the job opened from a card, so Back returns to the repo list. */
+  /**
+   * - `{ repo: <realpath> }` when the job opened from that repo's job list.
+   * - `{ repo: null }` when it opened from the Jobs view.
+   * - `undefined` when it opened from a card, so Back returns to the repo list.
+   */
   fromList: { repo: string | null } | undefined;
 }
 
@@ -206,14 +211,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
   const pluginState = useSyncExternalStore(pluginStore.subscribe, pluginStore.getState);
   const pageEntries = useMemo(() => navPages(pluginState), [pluginState]);
   const jobsStore = useMemo(() => givenJobs ?? createJobsStore(api.jobs), [givenJobs, api]);
-  const jobsState = useSyncExternalStore(jobsStore.subscribe, jobsStore.getState);
   useEffect(() => jobsStore.start(), [jobsStore]);
-  // The Jobs entry shows while an enabled plugin declares a no-repo action or
-  // any no-repo record exists, its plugin enabled or not (ADR-0057 clause 15).
-  const showJobsNav = useMemo(
-    () => scopeActions(pluginState, null).length > 0 || selectJobList(jobsState, pluginState, null).length > 0,
-    [pluginState, jobsState],
-  );
 
   // Main reconciles notes before it sends `scanFinished`, so notes reload then.
   const [scansFinished, setScansFinished] = useState(0);
@@ -350,7 +348,6 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
   const pageGone =
     (chosenView === 'pluginPage' && navPage === undefined) ||
     (chosenView === 'repoPage' && !repoPageShown) ||
-    (chosenView === 'jobs' && !showJobsNav) ||
     (chosenView === 'repoJobs' && jobsRepo === null) ||
     (chosenView === 'job' && openJob === null);
   const view: View = pageGone ? 'repos' : chosenView;
@@ -528,16 +525,15 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
               {label}
             </button>
           ))}
-          {showJobsNav && (
-            <button
-              type="button"
-              aria-current={view === 'jobs' ? 'page' : undefined}
-              onClick={() => setView('jobs')}
-              {...stylex.props(styles.navButton, controlStyles.focusRing, view === 'jobs' && styles.navButtonCurrent)}
-            >
-              Jobs
-            </button>
-          )}
+          {/* Always shown, whatever plugins are enabled (ADR-0064 clause 1). */}
+          <button
+            type="button"
+            aria-current={view === 'jobs' ? 'page' : undefined}
+            onClick={() => setView('jobs')}
+            {...stylex.props(styles.navButton, controlStyles.focusRing, view === 'jobs' && styles.navButtonCurrent)}
+          >
+            Jobs
+          </button>
           <IconButton
             icon={GearIcon}
             size="md"
@@ -665,9 +661,9 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
         />
       )}
       {view === 'jobs' && (
-        <JobListPage
-          scope={{ repo: null }}
+        <JobsView
           plugins={pluginState}
+          repoName={(realpath) => state.entries.get(realpath)?.name}
           runAction={api.jobs.runAction}
           onOpenJob={(pluginPath, jobId) => showJob(pluginPath, jobId, { repo: null })}
         />

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-// The job list pages and the job thread page: list order and action buttons,
-// the Jobs entry points in the header and the card slot, the thread built from
-// the jobs store's events, the record-only view, STALE, a disabled plugin's
-// job, and the visible-job reports (ADR-0056 clause 6, ADR-0057 clauses 7, 9,
-// 12 and 15, ADR-0058 clauses 7, 13, 14 and 15).
+// The job list pages, the Jobs view and the job thread page: list order and
+// action buttons, the Jobs entry points in the header and the card slot, the
+// Jobs view's groups and rows, the thread built from the jobs store's events,
+// the record-only view, STALE, a disabled plugin's job, and the visible-job
+// reports (ADR-0056 clauses 6 and 7, ADR-0057 clauses 7, 9, 12 and 15,
+// ADR-0058 clauses 7, 13, 14 and 15, ADR-0064 clauses 1 to 3).
 
 import '../../src/renderer/notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -25,6 +26,9 @@ import type {
 import type { ListPrimitive } from '../../src/shared/pluginViews';
 import { App } from '../../src/renderer/App';
 import { JobListPage, scopeActions } from '../../src/renderer/plugins/JobListPage';
+import { selectJobGroups } from '../../src/renderer/selectors/jobList';
+import { jobDetailText, jobRepoText, NO_REPO_LABEL } from '../../src/renderer/views/JobRow';
+import { JobsView } from '../../src/renderer/views/JobsView';
 import {
   buildJobThread,
   JOB_UNREACHABLE_MESSAGE,
@@ -706,9 +710,9 @@ describe('App job entry points', () => {
   const slot = () => screen.queryByTestId('plugin-card-slot');
   const slotJobs = () => (slot() === null ? null : within(slot()!).queryByRole('button', { name: 'Jobs' }));
 
-  it('renders neither the Jobs entry nor the slot when no plugin is enabled and no job record exists', async () => {
+  it('renders the Jobs entry and no slot when no plugin is enabled and no job record exists', async () => {
     await renderApp({ enabled: [], records: [] });
-    expect(jobsNav()).toBeNull();
+    expect(jobsNav()).not.toBeNull();
     expect(slot()).toBeNull();
   });
 
@@ -719,9 +723,9 @@ describe('App job entry points', () => {
     expect(slotJobs()).toBeNull();
   });
 
-  it('renders no Jobs entry for an enabled plugin with only repo actions and no no-repo record', async () => {
+  it('renders the Jobs entry for an enabled plugin with only repo actions and no no-repo record', async () => {
     await renderApp({ enabled: [{ ...FLOW, actions: [ACTIONS[0]!] }], records: [record('job-1')] });
-    expect(jobsNav()).toBeNull();
+    expect(jobsNav()).not.toBeNull();
     expect(slotJobs()).not.toBeNull();
   });
 
@@ -747,8 +751,9 @@ describe('App job entry points', () => {
     expect(slotJobs()).not.toBeNull();
 
     await act(async () => void fireEvent.click(jobsNav()!));
-    const [free] = screen.getAllByTestId('job-row');
-    expect(within(free!).getByText(NEEDS_REVIEW_LABEL)).toBeTruthy();
+    const listed = screen.getAllByTestId('job-row');
+    expect(listed).toHaveLength(2);
+    for (const listedRow of listed) expect(within(listedRow).getByText(NEEDS_REVIEW_LABEL)).toBeTruthy();
     expect(screen.queryByRole('group', { name: 'Actions' })).toBeNull();
 
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Repos' })));
@@ -766,7 +771,7 @@ describe('App job entry points', () => {
   const listHidden = () => screen.getByLabelText('Search repos').closest('[hidden]') !== null;
   const back = () => act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Back' })));
 
-  it('opens a no-repo job from the header Jobs page, and Back returns to that page', async () => {
+  it('opens a no-repo job from the Jobs view, and Back returns to that view', async () => {
     const { jobs } = await renderApp({ enabled: [FLOW], records: [record('job-free', { repo: null, actionId: 'sync' })] });
     await act(async () => void fireEvent.click(jobsNav()!));
     await act(async () => void fireEvent.click(within(screen.getByTestId('job-row')).getByRole('button')));
@@ -776,7 +781,7 @@ describe('App job entry points', () => {
     await back();
     expect(screen.queryByRole('region', { name: 'Thread' })).toBeNull();
     expect(jobsNav()!.getAttribute('aria-current')).toBe('page');
-    expect(rowTexts()).toEqual([`Sync allRunning${shownStartTime('2026-12-01T10:00:00.000Z')}`]);
+    expect(rowCells()).toEqual([['No repo', 'Sync all', '', shownStartTime('2026-12-01T10:00:00.000Z')]]);
     expect(within(screen.getByRole('group', { name: 'Actions' })).getByTitle('Sync all')).toBeTruthy();
     expect(listHidden()).toBe(true);
   });
@@ -851,7 +856,7 @@ describe('App job entry points', () => {
     expect(openPage.mock.calls).toEqual([[PLUGIN, 'detail', REPO]]);
   });
 
-  it('replaces the Jobs page with the repo list once its plugin is disabled and no no-repo record exists', async () => {
+  it("keeps the Jobs view open once its plugin is disabled, and drops that plugin's no-repo actions", async () => {
     const { plugins } = await renderApp({ enabled: [FLOW], records: [] });
     await act(async () => void fireEvent.click(jobsNav()!));
     expect(screen.getByRole('group', { name: 'Actions' })).toBeTruthy();
@@ -859,9 +864,242 @@ describe('App job entry points', () => {
 
     act(() => plugins.setContributions([]));
     await settle();
-    expect(jobsNav()).toBeNull();
+    expect(jobsNav()!.getAttribute('aria-current')).toBe('page');
+    expect(groupHeadings()).toEqual(['Waiting for you', 'Running', 'Finished']);
     expect(screen.queryByRole('group', { name: 'Actions' })).toBeNull();
-    expect(listHidden()).toBe(false);
+    expect(listHidden()).toBe(true);
+  });
+
+  it('shows the Jobs view with the headings Waiting for you, Running and Finished, in that order, when Jobs is pressed', async () => {
+    await renderApp({ enabled: [], records: [] });
+    expect(screen.queryByRole('heading', { name: 'Waiting for you' })).toBeNull();
+    await act(async () => void fireEvent.click(jobsNav()!));
+    expect(screen.getByRole('heading', { level: 2, name: 'Jobs' })).toBeTruthy();
+    expect(groupHeadings()).toEqual(['Waiting for you', 'Running', 'Finished']);
+    expect(listHidden()).toBe(true);
+  });
+
+  it("names each row's repo from the scan, and opens a waiting job's page from Answer", async () => {
+    const { jobs } = await renderApp({
+      enabled: [FLOW],
+      records: [record('job-1', { state: 'waiting' }), record('job-gone', { repo: '/code/gone', state: 'done' })],
+    });
+    await act(async () => void fireEvent.click(jobsNav()!));
+    expect(rowCells().map(([repo]) => repo)).toEqual(['app', 'gone']);
+    const [waitingRow] = screen.getAllByTestId('job-row');
+    await act(async () => void fireEvent.click(within(waitingRow!).getByRole('button', { name: 'Answer' })));
+    expect(jobs.openJob.mock.calls).toEqual([[KEY]]);
+    expect(screen.getByRole('region', { name: 'Thread' })).toBeTruthy();
+  });
+
+  it.each(['Answer', 'Open'])(
+    'shows the STALE error card and sends no answer when the job of a pressed %s button was pruned',
+    async (button) => {
+      const stale = vi.fn(async (): Promise<OpenJobResult> => ({ ok: false, kind: 'STALE', message: 'No job with that key.' }));
+      const { jobs } = await renderApp({
+        enabled: [FLOW],
+        records: [record('job-1', { state: button === 'Answer' ? 'waiting' : 'running' })],
+        jobsOver: { openJob: stale },
+      });
+      await act(async () => void fireEvent.click(jobsNav()!));
+      await act(async () => void fireEvent.click(within(screen.getByTestId('job-row')).getByRole('button', { name: button })));
+      await settle();
+      const card = screen.getByRole('group', { name: PLUGIN_ERROR_TITLES.STALE });
+      expect(within(card).getByText('No job with that key.')).toBeTruthy();
+      expect(screen.queryByRole('region', { name: 'Thread' })).toBeNull();
+      expect(jobs.openJob.mock.calls).toEqual([[KEY]]);
+      expect(jobs.answer).not.toHaveBeenCalled();
+    },
+  );
+});
+
+const groupHeadings = () => screen.queryAllByRole('heading', { level: 3 }).map((heading) => heading.textContent);
+
+/** Each row's repo, action, detail and start time text. */
+const rowCells = () =>
+  screen
+    .queryAllByTestId('job-row')
+    .map((row) =>
+      ['repo', 'action', 'detail', 'started'].map((cell) => row.querySelector(`[data-cell="${cell}"]`)?.textContent ?? null),
+    );
+
+describe('JobsView', () => {
+  const GONE = '/code/gone';
+  const WAITING_DECISION = record('job-ask', { state: 'waiting', startedAt: '2026-12-01T13:00:00.000Z' });
+  const VIEW_RECORDS: PluginJobRecord[] = [
+    ...RECORDS,
+    WAITING_DECISION,
+    record('job-moved', { repo: GONE, state: 'done', outcome: 'done', summary: 'Shipped.', startedAt: '2026-12-01T06:00:00.000Z' }),
+    record('job-dropped', { actionId: 'retired', state: 'cancelled', startedAt: '2026-12-01T05:00:00.000Z' }),
+    record('job-odd', { state: 'failed', outcome: 'flaky', startedAt: '2026-12-01T04:00:00.000Z' }),
+  ];
+  const withDecision = (state: JobsState) =>
+    applyPush(state, { type: 'decision', key: { pluginPath: PLUGIN, jobId: 'job-ask' }, decision: DECISION });
+  const NAMES = new Map([
+    [REPO, 'app'],
+    [OTHER_REPO, 'other'],
+  ]);
+
+  function showView({
+    state = withDecision(jobsLoaded(initialJobsState, VIEW_RECORDS)),
+    enabled = [FLOW],
+    api = jobsApi(),
+  }: { state?: JobsState; enabled?: EnabledPlugin[]; api?: JobsMock } = {}) {
+    const onOpenJob = vi.fn();
+    const plugins = pluginState(enabled);
+    const result = render(
+      provide(
+        storeWith(api, state),
+        <JobsView plugins={plugins} repoName={(realpath) => NAMES.get(realpath)} runAction={api.runAction} onOpenJob={onOpenJob} />,
+      ),
+    );
+    return { ...result, api, onOpenJob, state, plugins };
+  }
+
+  const groupRows = (label: string) => {
+    const group = screen.getByRole('region', { name: label });
+    return within(group).queryAllByTestId('job-row');
+  };
+
+  it('shows the three group headings with no rows when the store holds no jobs', () => {
+    showView({ state: initialJobsState });
+    expect(groupHeadings()).toEqual(['Waiting for you', 'Running', 'Finished']);
+    expect(screen.queryAllByTestId('job-row')).toEqual([]);
+    expect(screen.queryAllByRole('list')).toEqual([]);
+  });
+
+  it('lists one row per job in each selectJobGroups group, in its order, for every repo and no repo', () => {
+    const { state, plugins } = showView();
+    const groups = selectJobGroups(state, plugins);
+    expect(groups.every((group) => group.jobs.length > 0)).toBe(true);
+    const jobIdOf = (row: HTMLElement) => {
+      const index = screen.getAllByTestId('job-row').indexOf(row);
+      return groups.flatMap((group) => group.jobs)[index]!.entry.job.jobId;
+    };
+    for (const group of groups) {
+      expect(groupRows(group.label).map(jobIdOf)).toEqual(group.jobs.map((item) => item.entry.job.jobId));
+    }
+    expect(screen.getAllByTestId('job-row')).toHaveLength(VIEW_RECORDS.length);
+    // The fixture holds jobs on two repos, a missing repo and no repo.
+    expect(new Set(VIEW_RECORDS.map((job) => job.repo))).toEqual(new Set([REPO, OTHER_REPO, GONE, null]));
+  });
+
+  it("shows each row's repo, action, open question or result, and start time", () => {
+    showView();
+    const at = shownStartTime;
+    expect(rowCells()).toEqual([
+      ['app', 'Build', 'Merge the branch?', at('2026-12-01T13:00:00.000Z')],
+      // The store holds no decision for this waiting job yet.
+      ['app', 'Build', '', at('2026-12-01T11:00:00.000Z')],
+      ['other', 'Build', '', at('2026-12-01T10:00:00.000Z')],
+      ['app', 'Build', '', at('2026-12-01T09:00:00.000Z')],
+      ['No repo', 'Sync all', '', at('2026-12-01T07:00:00.000Z')],
+      ['No repo', 'Sync all', 'Done', at('2026-12-01T12:00:00.000Z')],
+      ['app', 'Build', 'Failed', at('2026-12-01T10:00:00.000Z')],
+      ['app', 'Build', 'Done', at('2026-12-01T08:00:00.000Z')],
+      ['gone', 'Build', 'Done: Shipped.', at('2026-12-01T06:00:00.000Z')],
+      ['app', 'retired', 'Cancelled', at('2026-12-01T05:00:00.000Z')],
+      ['app', 'Build', 'flaky', at('2026-12-01T04:00:00.000Z')],
+    ]);
+    const started = screen.getAllByTestId('job-row')[0]!.querySelector('time')!;
+    expect(started.getAttribute('dateTime')).toBe('2026-12-01T13:00:00.000Z');
+  });
+
+  it('shows a finished job its saved outcome and summary, and a plugin outcome as given', () => {
+    showView({
+      state: jobsLoaded(initialJobsState, [
+        record('job-a', { state: 'failed', outcome: 'failed', summary: 'Tests failed.' }),
+        record('job-b', { state: 'done', outcome: 'partial <b>run</b>', startedAt: '2026-12-01T09:00:00.000Z' }),
+      ]),
+    });
+    expect(rowCells().map(([, , detail]) => detail)).toEqual(['Failed: Tests failed.', 'partial <b>run</b>']);
+    expect(document.querySelector('b')).toBeNull();
+  });
+
+  it('shows the last path segment of a realpath missing from the scan, and "No repo" for a job with no repo', () => {
+    showView({
+      state: jobsLoaded(initialJobsState, [
+        record('job-a', { repo: '/code/moved/away' }),
+        record('job-b', { repo: null, startedAt: '2026-12-01T09:00:00.000Z' }),
+      ]),
+    });
+    expect(rowCells().map(([repo]) => repo)).toEqual(['away', 'No repo']);
+    expect(screen.getAllByTestId('job-row')[0]!.querySelector('[data-cell="repo"]')!.getAttribute('title')).toBe(
+      '/code/moved/away',
+    );
+  });
+
+  it("shows the action id when the plugin no longer declares the job's action, or holds no actions", () => {
+    showView({ state: jobsLoaded(initialJobsState, [record('job-a', { actionId: 'retired' })]) });
+    expect(rowCells()[0]![1]).toBe('retired');
+    cleanup();
+    showView({ state: jobsLoaded(initialJobsState, [record('job-a')]), enabled: [] });
+    expect(rowCells()[0]![1]).toBe('build');
+    expect(within(screen.getByTestId('job-row')).getByText(NEEDS_REVIEW_LABEL)).toBeTruthy();
+  });
+
+  it('gives each row exactly one button, Answer for a waiting job and Open for any other, which opens that job', () => {
+    const { onOpenJob, state, plugins } = showView();
+    const rows = screen.getAllByTestId('job-row');
+    const items = selectJobGroups(state, plugins).flatMap((group) => group.jobs);
+    rows.forEach((row, index) => {
+      const buttons = within(row).getAllByRole('button');
+      expect(buttons).toHaveLength(1);
+      const { jobId, state: jobState } = items[index]!.entry.job;
+      expect(buttons[0]!.textContent).toBe(jobState === 'waiting' ? 'Answer' : 'Open');
+      fireEvent.click(buttons[0]!);
+      expect(onOpenJob).toHaveBeenLastCalledWith(PLUGIN, jobId);
+    });
+    expect(onOpenJob).toHaveBeenCalledTimes(rows.length);
+  });
+
+  it("names each row's button by its action label too", () => {
+    showView({ state: jobsLoaded(initialJobsState, [record('job-a')]) });
+    expect(screen.getByRole('button', { name: 'Open', description: 'Build' })).toBeTruthy();
+  });
+
+  it('shows the no-repo action buttons below the Finished group, and none without an enabled plugin', () => {
+    showView();
+    const actions = screen.getByRole('group', { name: 'Actions' });
+    expect(within(actions).getAllByRole('button').map((button) => button.title)).toEqual(['Sync all']);
+    const finished = screen.getByRole('region', { name: 'Finished' });
+    expect(finished.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(finished.contains(actions)).toBe(false);
+    cleanup();
+    showView({ enabled: [] });
+    expect(screen.queryByRole('group', { name: 'Actions' })).toBeNull();
+  });
+
+  it('makes no job call and reports no job as on screen, even with running jobs listed', async () => {
+    const { api } = showView();
+    await settle();
+    expect(sendingCalls(api)).toEqual([]);
+    expect(api.openJob).not.toHaveBeenCalled();
+    expect(api.setVisibleJobs).not.toHaveBeenCalled();
+  });
+});
+
+describe('jobRepoText and jobDetailText', () => {
+  it.each<[string | null, string | undefined, string]>([
+    [REPO, 'app', 'app'],
+    ['/code/gone', undefined, 'gone'],
+    ['/code/gone/', undefined, 'gone'],
+    ['/', undefined, '/'],
+    [null, undefined, NO_REPO_LABEL],
+  ])('reads %s with scan name %s as %s', (repo, name, expected) => {
+    expect(jobRepoText(repo, name)).toBe(expected);
+  });
+
+  it.each<[Partial<PluginJobRecord>, string]>([
+    [{ state: 'running' }, ''],
+    [{ state: 'cancelling' }, ''],
+    [{ state: 'waiting' }, ''],
+    [{ state: 'cancelled' }, 'Cancelled'],
+    [{ state: 'done', summary: 'Only a summary.' }, 'Done: Only a summary.'],
+    [{ state: 'failed', outcome: 'done', summary: 'Mixed.' }, 'Done: Mixed.'],
+  ])('describes a job %o as %s', (over, expected) => {
+    const entry = jobsLoaded(initialJobsState, [record('job-a', over)]).jobs.get(jobKey({ pluginPath: PLUGIN, jobId: 'job-a' }))!;
+    expect(jobDetailText(entry)).toBe(expected);
   });
 });
 

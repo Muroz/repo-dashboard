@@ -8557,7 +8557,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-158
-    status: todo
+    status: done
     title: Always show the Jobs nav entry, and list every job in the Jobs view in
       three groups
     description: Make the header always show a Jobs nav entry, and make the Jobs

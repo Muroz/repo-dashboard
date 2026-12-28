@@ -97,6 +97,11 @@ export function actionLabel(actions: readonly PluginAction[] | undefined, action
   return actions?.find((action) => action.id === actionId)?.label ?? actionId;
 }
 
+/** The app's word for a `done` event's outcome when it names a job state, or the outcome as the plugin gave it. */
+export function outcomeLabel(outcome: string): string {
+  return Object.hasOwn(JOB_STATE_LABELS, outcome) ? JOB_STATE_LABELS[outcome as PluginJobState] : outcome;
+}
+
 /** The time in the user's locale, or the stored string as it is when it is not a date. */
 export function shownStartTime(time: string): string {
   const date = new Date(time);
@@ -460,9 +465,7 @@ function JobThread({ entry, cancellable, needsReview, jobs, openLink, handlers }
       {finished && (outcome !== undefined || summary !== undefined) && (
         <section aria-label="Outcome" {...stylex.props(styles.summary)}>
           {outcome !== undefined && (
-            <p {...stylex.props(styles.summaryTitle)}>
-              {Object.hasOwn(JOB_STATE_LABELS, outcome) ? JOB_STATE_LABELS[outcome as PluginJobState] : outcome}
-            </p>
+            <p {...stylex.props(styles.summaryTitle)}>{outcomeLabel(outcome)}</p>
           )}
           {summary !== undefined && <p {...stylex.props(styles.summaryText)}>{summary}</p>}
         </section>

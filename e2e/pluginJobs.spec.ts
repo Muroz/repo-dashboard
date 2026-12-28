@@ -279,7 +279,8 @@ test.describe('plugin jobs', () => {
       const refresh = page.getByRole('button', { name: 'Refresh' });
       await expect(refresh).toBeEnabled({ timeout: TIMEOUT });
       const jobsNav = page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Jobs', exact: true });
-      await expect(jobsNav).toHaveCount(0);
+      // The Jobs entry shows before any plugin is enabled (ADR-0064 clause 1).
+      await expect(jobsNav).toHaveCount(1);
 
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       const plugins = page.getByRole('region', { name: 'Plugins', exact: true });
@@ -289,7 +290,7 @@ test.describe('plugin jobs', () => {
       await plugins.getByRole('button', { name: 'Enable', exact: true }).click();
       await expect(plugins.getByRole('list', { name: 'Plugins' })).toContainText('Enabled');
 
-      // The approved describe declares a no-repo action, so the Jobs page shows.
+      // The approved describe declares a no-repo action, so the Jobs view shows a run button for it.
       await jobsNav.click();
       const list = page.getByRole('region', { name: 'Jobs', exact: true });
       await list.getByRole('button', { name: 'Run sample job without a repo', exact: true }).click();

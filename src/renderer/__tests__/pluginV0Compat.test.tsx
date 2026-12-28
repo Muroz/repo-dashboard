@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
 // With no plugin enabled, or only version 0 plugins and no job records, the
-// app renders no job UI and never calls the run, answer, cancel or message job
-// IPC methods, and the `repo.card` slot looks
-// as it did before version 1 (ADR-0047 clause 16, ADR-0057 clause 15).
+// app renders no job UI except the header's Jobs entry and the Jobs view it
+// opens, never calls the run, answer, cancel or message job IPC methods, and
+// the `repo.card` slot looks as it did before version 1 (ADR-0047 clause 16,
+// ADR-0057 clause 15, ADR-0064 clauses 1 and 2).
 
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -158,13 +159,20 @@ const card = () => screen.getByTestId('repo-card');
 
 const JOBS_NAME_ROLES = ['button', 'link', 'tab', 'menuitem', 'navigation', 'region', 'group', 'list', 'listitem', 'heading'];
 
-/** Throws if `root` holds anything named 'Jobs', a job row, a waiting-job badge or an Open-job control. */
-function expectNoJobUi(root: HTMLElement = document.body) {
+/** The header's Jobs nav entry, which shows whatever plugins are enabled (ADR-0064 clause 1). */
+const jobsEntry = () => within(screen.getByRole('navigation', { name: 'Views' })).getByRole('button', { name: 'Jobs' });
+
+/**
+ * Throws if `root` holds anything named 'Jobs' other than `allowed`, a job
+ * row, a waiting-job badge or an Open-job control.
+ */
+function expectNoJobUi(root: HTMLElement = document.body, allowed: HTMLElement | null = null) {
   const q = within(root);
-  for (const role of JOBS_NAME_ROLES) expect(q.queryByRole(role, { name: 'Jobs' }), role).toBeNull();
-  expect(q.queryByLabelText('Jobs')).toBeNull();
-  expect(q.queryByTitle('Jobs')).toBeNull();
-  expect(q.queryByText('Jobs')).toBeNull();
+  const others = (found: HTMLElement[]) => found.filter((element) => element !== allowed);
+  for (const role of JOBS_NAME_ROLES) expect(others(q.queryAllByRole(role, { name: 'Jobs' })), role).toEqual([]);
+  expect(others(q.queryAllByLabelText('Jobs'))).toEqual([]);
+  expect(others(q.queryAllByTitle('Jobs'))).toEqual([]);
+  expect(others(q.queryAllByText('Jobs'))).toEqual([]);
   expect(q.queryByTestId('job-row')).toBeNull();
   expect(q.queryByTestId('waiting-job')).toBeNull();
   expect(q.queryByTestId('more-waiting-job')).toBeNull();
@@ -215,23 +223,37 @@ describe('expectNoJobUi', () => {
     );
     expect(() => expectNoJobUi(container)).not.toThrow();
   });
+
+  it('passes the one allowed Jobs entry, and catches a second one', () => {
+    const { container } = render(
+      <>
+        <button type="button">Jobs</button>
+        <button type="button">Jobs</button>
+      </>,
+    );
+    const [first, second] = within(container).getAllByRole('button');
+    second!.remove();
+    expect(() => expectNoJobUi(container, first!)).not.toThrow();
+    container.append(second!);
+    expect(() => expectNoJobUi(container, first!)).toThrow();
+  });
 });
 
 describe('plugin protocol version 0 compatibility', () => {
-  it('no plugin enabled: renders no Jobs entry, job list or plugin slot, and calls no job IPC', async () => {
+  it('no plugin enabled: renders the Jobs entry but no other job UI or plugin slot, and calls no job IPC', async () => {
     const { api, jobSpies, listJobs, scan } = makeApi();
     renderApp(App, api);
     await scan();
 
     expect(card()).toBeTruthy();
     expect(listJobs).toHaveBeenCalledTimes(1);
-    expectNoJobUi();
+    expectNoJobUi(document.body, jobsEntry());
     expect(screen.queryByTestId('plugin-card-slot')).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Plugin pages' })).toBeNull();
     expectNoJobCalls(jobSpies);
   });
 
-  it('only a version 0 plugin enabled: the card shows its badge and page action, and no job UI or job IPC', async () => {
+  it('only a version 0 plugin enabled: the card shows its badge and page action, the header its Jobs entry, and no other job UI or job IPC', async () => {
     const { api, jobSpies, scan } = makeApi({ records: [v0Record], contributions: [v0Contributions] });
     renderApp(App, api);
     await scan(v0CardResult);
@@ -239,7 +261,28 @@ describe('plugin protocol version 0 compatibility', () => {
     const slot = within(card()).getByTestId('plugin-card-slot');
     expect(within(slot).getByText('Lint clean')).toBeTruthy();
     expect(within(slot).getAllByRole('button').map((button) => button.textContent)).toEqual(['Details']);
-    expectNoJobUi();
+    expectNoJobUi(slot);
+    expectNoJobUi(document.body, jobsEntry());
+    expectNoJobCalls(jobSpies);
+  });
+
+  it.each<[string, ApiOptions]>([
+    ['no plugin', {}],
+    ['only a version 0 plugin', { records: [v0Record], contributions: [v0Contributions] }],
+  ])('%s enabled: opening the Jobs view shows its empty groups and calls no job IPC', async (_name, options) => {
+    const { api, jobSpies, scan } = makeApi(options);
+    renderApp(App, api);
+    await scan(options.contributions === undefined ? undefined : v0CardResult);
+
+    await act(async () => void jobsEntry().click());
+    expect(jobsEntry().getAttribute('aria-current')).toBe('page');
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([
+      'Waiting for you',
+      'Running',
+      'Finished',
+    ]);
+    expect(screen.queryByTestId('job-row')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Actions' })).toBeNull();
     expectNoJobCalls(jobSpies);
   });
 

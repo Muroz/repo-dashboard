@@ -8,8 +8,9 @@
 // The last two cases cover plugins (ADR-0047 clause 16, ADR-0048 clause 4).
 // They also read a third log, named by `E2E_SPAWN_LOG`, with one line per
 // plugin or login shell process the app starts.
-// A final case after them checks that default settings leave out jobs too
-// (ADR-0056 clause 4, ADR-0057 clause 15).
+// A final case after them checks that default settings show no job UI except
+// the Jobs entry and the view it opens (ADR-0056 clause 4, ADR-0057 clause 15,
+// ADR-0064 clauses 1 and 2).
 
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -528,9 +529,10 @@ test.describe('read-only and offline', () => {
     expect(spawnsOf('shellEnv')).toHaveLength(1);
   });
 
-  test('with default settings, no plugin or login shell process starts and no plugin slot or nav entry shows', async () => {
-    // ADR-0047 clause 16. The file the example plugin's `when` rule names sits
-    // in a repo, so only the missing plugin keeps the slot away.
+  test('with default settings, no plugin or login shell process starts and no plugin slot or nav entry except Jobs shows', async () => {
+    // ADR-0047 clause 16 and ADR-0064 clause 1. The file the example plugin's
+    // `when` rule names sits in a repo, so only the missing plugin keeps the
+    // slot away.
     const root = path.join(ws.base, 'repos');
     buildFixtureTree(root, ws.configDir);
     writeFileSync(path.join(root, FIXTURE_REPOS.noRemote, '.flows.yaml'), '');
@@ -545,6 +547,7 @@ test.describe('read-only and offline', () => {
       await expect(page.getByTestId('plugin-card-slot')).toHaveCount(0);
       await expect(page.getByTestId('plugin-card-slot-skeleton')).toHaveCount(0);
       await expect(page.getByRole('navigation', { name: 'Plugin pages' })).toHaveCount(0);
+      await expectOnlyJobsNavEntry(page);
     } finally {
       await app.close();
     }
@@ -553,11 +556,25 @@ test.describe('read-only and offline', () => {
     expect(spawnsOf('shellEnv')).toEqual([]);
   });
 
-  test('default settings: no jobs.json, no job UI, no plugin spawn', async () => {
-    // ADR-0056 clause 4 and ADR-0057 clause 15: with no version 1 plugin
-    // enabled, the app writes no job records, shows no job UI and makes no job
-    // call. Job calls go through the plugin runner, so the spawn log's
-    // `plugin` lines would show them.
+  /**
+   * The header's Views nav holds one Jobs entry beside the app's own views, and
+   * no plugin nav entry shows (ADR-0064 clause 1).
+   */
+  async function expectOnlyJobsNavEntry(page: Page): Promise<void> {
+    const views = page.getByRole('navigation', { name: 'Views' });
+    await expect(views.getByRole('button', { name: 'Jobs', exact: true })).toHaveCount(1);
+    // Repos, Orphaned notes, Jobs and the Settings gear.
+    await expect(views.getByRole('button')).toHaveCount(4);
+    await expect(page.locator('header').getByText('Jobs', { exact: true })).toHaveCount(1);
+    await expect(page.getByRole('navigation', { name: 'Plugin pages' })).toHaveCount(0);
+  }
+
+  test('default settings: no jobs.json, no job UI except the Jobs entry and view, no plugin or login shell spawn', async () => {
+    // ADR-0056 clause 4, ADR-0057 clause 15 and ADR-0064 clauses 1 and 2: with
+    // no version 1 plugin enabled, the app writes no job records, shows no job
+    // UI except the Jobs entry and its view, and makes no job call, even after
+    // the user opens the Jobs view. Job calls go through the plugin runner, so
+    // the spawn log's `plugin` lines would show them.
     const root = path.join(ws.base, 'repos');
     buildFixtureTree(root, ws.configDir);
     writeFixtureSettings(ws.userDataDir, { roots: [root] });
@@ -568,18 +585,24 @@ test.describe('read-only and offline', () => {
       await refresh(page);
       await waitForListing(page, Object.values(FIXTURE_REPOS));
       await expect(page.getByTestId('repo-card')).toHaveCount(Object.values(FIXTURE_REPOS).length);
-      // The header renders, so a zero count below means the Jobs entry is missing.
-      await expect(page.locator('header').getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
-      await expect(page.locator('header').getByText('Jobs', { exact: true })).toHaveCount(0);
+      await expectOnlyJobsNavEntry(page);
       // The slot's Jobs control and a waiting job's Open control.
       const cards = page.getByTestId('repo-card');
       await expect(cards.getByRole('button', { name: /Jobs/ })).toHaveCount(0);
       await expect(cards.getByRole('link', { name: /Jobs/ })).toHaveCount(0);
       await expect(page.getByTestId('waiting-job')).toHaveCount(0);
+
+      const jobs = page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Jobs', exact: true });
+      await jobs.click();
+      await expect(jobs).toHaveAttribute('aria-current', 'page');
+      await expect(page.getByRole('heading', { level: 3 })).toHaveText(['Waiting for you', 'Running', 'Finished']);
+      await expect(page.getByTestId('job-row')).toHaveCount(0);
     } finally {
       await app.close();
     }
+    // Read after the app quits, so a file or process from any point counts.
     expect(existsSync(path.join(ws.userDataDir, 'jobs.json'))).toBe(false);
     expect(spawnsOf('plugin')).toEqual([]);
+    expect(spawnsOf('shellEnv')).toEqual([]);
   });
 });

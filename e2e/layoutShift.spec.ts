@@ -1,12 +1,14 @@
 // Records the boxes of every list entry and the Refresh control from the first
 // entry render through a scan, then through a Refresh. Fails if any of those
 // boxes changes by more than 0.5px (ADR-0019 clause 8), first with no groups,
-// then with group section headers. Two cases check each card's height, one with
-// one group and one with the example plugin enabled (ADR-0049 clause 9). Two
-// more record a card whose fetch fails (ADR-0039 clause 5) and one whose issue
-// and pull request counts fail (ADR-0043 clause 8). The last two
-// cover the type filter: its toggles stay put through a Refresh (ADR-0041
-// clause 6), and their first appearance at a scan end doesn't move the list.
+// then with group section headers. The first case, with default settings, also
+// checks that the header shows the Jobs entry and keeps its height. Two cases
+// check each card's height, one with one group and one with the example plugin
+// enabled (ADR-0049 clause 9). Two more record a card whose fetch fails
+// (ADR-0039 clause 5) and one whose issue and pull request counts fail
+// (ADR-0043 clause 8). The last two cover the type filter: its toggles stay put
+// through a Refresh (ADR-0041 clause 6), and their first appearance at a scan
+// end doesn't move the list.
 // The two plugin job cases run the example plugin's sample job: its progress
 // log box keeps its height as lines arrive (ADR-0058 clause 9), and the card
 // slot keeps its height when the waiting badge takes it (ADR-0058 clause 12).
@@ -39,6 +41,7 @@ import {
   waitForJobsCard,
 } from './fixtures/pluginJobsFixture';
 import {
+  findHeaderChanges,
   findLayoutShifts,
   findToggleChanges,
   recordLayout,
@@ -163,10 +166,13 @@ test.describe('layout shift', () => {
 
   const names = (sample: LayoutSample | undefined): string[] => sample?.entries.map((entry) => entry.name) ?? [];
 
-  test('no list entry or the Refresh control moves during a scan and a Refresh', async () => {
+  // With default settings, so no plugin is enabled. The header holds the Jobs
+  // entry from the first sample and keeps its height (ADR-0064 clause 1).
+  test('no list entry, the Refresh control or the header height moves during a scan and a Refresh', async () => {
     const samples = await recordScanAndRefresh();
     expect(names(samples.filter((sample) => sample.phase === 'scan').at(-1))).toEqual([...LAYOUT_REPOS]);
     expect(findLayoutShifts(samples)).toEqual([]);
+    expect(findHeaderChanges(samples)).toEqual([]);
   });
 
   // The section headers are there from the first entry render, and the group

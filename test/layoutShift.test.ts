@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { findLayoutShifts, findToggleChanges, type Box, type LayoutSample, type ToggleSample } from '../e2e/layoutShift';
+import {
+  findHeaderChanges,
+  findLayoutShifts,
+  findToggleChanges,
+  type Box,
+  type LayoutSample,
+  type ToggleSample,
+} from '../e2e/layoutShift';
 
 const box = (y: number, height = 100, x = 0, width = 500): Box => ({ x, y, width, height });
 const REFRESH = box(10, 30, 900, 96);
+const HEADER = box(0, 48, 0, 960);
 
 function sample(entries: [string, Box][], over: Partial<LayoutSample> = {}): LayoutSample {
   return {
@@ -11,6 +19,8 @@ function sample(entries: [string, Box][], over: Partial<LayoutSample> = {}): Lay
     loading: 0,
     typeToggles: 0,
     refresh: REFRESH,
+    header: HEADER,
+    jobsNav: true,
     entries: entries.map(([name, b]) => ({ name, box: b })),
     ...over,
   };
@@ -100,6 +110,27 @@ describe('findLayoutShifts', () => {
       const shifted = { ...still, refresh: box(20, 30, 900, 96) };
       expect(findLayoutShifts([still, shifted, shifted, shifted])).toHaveLength(1);
     });
+  });
+});
+
+describe('findHeaderChanges', () => {
+  it('finds nothing while the header keeps its height and its Jobs entry, even when it moves sideways', () => {
+    expect(findHeaderChanges([still, sample([], { header: box(0, 48.5, 4, 900) })])).toEqual([]);
+  });
+
+  it('reports a header height change past the tolerance', () => {
+    expect(findHeaderChanges([still, still, sample([], { header: box(0, 80, 0, 960) })])).toEqual([
+      'sample 2: header height changed from 48 to 80',
+    ]);
+  });
+
+  it('reports a sample with no Jobs entry, or with no header yet', () => {
+    expect(findHeaderChanges([still, sample([], { jobsNav: false })])).toEqual(['sample 1: no header with a Jobs entry']);
+    expect(findHeaderChanges([sample([], { header: null }), still])).toEqual(['sample 0: no header with a Jobs entry']);
+  });
+
+  it('finds nothing to compare when no sample has a header, and reports that', () => {
+    expect(findHeaderChanges([sample([], { header: null })])).toEqual(['sample 0: no header with a Jobs entry']);
   });
 });
 

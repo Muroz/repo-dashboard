@@ -1042,6 +1042,21 @@ describe('App header', () => {
     expect(button.querySelector('svg')).not.toBeNull();
   });
 
+  it.each<[string, EnabledPlugin[]]>([
+    ['no plugin', []],
+    ['only version 0 plugins', [{ path: '/plugins/lint', contributions: [{ kind: 'repo.card', id: 'card', view: 'card' }] }]],
+    [
+      'a version 1 plugin',
+      [{ path: '/plugins/flow', contributions: [], actions: [{ id: 'build', label: 'Build', scope: 'repo' }] }],
+    ],
+  ])('renders the Jobs nav button with %s enabled', (_name, enabled) => {
+    const plugins = createPluginStore();
+    plugins.setContributions(enabled);
+    render(<App api={api} plugins={plugins} />);
+    const nav = within(screen.getByRole('navigation', { name: 'Views' }));
+    expect(nav.getAllByRole('button', { name: 'Jobs' })).toHaveLength(1);
+  });
+
   it('opens the Legend dialog from the info button', () => {
     render(<App api={api} />);
     const button = within(screen.getByRole('banner')).getByRole('button', { name: 'Legend' });

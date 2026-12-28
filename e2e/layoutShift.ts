@@ -19,6 +19,10 @@ export interface LayoutSample {
   /** How many toggles the type filter shows. */
   typeToggles: number;
   refresh: Box;
+  /** The app header's box, or `null` before it renders. */
+  header: Box | null;
+  /** Whether the header's Views nav holds a Jobs button. */
+  jobsNav: boolean;
   /**
    * Every list entry, top to bottom, by repo name, then every group section
    * header as `section <id>`, then every fetch error as `fetch error <repo>`,
@@ -59,6 +63,26 @@ export function findLayoutShifts(samples: readonly LayoutSample[], tolerance = 0
     for (const { name, box } of sample.entries) check(`entry ${name}`, name, at, box);
   });
   return shifts;
+}
+
+/**
+ * Returns a message for the first sample whose header lacks the Jobs entry,
+ * and for the first whose header height differs by more than `tolerance` from
+ * the first sample that has a header (ADR-0022 clause 1, ADR-0064 clause 1).
+ */
+export function findHeaderChanges(samples: readonly LayoutSample[], tolerance = 0.5): string[] {
+  const changes: string[] = [];
+  const missing = samples.findIndex((sample) => sample.header === null || !sample.jobsNav);
+  if (missing !== -1) changes.push(`sample ${missing}: no header with a Jobs entry`);
+  const first = samples.find((sample) => sample.header !== null)?.header;
+  if (first === undefined || first === null) return changes;
+  const resized = samples.findIndex(
+    (sample) => sample.header !== null && Math.abs(sample.header.height - first.height) > tolerance,
+  );
+  if (resized !== -1) {
+    changes.push(`sample ${resized}: header height changed from ${first.height} to ${samples[resized]!.header!.height}`);
+  }
+  return changes;
 }
 
 export interface ToggleSample {
@@ -146,12 +170,16 @@ export function recordLayout(): void {
       name: `section ${section.getAttribute('data-section-id') ?? ''}`,
       box: boxOf(section.querySelector('button[aria-expanded]') ?? section),
     }));
+    const header = document.querySelector('main > header');
+    const views = header?.querySelector('nav[aria-label="Views"]');
     samples.push({
       phase: page.__layoutPhase ?? 'scan',
       busy: refresh.getAttribute('aria-busy') === 'true',
       loading: list.querySelectorAll('[role="status"][aria-label="Loading details"]').length,
       typeToggles: document.querySelectorAll('[data-testid^="type-toggle-"]').length,
       refresh: boxOf(refresh),
+      header: header === null ? null : boxOf(header),
+      jobsNav: [...(views?.querySelectorAll('button') ?? [])].some((button) => button.textContent?.trim() === 'Jobs'),
       entries: [
         ...cards.map((entry) => ({
           name: entry.querySelector('[data-testid="repo-name"]')?.textContent ?? '',
