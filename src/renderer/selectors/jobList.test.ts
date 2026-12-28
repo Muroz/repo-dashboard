@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import type { PluginDecision, PluginJobRecord } from '../../shared/types';
+import type { JobHistoryEntry, PluginDecision, PluginJobRecord } from '../../shared/types';
 import { applyPush, initialJobsState, jobsLoaded } from '../store/jobsStore';
 import { initialPluginState, setContributions, type PluginState } from '../store/pluginStore';
 import {
+  failedSinceOpened,
   isPluginEnabled,
+  repoJobCount,
   REPO_TAB_FINISHED_LIMIT,
+  selectCardSlot,
+  type CardSlot,
+  type CardSlotMoreItem,
   selectJobGroups,
   selectJobList,
   selectRepoJobsTab,
@@ -249,6 +254,182 @@ describe('selectWaitingCount', () => {
       expect(selectWaitingCount(moved, plugins)).toBe(1);
     },
   );
+});
+
+describe('selectCardSlot', () => {
+  const BETA = '/plugins/beta';
+  const twoPlugins = setContributions(initialPluginState, [
+    { path: PLUGIN, contributions: [] },
+    { path: BETA, contributions: [] },
+  ]);
+  const appEnd = (at: number): JobHistoryEntry => ({ actor: 'app', at, kind: 'end', data: { outcome: 'failed' } });
+  // A failed job whose app end entry is at `at`, last opened at `openedAt`.
+  const failedJob = (jobId: string, startedAt: string, at: number, openedAt: number | null, repo: string | null = REPO) => ({
+    ...job(jobId, 'failed', startedAt, repo),
+    history: { entries: [appEnd(at)], dropped: 0 },
+    lastOpenedAt: openedAt,
+  });
+  const stateWith = (records: PluginJobRecord[]) => {
+    let state = jobsLoaded(initialJobsState, records);
+    for (const record of records) {
+      if (record.state !== 'waiting') continue;
+      const decision: PluginDecision = { type: 'decision', id: 'pick', title: `${record.jobId}?`, summary: '', options: [] };
+      state = applyPush(state, { type: 'decision', key: record, decision });
+    }
+    return state;
+  };
+  const slot = (records: PluginJobRecord[], applicable: string[] = [], pluginState: PluginState = twoPlugins) =>
+    selectCardSlot(stateWith(records), pluginState, REPO, applicable);
+  const describeItem = (item: CardSlotMoreItem<string>): string =>
+    item.kind === 'plugin' ? `plugin:${item.plugin}` : `${item.kind}:${item.job.jobId}`;
+  const summary = (result: CardSlot<string>) => ({
+    shown:
+      result.kind === 'badge' ? `badge:${result.plugin}` : result.kind === 'empty' ? 'empty' : `${result.kind}:${result.job.jobId}`,
+    more: result.more.map(describeItem),
+  });
+
+  it('shows the newest waiting job of any enabled plugin ahead of a newer failed job and a running job', () => {
+    const result = slot(
+      [
+        job('old-waiting', 'waiting', '2026-12-01T08:00:00.000Z', REPO),
+        { ...job('beta-waiting', 'waiting', '2026-12-01T09:00:00.000Z', REPO), pluginPath: BETA },
+        failedJob('failed', '2026-12-01T12:00:00.000Z', 200, 100),
+        job('running', 'running', '2026-12-01T13:00:00.000Z', REPO),
+      ],
+      ['alpha-card'],
+    );
+    expect(summary(result).shown).toBe('waiting:beta-waiting');
+    expect(result.kind === 'waiting' && result.decision.title).toBe('beta-waiting?');
+  });
+
+  it('shows the newest job that failed after it was last opened, or that was never opened, when no job waits', () => {
+    const running = job('running', 'running', '2026-12-01T13:00:00.000Z', REPO);
+    expect(summary(slot([running, failedJob('failed', '2026-12-01T09:00:00.000Z', 200, 100)])).shown).toBe('failed:failed');
+    expect(summary(slot([running, failedJob('never-opened', '2026-12-01T09:00:00.000Z', 50, null)])).shown).toBe(
+      'failed:never-opened',
+    );
+    const both = [failedJob('older', '2026-12-01T09:00:00.000Z', 300, 100), failedJob('newer', '2026-12-01T10:00:00.000Z', 200, 100)];
+    expect(summary(slot(both)).shown).toBe('failed:newer');
+  });
+
+  it('does not count a failed job opened at or after its app end entry', () => {
+    expect(summary(slot([failedJob('opened-after', '2026-12-01T09:00:00.000Z', 100, 200)])).shown).toBe('empty');
+    expect(summary(slot([failedJob('opened-same-time', '2026-12-01T09:00:00.000Z', 100, 100)])).shown).toBe('empty');
+  });
+
+  it('does not count a failed job whose history holds no app end entry', () => {
+    const record: PluginJobRecord = {
+      ...job('no-app-end', 'failed', '2026-12-01T09:00:00.000Z', REPO),
+      history: {
+        entries: [
+          { actor: 'you', at: 10, kind: 'start', data: { input: [] } },
+          { actor: 'app', at: 300, kind: 'cancel', data: {} },
+          { actor: 'you', at: 300, kind: 'end', data: { outcome: 'failed' } },
+        ],
+        dropped: 0,
+      },
+      lastOpenedAt: null,
+    };
+    expect(failedSinceOpened(record)).toBe(false);
+    expect(summary(slot([record])).shown).toBe('empty');
+  });
+
+  it('never compares a plugin time: a plugin end later than lastOpenedAt does not count when the app end is earlier', () => {
+    const opened = Date.parse('2026-12-01T10:00:00.000Z');
+    const record: PluginJobRecord = {
+      ...job('plugin-time', 'failed', '2026-12-01T09:00:00.000Z', REPO),
+      history: {
+        entries: [
+          appEnd(opened - 1000),
+          { actor: 'plugin', pluginTime: '2026-12-01T11:00:00.000Z', kind: 'end', data: { outcome: 'failed' } },
+        ],
+        dropped: 0,
+      },
+      lastOpenedAt: opened,
+    };
+    expect(failedSinceOpened(record)).toBe(false);
+    expect(summary(slot([record])).shown).toBe('empty');
+  });
+
+  it('uses the last app end entry when the history holds more than one', () => {
+    const record = { ...failedJob('two-ends', '2026-12-01T09:00:00.000Z', 300, 100) };
+    record.history = { entries: [appEnd(300), appEnd(50)], dropped: 0 };
+    expect(failedSinceOpened(record)).toBe(false);
+  });
+
+  it('counts only the failed state as failed since opened', () => {
+    const done = { ...failedJob('done', '2026-12-01T09:00:00.000Z', 200, 100), state: 'done' as const };
+    expect(failedSinceOpened(done)).toBe(false);
+    expect(summary(slot([done])).shown).toBe('empty');
+  });
+
+  it.each(['running', 'cancelling'] as const)('shows the newest %s job when nothing ranks above it', (state) => {
+    const result = slot(
+      [
+        job('old', 'running', '2026-12-01T08:00:00.000Z', REPO),
+        job('newest', state, '2026-12-01T12:00:00.000Z', REPO),
+        failedJob('opened', '2026-12-01T13:00:00.000Z', 100, 200),
+      ],
+      ['alpha-card'],
+    );
+    expect(summary(result)).toEqual({ shown: 'running:newest', more: ['running:old', 'plugin:alpha-card'] });
+  });
+
+  it('shows the first applicable plugin as the badge when no job matches, with the other plugins behind it', () => {
+    const records = [job('done', 'done', '2026-12-01T08:00:00.000Z', REPO), job('cancelled', 'cancelled', '2026-12-01T09:00:00.000Z', REPO)];
+    expect(summary(slot(records, ['first', 'second', 'third']))).toEqual({
+      shown: 'badge:first',
+      more: ['plugin:second', 'plugin:third'],
+    });
+  });
+
+  it('returns empty with nothing behind it when no job matches and no plugin applies', () => {
+    expect(slot([])).toEqual({ kind: 'empty', more: [] });
+  });
+
+  it('lists every other waiting, failed-since-opened and running job and every plugin behind the shown job', () => {
+    const records = [
+      job('waiting-new', 'waiting', '2026-12-01T12:00:00.000Z', REPO),
+      job('waiting-old', 'waiting', '2026-12-01T08:00:00.000Z', REPO),
+      failedJob('failed-unseen', '2026-12-01T11:00:00.000Z', 200, 100),
+      failedJob('failed-seen', '2026-12-01T11:30:00.000Z', 100, 200),
+      job('running', 'running', '2026-12-01T09:00:00.000Z', REPO),
+      job('cancelling', 'cancelling', '2026-12-01T10:00:00.000Z', REPO),
+      job('done', 'done', '2026-12-01T13:00:00.000Z', REPO),
+      job('cancelled', 'cancelled', '2026-12-01T14:00:00.000Z', REPO),
+      job('elsewhere', 'running', '2026-12-01T15:00:00.000Z', '/code/other'),
+      failedJob('no-repo', '2026-12-01T15:00:00.000Z', 200, null, null),
+    ];
+    expect(summary(slot(records, ['first', 'second']))).toEqual({
+      shown: 'waiting:waiting-new',
+      more: ['waiting:waiting-old', 'failed:failed-unseen', 'running:cancelling', 'running:running', 'plugin:first', 'plugin:second'],
+    });
+  });
+
+  it('leaves out jobs of a plugin that is not enabled or awaits review', () => {
+    const records = [
+      job('waiting', 'waiting', '2026-12-01T08:00:00.000Z', REPO),
+      failedJob('failed', '2026-12-01T09:00:00.000Z', 200, null),
+      job('running', 'running', '2026-12-01T10:00:00.000Z', REPO),
+    ];
+    expect(summary(slot(records, ['card'], initialPluginState))).toEqual({ shown: 'badge:card', more: [] });
+    const reviewing = { ...twoPlugins, needsReview: new Set([PLUGIN]) };
+    expect(summary(slot(records, ['card'], reviewing))).toEqual({ shown: 'badge:card', more: [] });
+  });
+});
+
+describe('repoJobCount', () => {
+  it('counts every record on the repo, of any state or plugin, and 0 when there are none', () => {
+    // Job ids must differ across repos, since the store keys a record by plugin path and job id.
+    const renamed = (repo: string | null, prefix: string) => jobsFor(repo).map((r) => ({ ...r, jobId: `${prefix}-${r.jobId}` }));
+    const off = { ...job('off', 'done', '2026-12-01T08:00:00.000Z', REPO), pluginPath: '/plugins/off' };
+    const state = jobsLoaded(initialJobsState, [...jobsFor(REPO), off, ...renamed('/code/other', 'o'), ...renamed(null, 'n')]);
+    expect(state.jobs.size).toBe(19);
+    expect(repoJobCount(state, REPO)).toBe(7);
+    expect(repoJobCount(state, '/code/other')).toBe(6);
+    expect(repoJobCount(state, '/code/empty')).toBe(0);
+    expect(repoJobCount(initialJobsState, REPO)).toBe(0);
+  });
 });
 
 describe('isPluginEnabled', () => {

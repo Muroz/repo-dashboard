@@ -9157,7 +9157,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-165
-    status: todo
+    status: done
     title: Choose the repo.card slot content in one jobList selector
     description: Add one function in `src/renderer/selectors/jobList.ts` that picks
       the slot content for a repo. The order is a waiting job, then a job that

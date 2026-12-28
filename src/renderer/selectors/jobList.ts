@@ -165,6 +165,89 @@ export function selectWaitingJobs(jobs: JobsState, plugins: PluginState, repo: s
 }
 
 /**
+ * Whether a `failed` job failed after the user last opened its page: its
+ * newest `app` `end` entry is later than `lastOpenedAt`, or the user never
+ * opened it. A job with no `app` `end` entry never counts. Both times come
+ * from the app clock. A plugin entry's `pluginTime` is never compared with
+ * them (ADR-0063 clause 7, ADR-0062 clause 11).
+ */
+export function failedSinceOpened(job: PluginJobRecord): boolean {
+  if (job.state !== 'failed') return false;
+  const end = job.history.entries.findLast((entry) => entry.actor === 'app' && entry.kind === 'end');
+  if (end === undefined || end.actor !== 'app') return false;
+  return job.lastOpenedAt === null || end.at > job.lastOpenedAt;
+}
+
+/** A job that can take the `repo.card` slot or sit behind its "N more" control. */
+export type CardSlotJob =
+  | { kind: 'waiting'; key: string; job: PluginJobRecord; decision: PluginDecision }
+  | { kind: 'failed' | 'running'; key: string; job: PluginJobRecord };
+
+/** One item behind the slot's "N more" control: a job, or an applicable plugin. */
+export type CardSlotMoreItem<P> = CardSlotJob | { kind: 'plugin'; plugin: P };
+
+/**
+ * What a repo card's `repo.card` slot shows, with the items for its "N more"
+ * control. `badge` holds the first applicable plugin, which carries its card
+ * status. `empty` means no job matched and no plugin applies.
+ */
+export type CardSlot<P> = (CardSlotJob | { kind: 'badge'; plugin: P } | { kind: 'empty' }) & {
+  more: CardSlotMoreItem<P>[];
+};
+
+/**
+ * Picks the `repo.card` slot content for `repo` (ADR-0062 clause 1). The
+ * first match wins: the newest job waiting at an open decision, then the
+ * newest job that failed since it was last opened, then the newest running or
+ * cancelling job, then the first of `applicable`. "Newest" means newest
+ * `startedAt`, ties by key. Only jobs of enabled plugins count; a disabled
+ * plugin's job shows only as needing review (ADR-0057 clause 12).
+ *
+ * `more` lists every other matching job, waiting then failed then running,
+ * and then every applicable plugin not shown as the badge. Done, cancelled and
+ * already-opened failed jobs stay out of it (ADR-0062 clause 5).
+ *
+ * `applicable` is the plugins that apply to the repo, in settings order. The
+ * function only passes them through, so the caller picks their type.
+ */
+export function selectCardSlot<P>(
+  jobs: JobsState,
+  plugins: PluginState,
+  repo: string,
+  applicable: readonly P[],
+): CardSlot<P> {
+  const failed: (CardSlotJob & { time: number })[] = [];
+  const running: (CardSlotJob & { time: number })[] = [];
+  for (const [key, entry] of jobs.jobs) {
+    const { job } = entry;
+    if (job.repo !== repo || !isPluginEnabled(plugins, job.pluginPath)) continue;
+    if (failedSinceOpened(job)) failed.push({ kind: 'failed', key, job, time: startTime(entry) });
+    else if (job.state === 'running' || job.state === 'cancelling') {
+      running.push({ kind: 'running', key, job, time: startTime(entry) });
+    }
+  }
+  const strip = ({ time: _time, ...item }: CardSlotJob & { time: number }): CardSlotJob => item;
+  const ranked: CardSlotJob[] = [
+    ...selectWaitingJobs(jobs, plugins, repo).map((item): CardSlotJob => ({ kind: 'waiting', ...item })),
+    ...failed.sort(byNewest).map(strip),
+    ...running.sort(byNewest).map(strip),
+  ];
+  const pluginItems = (list: readonly P[]): CardSlotMoreItem<P>[] => list.map((plugin) => ({ kind: 'plugin', plugin }));
+
+  const [head, ...otherJobs] = ranked;
+  if (head !== undefined) return { ...head, more: [...otherJobs, ...pluginItems(applicable)] };
+  if (applicable.length === 0) return { kind: 'empty', more: [] };
+  return { kind: 'badge', plugin: applicable[0] as P, more: pluginItems(applicable.slice(1)) };
+}
+
+/** How many job records the store holds for `repo`, from any plugin, enabled or not. */
+export function repoJobCount(jobs: JobsState, repo: string): number {
+  let count = 0;
+  for (const { job } of jobs.jobs.values()) if (job.repo === repo) count += 1;
+  return count;
+}
+
+/**
  * The keys of the `running` and `cancelling` jobs on `repo` whose plugin is
  * enabled: the jobs main polls (ADR-0057 clause 7), so a card showing the repo
  * reports them as visible.
