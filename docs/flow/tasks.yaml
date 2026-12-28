@@ -9288,7 +9288,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-167
-    status: todo
+    status: done
     title: Show preset input as read-only pairs in the action dialog and start a
       select at its default
     description: Change the action dialog so that the fields a preset input fills

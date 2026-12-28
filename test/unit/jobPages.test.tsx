@@ -522,6 +522,9 @@ describe('JobThreadPage next steps', () => {
     await act(async () => void fireEvent.click(within(steps()!).getByRole('button', { name: 'See detail' })));
     expect(openPage.mock.calls).toEqual([['detail', REPO]]);
     await act(async () => void fireEvent.click(within(steps()!).getByRole('button', { name: 'Build dev' })));
+    // Preset input opens the dialog, so nothing runs before Run.
+    expect(api.runAction).not.toHaveBeenCalled();
+    await act(async () => void fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' })));
     expect(api.runAction.mock.calls).toEqual([
       [{ pluginPath: PLUGIN, actionId: 'build', repo: REPO, input: {}, presetInput: { branch: 'dev' } }],
     ]);

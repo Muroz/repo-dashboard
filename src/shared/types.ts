@@ -444,6 +444,12 @@ export interface PluginSettingField {
   description?: string;
   /** Present on a `select` field only. */
   options?: string[];
+  /**
+   * The value a version 1 action's `select` input starts at. The describe
+   * schema allows it only there, and `protocol/validate.mjs` refuses one that
+   * is not in `options` (ADR-0061 clause 6).
+   */
+  default?: string;
 }
 
 /**

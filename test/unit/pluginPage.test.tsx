@@ -198,6 +198,9 @@ describe('page status actions', () => {
     const { actionHandlers } = renderRepoPage(status(EIGHT));
     await settle();
     await click(within(actionRow()).getByRole('button', { name: 'Four' }));
+    // Preset input opens the dialog, so nothing runs before Run.
+    expect(actionHandlers.runAction).not.toHaveBeenCalled();
+    await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }));
     expect(actionHandlers.runAction.mock.calls).toEqual([
       [{ pluginPath: PLUGIN, actionId: 'lint', repo: REPO, input: {}, presetInput: { strict: true } }],
     ]);

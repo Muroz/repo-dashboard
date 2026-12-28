@@ -11,6 +11,7 @@ import {
   type PluginActionDescriptor,
 } from '../../src/renderer/plugins/PluginActionButton';
 import { PluginCardProvider, PluginCardSlot } from '../../src/renderer/plugins/PluginCardSlot';
+import { chooseOption } from '../../src/renderer/components/selectTesting';
 import {
   createJobsStore,
   JobsStoreProvider,
@@ -181,8 +182,100 @@ describe('pressing an action with a confirmation and inputs', () => {
 });
 
 describe('a run target with preset input', () => {
-  it('sends the preset input as presetInput, apart from the form values, and leaves it out when there is none', async () => {
+  const renderPreset = (action: PluginActionDescriptor, presetInput: Record<string, string | number | boolean>) => {
     const runAction = vi.fn(async (_request: RunActionRequest) => started());
+    render(
+      <PluginActionButton
+        pluginPath={PLUGIN}
+        action={action}
+        repo={REPO}
+        runAction={runAction}
+        onOpenJob={() => {}}
+        presetInput={presetInput}
+      />,
+    );
+    return runAction;
+  };
+
+  it('shows preset fields as label and value text with no control, and the other fields as controls', async () => {
+    const { confirm: _confirm, ...noConfirm } = FULL;
+    renderPreset(noConfirm, { note: 'v1', count: 5 });
+    await press('Ship it');
+    const form = within(dialog());
+    const pairs = dialog().querySelector('dl')!;
+    expect([...pairs.querySelectorAll('dt')].map((term) => term.textContent)).toEqual(['Release note', 'Replicas']);
+    expect([...pairs.querySelectorAll('dd')].map((value) => value.textContent)).toEqual(['v1', '5']);
+    expect(pairs.querySelector('input, button, [role="combobox"]')).toBeNull();
+    expect(form.queryByRole('textbox')).toBeNull();
+    expect(form.queryByRole('spinbutton')).toBeNull();
+    expect(form.getByRole('switch', { name: 'Dry run' })).toBeTruthy();
+  });
+
+  it('opens the dialog when every declared field is preset, and runs with an empty input', async () => {
+    const action: PluginActionDescriptor = { id: 'ship', label: 'Ship it', inputs: [{ id: 'note', label: 'Release note', type: 'text' }] };
+    const runAction = renderPreset(action, { note: 'v1' });
+    await press('Ship it');
+    expect(runAction).not.toHaveBeenCalled();
+    expect(within(dialog()).getByText('v1')).toBeTruthy();
+    const run = within(dialog()).getByRole('button', { name: 'Run' }) as HTMLButtonElement;
+    expect(run.disabled).toBe(false);
+    await press('Run');
+    expect(runAction.mock.calls).toEqual([
+      [{ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: {}, presetInput: { note: 'v1' } }],
+    ]);
+  });
+
+  it('opens the dialog for preset input on an action that declares no fields', async () => {
+    const runAction = renderPreset({ id: 'ship', label: 'Ship it' }, {});
+    await press('Ship it');
+    expect(runAction).not.toHaveBeenCalled();
+    await press('Run');
+    expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: {}, presetInput: {} }]]);
+  });
+
+  it('shows a preset value holding markup as literal text', async () => {
+    const action: PluginActionDescriptor = { id: 'ship', label: 'Ship it', inputs: [{ id: 'note', label: 'Release note', type: 'text' }] };
+    renderPreset(action, { note: '<b>x</b>' });
+    await press('Ship it');
+    expect(within(dialog()).getByText('<b>x</b>').tagName).toBe('DD');
+    expect(dialog().querySelector('b')).toBeNull();
+  });
+
+  it('shows the confirmation first, then the preset pairs, and keeps Run disabled until the other fields are filled', async () => {
+    const runAction = renderPreset(FULL, { count: 5 });
+    await press('Ship it');
+    expect(within(dialog()).queryByText('5')).toBeNull();
+    await press('Continue');
+    expect(within(dialog()).getByText('5')).toBeTruthy();
+    const run = within(dialog()).getByRole('button', { name: 'Run' }) as HTMLButtonElement;
+    expect(run.disabled).toBe(true);
+    // The switch starts at false, so only the text field is left.
+    const note = within(dialog()).getByRole('textbox', { name: 'Release note' });
+    fireEvent.change(note, { target: { value: 'v2' } });
+    fireEvent.blur(note);
+    await act(async () => {});
+    expect(run.disabled).toBe(false);
+    await press('Run');
+    expect(runAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('closing the dialog sends nothing', async () => {
+    const runAction = renderPreset(FULL, { count: 5 });
+    await press('Ship it');
+    await press('Continue');
+    await act(async () => void fireEvent.keyDown(dialog(), { key: 'Escape' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await press('Ship it');
+    await press('Continue');
+    await press('Cancel');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(runAction).not.toHaveBeenCalled();
+  });
+
+  it('sends only the form values as input and the preset input unchanged, and leaves presetInput out when there is none', async () => {
+    const runAction = vi.fn(async (_request: RunActionRequest) => started());
+    // Holds a key the action does not declare: the renderer passes it on and main judges it.
+    const presetInput = { count: 5, note: 'preset <b>note</b>', extra: 'kept' };
     const { rerender } = render(
       <PluginActionButton
         pluginPath={PLUGIN}
@@ -190,12 +283,12 @@ describe('a run target with preset input', () => {
         repo={REPO}
         runAction={runAction}
         onOpenJob={() => {}}
-        presetInput={{ count: 5, note: 'preset <b>note</b>' }}
+        presetInput={presetInput}
       />,
     );
     await press('Ship it');
     await press('Continue');
-    fillForm();
+    fireEvent.click(within(dialog()).getByRole('switch', { name: 'Dry run' }));
     await press('Run');
     expect(runAction.mock.calls).toEqual([
       [
@@ -203,11 +296,12 @@ describe('a run target with preset input', () => {
           pluginPath: PLUGIN,
           actionId: 'ship',
           repo: REPO,
-          input: { note: 'v2', count: 3, dry: true },
-          presetInput: { count: 5, note: 'preset <b>note</b>' },
+          input: { dry: true },
+          presetInput: { count: 5, note: 'preset <b>note</b>', extra: 'kept' },
         },
       ],
     ]);
+    expect(runAction.mock.calls[0]![0].presetInput).toBe(presetInput);
 
     rerender(<PluginActionButton pluginPath={PLUGIN} action={{ id: 'ship', label: 'Ship it' }} repo={REPO} runAction={runAction} onOpenJob={() => {}} />);
     await press('Ship it');
@@ -298,6 +392,20 @@ describe('form values the user leaves untouched', () => {
     ['a boolean and a text', [{ id: 'dry', label: 'Dry run', type: 'boolean' }, { id: 'note', label: 'Note', type: 'text' }], null],
     ['a number', [{ id: 'count', label: 'Replicas', type: 'number' }], null],
     ['a select', [{ id: 'env', label: 'Environment', type: 'select', options: ['prod', 'staging'] }], null],
+    [
+      'a select with a default',
+      [{ id: 'env', label: 'Environment', type: 'select', options: ['prod', 'staging'], default: 'staging' }],
+      { env: 'staging' },
+    ],
+    // A default starts only its own field: the text field still blocks Run.
+    [
+      'a select with a default and a text',
+      [
+        { id: 'env', label: 'Environment', type: 'select', options: ['prod', 'staging'], default: 'staging' },
+        { id: 'note', label: 'Note', type: 'text' },
+      ],
+      null,
+    ],
   ])('with %s', async (_case, inputs, sent) => {
     const { runAction } = renderButton(action(inputs));
     await press('Ship it');
@@ -308,14 +416,72 @@ describe('form values the user leaves untouched', () => {
     else expect(runAction).toHaveBeenCalledWith({ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: sent });
   });
 
-  it('starts a boolean at false again after the user ticks it and cancels', async () => {
-    const { runAction } = renderButton(action([{ id: 'dry', label: 'Dry run', type: 'boolean' }]));
+  it("starts a select's control at its default", async () => {
+    renderButton(action([{ id: 'env', label: 'Environment', type: 'select', options: ['prod', 'staging'], default: 'staging' }]));
     await press('Ship it');
-    fireEvent.click(within(dialog()).getByRole('switch', { name: 'Dry run' }));
+    expect(within(dialog()).getByRole('combobox', { name: 'Environment' }).textContent).toContain('staging');
+  });
+
+  const envSelect = () => within(dialog()).getByRole('combobox', { name: 'Environment' });
+
+  it.each<{ kind: string; input: Inputs[number]; change(): Promise<void>; check(): void; sent: Record<string, unknown> }>([
+    {
+      kind: 'a boolean at false',
+      input: { id: 'dry', label: 'Dry run', type: 'boolean' },
+      change: async () => void fireEvent.click(within(dialog()).getByRole('switch', { name: 'Dry run' })),
+      check: () => expect((within(dialog()).getByRole('switch', { name: 'Dry run' }) as HTMLInputElement).checked).toBe(false),
+      sent: { dry: false },
+    },
+    {
+      kind: 'a select at its default',
+      input: { id: 'env', label: 'Environment', type: 'select', options: ['prod', 'staging'], default: 'staging' },
+      change: async () => {
+        await chooseOption(envSelect(), 'prod');
+        expect(envSelect().textContent).toContain('prod');
+      },
+      check: () => expect(envSelect().textContent).toContain('staging'),
+      sent: { env: 'staging' },
+    },
+  ])('starts $kind again after the user changes it and cancels', async ({ input, change, check, sent }) => {
+    const { runAction } = renderButton(action([input]));
+    await press('Ship it');
+    await change();
     await press('Cancel');
     await press('Ship it');
+    check();
     await press('Run');
-    expect(runAction).toHaveBeenCalledWith({ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: { dry: false } });
+    expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: sent }]]);
+  });
+
+  // The preset input can change while the button stays mounted, so a field can
+  // move from preset to form. It must still start at its default there.
+  it.each<{ kind: string; input: Inputs[number]; preset: string | boolean; sent: Record<string, unknown> }>([
+    { kind: 'a boolean', input: { id: 'dry', label: 'Dry run', type: 'boolean' }, preset: true, sent: { dry: false } },
+    {
+      kind: 'a select with a default',
+      input: { id: 'env', label: 'Environment', type: 'select', options: ['prod', 'staging'], default: 'staging' },
+      preset: 'prod',
+      sent: { env: 'staging' },
+    },
+  ])('starts $kind at its starting value when the preset input stops filling it', async ({ input, preset, sent }) => {
+    const runAction = vi.fn(async (_request: RunActionRequest) => started());
+    const button = (presetInput: Record<string, string | boolean>) => (
+      <PluginActionButton
+        pluginPath={PLUGIN}
+        action={action([input])}
+        repo={REPO}
+        runAction={runAction}
+        onOpenJob={() => {}}
+        presetInput={presetInput}
+      />
+    );
+    const { rerender } = render(button({ [input.id]: preset }));
+    rerender(button({}));
+    await press('Ship it');
+    const run = within(dialog()).getByRole('button', { name: 'Run' }) as HTMLButtonElement;
+    expect(run.disabled).toBe(false);
+    await press('Run');
+    expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: sent, presetInput: {} }]]);
   });
 });
 

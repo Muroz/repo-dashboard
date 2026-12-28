@@ -1,12 +1,16 @@
 // Starts a version 1 action as a job from the user's press (ADR-0058 clauses 4
 // and 5). The press shows the action's confirmation text first, when it has
-// some, then its input form, when it has fields, built from the same field
-// controls as plugin settings. `runAction` is called once, only after the last
-// step is accepted; cancelling any step calls nothing (ADR-0057 clause 6). A
+// some, then its input form, when it has fields or preset input, built from the
+// same field controls as plugin settings. A field the target's preset input
+// fills shows as a read-only label and value pair in place of a control
+// (ADR-0062 clause 8). `runAction` is called once, only after the last step is
+// accepted; cancelling any step calls nothing (ADR-0057 clause 6). An action
+// with no confirmation, no fields and no preset input runs on the press. A
 // `{ run, input }` target's preset input goes in the request as `presetInput`,
-// apart from the form values. A `{ page }` target's button opens no dialog: a
-// press calls `openPage`, one request at a time, and reports a `STALE` reply or
-// a rejection to the caller.
+// unchanged and apart from the form values: main checks it again and merges
+// the two (ADR-0061 clauses 8 and 9). A `{ page }` target's button opens no
+// dialog: a press calls `openPage`, one request at a time, and reports a
+// `STALE` reply or a rejection to the caller.
 //
 // Main checks the request again and answers `DUPLICATE` when a running or
 // waiting job with the same input exists (ADR-0057 clause 10). The button then
@@ -15,8 +19,9 @@
 //
 // The confirmation and form open in a modal dialog, so nothing here changes
 // the height of the card slot that holds the button (ADR-0049 clause 9).
-// Labels, confirmation text and field text come from the plugin and are
-// hostile (ADR-0058 clause 16). They render as React text children; the
+// Labels, confirmation text, field text and preset values come from the plugin
+// and are hostile (ADR-0058 clause 16, ADR-0061 clause 9). They render as React
+// text children, a preset value through `String`; the
 // button label also goes in the button's `title`, the declared action label
 // in Open's `title` and `aria-label`, and the field controls put labels where
 // `PluginFields.tsx` says.
@@ -50,6 +55,20 @@ const styles = stylex.create({
   text: {
     overflowWrap: 'anywhere',
     whiteSpace: 'pre-wrap',
+  },
+  preset: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-2)',
+    margin: 0,
+  },
+  presetLabel: {
+    color: 'var(--color-text-muted)',
+    fontSize: 'var(--font-size-md)',
+  },
+  presetValue: {
+    fontSize: 'var(--font-size-md)',
+    margin: 0,
   },
 });
 
@@ -137,13 +156,33 @@ function useJobsState(store: JobsStore | null): JobsState {
   return useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getState ?? noJobs);
 }
 
+type Fields = NonNullable<PluginActionDescriptor['inputs']>;
+
 /**
- * The form's starting values. Fields declare no default, and an unticked
- * checkbox reads as `false`, so each boolean input starts as `false` and can
- * be submitted untouched. Other inputs start unset.
+ * The form's starting values. A `select` with a `default` starts at it
+ * (ADR-0062 clause 9). An unticked checkbox reads as `false`, so each boolean
+ * input starts as `false` and can be submitted untouched. Other inputs start
+ * unset.
  */
-function initialValues(fields: NonNullable<PluginActionDescriptor['inputs']>): Record<string, PluginSettingValue> {
-  return Object.fromEntries(fields.filter((field) => field.type === 'boolean').map((field) => [field.id, false]));
+function initialValues(fields: Fields): Record<string, PluginSettingValue> {
+  const values: Record<string, PluginSettingValue> = {};
+  for (const field of fields) {
+    if (field.type === 'boolean') values[field.id] = false;
+    else if (field.type === 'select' && typeof field.default === 'string') values[field.id] = field.default;
+  }
+  return values;
+}
+
+/** Splits the declared fields into those the preset input fills and those the user fills. */
+function splitPresetFields(
+  fields: Fields,
+  presetInput: Record<string, PluginSettingValue> | undefined,
+): { preset: Fields; form: Fields } {
+  if (presetInput === undefined) return { preset: [], form: fields };
+  return {
+    preset: fields.filter((field) => Object.hasOwn(presetInput, field.id)),
+    form: fields.filter((field) => !Object.hasOwn(presetInput, field.id)),
+  };
 }
 
 type Step = 'idle' | 'confirming' | 'form' | 'failed';
@@ -206,11 +245,16 @@ function RunTargetButton({
   const store = useJobsStore();
   const jobs = useJobsState(store);
   const fields = action.inputs ?? [];
+  const { preset: presetFields, form: formFields } = splitPresetFields(fields, presetInput);
+  const hasForm = fields.length > 0 || presetInput !== undefined;
 
   const [step, setStep] = useState<Step>('idle');
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<FailedPluginRunResult | null>(null);
   const [duplicate, setDuplicate] = useState<string | null>(null);
+  // Seeded from every declared field, not only today's form fields: the preset
+  // input can change between renders, and a field it stops filling must still
+  // start at its default. Run sends only the form fields' values.
   const [values, setValues] = useState(() => initialValues(fields));
   // The text and number controls hand over their value on blur, just before a
   // click on Run lands, so Run reads this ref rather than a stale render's
@@ -269,7 +313,7 @@ function RunTargetButton({
   };
 
   const afterConfirm = () => {
-    if (fields.length > 0) setStep('form');
+    if (hasForm) setStep('form');
     else void submit({});
   };
 
@@ -280,9 +324,10 @@ function RunTargetButton({
 
   const runFromForm = () => {
     const input = valuesRef.current;
-    if (!fields.every((field) => fitsSettingField(field, input[field.id]))) return;
-    // Send every declared input and nothing else, as main requires.
-    void submit(Object.fromEntries(fields.map((field) => [field.id, input[field.id]!])));
+    if (!formFields.every((field) => fitsSettingField(field, input[field.id]))) return;
+    // Send the value of every declared input that the preset input leaves out,
+    // and nothing else. Main merges the preset input in after its own check.
+    void submit(Object.fromEntries(formFields.map((field) => [field.id, input[field.id]!])));
   };
 
   // A duplicate's job that the store now holds as finished no longer needs Open.
@@ -291,8 +336,8 @@ function RunTargetButton({
   const running = fields.length === 0 ? activeJobFor(jobs, pluginPath, action.id, repo) : null;
   const openJobId = shownDuplicate ?? running;
 
-  const formReady = fields.every((field) => fitsSettingField(field, values[field.id]));
-  const lastStep = step === 'form' || (step === 'confirming' && fields.length === 0);
+  const formReady = formFields.every((field) => fitsSettingField(field, values[field.id]));
+  const lastStep = step === 'form' || (step === 'confirming' && !hasForm);
 
   return (
     <>
@@ -333,7 +378,17 @@ function RunTargetButton({
             {step === 'confirming' && <p {...stylex.props(dialogStyles.text, styles.text)}>{action.confirm}</p>}
             {step === 'form' && (
               <div role="group" aria-label="Action input" {...stylex.props(styles.fields)}>
-                {fields.map((field) => (
+                {presetFields.length > 0 && presetInput !== undefined && (
+                  <dl aria-label="Preset input" {...stylex.props(styles.preset)}>
+                    {presetFields.map((field) => (
+                      <div key={field.id}>
+                        <dt {...stylex.props(styles.presetLabel, styles.text)}>{field.label}</dt>
+                        <dd {...stylex.props(styles.presetValue, styles.text)}>{String(presetInput[field.id])}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                {formFields.map((field) => (
                   <PluginField
                     key={field.id}
                     field={field}
