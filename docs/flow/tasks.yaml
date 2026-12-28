@@ -10224,7 +10224,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-183
-    status: ready
+    status: done
     title: Tighten the e2e launch check and fix three comments from T-182
     description: "T-182's review left three valid comment fixes. Its launch check
       also passes a launch whose env reads one member of `process.env`, such as

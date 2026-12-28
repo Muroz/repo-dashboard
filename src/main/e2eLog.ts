@@ -3,8 +3,8 @@
 // packaged app. A log only appends JSON lines to that local file and never
 // changes what the app does (ADR-0002 clause 2).
 //
-// `E2E_HIDDEN_WINDOW` lives here too: the e2e tests set it so the app they
-// launch puts no window on the screen and no icon in the Dock.
+// `E2E_HIDDEN_WINDOW` lives here too, because it follows the same rule: tests
+// only, and always off in a packaged app.
 
 import { appendFileSync } from 'node:fs';
 import type { BrowserWindowConstructorOptions } from 'electron';
@@ -78,9 +78,10 @@ export function isE2eHiddenWindow(env: NodeJS.ProcessEnv = process.env, packaged
 
 /**
  * Returns `base` itself unless `isE2eHiddenWindow(env, packaged)` is true. Then
- * it returns a copy that starts hidden. `paintWhenInitiallyHidden` and the
- * unthrottled background keep painting, timers and `requestAnimationFrame`
- * running as in a shown window, so screenshots and layout checks still work.
+ * it returns a copy that starts hidden. `paintWhenInitiallyHidden` and
+ * `backgroundThrottling: false` keep painting, timers and
+ * `requestAnimationFrame` running as in a shown window, so screenshots and
+ * layout checks still work.
  */
 export function windowOptions(
   base: BrowserWindowConstructorOptions,
@@ -96,7 +97,10 @@ export function windowOptions(
   };
 }
 
-/** Hides the Dock icon when `isE2eHiddenWindow(env, packaged)` is true. */
+/**
+ * A hidden window still leaves the app's icon in the Dock, so an e2e run
+ * needs this as well as `windowOptions`. `app.dock` is undefined off macOS.
+ */
 export function hideDockForE2e(
   app: { dock?: { hide(): void } | undefined },
   env: NodeJS.ProcessEnv = process.env,

@@ -29,11 +29,75 @@ function launchArguments(source: string): string[] {
   return found;
 }
 
-/** True when `argument` sets `env` with neither `process.env` nor `E2E_HIDDEN_WINDOW` in it. */
+/**
+ * The top-level entries of the object literal `source`, trimmed and with
+ * comments cut, or `undefined` when `source` isn't an object literal. A comma
+ * inside brackets, a string or a template literal doesn't split an entry.
+ */
+function objectEntries(source: string): string[] | undefined {
+  const text = source.trim();
+  if (!text.startsWith('{') || !text.endsWith('}')) return undefined;
+  const entries: string[] = [];
+  let entry = '';
+  let depth = 0;
+  for (let i = 1; i < text.length - 1; i++) {
+    const c = text.charAt(i);
+    const next = text[i + 1];
+    if (c === '/' && (next === '/' || next === '*')) {
+      const end = next === '/' ? text.indexOf('\n', i) : text.indexOf('*/', i + 2) + 1;
+      i = end <= 0 ? text.length : end;
+      entry += ' ';
+    } else if (c === "'" || c === '"' || c === '`') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== c) j += text[j] === '\\' ? 2 : 1;
+      entry += text.slice(i, j + 1);
+      i = j;
+    } else if (c === ',' && depth === 0) {
+      entries.push(entry.trim());
+      entry = '';
+    } else {
+      if ('([{'.includes(c)) depth++;
+      else if (')]}'.includes(c)) depth--;
+      entry += c;
+    }
+  }
+  entries.push(entry.trim());
+  return entries.filter((e) => e !== '');
+}
+
+// An entry that spreads the whole of `process.env`, not one member of it.
+const SPREADS_PROCESS_ENV = /^\.\.\.\s*process\.env$/;
+// An entry whose key is the variable, plain, quoted or computed from the imported constant.
+const HIDDEN_WINDOW_KEY = new RegExp(
+  `^(?:${E2E_HIDDEN_WINDOW}|'${E2E_HIDDEN_WINDOW}'|"${E2E_HIDDEN_WINDOW}"|\\[${E2E_HIDDEN_WINDOW}\\])\\s*:`,
+);
+
+/**
+ * True when `envSource`, the source of an `env` value, is an object literal
+ * with a top-level entry that spreads `process.env` or sets the
+ * `E2E_HIDDEN_WINDOW` key.
+ */
+function passesHiddenWindow(envSource: string): boolean {
+  return (objectEntries(envSource) ?? []).some((e) => SPREADS_PROCESS_ENV.test(e) || HIDDEN_WINDOW_KEY.test(e));
+}
+
+/**
+ * The source of the top-level `env` value in the object literal `argument`:
+ * `''` for shorthand `env`, `undefined` when there is no `env` entry.
+ */
+function envSource(argument: string): string | undefined {
+  for (const entry of objectEntries(argument) ?? []) {
+    if (entry === 'env') return '';
+    const value = /^env\s*:([\s\S]*)$/.exec(entry)?.[1];
+    if (value !== undefined) return value.trim();
+  }
+  return undefined;
+}
+
+/** True when `argument` sets `env` and doesn't pass `E2E_HIDDEN_WINDOW` through. */
 function dropsHiddenWindow(argument: string): boolean {
-  // `env:` or shorthand `env`, but not a member such as `blocked.env`.
-  const setsEnv = /(?<![.\w$])env\s*[:,}]/.test(argument);
-  return setsEnv && !argument.includes('process.env') && !argument.includes(E2E_HIDDEN_WINDOW);
+  const env = envSource(argument);
+  return env !== undefined && !passesHiddenWindow(env);
 }
 
 function e2eFiles(dir: string): string[] {
@@ -55,8 +119,66 @@ describe('the e2e launch check', () => {
     ['args: [APP_DIR], cwd: APP_DIR', false],
     ['env: { ...blocked.env }', true],
     ['args: [...blocked.args], cwd: blocked.env.HOME', false],
+    ['env: { HOME: process.env.HOME }', true],
+    // The key or spread counts only as a top-level entry of the `env` object.
+    [`env: { HOME: home }, other: { ${E2E_HIDDEN_WINDOW}: '1' }`, true],
+    [`${E2E_HIDDEN_WINDOW}: '1', env: { HOME: home }`, true],
+    ['...process.env, env: { HOME: home }', true],
+    ['env: { HOME: home }, extra: { ...process.env }', true],
+    [`env: { HOME: { ${E2E_HIDDEN_WINDOW}: '1' } }`, true],
+    [`env: { HOME: home, FLAG: f({ ...process.env }) }`, true],
+    [`env: { HOME: "{ ${E2E_HIDDEN_WINDOW}: 1, ...process.env }" }`, true],
+    [`env: { HOME: home /* , ${E2E_HIDDEN_WINDOW}: '1' */ }`, true],
+    [`env: { HOME: home, // , ${E2E_HIDDEN_WINDOW}: '1'\n }`, true],
+    [`options: { env: { ${E2E_HIDDEN_WINDOW}: '1' } }`, false],
+    // Ordinary launches with other keys around `env` still pass.
+    ["args: [APP_DIR, `--x=${dir}`], cwd: APP_DIR, env: { ...process.env, HOME: home }, colorScheme: null", false],
+    [`env: { HOME: 'a,b', [${E2E_HIDDEN_WINDOW}]: '1' }, cwd: APP_DIR`, false],
+    // A comma inside a string or template literal, escaped quotes included, doesn't end the entry.
+    [`env: { HOME: \`a, ${E2E_HIDDEN_WINDOW}: 1\` }`, true],
+    [`env: { HOME: \`a, \${b}, ${E2E_HIDDEN_WINDOW}: 1\` }`, true],
+    ["env: { HOME: 'it\\'s, ...process.env' }", true],
+    ['env: { HOME: "say \\", ...process.env" }', true],
+    [`env: { HOME: 'a\\', b', [${E2E_HIDDEN_WINDOW}]: '1' }`, false],
+    [`env: { HOME: "a\\", b", [${E2E_HIDDEN_WINDOW}]: '1' }`, false],
+    [`env: { HOME: \`a\\\`, b\`, [${E2E_HIDDEN_WINDOW}]: '1' }`, false],
+    [`env: { HOME: "a\\\\", [${E2E_HIDDEN_WINDOW}]: '1' }`, false],
+    [`env: { HOME: \`a, \${b}\`, [${E2E_HIDDEN_WINDOW}]: '1' }`, false],
   ])('dropsHiddenWindow(%j) is %j', (argument, drops) => {
     expect(dropsHiddenWindow(`{ ${argument} }`)).toBe(drops);
+  });
+
+  it.each([
+    // Entries that read part of process.env, or an env value that isn't an object literal, don't pass the whole environment.
+    ['{ HOME: process.env.HOME }', false],
+    ["{ HOME: process.env['HOME'] }", false],
+    ['{ HOME: process.env["HOME"] }', false],
+    ['{ HOME: process.env?.HOME }', false],
+    [`{ HOME: process.env.HOME, FLAG: process.env.${E2E_HIDDEN_WINDOW} }`, false],
+    [`{ HOME: process.env[${E2E_HIDDEN_WINDOW}] }`, false],
+    ['{ ...process.env.HOME }', false],
+    ["{ ...process.env['HOME'] }", false],
+    ["{ ...process.env ['HOME'] }", false],
+    ['{ ...process.env?.HOME }', false],
+    ['{ ...process.envCopy }', false],
+    ['{ HOME }', false],
+    ['{ ...(({ HOME }) => ({ HOME }))(process.env) }', false],
+    ["{ ...pick(process.env, 'HOME') }", false],
+    ['(({ HOME }) => ({ HOME }))(process.env)', false],
+    ['inherited', false],
+    // The whole environment, or the variable by name.
+    ['{ ...process.env }', true],
+    ['{ ... process.env }', true],
+    ["{ ...process.env, FOO: '1' }", true],
+    ['{ HOME: home, ...process.env }', true],
+    [`{ ${E2E_HIDDEN_WINDOW}: '1' }`, true],
+    [`{ '${E2E_HIDDEN_WINDOW}': '1' }`, true],
+    [`{ "${E2E_HIDDEN_WINDOW}": '1' }`, true],
+    [`{ HOME: home, [${E2E_HIDDEN_WINDOW}]: '1' }`, true],
+    [`{ HOME: home,\n  ${E2E_HIDDEN_WINDOW} : '1' }`, true],
+    [`{ HOME: home,\n  // why, and ''\n  /* and */ [${E2E_HIDDEN_WINDOW}]: '1' }`, true],
+  ])('passesHiddenWindow(%j) is %j', (envSource, passes) => {
+    expect(passesHiddenWindow(envSource)).toBe(passes);
   });
 
   it('finds the whole argument of each call, nested parentheses included', () => {
