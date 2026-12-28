@@ -1,32 +1,56 @@
 // Drives the `plugins:*` handlers with a fake `ipcMain`, a fake picker and a
 // mocked registry, so each test sees exactly which registry calls a request
 // reaches. `plugins:openLink` runs the real openPluginLink on a mocked Electron.
+// The `jobs:markOpened` cases use the real jobStore in a temp folder.
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const electron = vi.hoisted(() => ({
   getFocusedWindow: vi.fn(),
   showMessageBox: vi.fn(),
   openExternal: vi.fn(),
+  invoke: vi.fn(),
+  exposeInMainWorld: vi.fn(),
 }));
 
+// `ipcRenderer` and `contextBridge` serve the preload, which one test loads.
 vi.mock('electron', () => ({
   BrowserWindow: { getFocusedWindow: electron.getFocusedWindow },
   dialog: { showMessageBox: electron.showMessageBox },
   shell: { openExternal: electron.openExternal },
+  ipcRenderer: { invoke: electron.invoke, send: vi.fn(), on: vi.fn(), removeListener: vi.fn() },
+  contextBridge: { exposeInMainWorld: electron.exposeInMainWorld },
 }));
 
 beforeEach(() => {
   vi.clearAllMocks();
 });
 import type { FolderPickResult } from '../../src/main/ipc/settingsHandlers';
+import { createJobStore } from '../../src/main/persistence/jobStore';
+import { JobPoller, type JobPollerDeps } from '../../src/main/plugins/jobPoller';
 import { SETTINGS_LIST_CAP, SettingsListCapError } from '../../src/main/persistence/settingsStore';
-import { registerPluginIpc, type OpenPageDeps, type PluginIpcDeps } from '../../src/main/plugins/pluginIpc';
+import {
+  registerPluginIpc,
+  registerPluginJobIpc,
+  type OpenPageDeps,
+  type PluginIpcDeps,
+  type PluginJobIpcDeps,
+} from '../../src/main/plugins/pluginIpc';
 import type { PluginRegistry } from '../../src/main/plugins/registry';
 import type { ScannedRepo } from '../../src/main/scannedRepos';
 import { createPool } from '../../src/main/scan/pool';
 import * as statusCache from '../../src/main/plugins/statusCache';
-import { IPC_CHANNELS, type PluginDescribe, type PluginRecord, type PluginReview } from '../../src/shared/types';
+import {
+  IPC_CHANNELS,
+  type PluginDescribe,
+  type PluginJobRecord,
+  type PluginRecord,
+  type PluginReview,
+  type RepoDashboardApi,
+} from '../../src/shared/types';
 
 // Taken from the IPC deps, because only the runner's own test may import the runner (ADR-0047 clause 9).
 type NextDescribe = PluginIpcDeps['runner']['nextDescribe'];
@@ -452,5 +476,131 @@ describe('adding an executable', () => {
     await expect(invoke(IPC_CHANNELS.pluginsApprove, '/p/lint', hashes)).resolves.toEqual({ ok: true });
     expect(registry.getReview.mock.calls).toEqual([['/p/lint']]);
     expect(registry.approve.mock.calls).toEqual([['/p/lint', { command: 'c1', manifest: 'm1' }]]);
+  });
+});
+
+describe('jobs:markOpened (ADR-0063 clauses 6, 9 and 10)', () => {
+  const NOW = 1_767_000_000_000;
+  const JOB_PLUGIN = '/p/jobs';
+  let userDataDir: string;
+
+  beforeEach(() => {
+    userDataDir = mkdtempSync(path.join(os.tmpdir(), 'mark-opened-'));
+  });
+
+  afterEach(() => {
+    rmSync(userDataDir, { recursive: true, force: true });
+  });
+
+  const record = (jobId: string): PluginJobRecord => ({
+    pluginPath: JOB_PLUGIN,
+    jobId,
+    actionId: 'build',
+    input: {},
+    repo: null,
+    startedAt: '2026-01-01T00:00:00.000Z',
+    state: 'done',
+    outcome: 'done',
+    summary: 'Built.',
+    history: { entries: [], dropped: 0 },
+    lastOpenedAt: null,
+  });
+
+  /**
+   * Registers the job channels with the real jobStore. Only a version 0
+   * plugin is stored and enabled, and the job's own plugin is not stored at
+   * all, so no plugin gate could let the request through.
+   */
+  function jobSetup() {
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
+    const jobStore = createJobStore({ userDataDir });
+    const submitJobCall = vi.fn();
+    const v0: PluginRecord = { path: '/p/v0', kind: 'executable', enabled: true, approvedHashes: { command: 'c0' }, protocolVersion: 0 };
+    const store = { get: () => ({ plugins: [v0] }), updatePlugin: vi.fn() };
+    const resolveDescribe = () => ({ ok: false, kind: 'STALE', message: 'none' }) as const;
+    // The real poller, so the read requests below go through the code the app runs.
+    const jobPoller = new JobPoller({
+      jobPool: { submitJobCall } as unknown as JobPollerDeps['jobPool'],
+      jobStore,
+      plugins: { getStore: () => store, resolveDescribe } as unknown as JobPollerDeps['plugins'],
+      onUpdate: vi.fn(),
+    });
+    registerPluginJobIpc({
+      ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+      getStore: (() => store) as unknown as PluginJobIpcDeps['getStore'],
+      resolveDescribe,
+      scannedRepos: { get: () => undefined },
+      jobStore,
+      jobPool: { submitJobCall } as unknown as PluginJobIpcDeps['jobPool'],
+      jobPoller,
+      sendJobUpdate: vi.fn(),
+      now: () => NOW,
+    });
+    const invokeOn = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args);
+    const invoke = (...args: unknown[]) => invokeOn(IPC_CHANNELS.jobsMarkOpened, ...args);
+    return { invoke, invokeOn, jobPoller, jobStore, submitJobCall, file: jobStore.file };
+  }
+
+  it('writes no file and calls no plugin for the job read requests, with only a version 0 plugin enabled', async () => {
+    writeFileSync(path.join(userDataDir, 'jobs.json'), JSON.stringify([record('job-1'), { ...record('job-2'), state: 'running' }]));
+    const t = jobSetup();
+    const before = readFileSync(t.file);
+    const key = { pluginPath: JOB_PLUGIN, jobId: 'job-1' };
+    await t.jobPoller.start();
+    await expect(t.invokeOn(IPC_CHANNELS.pluginListJobs)).resolves.toHaveLength(2);
+    await expect(t.invokeOn(IPC_CHANNELS.pluginOpenJob, key)).resolves.toEqual({ ok: true, job: record('job-1'), events: [] });
+    await expect(t.invokeOn(IPC_CHANNELS.pluginOpenJob, { ...key, jobId: 'job-9' })).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    await t.invokeOn(IPC_CHANNELS.pluginSetVisibleJobs, { keys: [key, { ...key, jobId: 'job-2' }] });
+    t.jobPoller.stop();
+
+    expect(readFileSync(t.file).equals(before)).toBe(true);
+    expect(t.submitJobCall).not.toHaveBeenCalled();
+  });
+
+  it('sets the time from the app clock on a record jobs.json holds, with only a version 0 plugin enabled', async () => {
+    writeFileSync(path.join(userDataDir, 'jobs.json'), JSON.stringify([record('job-1'), record('job-2')]));
+    const t = jobSetup();
+    const markOpened = vi.spyOn(t.jobStore, 'markOpened');
+    await expect(t.invoke(JOB_PLUGIN, 'job-1')).resolves.toBe('OK');
+    expect(markOpened.mock.calls).toEqual([[{ pluginPath: JOB_PLUGIN, jobId: 'job-1' }, NOW]]);
+    expect(await t.jobStore.listJobs()).toEqual([{ ...record('job-1'), lastOpenedAt: NOW }, record('job-2')]);
+    expect(t.submitJobCall).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a job id', JOB_PLUGIN, 'job-9'],
+    ['a plugin path', '/p/other', 'job-1'],
+  ])('returns STALE and writes no file for %s that jobs.json no longer holds', async (_, pluginPath, jobId) => {
+    writeFileSync(path.join(userDataDir, 'jobs.json'), JSON.stringify([record('job-1')]));
+    const t = jobSetup();
+    const before = readFileSync(t.file);
+    await expect(t.invoke(pluginPath, jobId)).resolves.toBe('STALE');
+    expect(readFileSync(t.file).equals(before)).toBe(true);
+  });
+
+  it('returns STALE and creates no jobs.json when there is none', async () => {
+    const t = jobSetup();
+    await expect(t.invoke(JOB_PLUGIN, 'job-1')).resolves.toBe('STALE');
+    expect(existsSync(t.file)).toBe(false);
+  });
+
+  it.each([
+    ['no arguments', []],
+    ['a plugin path that is not text', [1, 'job-1']],
+    ['a job id that is not text', [JOB_PLUGIN, { jobId: 'job-1' }]],
+  ])('returns STALE and calls no markOpened for %s', async (_, args) => {
+    writeFileSync(path.join(userDataDir, 'jobs.json'), JSON.stringify([record('job-1')]));
+    const t = jobSetup();
+    const markOpened = vi.spyOn(t.jobStore, 'markOpened');
+    await expect(t.invoke(...args)).resolves.toBe('STALE');
+    expect(markOpened).not.toHaveBeenCalled();
+  });
+
+  it('the preload exposes markJobOpened, which sends jobs:markOpened with the path and id and returns the reply', async () => {
+    await import('../../src/preload/preload');
+    const [, api] = electron.exposeInMainWorld.mock.calls.at(-1) as [string, RepoDashboardApi];
+    electron.invoke.mockResolvedValueOnce('OK');
+    await expect(api.jobs.markJobOpened(JOB_PLUGIN, 'job-1')).resolves.toBe('OK');
+    expect(electron.invoke.mock.calls).toEqual([['jobs:markOpened', JOB_PLUGIN, 'job-1']]);
   });
 });

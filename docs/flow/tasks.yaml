@@ -8800,7 +8800,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-161
-    status: todo
+    status: done
     title: Append History entries from user calls and validated events, and set the
       last-opened time over IPC
     description: Make `src/main/plugins/pluginIpc.ts` append History entries for

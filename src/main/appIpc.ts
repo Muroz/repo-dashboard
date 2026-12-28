@@ -63,9 +63,10 @@ export function registerAppIpc(
     listJobs: () => deps.getJobStore().listJobs(),
     getJob: (key) => deps.getJobStore().getJob(key),
     startJob: (request, spawnRun) => deps.getJobStore().startJob(request, spawnRun),
-    setState: (key, state) => deps.getJobStore().setState(key, state),
     setStateIfActive: (key, state) => deps.getJobStore().setStateIfActive(key, state),
-    setDone: (key, state, outcome, summary) => deps.getJobStore().setDone(key, state, outcome, summary),
+    appendHistory: (key, entries) => deps.getJobStore().appendHistory(key, entries),
+    applyEventBatch: (key, batch) => deps.getJobStore().applyEventBatch(key, batch),
+    markOpened: (key, at) => deps.getJobStore().markOpened(key, at),
   };
   const sendJobUpdate = jobUpdateSender(deps.jobUpdateTargets);
   // Callers ask for a describe only on a request or a poll, after the scan

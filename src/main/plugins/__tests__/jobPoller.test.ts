@@ -15,7 +15,7 @@ import {
   type JobsState,
 } from '../../../renderer/store/jobsStore';
 import type { PluginDecision, PluginJobEvent, PluginRecord, PluginRunResult } from '../../../shared/types';
-import type { JobKey, JobRecord, JobState } from '../../persistence/jobStore';
+import type { EventBatch, JobKey, JobRecord, JobState } from '../../persistence/jobStore';
 import type { JobCall } from '../jobPool';
 import { HIDDEN_POLL_MS, JobPoller, type JobPollerDeps, type JobPollerUpdate } from '../jobPoller';
 
@@ -55,12 +55,14 @@ function setup(state: JobState, events: () => PluginJobEvent[] | 'fail') {
   const jobStore = {
     listJobs: vi.fn(async () => [{ ...record }]),
     getJob: vi.fn(async () => ({ ...record })),
+    // Stands in for the answer and cancel handlers' own state write.
     setState: vi.fn(async (_key: JobKey, next: JobState) => {
       record.state = next;
       return 'OK' as const;
     }),
-    setDone: vi.fn(async (_key: JobKey, next: JobState, outcome: string, summary: string) => {
-      Object.assign(record, { state: next, outcome, summary });
+    applyEventBatch: vi.fn(async (_key: JobKey, batch: EventBatch) => {
+      const { entries: _entries, ...fields } = batch;
+      Object.assign(record, fields);
       return 'OK' as const;
     }),
   };
@@ -85,8 +87,9 @@ function setup(state: JobState, events: () => PluginJobEvent[] | 'fail') {
   return { poller, record, jobStore, calls, updates, onJobEnded };
 }
 
-const waitingWrites = (setState: ReturnType<typeof setup>['jobStore']['setState']) =>
-  setState.mock.calls.filter(([, state]) => state === 'waiting');
+/** The poller's writes that set `waiting`. */
+const waitingWrites = (jobStore: ReturnType<typeof setup>['jobStore']) =>
+  jobStore.applyEventBatch.mock.calls.filter(([, batch]) => batch.state === 'waiting');
 
 /** An `events` stub that serves `replies` in turn, then empty batches. */
 const queued = (...replies: readonly (readonly PluginJobEvent[] | 'fail')[]) => {
@@ -129,7 +132,7 @@ describe('a decision with a later event in the same batch', () => {
     expect(t.record).toMatchObject({ state: 'done', outcome: 'done', summary: 'Merged into main.' });
     expect(t.updates).toEqual([{ type: 'events', key: KEY, events: batch, state: 'done' }]);
     expect(t.poller.getEvents(KEY)).toEqual(batch);
-    expect(waitingWrites(t.jobStore.setState)).toEqual([]);
+    expect(waitingWrites(t.jobStore)).toEqual([]);
     // A finished job is not polled again.
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS * 4);
     expect(t.calls).toHaveLength(1);
@@ -141,7 +144,8 @@ describe('a decision with a later event in the same batch', () => {
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
 
     expect(t.record.state).toBe('running');
-    expect(t.jobStore.setState).not.toHaveBeenCalled();
+    // The batch's one write sets no state.
+    expect(t.jobStore.applyEventBatch.mock.calls.map(([, batch]) => batch.state)).toEqual([undefined]);
     expect(t.updates).toEqual([{ type: 'events', key: KEY, events: [event(1, 'decision'), event(2, 'log')], state: 'running' }]);
 
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
@@ -156,7 +160,7 @@ describe('a decision with a later event in the same batch', () => {
     await t.poller.start();
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
 
-    expect(waitingWrites(t.jobStore.setState)).toHaveLength(1);
+    expect(waitingWrites(t.jobStore)).toHaveLength(1);
     expect(t.record.state).toBe('waiting');
     expect(t.poller.latestDecision(KEY)).toEqual(DECISION);
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS * 4);
@@ -251,7 +255,7 @@ describe('after a restart', () => {
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS * 3);
 
     expect(t.record.state).toBe(state);
-    expect(waitingWrites(t.jobStore.setState)).toHaveLength(state === 'waiting' ? 1 : 0);
+    expect(waitingWrites(t.jobStore)).toHaveLength(state === 'waiting' ? 1 : 0);
     expect(t.calls.slice(0, 2)).toEqual([READ, READ]);
     // A job still polled asks for events above the batch next.
     const polled = state === 'running' || state === 'cancelling';
@@ -266,20 +270,19 @@ describe('after a restart', () => {
     { name: 'an empty poll, then the decision', polls: [[], [A(1)]], state: 'running', waiting: 0 },
     { name: 'a failed poll, then the decision', polls: ['fail', [A(1)]], state: 'running', waiting: 0 },
     { name: 'the decision, then a log and the same id again', polls: [[A(1)], [event(2, 'log'), A(3)]], state: 'waiting', waiting: 1 },
-    { name: 'setDone throws once, then the decision alone', throws: 'setDone', polls: [[A(1), DONE(2)], [A(1)]], state: 'running', waiting: 0 },
+    { name: 'the done write throws once, then the decision alone', throws: true, polls: [[A(1), DONE(2)], [A(1)]], state: 'running', waiting: 0 },
     // The one waiting write is the attempt that throws.
-    { name: 'setState throws once, then the decision alone', throws: 'setState', polls: [[A(1), event(2, 'log'), other(3)], [A(1)]], state: 'running', waiting: 1 },
+    { name: 'the waiting write throws once, then the decision alone', throws: true, polls: [[A(1), event(2, 'log'), other(3)], [A(1)]], state: 'running', waiting: 1 },
   ] as const)('answer, then $name', async ({ polls, state, waiting, ...row }) => {
     const t = setup('waiting', queued([A(1)], ...polls));
     await t.poller.start();
     expect(t.poller.setOpenDecision(KEY, DECISION)).toBe(true);
-    const throws = 'throws' in row ? row.throws : undefined;
     await answerRecovered(t);
-    if (throws !== undefined) t.jobStore[throws].mockRejectedValueOnce(new Error('disk full'));
+    if ('throws' in row) t.jobStore.applyEventBatch.mockRejectedValueOnce(new Error('disk full'));
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS * (polls.length + 2));
 
     expect(t.record.state).toBe(state);
-    expect(waitingWrites(t.jobStore.setState)).toHaveLength(waiting);
+    expect(waitingWrites(t.jobStore)).toHaveLength(waiting);
     // The read, then the polls. A waiting job stops after the poll that read its decision.
     expect(t.calls).toHaveLength(1 + (state === 'waiting' ? polls.length : polls.length + 2));
   });
@@ -300,7 +303,7 @@ describe('after a restart', () => {
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS * 3);
 
     expect(t.record.state).toBe('waiting');
-    expect(waitingWrites(t.jobStore.setState)).toHaveLength(1);
+    expect(waitingWrites(t.jobStore)).toHaveLength(1);
     expect(t.calls).toHaveLength(2);
   });
 
@@ -362,7 +365,7 @@ describe('onJobEnded', () => {
 
   it('is not told when the done write finds the record gone', async () => {
     const t = setup('running', () => [DONE(1)]);
-    t.jobStore.setDone.mockResolvedValueOnce('STALE' as never);
+    t.jobStore.applyEventBatch.mockResolvedValueOnce('STALE' as never);
     await t.poller.start();
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
     expect(t.onJobEnded).not.toHaveBeenCalled();

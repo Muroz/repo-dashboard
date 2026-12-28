@@ -246,6 +246,9 @@ const api: RepoDashboardApi = {
         keys: keys.map(({ pluginPath, jobId }) => ({ pluginPath, jobId })),
       });
     },
+    markJobOpened(pluginPath, jobId) {
+      return ipcRenderer.invoke(IPC_CHANNELS.jobsMarkOpened, pluginPath, jobId);
+    },
     onJobUpdate(listener) {
       const handler = (_event: IpcRendererEvent, update: PluginJobUpdate) => listener(update);
       ipcRenderer.on(IPC_CHANNELS.pluginJobUpdate, handler);

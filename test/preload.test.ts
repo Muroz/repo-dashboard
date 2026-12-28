@@ -454,6 +454,7 @@ describe('preload jobs bridge', () => {
     },
     { method: 'openJob', call: () => api.jobs.openJob(key), args: ['plugin:openJob', key] },
     { method: 'listJobs', call: () => api.jobs.listJobs(), args: ['plugin:listJobs'] },
+    { method: 'markJobOpened', call: () => api.jobs.markJobOpened('/p/jobs', 'job-1'), args: ['jobs:markOpened', '/p/jobs', 'job-1'] },
   ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
     const reply = { ok: false, kind: 'STALE', message: 'gone' };
     electron.invoke.mockResolvedValueOnce(reply);
@@ -483,9 +484,9 @@ describe('preload jobs bridge', () => {
     expect(electron.removeListener.mock.calls).toEqual([['plugin:jobUpdate', handler]]);
   });
 
-  it('exposes exactly the eight job calls', () => {
+  it('exposes exactly the nine job calls', () => {
     expect(Object.keys(api.jobs).sort()).toEqual(
-      ['answer', 'cancel', 'listJobs', 'message', 'onJobUpdate', 'openJob', 'runAction', 'setVisibleJobs'].sort(),
+      ['answer', 'cancel', 'listJobs', 'markJobOpened', 'message', 'onJobUpdate', 'openJob', 'runAction', 'setVisibleJobs'].sort(),
     );
   });
 });

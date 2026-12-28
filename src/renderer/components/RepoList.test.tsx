@@ -42,6 +42,7 @@ const JOBS_API = {
   openJob: vi.fn(async () => JOB_STALE),
   listJobs: vi.fn(async () => []),
   setVisibleJobs: vi.fn(async () => undefined),
+  markJobOpened: vi.fn(async () => 'STALE' as const),
   onJobUpdate: vi.fn(() => () => {}),
 };
 

@@ -753,6 +753,9 @@ export interface MessageRequest extends PluginJobKey {
 /** What the renderer sends to open a job. */
 export type OpenJobRequest = PluginJobKey;
 
+/** The result of `markJobOpened`. `INVALID_STATE` means main's clock gave no finite time. */
+export type JobMarkOpenedResult = 'OK' | 'STALE' | 'INVALID_STATE';
+
 /** What the renderer sends to say which jobs are on screen. */
 export interface SetVisibleJobsRequest {
   keys: PluginJobKey[];
@@ -823,6 +826,12 @@ export interface PluginJobsApi {
   listJobs(): Promise<PluginJobRecord[]>;
   /** Replaces the set of jobs on screen, which main polls more often. */
   setVisibleJobs(request: SetVisibleJobsRequest): Promise<void>;
+  /**
+   * Stores the app-clock time as the job's `lastOpenedAt`. Call it when the
+   * job page opens. Runs no plugin. `STALE`: `jobs.json` no longer holds the
+   * job, and main wrote nothing.
+   */
+  markJobOpened(pluginPath: string, jobId: string): Promise<JobMarkOpenedResult>;
   /** Calls `listener` with each job update main pushes. Returns a function that removes the listener. */
   onJobUpdate(listener: (update: PluginJobUpdate) => void): () => void;
 }
@@ -1290,6 +1299,12 @@ export const IPC_CHANNELS = {
   pluginListJobs: 'plugin:listJobs',
   /** Renderer to main, invoke. Takes a `SetVisibleJobsRequest`; resolves when main has applied it. */
   pluginSetVisibleJobs: 'plugin:setVisibleJobs',
+  /**
+   * Renderer to main, invoke. Takes a plugin path and a job id; resolves to a
+   * `JobMarkOpenedResult`, `'STALE'` when either is not text or `jobs.json`
+   * holds no such record.
+   */
+  jobsMarkOpened: 'jobs:markOpened',
   /** Main to renderer. Carries one `PluginJobUpdate`. */
   pluginJobUpdate: 'plugin:jobUpdate',
 } as const;

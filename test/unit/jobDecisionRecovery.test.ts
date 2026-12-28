@@ -83,8 +83,7 @@ function setup(records: JobRecord[]) {
     jobStore: {
       listJobs,
       getJob: async (key) => records.find((r) => r.pluginPath === key.pluginPath && r.jobId === key.jobId) ?? 'STALE',
-      setState: vi.fn(async () => 'OK' as const),
-      setDone: vi.fn(async () => 'OK' as const),
+      applyEventBatch: vi.fn(async () => 'OK' as const),
     },
     plugins: {
       getStore: () => ({ get: () => ({ ...defaultSettings('/nonexistent-home'), plugins: [v1Plugin()] }), updatePlugin: vi.fn() }),

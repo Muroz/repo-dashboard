@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createJobStore, type JobKey, type JobRecord, type JobState } from '../../src/main/persistence/jobStore';
+import { createJobStore, type EventBatch, type JobKey, type JobRecord, type JobState } from '../../src/main/persistence/jobStore';
 import { jobCallArgs } from '../../src/main/plugins/jobCallArgs';
 import { HIDDEN_POLL_MS, JobPoller, VISIBLE_POLL_MS } from '../../src/main/plugins/jobPoller';
 import type { JobCall, JobCallContext } from '../../src/main/plugins/jobPool';
@@ -25,6 +25,7 @@ import type { ScannedRepo } from '../../src/main/scannedRepos';
 import { createPool } from '../../src/main/scan/pool';
 import {
   IPC_CHANNELS,
+  type JobHistoryEntry,
   type PluginAction,
   type PluginDescribe,
   type PluginJobEvent,
@@ -88,6 +89,8 @@ const job = (jobId: string, state: JobState, changes: Partial<JobRecord> = {}): 
 });
 
 const KEY: JobKey = { pluginPath: PLUGIN, jobId: 'job-1' };
+/** The app clock every handler and the poller read. */
+const NOW = 1_767_000_000_000;
 
 const event = (seq: number, kind: PluginJobEvent['kind'], extra: Record<string, unknown> = {}): PluginJobEvent => ({
   seq,
@@ -129,14 +132,29 @@ function memoryStore(records: JobRecord[]) {
       record.state = state;
       return 'OK' as const;
     }),
-    setDone: vi.fn(async (key: JobKey, state: JobState, outcome: string, summary: string) => {
+    applyEventBatch: vi.fn(async (key: JobKey, { entries, ...fields }: EventBatch) => {
       const record = stored.get(k(key));
       if (record === undefined) return 'STALE' as const;
-      Object.assign(record, { state, outcome, summary });
+      Object.assign(record, fields, { history: { ...record.history, entries: [...record.history.entries, ...entries] } });
+      return 'OK' as const;
+    }),
+    appendHistory: vi.fn(async (key: JobKey, entries: readonly JobHistoryEntry[]) => {
+      const record = stored.get(k(key));
+      if (record === undefined) return 'STALE' as const;
+      record.history = { ...record.history, entries: [...record.history.entries, ...entries] };
+      return 'OK' as const;
+    }),
+    markOpened: vi.fn(async (key: JobKey, at: number) => {
+      const record = stored.get(k(key));
+      if (record === undefined) return 'STALE' as const;
+      record.lastOpenedAt = at;
       return 'OK' as const;
     }),
   };
 }
+
+/** The History entries stored for `key` in the in-memory store. */
+const historyOf = (t: { memory: ReturnType<typeof memoryStore> }, key: JobKey = KEY) => t.memory.stored.get(k(key))?.history.entries;
 
 type Respond = (call: JobCall) => PluginRunResult<unknown> | Promise<PluginRunResult<unknown>>;
 
@@ -185,7 +203,7 @@ function setup(options: Setup = {}) {
     order.push(`send:${update.type}`);
     updates.push(update);
   });
-  const poller = new JobPoller({ jobPool, jobStore, plugins: { getStore, resolveDescribe }, onUpdate: sendJobUpdate });
+  const poller = new JobPoller({ jobPool, jobStore, plugins: { getStore, resolveDescribe }, onUpdate: sendJobUpdate, now: () => NOW });
   const resume = vi.spyOn(poller, 'resume');
   const setVisibleJobs = vi.spyOn(poller, 'setVisibleJobs');
   const scannedRepos = { get: vi.fn((realpath: unknown) => (realpath === REPO ? ({} as ScannedRepo) : undefined)) };
@@ -199,6 +217,7 @@ function setup(options: Setup = {}) {
     jobPool,
     jobPoller: poller,
     sendJobUpdate,
+    now: () => NOW,
   });
   const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args);
   const calls = (verb?: JobCall['verb']) =>
@@ -442,7 +461,22 @@ describe('runAction starts the job through jobStore.startJob (ADR-0057 clauses 1
         repo: REPO,
         startedAt: expect.any(String),
         state: 'running',
-        history: { entries: [], dropped: 0 },
+        history: {
+          entries: [
+            {
+              actor: 'you',
+              at: NOW,
+              kind: 'start',
+              data: {
+                input: [
+                  { label: 'Label', value: 'x' },
+                  { label: 'Count', value: '1' },
+                ],
+              },
+            },
+          ],
+          dropped: 0,
+        },
         lastOpenedAt: null,
       },
     ]);
@@ -914,7 +948,157 @@ describe('message', () => {
   });
 });
 
+describe('History entries from user calls (ADR-0063 clause 5)', () => {
+  const FAILURE = { ok: false as const, kind: 'EXIT' as const, message: 'exit 1', stderr: '' };
+  const ANSWER = { ...KEY, decisionId: 'gate', choice: 'merge' };
+
+  it("adds a start entry with each declared field's label and the sent value, a select value shown as its option", async () => {
+    const t = setup({ realStore: true, describe: withDeploy(DEPLOY) });
+    // The form leaves out `note`, and the preset input's `target` wins.
+    const request = { ...DEPLOY_REQUEST, input: { target: 'staging', dry: false }, presetInput: { target: 'prod', note: 'from the plugin' } };
+    const result = await t.invoke(IPC_CHANNELS.pluginRunAction, request);
+    const start = {
+      actor: 'you',
+      at: NOW,
+      kind: 'start',
+      data: {
+        input: [
+          { label: 'Target', value: 'prod' },
+          { label: 'Note', value: 'from the plugin' },
+          { label: 'Dry run', value: 'false' },
+        ],
+      },
+    };
+    const [stored] = await t.jobStore.listJobs();
+    expect(stored!.history).toEqual({ entries: [start], dropped: 0 });
+    // The reply holds the record with its start entry.
+    expect(result).toEqual({ ok: true, jobId: 'job-1', job: stored });
+  });
+
+  it.each([
+    ['a STALE request', { ...BUILD_REQUEST, actionId: 'gone' }, defaultRespond],
+    ['a failed run', BUILD_REQUEST, () => FAILURE],
+  ] as const)('adds no entry for %s', async (_, request, respond) => {
+    const t = setup({ realStore: true, respond });
+    await expect(t.invoke(IPC_CHANNELS.pluginRunAction, request)).resolves.toMatchObject({ ok: false });
+    expect(await t.jobStore.listJobs()).toEqual([]);
+  });
+
+  it('adds no entry for a DUPLICATE run', async () => {
+    const t = setup({ realStore: true });
+    await t.invoke(IPC_CHANNELS.pluginRunAction, BUILD_REQUEST);
+    await expect(t.invoke(IPC_CHANNELS.pluginRunAction, BUILD_REQUEST)).resolves.toMatchObject({ kind: 'DUPLICATE' });
+    const [stored] = await t.jobStore.listJobs();
+    expect(stored!.history.entries.map((entry) => entry.kind)).toEqual(['start']);
+  });
+
+  it('still returns the started job, and logs, when the start entry cannot be written', async () => {
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const t = setup({ realStore: true });
+    vi.spyOn(t.jobStore, 'appendHistory').mockRejectedValueOnce(new Error('EIO'));
+    await expect(t.invoke(IPC_CHANNELS.pluginRunAction, BUILD_REQUEST)).resolves.toMatchObject({ ok: true, jobId: 'job-1' });
+    expect(logError).toHaveBeenCalledOnce();
+    expect(t.resume.mock.calls).toEqual([[KEY]]);
+    logError.mockRestore();
+  });
+
+  it.each([
+    ['finds the record gone', (spy: { mockResolvedValueOnce(value: 'STALE'): unknown }) => spy.mockResolvedValueOnce('STALE')],
+    ['throws', (spy: { mockRejectedValueOnce(error: Error): unknown }) => spy.mockRejectedValueOnce(new Error('EIO'))],
+  ])('replies with the record startJob stored when the read after the start entry %s', async (_, fail) => {
+    const t = setup({ realStore: true });
+    fail(vi.spyOn(t.jobStore, 'getJob') as never);
+    const result = await t.invoke(IPC_CHANNELS.pluginRunAction, BUILD_REQUEST);
+    expect(result).toMatchObject({ ok: true, jobId: 'job-1', job: { ...KEY, state: 'running', history: { entries: [], dropped: 0 } } });
+  });
+
+  it.each([
+    ['with notes', { choice: 'revise', notes: ' why ' }, { choice: 'revise', notes: ' why ' }],
+    ['without notes', {}, { choice: 'merge', notes: '' }],
+  ])('adds an answer entry %s, with the decision id and the open question title', async (_, change, data) => {
+    const t = await waitingJob();
+    await expect(t.invoke(IPC_CHANNELS.pluginAnswer, { ...ANSWER, ...change })).resolves.toEqual({ ok: true });
+    expect(t.memory.appendHistory.mock.calls).toEqual([
+      [KEY, [{ actor: 'you', at: NOW, kind: 'answer', data: { decisionId: 'gate', title: 'Merge?', ...data } }]],
+    ]);
+    expect(historyOf(t)?.map((entry) => `${entry.actor}:${entry.kind}`)).toEqual(['plugin:question', 'you:answer']);
+  });
+
+  it('adds a cancel entry once the cancel succeeds', async () => {
+    const t = await waitingJob();
+    await expect(t.invoke(IPC_CHANNELS.pluginCancel, KEY)).resolves.toEqual({ ok: true });
+    expect(t.memory.appendHistory.mock.calls).toEqual([[KEY, [{ actor: 'you', at: NOW, kind: 'cancel', data: {} }]]]);
+  });
+
+  it.each([
+    ['answer fails', IPC_CHANNELS.pluginAnswer, ANSWER, true],
+    ['answer is STALE', IPC_CHANNELS.pluginAnswer, { ...ANSWER, decisionId: 'other' }, false],
+    ['answer is REFUSED', IPC_CHANNELS.pluginAnswer, { ...ANSWER, choice: 'revise' }, false],
+    ['cancel fails', IPC_CHANNELS.pluginCancel, KEY, true],
+    ['cancel is STALE', IPC_CHANNELS.pluginCancel, { ...KEY, jobId: 'job-9' }, false],
+  ] as const)('adds no entry when the %s', async (_, channel, request, fails) => {
+    const t = await waitingJob();
+    if (fails) t.setRespond(() => FAILURE);
+    await expect(t.invoke(channel, request)).resolves.toMatchObject({ ok: false });
+    expect(t.memory.appendHistory).not.toHaveBeenCalled();
+  });
+
+  it('adds no entry for a cancel REFUSED because the action is not cancellable', async () => {
+    const t = setup({ records: [job('job-1', 'running', { actionId: 'fixed', input: {} })] });
+    await expect(t.invoke(IPC_CHANNELS.pluginCancel, KEY)).resolves.toMatchObject(REFUSED);
+    expect(t.memory.appendHistory).not.toHaveBeenCalled();
+  });
+
+  describe('message', () => {
+    const thread = { type: 'thread', id: 'job-1', acceptsText: true, messages: [] };
+
+    async function threadJob(): Promise<T> {
+      const t = setup({ records: [job('job-1', 'running', { actionId: 'global', repo: null, input: {} })] });
+      t.setRespond((call) => (call.verb === 'events' ? { ok: true, value: [event(1, 'progress', { thread })] } : defaultRespond(call)));
+      await t.poller.start();
+      await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+      t.setRespond(defaultRespond);
+      return t;
+    }
+
+    it('adds a message entry with the text the user sent', async () => {
+      const t = await threadJob();
+      await expect(t.invoke(IPC_CHANNELS.pluginMessage, { ...KEY, text: ' hello\nthere ' })).resolves.toEqual({ ok: true });
+      expect(t.memory.appendHistory.mock.calls).toEqual([[KEY, [{ actor: 'you', at: NOW, kind: 'message', data: { text: ' hello\nthere ' } }]]]);
+    });
+
+    it.each([
+      ['fails', { ...KEY, text: 'hello' }, true],
+      ['is REFUSED', { ...KEY, text: '  ' }, false],
+      ['is STALE', { ...KEY, jobId: 'job-9', text: 'hello' }, false],
+    ] as const)('adds no entry when the message %s', async (_, request, fails) => {
+      const t = await threadJob();
+      if (fails) t.setRespond(() => FAILURE);
+      await expect(t.invoke(IPC_CHANNELS.pluginMessage, request)).resolves.toMatchObject({ ok: false });
+      expect(t.memory.appendHistory).not.toHaveBeenCalled();
+    });
+  });
+});
+
 describe('openJob', () => {
+  it('returns a job that finished in an earlier session with its saved History, and makes no events call (ADR-0063 clause 8)', async () => {
+    const history = {
+      entries: [
+        { actor: 'you' as const, at: NOW - 5000, kind: 'start' as const, data: { input: [{ label: 'Label', value: 'x' }] } },
+        { actor: 'plugin' as const, pluginTime: '2026-01-01T00:00:01Z', kind: 'log' as const, data: { text: 'built' } },
+        { actor: 'app' as const, at: NOW - 1000, kind: 'end' as const, data: { outcome: 'done' } },
+      ],
+      dropped: 3,
+    };
+    const record = job('job-1', 'done', { outcome: 'done', summary: 'Built.', history });
+    // A new session: the poller starts with nothing in memory for the job.
+    const t = setup({ records: [record] });
+    await t.poller.start();
+    await expect(t.invoke(IPC_CHANNELS.pluginOpenJob, KEY)).resolves.toEqual({ ok: true, job: record, events: [] });
+    await vi.advanceTimersByTimeAsync(4 * HIDDEN_POLL_MS);
+    expect(t.calls()).toEqual([]);
+  });
+
   it.each([
     ['waiting', job('job-1', 'waiting')],
     ['done', job('job-1', 'done', { outcome: 'done', summary: 'Merged.' })],

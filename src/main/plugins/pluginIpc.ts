@@ -11,7 +11,7 @@
 // test can drive it without Electron, except that `openPluginLink.ts` imports
 // Electron itself. `registerPluginJobIpc` wires the `plugin:*` job channels,
 // which start, answer, cancel, reply to, open and list a version 1 plugin's
-// jobs.
+// jobs, and `jobs:markOpened`, which stores when the user opened a job page.
 
 import { readdir } from 'node:fs/promises';
 import { actionTargetErrors, type ActionPlace, type DescribeForChecks } from '../../../protocol/validate.mjs';
@@ -19,6 +19,7 @@ import { fitsSettingField } from '../../shared/pluginSettings';
 import {
   IPC_CHANNELS,
   type JobCallReply,
+  type JobHistoryEntry,
   type OpenJobResult,
   type PluginAction,
   type PluginApprovedHashes,
@@ -41,7 +42,7 @@ import {
   type RunActionResult,
 } from '../../shared/types';
 import type { OpenDialogOptions, SettingsHandlersDeps, SettingsHandlersIpcMain } from '../ipc/settingsHandlers';
-import type { JobStore } from '../persistence/jobStore';
+import type { JobStore, JobUpdateResult } from '../persistence/jobStore';
 import { pluginProtocolVersion, SETTINGS_LIST_CAP, SettingsListCapError, type SettingsStore } from '../persistence/settingsStore';
 import type { FinishedScan } from '../scan/ipc';
 import { refreshCardViews, runCardViewsForPlugin, type ScanPlugins } from '../scan/orchestrator';
@@ -543,11 +544,23 @@ export interface PluginJobIpcDeps {
   resolveDescribe: PluginRegistry['resolveDescribe'];
   /** The current or last finished scan. */
   scannedRepos: Pick<ScannedRepos, 'get'>;
-  jobStore: Pick<JobStore, 'listJobs' | 'getJob' | 'startJob' | 'setStateIfActive'>;
+  jobStore: Pick<JobStore, 'listJobs' | 'getJob' | 'startJob' | 'setStateIfActive' | 'appendHistory' | 'markOpened'>;
   jobPool: Pick<JobPool, 'submitJobCall'>;
   jobPoller: Pick<JobPoller, 'resume' | 'setVisibleJobs' | 'getEvents' | 'latestDecision' | 'latestThread' | 'readAnsweredSeq'>;
   /** Pushes an update on `plugin:jobUpdate`. */
   sendJobUpdate(update: PluginJobUpdate): void;
+  /** The app clock in milliseconds, for `you` History entries and `lastOpenedAt`. Leave out for `Date.now`. */
+  now?(): number;
+}
+
+/**
+ * The input pairs of a `start` History entry: one per declared input of
+ * `action`, in declared order, holding the field's label and the value sent as
+ * text. A `select` field's options are plain strings, so each option is its
+ * own label and the sent value is shown as it is.
+ */
+export function startEntryInput(action: PluginAction, values: Record<string, PluginSettingValue>): { label: string; value: string }[] {
+  return (action.inputs ?? []).map((field) => ({ label: field.label, value: String(values[field.id]) }));
 }
 
 type RunFailure = Extract<PluginRunResult, { ok: false }>;
@@ -642,8 +655,10 @@ export function jobUpdateSender(
  * `openJob` checks only `jobs.json`, and `setVisibleJobs` drops keys not
  * in it. `run`,
  * `answer`, `cancel` and `message` go out only from these handlers, which a
- * user's press starts (ADR-0057 clause 6). The file starts no timer; polling
- * is the poller's (ADR-0057 clause 8).
+ * user's press starts (ADR-0057 clause 6). Once one of them succeeds, it adds
+ * one `you` History entry to the job's record; a refused or failed call adds
+ * none (ADR-0063 clause 5). The file starts no timer; polling is the poller's
+ * (ADR-0057 clause 8).
  */
 export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
   const { ipcMain, jobStore, jobPool, jobPoller } = deps;
@@ -655,6 +670,18 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
   };
 
   const context = (describe: PluginDescribe) => ({ store: deps.getStore(), describe });
+  const now = deps.now ?? Date.now;
+
+  // Runs only after the user's call succeeded (ADR-0063 clause 5). The plugin
+  // already acted on the call, so a failed write is logged and the reply stays
+  // a success.
+  const addYouEntry = async (key: PluginJobKey, entry: JobHistoryEntry): Promise<void> => {
+    try {
+      await jobStore.appendHistory(key, [entry]);
+    } catch (error) {
+      console.error('Could not add a History entry for a job call', error);
+    }
+  };
 
   const currentJob = async (pluginPath: unknown, jobId: unknown): Promise<CurrentJob | PluginJobFailure> => {
     if (!isText(pluginPath) || !isText(jobId)) return refuse('STALE', 'The request names no job.');
@@ -761,8 +788,13 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
     if (started.kind === 'ERROR') {
       return failed(runFailure.error ?? { ok: false, kind: started.code === 'SPAWN_FAILED' ? 'SPAWN' : 'SCHEMA', message: started.message, stderr: '' });
     }
-    const { job } = started;
-    await jobPoller.resume({ pluginPath: job.pluginPath, jobId: job.jobId });
+    const key = { pluginPath: started.job.pluginPath, jobId: started.job.jobId };
+    await addYouEntry(key, { actor: 'you', at: now(), kind: 'start', data: { input: startEntryInput(action, values) } });
+    // Read again so the reply holds the start entry. A record pruned or
+    // unreadable meanwhile leaves the one `startJob` stored.
+    const reread = await jobStore.getJob(key).catch(() => 'STALE' as const);
+    const job = reread === 'STALE' ? started.job : reread;
+    await jobPoller.resume(key);
     return { ok: true, jobId: job.jobId, job };
   });
 
@@ -783,7 +815,14 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
       if (read !== null) return failed(read);
       const answer: JobCall = { verb: 'answer', jobId: current.key.jobId, decisionId, choice, ...(notes === undefined ? {} : { notes }) };
       const result = await jobPool.submitJobCall(current.plugin, answer, context(current.describe));
-      return result.ok ? setStateAndResume(current.key, 'running') : failed(result);
+      if (!result.ok) return failed(result);
+      await addYouEntry(current.key, {
+        actor: 'you',
+        at: now(),
+        kind: 'answer',
+        data: { decisionId, title: decision.title, choice, notes: notes ?? '' },
+      });
+      return setStateAndResume(current.key, 'running');
     });
   });
 
@@ -795,7 +834,9 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
       const read = await jobPoller.readAnsweredSeq(current.key);
       if (read !== null) return failed(read);
       const result = await jobPool.submitJobCall(current.plugin, { verb: 'cancel', jobId: current.key.jobId }, context(current.describe));
-      return result.ok ? setStateAndResume(current.key, 'cancelling') : failed(result);
+      if (!result.ok) return failed(result);
+      await addYouEntry(current.key, { actor: 'you', at: now(), kind: 'cancel', data: {} });
+      return setStateAndResume(current.key, 'cancelling');
     });
   });
 
@@ -811,6 +852,7 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
     if (!thread.acceptsText) return refuse('REFUSED', "The job's thread takes no text.");
     const result = await jobPool.submitJobCall(current.plugin, { verb: 'message', jobId: current.key.jobId, text }, context(current.describe));
     if (!result.ok) return failed(result);
+    await addYouEntry(current.key, { actor: 'you', at: now(), kind: 'message', data: { text } });
     await jobPoller.resume(current.key);
     return { ok: true };
   });
@@ -822,6 +864,15 @@ export function registerPluginJobIpc(deps: PluginJobIpcDeps): void {
     const job = await jobStore.getJob(key);
     if (job === 'STALE') return refuse('STALE', 'No job with that key is in jobs.json.');
     return { ok: true, job, events: jobPoller.getEvents(key) };
+  });
+
+  // Sent when the job page opens. It checks only `jobs.json`, never whether a
+  // plugin is enabled, so a version 0 setup can still mark a record it holds
+  // (ADR-0063 clauses 6 and 9). A key not in the file gets `STALE` and no
+  // write, and the store never creates the file here (ADR-0063 clause 10).
+  ipcMain.handle(IPC_CHANNELS.jobsMarkOpened, async (_event, pluginPath, jobId): Promise<JobUpdateResult> => {
+    if (!isText(pluginPath) || !isText(jobId)) return 'STALE';
+    return jobStore.markOpened({ pluginPath, jobId }, now());
   });
 
   ipcMain.handle(IPC_CHANNELS.pluginListJobs, (): Promise<PluginJobRecord[]> => jobStore.listJobs());

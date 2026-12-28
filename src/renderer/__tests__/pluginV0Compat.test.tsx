@@ -58,6 +58,7 @@ function makeApi({ records = [], contributions = [] }: ApiOptions = {}) {
     openJob: pending,
     listJobs,
     setVisibleJobs: async () => undefined,
+    markJobOpened: pending,
     onJobUpdate: () => () => {},
   };
   const plugins: PluginsApi = {

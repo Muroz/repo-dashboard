@@ -80,6 +80,7 @@ const baseJobs: PluginJobsApi = {
   openJob: pending,
   listJobs: pending,
   setVisibleJobs: async () => undefined,
+  markJobOpened: pending,
   onJobUpdate: () => () => {},
 };
 

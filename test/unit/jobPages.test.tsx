@@ -111,6 +111,7 @@ function jobsApi(over: Partial<JobsMocks> = {}): JobsMocks {
     openJob: vi.fn<PluginJobsApi['openJob']>(pending),
     listJobs: vi.fn<PluginJobsApi['listJobs']>(async () => []),
     setVisibleJobs: vi.fn<PluginJobsApi['setVisibleJobs']>(async () => undefined),
+    markJobOpened: vi.fn<PluginJobsApi['markJobOpened']>(async () => 'OK'),
     onJobUpdate: vi.fn<PluginJobsApi['onJobUpdate']>(() => () => {}),
     ...over,
   };

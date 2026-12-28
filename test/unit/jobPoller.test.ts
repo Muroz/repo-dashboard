@@ -2,12 +2,22 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createJobStore, type JobKey, type JobRecord, type JobState } from '../../src/main/persistence/jobStore';
+import {
+  createJobStore,
+  HISTORY_LIMIT,
+  HISTORY_TEXT_LIMIT,
+  type EventBatch,
+  type JobKey,
+  type JobRecord,
+  type JobState,
+} from '../../src/main/persistence/jobStore';
 import type { JobCall, JobCallContext } from '../../src/main/plugins/jobPool';
 import {
   HIDDEN_POLL_MS,
   JobPoller,
   LOG_EVENTS_KEPT,
+  messageBodyText,
+  pluginHistoryEntries,
   VISIBLE_POLL_MS,
   type JobPollerDeps,
   type JobPollerUpdate,
@@ -15,7 +25,7 @@ import {
 import { createSettingsStore } from '../../src/main/persistence/settingsStore';
 import { MANIFEST_FILE } from '../../src/main/plugins/pluginHash';
 import { createPluginRegistry, type ResolvedDescribe } from '../../src/main/plugins/registry';
-import type { PluginDescribe, PluginJobEvent, PluginRecord, PluginRunResult } from '../../src/shared/types';
+import type { JobHistoryEntry, PluginDecision, PluginDescribe, PluginJobEvent, PluginRecord, PluginRunResult } from '../../src/shared/types';
 
 // Approving a plugin starts loading the login shell; these tests need no shell.
 vi.mock('../../src/main/plugins/shellEnv', () => ({
@@ -73,20 +83,24 @@ function memoryStore(records: JobRecord[]) {
       const record = stored.get(k(key));
       return record === undefined ? ('STALE' as const) : { ...record };
     }),
+    /** Not a poller dependency: tests use it to change a state as a handler would. */
     setState: vi.fn(async (key: JobKey, state: JobState) => {
       const record = stored.get(k(key));
       if (record === undefined) return 'STALE' as const;
       record.state = state;
       return 'OK' as const;
     }),
-    setDone: vi.fn(async (key: JobKey, state: JobState, outcome: string, summary: string) => {
+    applyEventBatch: vi.fn(async (key: JobKey, { entries, ...fields }: EventBatch) => {
       const record = stored.get(k(key));
       if (record === undefined) return 'STALE' as const;
-      Object.assign(record, { state, outcome, summary });
+      Object.assign(record, fields, { history: { ...record.history, entries: [...record.history.entries, ...entries] } });
       return 'OK' as const;
     }),
   };
 }
+
+/** The batch of each `applyEventBatch` call, in call order. */
+const batches = (memory: ReturnType<typeof memoryStore>): EventBatch[] => memory.applyEventBatch.mock.calls.map(([, batch]) => batch);
 
 interface Setup {
   records?: JobRecord[];
@@ -96,6 +110,7 @@ interface Setup {
   resolveDescribe?: JobPollerDeps['plugins']['resolveDescribe'];
   getStore?: JobPollerDeps['plugins']['getStore'];
   onJobEnded?: JobPollerDeps['onJobEnded'];
+  now?: JobPollerDeps['now'];
 }
 
 function setup(options: Setup = {}) {
@@ -121,8 +136,7 @@ function setup(options: Setup = {}) {
   const jobStore: JobPollerDeps['jobStore'] = {
     listJobs: () => track(() => store.listJobs()),
     getJob: (key) => track(() => store.getJob(key)),
-    setState: (key, state) => track(() => store.setState(key, state)),
-    setDone: (key, state, outcome, summary) => track(() => store.setDone(key, state, outcome, summary)),
+    applyEventBatch: (key, batch) => track(() => store.applyEventBatch(key, batch)),
   };
 
   const made: JobCall[] = [];
@@ -166,6 +180,7 @@ function setup(options: Setup = {}) {
     plugins: { getStore: options.getStore ?? (() => settings), resolveDescribe } as unknown as JobPollerDeps['plugins'],
     onUpdate: (update) => updates.push(update),
     ...(options.onJobEnded === undefined ? {} : { onJobEnded: options.onJobEnded }),
+    ...(options.now === undefined ? {} : { now: options.now }),
   });
   const calls = (jobId?: string) =>
     submitJobCall.mock.calls.map(([, call]) => call).filter((call) => jobId === undefined || ('jobId' in call && call.jobId === jobId));
@@ -316,7 +331,8 @@ describe('each poll', () => {
     expect(t.calls().at(-1)).toEqual({ verb: 'events', jobId: 'job-1', after: 3 });
     expect(t.poller.getEvents(KEY).map((e) => e.seq)).toEqual([1, 3]);
     expect(t.updates).toHaveLength(1);
-    expect(t.memory.setState).not.toHaveBeenCalled();
+    // One write for the first batch, holding only its kept log line; none for the second.
+    expect(batches(t.memory)).toEqual([{ entries: [{ actor: 'plugin', pluginTime: '2026-01-01T00:00:00Z', kind: 'log', data: { text: 'line 1' } }] }]);
   });
 
   it('sets the record to waiting on a decision that ends its batch and stops polling', async () => {
@@ -325,7 +341,8 @@ describe('each poll', () => {
     await t.poller.start();
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
 
-    expect(t.memory.setState).toHaveBeenCalledWith(KEY, 'waiting');
+    // The decision lacks the fields a question entry needs, so it adds none.
+    expect(batches(t.memory)).toEqual([{ state: 'waiting', entries: [] }]);
     expect(t.memory.stored.get(k(KEY))!.state).toBe('waiting');
     expect(t.updates).toEqual([{ type: 'events', key: KEY, events: [event(1), decision], state: 'waiting' }]);
     expect(t.poller.getEvents(KEY).map((e) => e.seq)).toEqual([1, 2]);
@@ -343,7 +360,9 @@ describe('each poll', () => {
       await t.poller.start();
       await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
 
-      expect(t.memory.setDone).toHaveBeenCalledWith(KEY, outcome, outcome, 'All set');
+      expect(batches(t.memory)).toEqual([
+        { state: outcome, outcome, summary: 'All set', entries: [{ actor: 'app', at: expect.any(Number), kind: 'end', data: { outcome } }] },
+      ]);
       expect(t.memory.stored.get(k(KEY))).toMatchObject({ state: outcome, outcome, summary: 'All set' });
       expect(t.updates).toEqual([{ type: 'events', key: KEY, events: [done], state: outcome }]);
 
@@ -358,7 +377,7 @@ describe('each poll', () => {
     await t.poller.start();
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
 
-    expect(t.memory.setDone).not.toHaveBeenCalled();
+    expect(t.memory.applyEventBatch).not.toHaveBeenCalled();
     expect(t.memory.stored.get(k(KEY))!.state).toBe('running');
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -373,8 +392,7 @@ describe('each poll', () => {
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
 
     expect(t.updates).toEqual([{ type: 'error', key: KEY, error }]);
-    expect(t.memory.setState).not.toHaveBeenCalled();
-    expect(t.memory.setDone).not.toHaveBeenCalled();
+    expect(t.memory.applyEventBatch).not.toHaveBeenCalled();
     expect(t.memory.stored.get(k(KEY))!.state).toBe('running');
 
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
@@ -397,7 +415,7 @@ describe('each poll', () => {
   it('keeps no event from a poll whose state write throws, and fetches them again at the next interval', async () => {
     const decision = event(2, 'decision', { decision: {} });
     const t = setup({ respond: () => ({ ok: true, value: [event(1), decision] }) });
-    t.memory.setState.mockRejectedValueOnce(new Error('EIO'));
+    t.memory.applyEventBatch.mockRejectedValueOnce(new Error('EIO'));
     await t.poller.start();
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
     expect(t.poller.getEvents(KEY)).toEqual([]);
@@ -428,6 +446,363 @@ describe('each poll', () => {
   });
 });
 
+describe('History entries from each applied batch (ADR-0063 clauses 2, 5 and 7)', () => {
+  const NOW = 1_767_000_000_000;
+  const TIME = '2026-01-01T00:00:00Z';
+  const DECISION = {
+    type: 'decision',
+    id: 'gate',
+    title: 'Merge?',
+    summary: 'Ready **now**.',
+    options: [
+      { id: 'merge', label: 'Merge' },
+      { id: 'wait', label: 'Wait' },
+    ],
+    detail: { type: 'document', markdown: '# Detail' },
+  };
+  const message = (from: 'plugin' | 'user', body: unknown[]) => ({ id: `m-${from}`, from, time: TIME, body });
+  const LOG_ENTRY = (seq: number) => ({ actor: 'plugin', pluginTime: TIME, kind: 'log', data: { text: `line ${seq}` } });
+  const QUESTION_ENTRY = {
+    actor: 'plugin',
+    pluginTime: TIME,
+    kind: 'question',
+    data: { decisionId: 'gate', title: 'Merge?', options: DECISION.options, summary: 'Ready **now**.', detail: '# Detail' },
+  };
+
+  it('makes one write holding a log, a plugin message and a question entry in event order, and sets waiting', async () => {
+    const body = [
+      { type: 'document', markdown: 'Built **ok**.' },
+      { type: 'table', columns: ['a'], rows: [['b']] },
+      { type: 'code', text: 'npm test' },
+    ];
+    const events = [
+      event(1, 'log'),
+      event(2, 'progress'),
+      event(3, 'message', { message: message('plugin', body) }),
+      // The user's own reply: the message call already added its entry.
+      event(4, 'message', { message: message('user', [{ type: 'document', markdown: 'mine' }]) }),
+      event(5, 'decision', { decision: DECISION }),
+    ];
+    const t = setup({ now: () => NOW, respond: () => ({ ok: true, value: events }) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(batches(t.memory)).toEqual([
+      {
+        state: 'waiting',
+        entries: [
+          LOG_ENTRY(1),
+          { actor: 'plugin', pluginTime: TIME, kind: 'message', data: { text: 'Built **ok**.\n\nnpm test' } },
+          QUESTION_ENTRY,
+        ],
+      },
+    ]);
+    expect(t.memory.stored.get(k(KEY))!.state).toBe('waiting');
+  });
+
+  it('puts the done outcome and summary and a trailing app end entry in the same one write', async () => {
+    const events = [
+      event(1, 'decision', { decision: DECISION }),
+      event(2, 'log'),
+      event(3, 'done', { outcome: 'failed', summary: 'Tests broke.' }),
+    ];
+    const t = setup({ now: () => NOW, respond: () => ({ ok: true, value: events }) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    // The decision has a later event, so it was answered and writes no waiting.
+    expect(batches(t.memory)).toEqual([
+      {
+        state: 'failed',
+        outcome: 'failed',
+        summary: 'Tests broke.',
+        entries: [QUESTION_ENTRY, LOG_ENTRY(2), { actor: 'app', at: NOW, kind: 'end', data: { outcome: 'failed' } }],
+      },
+    ]);
+  });
+
+  it('adds no entry for a batch of progress events only, and writes no file for it', async () => {
+    const t = setup({ respond: () => ({ ok: true, value: [event(1), event(2)] }) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+    expect(batches(t.memory)).toEqual([{ entries: [] }]);
+  });
+
+  describe('after a restart, when the poll from seq 0 replays events the History already holds', () => {
+    const LONG = 'x'.repeat(HISTORY_TEXT_LIMIT + 50);
+    const YOU_MESSAGE = { actor: 'you', at: NOW, kind: 'message', data: { text: 'Built **ok**.' } };
+    const PLUGIN_MESSAGE = { actor: 'plugin', pluginTime: TIME, kind: 'message', data: { text: 'Built **ok**.' } };
+    const pluginMessage = (seq: number) => event(seq, 'message', { message: message('plugin', [{ type: 'document', markdown: 'Built **ok**.' }]) });
+    const logs = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+    const cases: { name: string; stored: unknown[]; dropped?: number; events: PluginJobEvent[]; added: unknown[] }[] = [
+      {
+        name: 'a History at its cap gets only the lines printed after its last entry, not the dropped ones',
+        stored: logs(3, HISTORY_LIMIT + 2).map(LOG_ENTRY),
+        dropped: 2,
+        events: logs(1, HISTORY_LIMIT + 4).map((seq) => event(seq, 'log')),
+        added: [LOG_ENTRY(HISTORY_LIMIT + 3), LOG_ENTRY(HISTORY_LIMIT + 4)],
+      },
+      {
+        name: 'a question kept past the cap still lines up with its replay',
+        stored: [QUESTION_ENTRY, LOG_ENTRY(4)],
+        dropped: 2,
+        events: [event(1, 'decision', { decision: DECISION }), event(2, 'log'), event(3, 'log'), event(4, 'log'), event(5, 'log')],
+        added: [LOG_ENTRY(5)],
+      },
+      {
+        name: 'dropped plugin messages are not added back',
+        stored: [LOG_ENTRY(3)],
+        dropped: 2,
+        events: [pluginMessage(1), pluginMessage(2), event(3, 'log'), pluginMessage(4)],
+        added: [PLUGIN_MESSAGE],
+      },
+      {
+        name: 'a dropped line printed again after the stored ones is added',
+        stored: [LOG_ENTRY(2)],
+        dropped: 1,
+        events: [event(1, 'log'), event(2, 'log'), event(3, 'log', { line: 'line 1' })],
+        added: [LOG_ENTRY(1)],
+      },
+      {
+        name: 'a stored line printed again counts as new when the dropped count cannot cover the skipped lines',
+        stored: [LOG_ENTRY(2)],
+        dropped: 1,
+        events: [event(1, 'log'), event(2, 'log'), event(3, 'log', { line: 'line 2' })],
+        added: [LOG_ENTRY(2)],
+      },
+      {
+        name: 'a stored line older than a dropped one fits no position, so every entry is added',
+        stored: [LOG_ENTRY(1), LOG_ENTRY(3)],
+        dropped: 1,
+        events: [event(1, 'log'), event(2, 'log'), event(3, 'log')],
+        added: [LOG_ENTRY(1), LOG_ENTRY(2), LOG_ENTRY(3)],
+      },
+      {
+        name: 'a replayed question before the stored line is never counted as dropped, so every entry is added',
+        stored: [LOG_ENTRY(3)],
+        dropped: 2,
+        events: [event(1, 'log'), event(2, 'decision', { decision: DECISION }), event(3, 'log'), event(4, 'log')],
+        added: [LOG_ENTRY(1), QUESTION_ENTRY, LOG_ENTRY(3), LOG_ENTRY(4)],
+      },
+      {
+        name: 'a replayed question after the stored line is still added as new',
+        stored: [LOG_ENTRY(3)],
+        dropped: 2,
+        events: [event(1, 'log'), event(2, 'log'), event(3, 'log'), event(4, 'decision', { decision: DECISION }), event(5, 'log')],
+        added: [QUESTION_ENTRY, LOG_ENTRY(5)],
+      },
+      {
+        name: 'a replay whose question differs from the stored one adds every entry',
+        stored: [QUESTION_ENTRY, LOG_ENTRY(2)],
+        dropped: 1,
+        events: [event(1, 'log'), event(2, 'log')],
+        added: [LOG_ENTRY(1), LOG_ENTRY(2)],
+      },
+      {
+        name: 'a line after a stored question tail is new even when the dropped count could cover it',
+        stored: [QUESTION_ENTRY],
+        dropped: 5,
+        events: [event(1, 'log'), event(2, 'log'), event(3, 'decision', { decision: DECISION }), event(4, 'log')],
+        added: [LOG_ENTRY(4)],
+      },
+      {
+        name: 'a line after a stored log tail is new even when the dropped count could cover it',
+        stored: [LOG_ENTRY(3)],
+        dropped: 5,
+        events: [event(1, 'log'), event(2, 'log'), event(3, 'log'), event(4, 'log')],
+        added: [LOG_ENTRY(4)],
+      },
+      {
+        name: 'a line after a stored message tail is new even when the dropped count could cover it',
+        stored: [PLUGIN_MESSAGE],
+        dropped: 5,
+        events: [event(1, 'log'), pluginMessage(2), event(3, 'log')],
+        added: [LOG_ENTRY(3)],
+      },
+      { name: 'an empty History gets every entry', stored: [], events: [event(1, 'log'), event(2, 'log')], added: [LOG_ENTRY(1), LOG_ENTRY(2)] },
+      { name: 'entries already held add nothing', stored: [LOG_ENTRY(1), LOG_ENTRY(2)], events: [event(1, 'log'), event(2, 'log')], added: [] },
+      {
+        name: 'only the events printed since are added',
+        stored: [LOG_ENTRY(1)],
+        events: [event(1, 'log'), event(2, 'log'), event(3, 'log')],
+        added: [LOG_ENTRY(2), LOG_ENTRY(3)],
+      },
+      {
+        name: 'a line printed again after the stored one is added once',
+        stored: [LOG_ENTRY(1)],
+        events: [event(1, 'log'), event(2, 'log', { line: 'line 1' })],
+        added: [LOG_ENTRY(1)],
+      },
+      {
+        name: 'a stored line cut to the text limit matches its long replay',
+        stored: [{ actor: 'plugin', pluginTime: TIME, kind: 'log', data: { text: LONG.slice(0, HISTORY_TEXT_LIMIT) } }],
+        events: [event(1, 'log', { line: LONG })],
+        added: [],
+      },
+      {
+        name: 'the same text with another plugin time is added',
+        stored: [LOG_ENTRY(1)],
+        events: [event(1, 'log', { time: '2026-01-01T00:00:09Z' })],
+        added: [{ ...LOG_ENTRY(1), pluginTime: '2026-01-01T00:00:09Z' }],
+      },
+      { name: 'a stored user message does not hide a plugin message', stored: [YOU_MESSAGE], events: [pluginMessage(1)], added: [PLUGIN_MESSAGE] },
+      { name: 'a held plugin message adds nothing', stored: [PLUGIN_MESSAGE], events: [pluginMessage(1)], added: [] },
+    ];
+
+    it.each(cases)('$name', async ({ stored, dropped = 0, events, added }) => {
+      const record = { ...job('job-1', 'running'), history: { entries: stored as JobHistoryEntry[], dropped } };
+      const t = setup({ records: [record], respond: () => ({ ok: true, value: events }) });
+      await t.poller.start();
+      await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+      expect(t.calls()[0]).toMatchObject({ verb: 'events', after: 0 });
+      expect(batches(t.memory)).toEqual([{ entries: added }]);
+    });
+
+    it('matches only on the poll from seq 0: a later poll adds a repeated line', async () => {
+      const t = setup({ respond: (call) => ({ ok: true, value: 'after' in call && call.after === 0 ? [event(1, 'log')] : [event(2, 'log', { line: 'line 1' })] }) });
+      await t.poller.start();
+      await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS * 2);
+      expect(batches(t.memory)).toEqual([{ entries: [LOG_ENTRY(1)] }, { entries: [LOG_ENTRY(1)] }]);
+    });
+
+    it('adds no second question entry when the left-behind decision is read again after an answer', async () => {
+      const record = { ...job('job-1', 'waiting'), history: { entries: [LOG_ENTRY(1), QUESTION_ENTRY] as JobHistoryEntry[], dropped: 0 } };
+      const replay = [event(1, 'log'), event(2, 'decision', { decision: DECISION })];
+      const t = setup({ records: [record], respond: () => ({ ok: true, value: replay }) });
+      await t.poller.start();
+      t.poller.setOpenDecision(KEY, DECISION as unknown as PluginDecision);
+      expect(await t.poller.readAnsweredSeq(KEY)).toBeNull();
+      await t.memory.setState(KEY, 'running');
+      await t.poller.resume(KEY);
+      await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+      expect(batches(t.memory)).toEqual([{ entries: [] }]);
+      expect(t.memory.stored.get(k(KEY))!.history.entries).toEqual([LOG_ENTRY(1), QUESTION_ENTRY]);
+      expect(t.memory.stored.get(k(KEY))!.state).toBe('running');
+    });
+  });
+
+  describe('with the real jobStore', () => {
+    let userDataDir: string;
+
+    beforeEach(() => {
+      userDataDir = mkdtempSync(path.join(os.tmpdir(), 'job-poller-history-'));
+    });
+
+    afterEach(() => {
+      rmSync(userDataDir, { recursive: true, force: true });
+    });
+
+    it('makes exactly one jobStore write per applied batch, for a decision that sets waiting and for a done', async () => {
+      writeFileSync(path.join(userDataDir, 'jobs.json'), JSON.stringify([job('job-1', 'running'), job('job-2', 'running')]));
+      const store = createJobStore({ userDataDir });
+      const writes = (['startJob', 'setState', 'setStateIfActive', 'setDone', 'appendHistory', 'applyEventBatch', 'markOpened'] as const).map(
+        (name) => [name, vi.spyOn(store, name)] as const,
+      );
+      const byJob: Record<string, PluginJobEvent[]> = {
+        'job-1': [event(1, 'log', {}, 'job-1'), event(2, 'decision', { decision: DECISION }, 'job-1')],
+        'job-2': [event(1, 'progress', {}, 'job-2'), event(2, 'done', { outcome: 'done', summary: 'Shipped.' }, 'job-2')],
+      };
+      const t = setup({
+        jobStore: store,
+        now: () => NOW,
+        respond: (call) => ({ ok: true, value: ('jobId' in call && byJob[call.jobId]) || [] }),
+      });
+      await t.poller.start();
+      await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+      await t.waitForIdle();
+
+      expect(Object.fromEntries(writes.map(([name, spy]) => [name, spy.mock.calls.length]))).toEqual({
+        startJob: 0,
+        setState: 0,
+        setStateIfActive: 0,
+        setDone: 0,
+        appendHistory: 0,
+        applyEventBatch: 2,
+        markOpened: 0,
+      });
+      const stored = await store.listJobs();
+      expect(stored.find((record) => record.jobId === 'job-1')).toMatchObject({
+        state: 'waiting',
+        history: { entries: [LOG_ENTRY(1), QUESTION_ENTRY], dropped: 0 },
+      });
+      expect(stored.find((record) => record.jobId === 'job-2')).toMatchObject({
+        state: 'done',
+        outcome: 'done',
+        summary: 'Shipped.',
+        history: { entries: [{ actor: 'app', at: NOW, kind: 'end', data: { outcome: 'done' } }], dropped: 0 },
+      });
+    });
+
+    it('writes no file for a batch of progress events only', async () => {
+      const file = path.join(userDataDir, 'jobs.json');
+      writeFileSync(file, JSON.stringify([job('job-1', 'running')]));
+      const before = readFileSync(file);
+      const store = createJobStore({ userDataDir });
+      const t = setup({ jobStore: store, respond: () => ({ ok: true, value: [event(1), event(2)] }) });
+      await t.poller.start();
+      await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+      await t.waitForIdle();
+
+      expect(t.updates).toMatchObject([{ type: 'events', state: 'running' }]);
+      expect(readFileSync(file).equals(before)).toBe(true);
+    });
+
+    it('writes no state and appends no entry for a batch that fails the schema check', async () => {
+      const file = path.join(userDataDir, 'jobs.json');
+      writeFileSync(file, JSON.stringify([job('job-1', 'running')]));
+      const before = readFileSync(file);
+      const store = createJobStore({ userDataDir });
+      const apply = vi.spyOn(store, 'applyEventBatch');
+      const t = setup({ jobStore: store, respond: () => ({ ok: false, kind: 'SCHEMA', message: 'Line 1: bad', stderr: '' }) });
+      await t.poller.start();
+      await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+      await t.waitForIdle();
+
+      expect(apply).not.toHaveBeenCalled();
+      expect(readFileSync(file).equals(before)).toBe(true);
+    });
+  });
+});
+
+describe('pluginHistoryEntries', () => {
+  const TIME = '2026-01-01T00:00:00Z';
+
+  it('skips events missing the fields an entry needs, and options that are not id and label text', () => {
+    expect(
+      pluginHistoryEntries([
+        event(1, 'log', { line: 7 }),
+        event(2, 'decision', { decision: { id: 'd', title: 'T', options: [] } }),
+        event(3, 'message', { message: 'not a message' }),
+        event(4, 'decision', { decision: { id: 'd', title: 'T', summary: 'S', options: [{ id: 'a', label: 'A' }, { id: 'b' }, 'c'] } }),
+        event(5, 'message', { message: { from: 'plugin' } }),
+      ]),
+    ).toEqual([
+      // No detail becomes empty text.
+      { actor: 'plugin', pluginTime: TIME, kind: 'question', data: { decisionId: 'd', title: 'T', options: [{ id: 'a', label: 'A' }], summary: 'S', detail: '' } },
+      { actor: 'plugin', pluginTime: TIME, kind: 'message', data: { text: '' } },
+    ]);
+  });
+});
+
+describe('messageBodyText', () => {
+  it('joins the text of each primitive that has some, in body order', () => {
+    expect(
+      messageBodyText([
+        { type: 'badge', label: 'ok', tone: 'success' },
+        { type: 'stats', items: [{ label: 'a', value: '1' }] },
+        { type: 'diff', text: '+a' },
+        { type: 'decision', title: 'Go?' },
+        { type: 'progress', phase: 'build' },
+      ]),
+    ).toBe('ok\n\n+a\n\nGo?\n\nbuild');
+  });
+
+  it('gives empty text for a body that is not a list', () => {
+    expect(messageBodyText(undefined)).toBe('');
+  });
+});
+
 // ADR-0061 clause 4: next steps are checked against the latest describe at the job's place.
 describe('done next steps', () => {
   const STEPS_DESCRIBE: PluginDescribe = {
@@ -454,8 +829,10 @@ describe('done next steps', () => {
 
     expect(t.updates).toEqual([{ type: 'events', key: KEY, events: [event(1), done], state: 'done' }]);
     expect(t.poller.getEvents(KEY).at(-1)).toEqual(done);
-    // jobs.json gets the outcome and summary only.
-    expect(t.memory.setDone).toHaveBeenCalledWith(KEY, 'done', 'done', 'Built');
+    // jobs.json gets the outcome and summary only, never the next steps.
+    expect(batches(t.memory)).toEqual([
+      { state: 'done', outcome: 'done', summary: 'Built', entries: [{ actor: 'app', at: expect.any(Number), kind: 'end', data: { outcome: 'done' } }] },
+    ]);
     expect(onJobEnded).toHaveBeenCalledTimes(1);
   });
 
@@ -478,8 +855,7 @@ describe('done next steps', () => {
       { type: 'error', key: KEY, error: { ok: false, kind: 'SCHEMA', message: `Event 2: /nextSteps/1/target/${why}`, stderr: '' } },
     ]);
     expect(t.poller.getEvents(KEY)).toEqual([]);
-    expect(t.memory.setState).not.toHaveBeenCalled();
-    expect(t.memory.setDone).not.toHaveBeenCalled();
+    expect(t.memory.applyEventBatch).not.toHaveBeenCalled();
     expect(t.memory.stored.get(k(KEY))!.state).toBe('running');
     expect(onJobEnded).not.toHaveBeenCalled();
 
@@ -505,7 +881,7 @@ describe('done next steps', () => {
     const done = event(2, 'done', { outcome: 'done', summary: 'Built' });
     expect(t.updates).toEqual([{ type: 'events', key: KEY, events: [event(1, 'log'), done], state: 'done' }]);
     expect(t.poller.getEvents(KEY).at(-1)).not.toHaveProperty('nextSteps');
-    expect(t.memory.setDone).toHaveBeenCalledWith(KEY, 'done', 'done', 'Built');
+    expect(batches(t.memory)).toMatchObject([{ state: 'done', outcome: 'done', summary: 'Built' }]);
     expect(onJobEnded).toHaveBeenCalledTimes(1);
     // The job ended, so no poll follows.
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
@@ -534,7 +910,7 @@ describe('stopping and resuming', () => {
 
   it('stops polling a key once jobStore reports it STALE on the state write', async () => {
     const t = setup({ respond: () => ({ ok: true, value: [event(1, 'decision', { decision: {} })] }) });
-    t.memory.setState.mockResolvedValueOnce('STALE');
+    t.memory.applyEventBatch.mockResolvedValueOnce('STALE');
     await t.poller.start();
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
 
@@ -544,7 +920,7 @@ describe('stopping and resuming', () => {
 
   it('stops polling a key once jobStore reports it STALE on the done write', async () => {
     const t = setup({ respond: () => ({ ok: true, value: [event(1, 'done', { outcome: 'done', summary: '' })] }) });
-    t.memory.setDone.mockResolvedValueOnce('STALE');
+    t.memory.applyEventBatch.mockResolvedValueOnce('STALE');
     await t.poller.start();
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
 
@@ -799,7 +1175,7 @@ describe('disabling and approving a plugin (ADR-0057 clause 12)', () => {
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(t.updates).toEqual([]);
-    expect(t.memory.setDone).not.toHaveBeenCalled();
+    expect(t.memory.applyEventBatch).not.toHaveBeenCalled();
     expect(t.poller.getEvents(KEY)).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   });

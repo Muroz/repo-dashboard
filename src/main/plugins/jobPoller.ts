@@ -8,20 +8,35 @@
 // the runner still checks the plugin's hashes before it spawns (ADR-0057
 // clauses 1 and 2).
 //
-// Events, log lines and decisions stay in memory for the session. The only
-// writes go through jobStore: a `decision` that is the last event of its batch
-// sets the state to `waiting`, and a `done` event sets the finished state with
-// its outcome and summary (ADR-0056 clauses 3 and 4, ADR-0057 clause 5). A
-// decision with a later event in the same batch was already answered, so the
-// poller keeps it and reads on. So does a recovered decision the user answered
-// or cancelled, even when it ends the batch (ADR-0060). Event contents are hostile plugin output
-// that the runner has already checked against the version 1 schema
-// (ADR-0057 clause 17). The poller also checks each `done` event's next steps
-// against the latest describe, and applies none of a batch that fails.
+// Events stay in memory for the session. Each applied batch makes one
+// jobStore write, `applyEventBatch` (ADR-0063 clause 5). It holds a History
+// entry for each log line, plugin message and decision, in event order. On a
+// poll from seq 0, which replays every event, the poller adds only the entries
+// after the last one the stored History holds, so it adds back neither held
+// lines nor lines the History cap dropped (see `withoutStoredEntries`). A
+// `decision` that is the last event of its batch also sets the state to
+// `waiting`. A `done` event sets the finished state with its outcome and
+// summary, and adds an `app` end entry after the plugin entries (ADR-0056
+// clauses 3 and 4, ADR-0063 clauses 2 and 7). A decision with a later event in
+// the same batch was already answered, so the poller keeps it and reads on.
+// So does a recovered decision the user answered or cancelled, even when it
+// ends the batch (ADR-0060). Event contents are hostile plugin output that the
+// runner has already checked against the version 1 schema (ADR-0057 clause
+// 17). The poller also checks each `done` event's next steps against the
+// latest describe, and applies none of a batch that fails.
 
-import type { PluginDecision, PluginDescribe, PluginJobEvent, PluginRecord, PluginRunResult } from '../../shared/types';
+import type {
+  JobHistoryEntry,
+  PluginDecision,
+  PluginDescribe,
+  PluginJobEvent,
+  PluginRecord,
+  PluginRunResult,
+} from '../../shared/types';
 import {
   FINISHED_JOB_STATES,
+  sanitizeEntry,
+  type EventBatch,
   type FinishedJobState,
   type JobKey,
   type JobRecord,
@@ -55,7 +70,9 @@ export type JobPollerUpdate =
 
 export interface JobPollerDeps {
   jobPool: Pick<JobPool, 'submitJobCall'>;
-  jobStore: Pick<JobStore, 'listJobs' | 'getJob' | 'setState' | 'setDone'>;
+  jobStore: Pick<JobStore, 'listJobs' | 'getJob' | 'applyEventBatch'>;
+  /** The app clock in milliseconds, for the `app` end entry. Leave out for `Date.now`. */
+  now?(): number;
   plugins: {
     /** Where the stored plugins come from, and where the runner stores `enabled: false` on a hash mismatch. */
     getStore(): Pick<SettingsStore, 'get' | 'updatePlugin'>;
@@ -119,6 +136,115 @@ function nextStepsError(events: readonly PluginJobEvent[], describe: PluginDescr
     if (problem !== null) return problem;
   }
   return null;
+}
+
+const isText = (value: unknown): value is string => typeof value === 'string';
+const asObject = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+/**
+ * The text of a thread message body for its History entry: each document's
+ * Markdown, each code or diff block's text, each badge's label, each decision's
+ * title and each progress phase, in body order, joined by blank lines. Stats,
+ * list and table primitives add nothing.
+ */
+export function messageBodyText(body: unknown): string {
+  if (!Array.isArray(body)) return '';
+  const parts: string[] = [];
+  for (const item of body) {
+    const primitive = asObject(item);
+    const field = { document: 'markdown', code: 'text', diff: 'text', badge: 'label', decision: 'title', progress: 'phase' }[
+      String(primitive.type)
+    ];
+    const text = field === undefined ? undefined : primitive[field];
+    if (isText(text)) parts.push(text);
+  }
+  return parts.join('\n\n');
+}
+
+/**
+ * The `plugin` History entries of `events`, in event order: one `log` entry
+ * per log line, one `message` entry per thread message from the plugin, and
+ * one `question` entry per decision. A user's own message is left out, since
+ * the `message` call already added it. The plugin's event time is kept only as
+ * display text (ADR-0063 clause 7). An event missing a field these entries
+ * need adds nothing.
+ */
+export function pluginHistoryEntries(events: readonly PluginJobEvent[]): JobHistoryEntry[] {
+  const entries: JobHistoryEntry[] = [];
+  for (const event of events) {
+    const stamp = { actor: 'plugin' as const, pluginTime: event.time };
+    if (event.kind === 'log' && isText(event.line)) {
+      entries.push({ ...stamp, kind: 'log', data: { text: event.line } });
+    } else if (event.kind === 'message') {
+      const message = asObject(event.message);
+      if (message.from === 'plugin') entries.push({ ...stamp, kind: 'message', data: { text: messageBodyText(message.body) } });
+    } else if (event.kind === 'decision') {
+      const decision = asObject(event.decision);
+      const { id, title, summary } = decision;
+      if (!isText(id) || !isText(title) || !isText(summary) || !Array.isArray(decision.options)) continue;
+      const options = decision.options.map(asObject).flatMap((option) =>
+        isText(option.id) && isText(option.label) ? [{ id: option.id, label: option.label }] : [],
+      );
+      const markdown = asObject(decision.detail).markdown;
+      const detail = isText(markdown) ? markdown : '';
+      entries.push({ ...stamp, kind: 'question', data: { decisionId: id, title, options, summary, detail } });
+    }
+  }
+  return entries;
+}
+
+const isDroppable = (entry: JobHistoryEntry): boolean => entry.kind === 'log' || entry.kind === 'message';
+
+/**
+ * The replayed `entries` that come after the last `plugin` entry `stored`
+ * holds. `entries` replays the job from its first event, in event order.
+ *
+ * The stored plugin entries are that replay's entries up to some point, minus
+ * up to `dropped` of the oldest log and message entries that the History cap
+ * (`capHistory` in `jobStore.ts`) removed. The cap never removes a question.
+ * The poller looks for
+ * the latest replay position where the stored entries end and that holds
+ * under this rule, and returns what follows it. A line the job printed again
+ * after the stored ones is still new, and a line the cap dropped is not added
+ * back. When no position fits, as when the plugin replays other events, every
+ * entry counts as new. Both sides go through `sanitizeEntry`, because the
+ * stored text was cut to `HISTORY_TEXT_LIMIT`.
+ */
+export function withoutStoredEntries(
+  entries: readonly JobHistoryEntry[],
+  stored: readonly JobHistoryEntry[],
+  dropped: number,
+): JobHistoryEntry[] {
+  const toKey = (entry: JobHistoryEntry) => ({ id: JSON.stringify(sanitizeEntry(entry)), droppable: isDroppable(entry) });
+  const held = stored.filter((entry) => entry.actor === 'plugin').map(toKey);
+  const replay = entries.map(toKey);
+  // Walks back from `end`, which must hold the newest held entry: the cap drops
+  // only the oldest entries, so nothing after the stored ones was removed. Past
+  // the newest replay entry the cap dropped, every older log and message entry
+  // was dropped too, so only questions still match. Each step matches a held
+  // entry or counts one more removed entry, and the walk stops once `removed`
+  // passes `dropped`, so one position costs at most
+  // `held.length + dropped + 1` steps.
+  const endsAt = (end: number): boolean => {
+    if (held.length === 0) return end === -1;
+    if (end < 0 || replay[end]!.id !== held[held.length - 1]!.id) return false;
+    let j = held.length - 1;
+    let removed = 0;
+    for (let i = end; i >= 0; i -= 1) {
+      const entry = replay[i]!;
+      const want = held[j];
+      if (want !== undefined && entry.id === want.id && (removed === 0 || !want.droppable)) j -= 1;
+      else if (entry.droppable) removed += 1;
+      else return false;
+      if (removed > dropped) return false;
+    }
+    return j < 0;
+  };
+  for (let end = entries.length - 1; end >= -1; end -= 1) {
+    if (endsAt(end)) return entries.slice(end + 1);
+  }
+  return [...entries];
 }
 
 /** `events` with the next steps taken off every `done` event. */
@@ -462,18 +588,27 @@ export class JobPoller {
     const latest = await jobStore.getJob(key);
     if (latest === 'STALE' || !this.current(entry)) return false;
     let state: JobState = latest.state;
+    // A poll from seq 0 replays every event, and after a restart or a
+    // left-behind decision the stored History already holds the older ones.
+    // The record keeps no seq, so the poller matches entries instead.
+    const fromPlugin = pluginHistoryEntries(applied);
+    let batch: EventBatch = { entries: after === 0 ? withoutStoredEntries(fromPlugin, latest.history.entries, latest.history.dropped) : fromPlugin };
     if (stopAt?.kind === 'decision') {
-      if ((await jobStore.setState(key, 'waiting')) === 'STALE') return false;
       state = 'waiting';
+      batch = { ...batch, state };
     } else if (stopAt?.kind === 'done') {
       const { outcome, summary } = stopAt;
       // The schema allows only these values; a failed check here means a bug.
       if (!isFinishedState(outcome) || typeof summary !== 'string') return false;
-      if ((await jobStore.setDone(key, outcome, outcome, summary)) === 'STALE') return false;
       state = outcome;
+      const end: JobHistoryEntry = { actor: 'app', at: (this.deps.now ?? Date.now)(), kind: 'end', data: { outcome } };
+      batch = { state, outcome, summary, entries: [...batch.entries, end] };
     }
-    // Kept only once the state write is done, so a write that throws leaves
-    // the seq where it was and the next poll fetches these events again.
+    // The batch's one write (ADR-0063 clause 5). A batch of progress events
+    // only holds nothing to change, and jobStore then writes no file.
+    if (applied.length > 0 && (await jobStore.applyEventBatch(key, batch)) === 'STALE') return false;
+    // Kept only once the write is done, so a write that throws leaves the seq
+    // where it was and the next poll fetches these events again.
     for (const event of applied) this.keep(id, kept, event);
     // Later polls ask only for events above `kept.lastSeq`.
     if (leftBehind !== undefined && (kept.lastSeq >= leftBehind.seq || stopAt?.kind === 'done')) this.leftBehind.delete(id);
