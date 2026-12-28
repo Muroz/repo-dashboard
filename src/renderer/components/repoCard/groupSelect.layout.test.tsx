@@ -106,7 +106,12 @@ describe("the card's error line", () => {
   it('cuts a long open error on one line, keeps the buttons whole and puts the full text in title', async () => {
     renderCards([longEntry], [work]);
     const before = measure();
-    const widths = () => screen.getAllByRole('button').map((button) => button.offsetWidth);
+    // The name is a button too, but it gives way to the error by design.
+    const widths = () =>
+      screen
+        .getAllByRole('button')
+        .filter((button) => button.dataset['testid'] !== 'repo-name')
+        .map((button) => button.offsetWidth);
     const buttons = widths();
     await act(async () => {
       fireEvent.click(screen.getByText('Open'));

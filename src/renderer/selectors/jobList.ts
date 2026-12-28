@@ -62,7 +62,22 @@ export function selectJobList(jobs: JobsState, plugins: PluginState, repo: strin
   return items.map(({ key, entry, needsReview }) => ({ key, entry, needsReview }));
 }
 
-export type JobGroupId = 'waiting' | 'running' | 'finished';
+/** How many finished jobs a repo's Jobs tab lists (ADR-0064 clause 3). */
+export const REPO_TAB_FINISHED_LIMIT = 20;
+
+/**
+ * A repo page's Jobs tab: the `selectJobList` order for `repo`, keeping every
+ * running, waiting and cancelling job and only the newest
+ * `REPO_TAB_FINISHED_LIMIT` finished ones.
+ */
+export function selectRepoJobsTab(jobs: JobsState, plugins: PluginState, repo: string): JobListItem[] {
+  let finished = 0;
+  return selectJobList(jobs, plugins, repo).filter(
+    ({ entry }) => !isFinishedState(entry.job.state) || ++finished <= REPO_TAB_FINISHED_LIMIT,
+  );
+}
+
+export type JobGroupId ='waiting' | 'running' | 'finished';
 
 /** One group of the Jobs view. */
 export interface JobGroup {

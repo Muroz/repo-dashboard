@@ -47,6 +47,7 @@ import {
   type PageResult,
 } from './pluginSlotFixtures';
 import { HostCountsProvider, RepoCard, RepoPageProvider } from './RepoCard';
+import { RepoPageNavProvider, type OpenRepoPage } from './repoPageNav';
 
 const bridgeGetter = vi.fn(() => {
   throw new Error('RepoCard must not touch the IPC bridge');
@@ -1343,5 +1344,48 @@ describe('RepoCard waiting jobs and visible jobs (ADR-0058 clause 12, ADR-0057 c
     await act(async () => {});
     expect(slot).toBeNull();
     expect(setVisibleJobs.mock.calls).toEqual([[{ keys: [{ pluginPath: PLUGIN_A, jobId: 'running' }] }]]);
+  });
+});
+
+describe('RepoCard repo page links (ADR-0064 clauses 6 and 8)', () => {
+  const repo = fx.cleanWithUpstream.id;
+
+  function renderLinked(withNav = true, jobs = jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'done' })])) {
+    const openRepoPage = vi.fn<OpenRepoPage>();
+    const store = createJobsStore({ listJobs: async () => [], onJobUpdate: () => () => {}, setVisibleJobs: async () => {} }, jobs);
+    const card = (
+      <JobsStoreProvider value={store}>
+        <PluginStoreProvider store={pluginStoreWith([enabled(PLUGIN_A)])}>
+          <RepoCard entry={fx.cleanWithUpstream} now={fx.NOW} />
+        </PluginStoreProvider>
+      </JobsStoreProvider>
+    );
+    renderWithOpeners(withNav ? <RepoPageNavProvider value={openRepoPage}>{card}</RepoPageNavProvider> : card);
+    return { openRepoPage, card: screen.getByTestId('repo-card') };
+  }
+
+  it('shows the repo name as a button named by the name, which opens the repo page for its realpath', () => {
+    const { openRepoPage, card } = renderLinked();
+    const name = within(card).getByRole('button', { name: fx.cleanWithUpstream.name });
+    expect(name.tagName).toBe('BUTTON');
+    expect(name.textContent).toBe(fx.cleanWithUpstream.name);
+    fireEvent.click(name);
+    expect(openRepoPage.mock.calls).toEqual([[repo]]);
+  });
+
+  it('opens the repo page on its Jobs tab from the Jobs control', () => {
+    const { openRepoPage, card } = renderLinked();
+    fireEvent.click(within(within(card).getByTestId('plugin-card-slot')).getByRole('button', { name: 'Jobs' }));
+    expect(openRepoPage.mock.calls).toEqual([[repo, { kind: 'jobs' }]]);
+  });
+
+  it('shows no Jobs control without a provider or without a job record, and the name button then opens nothing', () => {
+    const { card } = renderLinked(false);
+    expect(within(within(card).getByTestId('plugin-card-slot')).queryByRole('button', { name: 'Jobs' })).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: fx.cleanWithUpstream.name }));
+    cleanup();
+
+    const { card: noJobs } = renderLinked(true, jobsWith([]));
+    expect(within(noJobs).queryByRole('button', { name: 'Jobs' })).toBeNull();
   });
 });

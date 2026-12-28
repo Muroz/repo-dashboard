@@ -4,8 +4,10 @@ import { applyPush, initialJobsState, jobsLoaded } from '../store/jobsStore';
 import { initialPluginState, setContributions, type PluginState } from '../store/pluginStore';
 import {
   isPluginEnabled,
+  REPO_TAB_FINISHED_LIMIT,
   selectJobGroups,
   selectJobList,
+  selectRepoJobsTab,
   selectRunningJobKeys,
   selectWaitingCount,
   selectWaitingJobs,
@@ -69,6 +71,25 @@ describe('selectJobList', () => {
     const items = selectJobList(jobsLoaded(initialJobsState, jobsFor(REPO)), initialPluginState, REPO);
     expect(items.every((item) => item.needsReview)).toBe(true);
     expect(selectJobList(jobsLoaded(initialJobsState, jobsFor(REPO)), plugins, REPO).some((item) => item.needsReview)).toBe(false);
+  });
+});
+
+describe('selectRepoJobsTab', () => {
+  const tabIds = (records: PluginJobRecord[]) =>
+    selectRepoJobsTab(jobsLoaded(initialJobsState, records), plugins, REPO).map((item) => item.entry.job.jobId);
+
+  it('keeps the selectJobList order when no more than the limit have finished', () => {
+    expect(tabIds(jobsFor(REPO))).toEqual(EXPECTED);
+  });
+
+  it('keeps every running, waiting and cancelling job and only the newest 20 finished, newest first', () => {
+    const day = (n: number) => `2026-11-${String(n).padStart(2, '0')}T00:00:00.000Z`;
+    const states = ['done', 'failed', 'cancelled'] as const;
+    const finished = Array.from({ length: REPO_TAB_FINISHED_LIMIT + 3 }, (_, i) => job(`f${i + 1}`, states[i % 3]!, day(i + 1), REPO));
+    const live = Array.from({ length: 25 }, (_, i) => job(`r${i}`, i % 2 === 0 ? 'running' : 'waiting', day(1), REPO));
+    const listed = tabIds([...finished, ...live, job('elsewhere', 'done', day(28), '/code/other')]);
+    expect(listed.slice(0, 25).sort()).toEqual(live.map((record) => record.jobId).sort());
+    expect(listed.slice(25)).toEqual(Array.from({ length: 20 }, (_, i) => `f${23 - i}`));
   });
 });
 

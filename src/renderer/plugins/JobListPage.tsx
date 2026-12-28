@@ -1,6 +1,8 @@
-// The jobs of one repo, or the jobs that run on no repo, which App shows in
-// place of the repo list. Rows come in the order `selectJobList` gives
-// (ADR-0058 clause 13). Each row opens the job's thread page and shows the
+// The jobs of one repo, which the repo page shows as its Jobs tab, or the jobs
+// that run on no repo. Rows come in the order `jobList.ts` gives: for a repo,
+// running and waiting jobs, then the last 20 finished (ADR-0064 clause 3). It
+// has no Back control; the repo page's breadcrumb replaces it (ADR-0064
+// clause 6). Each row opens the job's thread page and shows the
 // action label, the state and the start time. A row whose plugin is not
 // enabled shows Needs review and still opens (ADR-0056 clause 6). Above the
 // rows sit the enabled plugins' actions for this scope, as run buttons.
@@ -15,7 +17,7 @@ import * as stylex from '@stylexjs/stylex';
 import { useId, useSyncExternalStore } from 'react';
 import type { PluginAction, PluginJobsApi } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
-import { isPluginEnabled, selectJobList } from '../selectors/jobList';
+import { isPluginEnabled, selectJobList, selectRepoJobsTab } from '../selectors/jobList';
 import { initialJobsState, useJobsStore, type JobsState } from '../store/jobsStore';
 import type { PluginState } from '../store/pluginStore';
 import { Badge } from './Badge';
@@ -53,9 +55,6 @@ const styles = stylex.create({
     fontSize: 'var(--font-size-sm)',
     margin: 0,
     overflowWrap: 'anywhere',
-  },
-  back: {
-    flexShrink: 0,
   },
   actions: {
     display: 'flex',
@@ -105,8 +104,6 @@ export interface JobListPageProps {
   plugins: PluginState;
   runAction: PluginJobsApi['runAction'];
   onOpenJob(pluginPath: string, jobId: string): void;
-  /** Shows a Back button when given. */
-  onBack?(): void;
 }
 
 /** The enabled plugins' actions with the scope the page lists, in plugin order. */
@@ -122,25 +119,20 @@ export function scopeActions(plugins: PluginState, repo: string | null): { plugi
 const noSubscribe = (): (() => void) => () => {};
 const noJobs = (): JobsState => initialJobsState;
 
-export function JobListPage({ scope, repoName, plugins, runAction, onOpenJob, onBack }: JobListPageProps) {
+export function JobListPage({ scope, repoName, plugins, runAction, onOpenJob }: JobListPageProps) {
   const titleId = useId();
   const store = useJobsStore();
   const jobs = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getState ?? noJobs);
-  const items = selectJobList(jobs, plugins, scope.repo);
+  const items = scope.repo === null ? selectJobList(jobs, plugins, null) : selectRepoJobsTab(jobs, plugins, scope.repo);
   const actions = scopeActions(plugins, scope.repo);
 
   return (
     <section aria-labelledby={titleId} {...stylex.props(styles.root)}>
       <header {...stylex.props(styles.header)}>
-        {onBack !== undefined && (
-          <button type="button" onClick={onBack} {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.back)}>
-            Back
-          </button>
-        )}
         <div {...stylex.props(styles.heading)}>
-          <h2 id={titleId} {...stylex.props(styles.title)}>
+          <h3 id={titleId} {...stylex.props(styles.title)}>
             Jobs
-          </h2>
+          </h3>
           {scope.repo !== null && (
             <p title={scope.repo} {...stylex.props(styles.repo)}>
               {repoName ?? scope.repo}

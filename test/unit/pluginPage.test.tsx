@@ -90,7 +90,6 @@ function renderRepoPage(result: PageResult, actionHandlers = handlers()) {
         title="Overview"
         repoName="app"
         actionHandlers={actionHandlers}
-        onBack={() => {}}
       />
     </JobsStoreProvider>,
   );
@@ -120,13 +119,14 @@ const isBefore = (first: Element, second: Element) => (first.compareDocumentPosi
 const click = (element: Element) => act(async () => void fireEvent.click(element));
 
 describe('a plugin page with no primitives', () => {
-  it('the repo page shows only its Back button, title and repo name', async () => {
+  it('the repo page shows only its title and repo name, with no Back button', async () => {
     const { openPage } = renderRepoPage(EMPTY);
     await settle();
     expect(openPage).toHaveBeenCalledOnce();
     expect(screen.queryByRole('status')).toBeNull();
-    expect(pageTexts()).toEqual(['Back', 'Overview', 'app']);
-    expect(screen.getByRole('region').textContent).toBe('BackOverviewapp');
+    expect(pageTexts()).toEqual(['Overview', 'app']);
+    expect(screen.getByRole('region').textContent).toBe('Overviewapp');
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('the nav page shows only its title and Refresh button', async () => {
@@ -499,7 +499,7 @@ describe('App page action wiring', () => {
       }),
     );
     await click(within(screen.getByTestId('plugin-card-slot')).getByRole('button', { name: 'Open detail' }));
-    expect(heading()).toBe('Detail');
+    expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Detail');
 
     // A page that opens itself mounts again and shows the new reply.
     await click(within(actionRow()).getByRole('button', { name: 'Self' }));

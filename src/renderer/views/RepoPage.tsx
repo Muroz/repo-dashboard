@@ -1,0 +1,332 @@
+// One repo's own page, opened by realpath from the repo name on its card, a
+// card's Jobs control or an action that names a `repo.page` (ADR-0064 clauses
+// 6 and 8). It shows a `Repos › <name>` breadcrumb, the repo's name, `~`
+// path, branch and upstream state, and a row of tabs: one per enabled plugin
+// `repo.page` that applies to the repo, in plugin order, then Jobs.
+//
+// App passes the repo's entry from the scan store. Only the selected plugin
+// tab calls `openPage`, once each time it is shown, and main checks the
+// plugin path, page id and realpath again (ADR-0049 clause 14). With no plugin
+// tab, nothing calls a plugin. A realpath the latest scan lacks shows a fixed
+// message, and the page then draws no tab and calls no plugin. The Jobs tab
+// lists only the records the jobs store already holds. Like a card, it reports
+// a running job of an enabled plugin as on screen, so main polls that job
+// (ADR-0057 clause 9); it asks main for nothing else (ADR-0064 clause 2).
+//
+// The name, path and branch come from the repo on disk, and page titles from
+// plugins. All of them render as React text children or `title` text, never
+// as markup (ADR-0020 clause 8, ADR-0049 clause 3).
+
+import * as stylex from '@stylexjs/stylex';
+import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
+import type { PluginJobsApi, PluginRunResult, PluginStatus, RepoEntry } from '../../shared/types';
+import { Breadcrumb } from '../components/Breadcrumb';
+import { controlStyles } from '../components/controlStyles';
+import type { RepoPageTab } from '../components/repoCard/repoPageNav';
+import { UpstreamPill } from '../components/repoCard/UpstreamPill';
+import { rowStyles } from '../components/rowLayout';
+import { termLookStyle } from '../components/termLook';
+import { JobListPage } from '../plugins/JobListPage';
+import type { PluginActionHandlers } from '../plugins/PluginActionRow';
+import { PluginErrorCard, type FailedPluginRunResult } from '../plugins/PluginErrorCard';
+import { PluginRepoPage } from '../plugins/PluginRepoPage';
+import { isPluginEnabled } from '../selectors/jobList';
+import type { PluginState } from '../store/pluginStore';
+
+type PageResult = PluginRunResult<PluginStatus>;
+
+/** Shown in place of the page when the latest scan has no repo at the realpath. */
+export const REPO_NOT_SCANNED_MESSAGE = 'This repo is not in the last scan';
+
+/** The `STALE` card for a requested page that is not one of the repo's tabs. The page never asks main for it. */
+export const PAGE_NOT_ON_REPO: FailedPluginRunResult = {
+  ok: false,
+  kind: 'STALE',
+  message: 'The plugin declares no such page for this repo.',
+  stderr: '',
+};
+
+const mono = termLookStyle('mono');
+
+const styles = stylex.create({
+  root: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-5)',
+    minWidth: 0,
+  },
+  name: {
+    fontSize: 'var(--font-size-xl)',
+    fontWeight: 'var(--font-weight-semibold)',
+    lineHeight: 'var(--line-height-tight)',
+    margin: 0,
+  },
+  state: {
+    fontSize: 'var(--font-size-md)',
+  },
+  message: {
+    color: 'var(--color-text-muted)',
+    margin: 0,
+  },
+  tabs: {
+    borderBottomColor: 'var(--color-border)',
+    borderBottomStyle: 'solid',
+    borderBottomWidth: 1,
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 'var(--space-2)',
+    minWidth: 0,
+  },
+  tab: {
+    borderBottomColor: 'var(--color-transparent)',
+    borderBottomStyle: 'solid',
+    borderBottomWidth: 2,
+    color: 'var(--color-text-muted)',
+    fontWeight: 'var(--font-weight-medium)',
+    overflowWrap: 'anywhere',
+    paddingBlock: 'var(--space-2)',
+    paddingInline: 'var(--space-4)',
+    textAlign: 'start',
+  },
+  tabSelected: {
+    borderBottomColor: 'var(--color-accent)',
+    color: 'var(--color-text)',
+  },
+});
+
+/** One plugin tab: the plugin's stored path, the page id, and the label from the page's title or id. */
+export interface PluginTab {
+  pluginPath: string;
+  pageId: string;
+  label: string;
+}
+
+const isTab = (tab: Pick<PluginTab, 'pluginPath' | 'pageId'>, wanted: RepoPageTab | null): boolean =>
+  wanted?.kind === 'plugin' && tab.pluginPath === wanted.pluginPath && tab.pageId === wanted.pageId;
+
+/**
+ * The enabled plugins' `repo.page` contributions that apply to `realpath`, in
+ * plugin order. A page with no `when` rule applies to every repo. The renderer
+ * holds no top-folder names, so it guesses a `when` rule's match:
+ *
+ * - A plugin that declares no `repo.card` gives no hint, so its page shows on
+ *   every repo, and main's page-open check decides (ADR-0049 clause 14).
+ * - Otherwise the page shows when the store holds one of the plugin's card
+ *   results for the repo. Main runs a card view only for a repo whose names
+ *   match its `when` rule (ADR-0049 clause 13). So a result from before the
+ *   newest finished scan no longer counts once a result of the same view
+ *   from that scan or a later one reached another repo but not this one. A
+ *   view that Refresh doesn't call (`statusOnRefresh: false`), or one main
+ *   hasn't called since, keeps its older result.
+ *
+ * `keep`, the tab the page shows, stays in the list while its plugin is
+ * enabled and declares the page, so a Refresh that has not yet sent the card
+ * result again doesn't take the shown tab away.
+ */
+export function repoPageTabs(plugins: PluginState, realpath: string, keep: RepoPageTab | null = null): PluginTab[] {
+  const tabs: PluginTab[] = [];
+  for (const [pluginPath, contributions] of plugins.contributions) {
+    if (!isPluginEnabled(plugins, pluginPath)) continue;
+    const hasCard = contributions.some((c) => c.kind === 'repo.card');
+    const finished = plugins.finishedScanId;
+    const results = [...plugins.results.values()].filter((result) => result.pluginPath === pluginPath);
+    const refreshViews = new Set(
+      contributions.filter((c) => c.kind === 'repo.card' && c.statusOnRefresh !== false).map((c) => c.view),
+    );
+    // Main sends a scan's card results before its `scanFinished`, and tags
+    // later approval and finished-job results with the newest finished scan's
+    // id. So a result of the same view tagged with that id or a later one, for
+    // another repo, shows main called the view since then but not for this repo.
+    const skippedSince = (viewId: string, scanId: number) =>
+      refreshViews.has(viewId) && results.some((result) => result.viewId === viewId && result.scanId >= scanId);
+    const hasCardResult = results.some(
+      (result) =>
+        result.repoRealpath === realpath &&
+        (finished === null || result.scanId >= finished || !skippedSince(result.viewId, finished)),
+    );
+    for (const c of contributions) {
+      if (c.kind !== 'repo.page') continue;
+      const applies = c.when === undefined || !hasCard || hasCardResult || isTab({ pluginPath, pageId: c.id }, keep);
+      if (applies) tabs.push({ pluginPath, pageId: c.id, label: c.title ?? c.id });
+    }
+  }
+  return tabs;
+}
+
+const pluginTab = ({ pluginPath, pageId }: PluginTab): RepoPageTab => ({ kind: 'plugin', pluginPath, pageId });
+
+export interface RepoPageProps {
+  realpath: string;
+  /** The scan's entry at `realpath`, or `undefined` when the latest scan has none. */
+  entry: RepoEntry | undefined;
+  plugins: PluginState;
+  /** The tab to show, or `null` for the first tab. */
+  tab: RepoPageTab | null;
+  onSelectTab(tab: RepoPageTab | null): void;
+  /** Shows the Repos view, from the breadcrumb. */
+  onOpenRepos(): void;
+  /** `PluginsApi.openPage` with the repo's realpath, as a `repo.page` needs. */
+  openPage(pluginPath: string, pageId: string, repoRealpath: string): Promise<PageResult>;
+  /** What the action buttons of the plugin at `pluginPath` call. */
+  actionHandlers(pluginPath: string): PluginActionHandlers;
+  runAction: PluginJobsApi['runAction'];
+  onOpenJob(pluginPath: string, jobId: string): void;
+  /** Changes each time an action opens a page, so the tab mounts afresh even when it is the one shown. */
+  visit: number;
+}
+
+export function RepoPage(props: RepoPageProps) {
+  const { realpath, entry, onOpenRepos } = props;
+  const name = entry?.name ?? realpath;
+  return (
+    <section aria-label={`Repo ${name}`} {...stylex.props(styles.root)}>
+      <Breadcrumb parts={[{ label: 'Repos', onSelect: onOpenRepos }, { label: name }]} />
+      {entry === undefined ? (
+        <p role="status" {...stylex.props(styles.message)}>
+          {REPO_NOT_SCANNED_MESSAGE}
+        </p>
+      ) : (
+        <ScannedRepo {...props} entry={entry} />
+      )}
+    </section>
+  );
+}
+
+function ScannedRepo({
+  realpath,
+  entry,
+  plugins,
+  tab,
+  onSelectTab,
+  openPage,
+  actionHandlers,
+  runAction,
+  onOpenJob,
+  visit,
+}: RepoPageProps & { entry: RepoEntry }) {
+  const baseId = useId();
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const details = entry.status === 'error' ? undefined : entry.details;
+  // A plugin tab the user asked for whose plugin is no longer enabled falls
+  // back to the first tab, and stays forgotten if the plugin comes back.
+  const wantedGone = tab?.kind === 'plugin' && !isPluginEnabled(plugins, tab.pluginPath);
+  const wanted = wantedGone ? null : tab;
+  const pluginTabs = repoPageTabs(plugins, realpath, wanted);
+  const selected: RepoPageTab = wanted ?? (pluginTabs[0] === undefined ? { kind: 'jobs' } : pluginTab(pluginTabs[0]));
+  // With no tab asked for, or a gone one, App stores the tab shown as the one
+  // asked for. A plugin or card result that arrives later then can't change it.
+  useEffect(() => {
+    if (wanted === null) onSelectTab(selected);
+  });
+  // -1 when the wanted page is not one of the repo's tabs.
+  const selectedIndex = selected.kind === 'jobs' ? pluginTabs.length : pluginTabs.findIndex((t) => isTab(t, selected));
+
+  const labels = [...pluginTabs.map((t) => t.label), 'Jobs'];
+  const tabId = (index: number) => `${baseId}-tab-${index}`;
+  const panelId = `${baseId}-panel`;
+  const select = (index: number) => onSelectTab(index === pluginTabs.length ? { kind: 'jobs' } : pluginTab(pluginTabs[index]!));
+
+  // Arrow keys, Home and End move focus between tabs; Enter or Space opens one,
+  // so moving past a plugin tab never calls its plugin.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const count = labels.length;
+    const current = tabRefs.current.findIndex((element) => element === document.activeElement);
+    if (current === -1) return;
+    const next = {
+      ArrowRight: (current + 1) % count,
+      ArrowLeft: (current - 1 + count) % count,
+      Home: 0,
+      End: count - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    tabRefs.current[next]?.focus();
+  };
+
+  let panel;
+  if (selected.kind === 'jobs') {
+    panel = (
+      <JobListPage scope={{ repo: realpath }} repoName={entry.name} plugins={plugins} runAction={runAction} onOpenJob={onOpenJob} />
+    );
+  } else if (selectedIndex === -1) {
+    panel = <PluginErrorCard result={PAGE_NOT_ON_REPO} />;
+  } else {
+    const shown = pluginTabs[selectedIndex]!;
+    panel = (
+      <PluginRepoPage
+        // A new key for another page or visit, so its call and result start fresh.
+        key={`${shown.pluginPath}\0${shown.pageId}\0${visit}`}
+        openPage={openPage}
+        pluginPath={shown.pluginPath}
+        pageId={shown.pageId}
+        repoRealpath={realpath}
+        title={shown.label}
+        repoName={entry.name}
+        actionHandlers={actionHandlers(shown.pluginPath)}
+      />
+    );
+  }
+
+  return (
+    <>
+      <header {...stylex.props(rowStyles.stack)}>
+        <h2 title={entry.name} {...stylex.props(rowStyles.truncate, styles.name)}>
+          {entry.name}
+        </h2>
+        <div {...stylex.props(rowStyles.row)}>
+          <span data-testid="repo-page-path" title={entry.displayPath} {...stylex.props(mono, rowStyles.truncate)}>
+            {entry.displayPath}
+          </span>
+        </div>
+        {details !== undefined && (
+          <div data-testid="repo-page-state" {...stylex.props(rowStyles.row, styles.state)}>
+            {details.head.kind === 'branch' ? (
+              <span data-testid="repo-page-branch" title={details.head.name} {...stylex.props(mono, rowStyles.truncate)}>
+                {details.head.name}
+              </span>
+            ) : (
+              <span data-testid="repo-page-branch" {...stylex.props(mono, rowStyles.fixed)}>
+                {`Detached ${details.head.shortHash}`}
+              </span>
+            )}
+            <UpstreamPill details={details} />
+          </div>
+        )}
+      </header>
+      <div role="tablist" aria-label="Repo pages" onKeyDown={onKeyDown} {...stylex.props(styles.tabs)}>
+        {labels.map((label, index) => {
+          const isSelected = index === selectedIndex;
+          return (
+            <button
+              // Tabs keep their place while shown, so the index is a stable key.
+              key={index}
+              ref={(element) => {
+                tabRefs.current[index] = element;
+              }}
+              type="button"
+              role="tab"
+              id={tabId(index)}
+              aria-selected={isSelected}
+              aria-controls={isSelected ? panelId : undefined}
+              // With no tab selected, the first one takes focus from Tab.
+              tabIndex={isSelected || (selectedIndex === -1 && index === 0) ? 0 : -1}
+              onClick={() => select(index)}
+              {...stylex.props(controlStyles.quiet, controlStyles.focusRing, styles.tab, isSelected && styles.tabSelected)}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+      <div
+        role="tabpanel"
+        id={panelId}
+        {...(selected.kind === 'plugin' && selectedIndex === -1
+          ? { 'aria-label': selected.pageId }
+          : { 'aria-labelledby': tabId(selectedIndex) })}
+      >
+        {panel}
+      </div>
+    </>
+  );
+}

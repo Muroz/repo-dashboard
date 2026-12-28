@@ -126,8 +126,10 @@ test.describe('plugin jobs', () => {
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText('Run sample job');
       await expect(rows).toContainText('Cancelled');
-      // The cancelled job never waits, so the card shows no waiting badge.
-      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      // The cancelled job never waits, so the card shows no waiting badge. The
+      // repo page has no Back control; its breadcrumb returns to Repos
+      // (ADR-0064 clause 6).
+      await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Repos', exact: true }).click();
       await expect(jobsSlot(page).getByTestId('waiting-job')).toHaveCount(0);
 
       expect(networkUrls).toEqual([]);

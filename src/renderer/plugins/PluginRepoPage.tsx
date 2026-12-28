@@ -1,5 +1,6 @@
-// A plugin's `repo.page` for one repo, which App shows in place of the repo
-// list. It calls `openPage` once per plugin path, page id and repo realpath,
+// A plugin's `repo.page` for one repo, which the repo page shows as one of its
+// tabs. Its breadcrumb is the repo page's, so it has no Back control
+// (ADR-0064 clause 6). It calls `openPage` once per plugin path, page id and repo realpath,
 // when the user opens the page, and never on a re-render or a timer (ADR-0047
 // clause 13). Main checks all three ids again and answers `STALE` when one no
 // longer matches (ADR-0049 clause 14). The title and every value in the result
@@ -10,7 +11,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { PluginRunResult, PluginStatus } from '../../shared/types';
-import { controlStyles } from '../components/controlStyles';
 import { PluginActionRow, type PluginActionHandlers } from './PluginActionRow';
 import { PluginErrorCard } from './PluginErrorCard';
 import { PAGE_UNREACHABLE_MESSAGE } from './PluginNavPage';
@@ -53,9 +53,6 @@ const styles = stylex.create({
     margin: 0,
     overflowWrap: 'anywhere',
   },
-  back: {
-    flexShrink: 0,
-  },
   loading: {
     color: 'var(--color-text-muted)',
     margin: 0,
@@ -75,7 +72,6 @@ export interface PluginRepoPageProps {
   repoName: string;
   /** What the status's action buttons call. Their run targets get this page's repo. */
   actionHandlers: PluginActionHandlers;
-  onBack(): void;
 }
 
 interface Call {
@@ -91,7 +87,6 @@ export function PluginRepoPage({
   title,
   repoName,
   actionHandlers,
-  onBack,
 }: PluginRepoPageProps) {
   const titleId = useId();
   // `null` while the call runs.
@@ -118,17 +113,10 @@ export function PluginRepoPage({
   return (
     <section aria-labelledby={titleId} {...stylex.props(styles.root)}>
       <header {...stylex.props(styles.header)}>
-        <button
-          type="button"
-          onClick={onBack}
-          {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.back)}
-        >
-          Back
-        </button>
         <div {...stylex.props(styles.heading)}>
-          <h2 id={titleId} {...stylex.props(styles.title)}>
+          <h3 id={titleId} {...stylex.props(styles.title)}>
             {title}
-          </h2>
+          </h3>
           <p title={repoRealpath} {...stylex.props(styles.repo)}>
             {repoName}
           </p>

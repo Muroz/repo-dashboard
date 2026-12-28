@@ -1278,7 +1278,8 @@ describe('App plugin repo pages', () => {
   const slot = () => within(screen.getByTestId('plugin-card-slot'));
   const openFromAction = () => act(async () => void fireEvent.click(slot().getByRole('button', { name: 'Open lint' })));
   const pageRegion = () => screen.queryByRole('region', { name: '<b>Lint detail</b>' });
-  const back = () => act(async () => void fireEvent.click(within(pageRegion()!).getByRole('button', { name: 'Back' })));
+  const back = () =>
+    act(async () => void fireEvent.click(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('button', { name: 'Repos' })));
   const repoSearch = () => screen.getByLabelText<HTMLInputElement>('Search repos');
   const hasChanges = () => screen.getByRole<HTMLInputElement>('checkbox', { name: 'Has changes' });
   const listHidden = () => repoSearch().closest('[hidden]') !== null;
@@ -1327,24 +1328,30 @@ describe('App plugin repo pages', () => {
       expect(screen.getByText('opened')).toBeTruthy();
       return;
     }
-    const region = screen.getByRole('region', { name: staleHeading });
-    expect(within(region).getByRole('group', { name: 'Plugin view is out of date' })).toBeTruthy();
+    const panel = screen.getByRole('tabpanel', { name: staleHeading });
+    expect(within(panel).getByRole('group', { name: 'Plugin view is out of date' })).toBeTruthy();
+    expect(screen.getAllByRole('tab').every((tab) => tab.getAttribute('aria-selected') === 'false')).toBe(true);
     expect(listHidden()).toBe(true);
-    await act(async () => void fireEvent.click(within(region).getByRole('button', { name: 'Back' })));
-    expect(screen.queryByRole('region', { name: staleHeading })).toBeNull();
+    await back();
+    expect(screen.queryByRole('tabpanel', { name: staleHeading })).toBeNull();
     expect(listHidden()).toBe(false);
   });
 
-  it('close a missing page when its plugin is no longer enabled', async () => {
+  it("drop a missing page's STALE card for the first tab when its plugin is no longer enabled", async () => {
     const { plugins, scan } = renderApp(vi.fn(async () => page('opened')), {
       actions: [{ label: 'Go', target: { page: 'gone' } }],
     });
     await scan();
     await act(async () => void fireEvent.click(slot().getByRole('button', { name: 'Go' })));
-    expect(screen.getByRole('region', { name: 'gone' })).toBeTruthy();
+    expect(screen.getByRole('tabpanel', { name: 'gone' })).toBeTruthy();
     await act(async () => plugins.setContributions([]));
-    expect(screen.queryByRole('region', { name: 'gone' })).toBeNull();
-    expect(listHidden()).toBe(false);
+    expect(screen.queryByRole('tabpanel', { name: 'gone' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Jobs' }).getAttribute('aria-selected')).toBe('true');
+    // Enabling the plugin again doesn't bring the STALE card back, and the shown Jobs tab stays.
+    await act(async () => plugins.setContributions([lint]));
+    expect(screen.queryByRole('tabpanel', { name: 'gone' })).toBeNull();
+    expect(screen.getByRole('tab', { name: '<b>Lint detail</b>' }).getAttribute('aria-selected')).toBe('false');
+    expect(screen.getByRole('tab', { name: 'Jobs' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('title an untitled repo.page with its id', async () => {
@@ -1363,7 +1370,7 @@ describe('App plugin repo pages', () => {
     expect(within(region).getByText('raw output')).toBeTruthy();
   });
 
-  it('show the realpath as the repo name once the scan has no entry for the repo', async () => {
+  it('show the not-scanned message and the realpath in the breadcrumb once the scan has no entry for the repo', async () => {
     const { scan, send } = renderApp(vi.fn(async () => page('ok')));
     await scan();
     await openFromAction();
@@ -1371,7 +1378,9 @@ describe('App plugin repo pages', () => {
     // A later scan finds no repo, so the entry goes while the page stays open.
     await send({ type: 'scanStarted', roots: ['/code'], scanId: 2 });
     await send({ type: 'scanFinished' });
-    expect(within(pageRegion()!).getByTitle(REPO).textContent).toBe(REPO);
+    expect(pageRegion()).toBeNull();
+    expect(screen.getByText('This repo is not in the last scan')).toBeTruthy();
+    expect(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText(REPO)).toBeTruthy();
   });
 
   it('show a loading state until openPage answers', async () => {
@@ -1385,7 +1394,7 @@ describe('App plugin repo pages', () => {
     expect(within(pageRegion()!).getByText('done')).toBeTruthy();
   });
 
-  it('return to the list on Back with the search text and filter unchanged', async () => {
+  it('return to the list from the Repos breadcrumb with the search text and filter unchanged', async () => {
     const openPage = vi.fn(async () => page('ok'));
     const { scan } = renderApp(openPage);
     await scan();
@@ -1444,7 +1453,7 @@ describe('App plugin repo pages', () => {
     expect(within(pageRegion()!).getByText('once')).toBeTruthy();
   });
 
-  it('call openPage again only when the user opens the page again after Back, and drop the late first answer', async () => {
+  it('call openPage again only when the user opens the page again after leaving it, and drop the late first answer', async () => {
     let answerFirst: (result: PageResult) => void = () => {};
     const openPage = vi
       .fn<(...args: unknown[]) => Promise<PageResult>>()
@@ -1472,18 +1481,17 @@ describe('App plugin repo pages', () => {
     expect(pageRegion()).toBeNull();
   });
 
-  it('close the page and show the list when its plugin no longer declares it', async () => {
+  it('drop the tab and show a STALE card without asking main when its plugin no longer declares the page', async () => {
     const openPage = vi.fn(async () => page('ok'));
     const { plugins, scan } = renderApp(openPage);
     await scan();
     await openFromAction();
     await act(async () => plugins.setContributions([{ path: PLUGIN, contributions: [lint.contributions[0]!] }]));
     expect(pageRegion()).toBeNull();
-    expect(listHidden()).toBe(false);
-
-    // Listing the page again doesn't reopen it.
-    await act(async () => plugins.setContributions([lint]));
-    expect(pageRegion()).toBeNull();
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Jobs']);
+    const panel = screen.getByRole('tabpanel', { name: 'detail' });
+    expect(within(panel).getByRole('group', { name: 'Plugin view is out of date' })).toBeTruthy();
+    expect(listHidden()).toBe(true);
     expect(openPage).toHaveBeenCalledTimes(1);
   });
 });

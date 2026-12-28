@@ -149,6 +149,27 @@ describe('JobListPage', () => {
     const actions = within(screen.getByRole('group', { name: 'Actions' })).getAllByRole('button');
     // A running job without inputs turns its action into Open; the title keeps the label.
     expect(actions.map((button) => button.title)).toEqual(['Build']);
+    // The repo page's breadcrumb replaces Back (ADR-0064 clause 6).
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+  });
+
+  it("lists every running and waiting job but only the newest 20 finished ones on a repo's list", () => {
+    const api = jobsApi();
+    const finished = Array.from({ length: 22 }, (_, i) =>
+      record(`done-${String(i).padStart(2, '0')}`, { state: 'done', startedAt: `2026-11-${String(i + 1).padStart(2, '0')}T00:00:00.000Z` }),
+    );
+    const live = [record('run', { startedAt: '2026-10-01T00:00:00.000Z' }), record('wait', { state: 'waiting' })];
+    render(
+      provide(
+        storeWith(api, jobsLoaded(initialJobsState, [...finished, ...live])),
+        <JobListPage scope={{ repo: REPO }} plugins={pluginState()} runAction={api.runAction} onOpenJob={vi.fn()} />,
+      ),
+    );
+    const states = rowTexts().map((text) => /Running|Waiting|Done/.exec(text ?? '')?.[0]);
+    expect(states).toEqual(['Waiting', 'Running', ...Array<string>(20).fill('Done')]);
+    // The two oldest finished jobs, started 1 and 2 November, are left out.
+    const times = screen.getAllByTestId('job-row').map((row) => row.querySelector('time')!.getAttribute('dateTime'));
+    expect(times.slice(2)).toEqual(finished.slice(2).reverse().map((job) => job.startedAt));
   });
 
   it('lists the no-repo jobs in jobList.ts order with the no-repo actions', () => {
@@ -855,7 +876,8 @@ describe('App job entry points', () => {
     await back();
     await act(async () => void fireEvent.click(within(screen.getByTestId('job-row')).getByRole('button')));
     await act(async () => void fireEvent.click(within(steps()).getByRole('button', { name: 'See detail' })));
-    expect(screen.getByRole('heading', { level: 2, name: 'Detail' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Detail' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('heading', { level: 3, name: 'Detail' })).toBeTruthy();
     expect(screen.getByText('Detail body')).toBeTruthy();
     // The page shows the reply its button asked for, without asking again.
     expect(openPage.mock.calls).toEqual([[PLUGIN, 'detail', REPO]]);

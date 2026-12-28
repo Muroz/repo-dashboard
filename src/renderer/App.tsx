@@ -12,6 +12,7 @@ import { LegendDialog } from './components/LegendDialog';
 import { OpenersProvider } from './components/OpenActions';
 import { RefreshButton } from './components/RefreshButton';
 import { HostCountsProvider, RepoPageProvider } from './components/repoCard/RepoCard';
+import { RepoPageNavProvider, type OpenRepoPage, type RepoPageTab } from './components/repoCard/repoPageNav';
 import { RepoList } from './components/RepoList';
 import { FastForwardProvider } from './components/UpdateButton';
 import { WorktreeRowsProvider } from './components/WorktreeSection';
@@ -19,11 +20,9 @@ import { useGroups } from './hooks/useGroups';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';
-import { JobListPage } from './plugins/JobListPage';
 import { JobThreadPage } from './plugins/JobThreadPage';
 import { PluginCardProvider } from './plugins/PluginCardSlot';
 import { PAGE_UNREACHABLE_MESSAGE, PluginNavPage } from './plugins/PluginNavPage';
-import { PluginRepoPage } from './plugins/PluginRepoPage';
 import { isPluginEnabled, selectWaitingCount } from './selectors/jobList';
 import { createJobsStore, JobsStoreProvider, type JobsStore } from './store/jobsStore';
 import {
@@ -38,6 +37,7 @@ import { createScanStore, selectListedEntries, type ScanStore } from './store/sc
 import { createWorktreeRowsStore, worktreeListsFromScan } from './store/worktreeRowsStore';
 import { JobsView } from './views/JobsView';
 import { OrphanedNotesView } from './views/OrphanedNotes';
+import { RepoPage } from './views/RepoPage';
 import { SettingsView } from './views/Settings';
 
 const styles = stylex.create({
@@ -124,14 +124,14 @@ const styles = stylex.create({
   },
 });
 
-type View = 'repos' | 'orphans' | 'settings' | 'pluginPage' | 'repoPage' | 'jobs' | 'repoJobs' | 'job';
+type View = 'repos' | 'orphans' | 'settings' | 'pluginPage' | 'repo' | 'jobs' | 'job';
 
-/** Which job's thread is open, and the job list Back returns to: a repo's, the Jobs view, or none. */
+/** Which job's thread is open, and where Back returns to: a repo page, the Jobs view, or the repo list. */
 interface OpenJob {
   pluginPath: string;
   jobId: string;
   /**
-   * - `{ repo: <realpath> }` when the job opened from that repo's job list.
+   * - `{ repo: <realpath> }` when the job opened from that repo's page, so Back returns to its Jobs tab.
    * - `{ repo: null }` when it opened from the Jobs view.
    * - `undefined` when it opened from a card, so Back returns to the repo list.
    */
@@ -144,11 +144,10 @@ interface OpenNavPage {
   pageId: string;
 }
 
-/** Which `repo.page` is open: the plugin's stored path, the page id and the realpath of the repo whose card opened it. */
-interface OpenRepoPage extends OpenNavPage {
-  repoRealpath: string;
-  /** True when the plugin declared no such page at the click. The page then shows a `STALE` card and App never calls main. */
-  missing: boolean;
+/** Which repo page is open, by realpath (ADR-0064 clause 8), and the tab asked for; `null` means its first tab. */
+interface OpenRepo {
+  realpath: string;
+  tab: RepoPageTab | null;
 }
 
 const MISSING_PAGE: PluginRunResult<PluginStatus> = {
@@ -157,7 +156,6 @@ const MISSING_PAGE: PluginRunResult<PluginStatus> = {
   message: "The plugin's latest describe declares no such page.",
   stderr: '',
 };
-const answerMissingPage = () => Promise.resolve(MISSING_PAGE);
 
 const PAGE_NEEDS_REPO: PluginRunResult<PluginStatus> = {
   ok: false,
@@ -347,33 +345,24 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
     setChosenView(next);
   }, []);
   const [openNavPage, setOpenNavPage] = useState<OpenNavPage | null>(null);
-  const [openRepoPage, setOpenRepoPage] = useState<OpenRepoPage | null>(null);
   const navPage = chosenView === 'pluginPage' ? pageEntries.find((entry) => isNavPage(entry, openNavPage)) : undefined;
-  const repoPage = chosenView === 'repoPage' ? findRepoPage(pluginState, openRepoPage) : undefined;
-  // A missing page keeps its `STALE` card until Back, or until its plugin is
-  // no longer enabled.
-  const repoPageShown =
-    chosenView === 'repoPage' &&
-    openRepoPage !== null &&
-    (openRepoPage.missing ? pluginState.contributions.has(openRepoPage.pluginPath) : repoPage !== undefined);
-  // A page the plugin store no longer lists, for example because its plugin
-  // is no longer enabled, stops rendering (ADR-0047 clause 16). The repo list
-  // shows instead, and the effect below forgets the page, so listing it again
-  // doesn't reopen it.
-  const [jobsRepo, setJobsRepo] = useState<string | null>(null);
+  // A nav page the plugin store no longer lists, for example because its
+  // plugin is no longer enabled, stops rendering (ADR-0047 clause 16). The
+  // repo list shows instead, and the effect below forgets the page, so
+  // listing it again doesn't reopen it. A repo page stays open; it drops the
+  // plugin's tabs itself.
+  const [openRepo, setOpenRepo] = useState<OpenRepo | null>(null);
   const [openJob, setOpenJob] = useState<OpenJob | null>(null);
   const pageGone =
     (chosenView === 'pluginPage' && navPage === undefined) ||
-    (chosenView === 'repoPage' && !repoPageShown) ||
-    (chosenView === 'repoJobs' && jobsRepo === null) ||
+    (chosenView === 'repo' && openRepo === null) ||
     (chosenView === 'job' && openJob === null);
   const view: View = pageGone ? 'repos' : chosenView;
   useEffect(() => {
     if (!pageGone) return;
     setView('repos');
     setOpenNavPage(null);
-    setOpenRepoPage(null);
-    setJobsRepo(null);
+    setOpenRepo(null);
     setOpenJob(null);
   }, [pageGone, setView]);
   const showJob = useCallback(
@@ -383,20 +372,23 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
     },
     [setView],
   );
-  const showRepoJobs = useCallback(
-    (repoRealpath: string) => {
-      setJobsRepo(repoRealpath);
-      setView('repoJobs');
+  const showRepo: OpenRepoPage = useCallback(
+    (realpath, tab) => {
+      setOpenRepo({ realpath, tab: tab ?? null });
+      setView('repo');
     },
     [setView],
   );
+  const selectRepoTab = useCallback((tab: RepoPageTab | null) => {
+    setOpenRepo((shown) => (shown === null ? shown : { ...shown, tab }));
+  }, []);
   const backFromJob = useCallback(() => {
     const list = openJob?.fromList;
     setOpenJob(null);
     if (list === undefined) setView('repos');
     else if (list.repo === null) setView('jobs');
-    else showRepoJobs(list.repo);
-  }, [openJob, showRepoJobs, setView]);
+    else showRepo(list.repo, { kind: 'jobs' });
+  }, [openJob, showRepo, setView]);
   const preloadedPage = useRef<PreloadedPage | null>(null);
   // Bumped by each page an action button opens, so the page mounts afresh and
   // reads the reply even when it is the page already shown.
@@ -438,21 +430,22 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
         setView('pluginPage');
       } else {
         preloadedPage.current = { key: `${pluginPath}\0${pageId}\0${repo}`, answer };
-        setOpenRepoPage({ pluginPath, pageId, repoRealpath: repo, missing: false });
-        setView('repoPage');
+        showRepo(repo, { kind: 'plugin', pluginPath, pageId });
       }
       return reply;
     },
-    [api, pageEntries, pluginState, setView],
+    [api, pageEntries, pluginState, setView, showRepo],
   );
   const backToRepos = useCallback(() => {
     setView('repos');
-    setOpenRepoPage(null);
+    setOpenRepo(null);
   }, [setView]);
 
   // A card action may name a `nav.page` of the same plugin (ADR-0049 clause
   // 11). Main answers `STALE` to a `nav.page` opened with a repo, so that
-  // target opens the plugin's nav page with no repo instead.
+  // target opens the plugin's nav page with no repo instead. Any other target
+  // opens the repo page on that page's tab. When the repo has no such tab,
+  // the repo page shows a `STALE` card there and never asks main.
   const pluginCards = useMemo(
     () => ({
       state: pluginState,
@@ -462,15 +455,12 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
           setView('pluginPage');
           return;
         }
-        const missing = findRepoPage(pluginState, { pluginPath, pageId }) === undefined;
-        setOpenRepoPage({ pluginPath, pageId, repoRealpath, missing });
-        setView('repoPage');
+        showRepo(repoRealpath, { kind: 'plugin', pluginPath, pageId });
       },
       runAction: (request: RunActionRequest) => api.jobs.runAction(request),
       openJob: (pluginPath: string, jobId: string) => showJob(pluginPath, jobId, undefined),
-      openJobList: showRepoJobs,
     }),
-    [pluginState, pageEntries, api, showJob, showRepoJobs, setView],
+    [pluginState, pageEntries, api, showJob, showRepo, setView],
   );
 
   // Settings reads the roots only on mount. Bump `rootsAdded` after a picker
@@ -613,6 +603,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
                       <HostCountsProvider value={showHostCounts === true ? state.hostCounts : null}>
                         <GroupsProvider value={groups}>
                           <PluginCardProvider value={pluginCards}>
+                            <RepoPageNavProvider value={showRepo}>
                             <RepoList
                               entries={listedEntries}
                               foundEntries={entries}
@@ -636,6 +627,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
                               waitingCount={waitingCount}
                               onOpenJobs={openJobs}
                             />
+                            </RepoPageNavProvider>
                           </PluginCardProvider>
                         </GroupsProvider>
                       </HostCountsProvider>
@@ -672,23 +664,26 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
           }}
         />
       )}
-      {repoPageShown && openRepoPage !== null && (
-        <PluginRepoPage
-          // A new key for another page or repo, so its call and result start fresh.
-          key={`${openRepoPage.pluginPath}\0${openRepoPage.pageId}\0${openRepoPage.repoRealpath}\0${pageVisit}`}
-          openPage={openRepoPage.missing ? answerMissingPage : openRepoPageView}
-          pluginPath={openRepoPage.pluginPath}
-          pageId={openRepoPage.pageId}
-          repoRealpath={openRepoPage.repoRealpath}
-          title={repoPage?.title ?? openRepoPage.pageId}
-          repoName={state.entries.get(openRepoPage.repoRealpath)?.name ?? openRepoPage.repoRealpath}
-          actionHandlers={{
-            declared: pluginState.actions.get(openRepoPage.pluginPath),
+      {view === 'repo' && openRepo !== null && (
+        <RepoPage
+          // A new key for another repo, so its tabs start fresh.
+          key={openRepo.realpath}
+          realpath={openRepo.realpath}
+          entry={state.entries.get(openRepo.realpath)}
+          plugins={pluginState}
+          tab={openRepo.tab}
+          onSelectTab={selectRepoTab}
+          onOpenRepos={backToRepos}
+          openPage={openRepoPageView}
+          actionHandlers={(pluginPath) => ({
+            declared: pluginState.actions.get(pluginPath),
             runAction: api.jobs.runAction,
-            onOpenJob: (jobId) => showJob(openRepoPage.pluginPath, jobId, undefined),
-            openPage: (pageId) => openActionPage(openRepoPage.pluginPath, pageId, openRepoPage.repoRealpath),
-          }}
-          onBack={backToRepos}
+            onOpenJob: (jobId) => showJob(pluginPath, jobId, { repo: openRepo.realpath }),
+            openPage: (pageId) => openActionPage(pluginPath, pageId, openRepo.realpath),
+          })}
+          runAction={api.jobs.runAction}
+          onOpenJob={(pluginPath, jobId) => showJob(pluginPath, jobId, { repo: openRepo.realpath })}
+          visit={pageVisit}
         />
       )}
       {view === 'jobs' && (
@@ -697,17 +692,6 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
           repoName={(realpath) => state.entries.get(realpath)?.name}
           runAction={api.jobs.runAction}
           onOpenJob={(pluginPath, jobId) => showJob(pluginPath, jobId, { repo: null })}
-        />
-      )}
-      {view === 'repoJobs' && jobsRepo !== null && (
-        <JobListPage
-          key={jobsRepo}
-          scope={{ repo: jobsRepo }}
-          repoName={state.entries.get(jobsRepo)?.name ?? jobsRepo}
-          plugins={pluginState}
-          runAction={api.jobs.runAction}
-          onOpenJob={(pluginPath, jobId) => showJob(pluginPath, jobId, { repo: jobsRepo })}
-          onBack={backToRepos}
         />
       )}
       {view === 'job' && openJob !== null && (

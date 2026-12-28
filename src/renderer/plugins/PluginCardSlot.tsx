@@ -3,7 +3,8 @@
 // actions, and a +N button that lists the other plugins in a dialog. An action
 // opens one of that plugin's pages, or, with a `{ run }` target, starts one of
 // its declared actions through `PluginActionButton` (ADR-0058 clause 3). A
-// repo with a job record also gets a Jobs control that opens its job list. A
+// repo with a job record also gets a Jobs control that opens the repo page on
+// its Jobs tab. A
 // job on the repo that waits at a decision, from any enabled plugin, takes the
 // slot ahead of every badge, and the plugins and other waiting jobs go behind
 // +N (ADR-0058 clause 12). The slot's height comes from
@@ -20,6 +21,7 @@ import type { PluginJobsApi, PluginStatus } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
 import { dialogStyles } from '../components/dialogStyles';
 import { formatRelative } from '../components/repoCard/format';
+import { useOpenRepoPage } from '../components/repoCard/repoPageNav';
 import { rowStyles } from '../components/rowLayout';
 import { PluginCardSlotSkeleton } from '../components/skeletons/PluginCardSlotSkeleton';
 import { selectRunningJobKeys, selectWaitingJobs, type WaitingJob } from '../selectors/jobList';
@@ -47,11 +49,6 @@ export interface PluginCardContextValue {
   runAction?: PluginJobsApi['runAction'];
   /** Opens the job `jobId` of the plugin at `pluginPath`, from an action's Open control. */
   openJob?(pluginPath: string, jobId: string): void;
-  /**
-   * Opens the repo's job list. With it, a repo that has a job record in the
-   * jobs store gets a Jobs control in its slot.
-   */
-  openJobList?(repoRealpath: string): void;
 }
 
 const PluginCardContext = createContext<PluginCardContextValue | null>(null);
@@ -197,7 +194,7 @@ function repoHasJobs(jobs: JobsState, repoRealpath: string): boolean {
  * Renders no slot unless an enabled plugin declares `repo.card`, a plugin
  * with one awaits review after a hash change (ADR-0049 clauses 9 and 10), an
  * enabled plugin's job on the repo waits at a decision, or the slot has
- * `openJobList` and the repo has a job record. A record keeps the slot even when its plugin is
+ * a `RepoPageNavProvider` above it and the repo has a job record. A record keeps the slot even when its plugin is
  * disabled, so the job stays reachable and shows as needing review (ADR-0057
  * clause 15). With or without a slot, it reports the repo's running jobs of
  * enabled plugins as visible while mounted.
@@ -206,9 +203,11 @@ export function PluginCardSlot(props: PluginCardSlotProps) {
   const context = useContext(PluginCardContext);
   const store = useJobsStore();
   const jobs = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getState ?? noJobs);
+  const openRepoPage = useOpenRepoPage();
   if (context === null) return null;
   const { repoRealpath } = props;
-  const showJobs = context.openJobList !== undefined && repoHasJobs(jobs, repoRealpath);
+  const openJobs = openRepoPage === null ? null : () => openRepoPage(repoRealpath, { kind: 'jobs' });
+  const showJobs = openJobs !== null && repoHasJobs(jobs, repoRealpath);
   const waiting = selectWaitingJobs(jobs, context.state, repoRealpath);
   // While the card is mounted, main polls the repo's running jobs every second (ADR-0057 clause 9).
   const reports = selectRunningJobKeys(jobs, context.state, repoRealpath).map((key) => (
@@ -218,7 +217,7 @@ export function PluginCardSlot(props: PluginCardSlotProps) {
   return (
     <>
       {reports}
-      {showSlot && <SlotContent {...props} context={context} showJobs={showJobs} waiting={waiting} />}
+      {showSlot && <SlotContent {...props} context={context} openJobs={showJobs ? openJobs : null} waiting={waiting} />}
     </>
   );
 }
@@ -228,9 +227,14 @@ function SlotContent({
   loading,
   now,
   context,
-  showJobs,
+  openJobs,
   waiting,
-}: PluginCardSlotProps & { context: PluginCardContextValue; showJobs: boolean; waiting: readonly WaitingJob[] }) {
+}: PluginCardSlotProps & {
+  context: PluginCardContextValue;
+  /** Opens the repo page on its Jobs tab; `null` leaves the Jobs control out. */
+  openJobs: (() => void) | null;
+  waiting: readonly WaitingJob[];
+}) {
   const plugins = applicablePlugins(context.state, repoRealpath);
   const [winner, ...otherWaiting] = waiting;
   // A waiting job goes ahead of every status badge, so then every plugin counts in +N.
@@ -282,10 +286,10 @@ function SlotContent({
       {others.length + otherWaiting.length > 0 && (
         <MorePlugins plugins={others} waiting={otherWaiting} actions={context.state.actions} openJob={context.openJob} />
       )}
-      {showJobs && (
+      {openJobs !== null && (
         <button
           type="button"
-          onClick={() => context.openJobList?.(repoRealpath)}
+          onClick={openJobs}
           {...stylex.props(controlStyles.quiet, controlStyles.link, controlStyles.focusRing, styles.more)}
         >
           Jobs

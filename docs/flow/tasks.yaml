@@ -8896,7 +8896,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-162
-    status: todo
+    status: done
     title: Add a repo page with a breadcrumb and tabs, opened from the repo name on
       a card
     description: Create `src/renderer/views/RepoPage.tsx`, a shared

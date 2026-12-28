@@ -42,6 +42,8 @@ export interface PluginState {
   results: ReadonlyMap<string, IncomingCardResult>;
   /** The newest scan id seen; `null` before the first. */
   latestScanId: number | null;
+  /** The id of the newest scan that finished; `null` before the first. */
+  finishedScanId: number | null;
   /**
    * Plugins a `NEEDS_REVIEW` result disabled this session. The store lives in
    * memory only, so the set is empty again at the next launch (ADR-0049
@@ -63,6 +65,7 @@ export const initialPluginState: PluginState = {
   contributions: new Map(),
   results: new Map(),
   latestScanId: null,
+  finishedScanId: null,
   needsReview: new Set(),
 };
 
@@ -156,7 +159,11 @@ export function applyResult(state: PluginState, incoming: IncomingCardResult): P
 export function scanFinished(state: PluginState, scanId: number, repoRealpaths: Iterable<string>): PluginState {
   if (state.latestScanId !== null && scanId < state.latestScanId) return state;
   const found = new Set(repoRealpaths);
-  return { ...state, results: keepResults(state.results, (result) => found.has(result.repoRealpath)) };
+  return {
+    ...state,
+    finishedScanId: Math.max(state.finishedScanId ?? scanId, scanId),
+    results: keepResults(state.results, (result) => found.has(result.repoRealpath)),
+  };
 }
 
 /**

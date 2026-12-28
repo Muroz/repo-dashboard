@@ -10,8 +10,8 @@ import {
   type RepoPageApi,
 } from '../../../shared/types';
 import { PluginCardSlot } from '../../plugins/PluginCardSlot';
-import { upstreamEdgeStyle, upstreamPillStyle, upstreamTone } from '../../repo/upstreamColors';
-import { upstreamLabel, upstreamState } from '../../repo/upstreamState';
+import { upstreamEdgeStyle, upstreamTone } from '../../repo/upstreamColors';
+import { upstreamState } from '../../repo/upstreamState';
 import { typeColorStyle } from '../../theme/projectTypeColors';
 import { badgeStyles } from '../badgeStyles';
 import { controlStyles } from '../controlStyles';
@@ -27,6 +27,8 @@ import { TermLabel } from '../TermLabel';
 import { WorktreeSection } from '../WorktreeSection';
 import { termLookStyle } from '../termLook';
 import { homeDirFromDisplayPath } from './format';
+import { useOpenRepoPage } from './repoPageNav';
+import { UpstreamPill } from './UpstreamPill';
 
 const mono = termLookStyle('mono');
 const muted = termLookStyle('muted');
@@ -111,7 +113,8 @@ export interface RepoCardProps {
 
 /**
  * Shows one repo from data the scan already sent. The card never runs git and
- * reads no IPC. Its open buttons call the bridge from `OpenersProvider`. Its
+ * reads no IPC. Its name button opens the repo page through
+ * `RepoPageNavProvider`. Its open buttons call the bridge from `OpenersProvider`. Its
  * commit lists call the one from `CommitsProvider`, only when opened. Its note
  * saves through `NotesProvider`. Its Update button calls the one from
  * `FastForwardProvider`, only after a confirmation. Its web page link and count
@@ -138,6 +141,7 @@ export function RepoCard({ entry, now }: RepoCardProps) {
   const tone = state === undefined ? undefined : upstreamTone(state);
   const pages = useRepoPages(entry.id, details);
   const hostCounts = useContext(HostCountsContext);
+  const openRepoPage = useOpenRepoPage();
 
   return (
     <article
@@ -148,19 +152,16 @@ export function RepoCard({ entry, now }: RepoCardProps) {
     >
       <div {...stylex.props(rowStyles.rowMd, styles.header)}>
         <span {...stylex.props(rowStyles.shrink, styles.title)}>
-          <span data-testid="repo-name" title={entry.name} {...stylex.props(rowStyles.truncate, styles.name)}>
+          <button
+            type="button"
+            data-testid="repo-name"
+            title={entry.name}
+            onClick={() => openRepoPage?.(entry.id)}
+            {...stylex.props(controlStyles.quiet, controlStyles.focusRing, rowStyles.truncate, styles.name)}
+          >
             {entry.name}
-          </span>
-          {details !== undefined && state !== undefined && (
-            <span
-              data-testid="upstream-pill"
-              data-upstream-state={state}
-              data-tone={tone}
-              {...stylex.props(badgeStyles.badge, upstreamPillStyle(state))}
-            >
-              {upstreamLabel(state, details)}
-            </span>
-          )}
+          </button>
+          {details !== undefined && <UpstreamPill details={details} />}
           {details !== undefined && details.projectTypes.length > 0 && (
             <span data-testid="type-badges" {...stylex.props(rowStyles.shrink, styles.text)}>
               {details.projectTypes.map((type) => (
