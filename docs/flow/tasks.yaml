@@ -8992,7 +8992,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-163
-    status: todo
+    status: done
     title: JobHistory component that shows a job's audit entries
     description: Create `src/renderer/plugins/JobHistory.tsx`, which shows a job
       record's `history.entries` in append order, each with a time, an actor and
