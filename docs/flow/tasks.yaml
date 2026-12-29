@@ -10287,3 +10287,27 @@ tasks:
         starts.
     risk: low
     estimate: S
+  - id: T-185
+    status: ready
+    title: Keep the Move to group refusal message when the reload after it fails
+    description: "In the Move to group dialog from T-173, an out-of-date refusal
+      makes the dialog reload the groups. If that reload also fails, the refusal
+      message goes away and the user sees no reason why the move did not
+      happen. Keep the message."
+    requirementIds: []
+    adrRefs:
+      - ADR-0065
+    dependsOn:
+      - T-173
+    acceptanceCriteria:
+      - "If the groups reload after an out-of-date refusal fails, then
+        `src/renderer/components/MoveToGroupDialog.tsx` shall keep the refusal
+        message on screen and shall keep the dialog open. (Test:
+        `src/renderer/components/MoveToGroupDialog.test.tsx`.)"
+      - "`pnpm run typecheck` and `pnpm test` shall pass. (Check: the delivery
+        checks.)"
+    outOfScope:
+      - The task shall not change how the dialog handles a refusal when the
+        reload succeeds.
+    risk: low
+    estimate: S
