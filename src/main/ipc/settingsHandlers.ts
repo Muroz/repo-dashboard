@@ -10,18 +10,20 @@ import {
   type GroupList,
   type GroupResult,
   type ListEditResult,
+  type MoveGroupResult,
   type PluginDescribe,
   type PluginRecord,
   type PluginSettingResult,
   type PluginSettingsSection,
 } from '../../shared/types';
 import { stripCredentials } from '../git/remoteUrl';
-import { SETTINGS_LIST_CAP, SettingsListCapError, type SettingsStore } from '../persistence/settingsStore';
+import { SETTINGS_LIST_CAP, SettingsListCapError, type RepoRef, type SettingsStore } from '../persistence/settingsStore';
 import { MAX_ITEM_LENGTH, checkIgnorePattern } from '../scan/ignorePatterns';
-import type { ScannedRepos } from '../scannedRepos';
+import type { ScannedRepo, ScannedRepos } from '../scannedRepos';
 
 const INVALID_NAME: GroupResult = { ok: false, error: 'invalid-name' };
-const UNKNOWN_GROUP: GroupResult = { ok: false, error: 'unknown-group' };
+const UNKNOWN_GROUP = { ok: false, error: 'unknown-group' } as const;
+const UNKNOWN_REPO: GroupResult = { ok: false, error: 'unknown-repo' };
 
 const LIST_FULL_MESSAGE = `The list holds at most ${SETTINGS_LIST_CAP} items.`;
 
@@ -65,7 +67,10 @@ export interface SettingsHandlersDeps {
    * ignores it while a scan runs (ADR-0003 clause 7).
    */
   startScan(event: unknown): void;
-  /** The current and last scan's repos. `groups:move` stores only a repo found here. */
+  /**
+   * The current and last scan's repos. `groups:move`, `groups:moveMany` and
+   * `groups:createWithMembers` store only repos found here.
+   */
   scannedRepos: Pick<ScannedRepos, 'get'>;
   /** The plugin runner's `latestDescribe`, which names the settings fields each plugin declares. */
   latestDescribe(pluginPath: string): PluginDescribe | null;
@@ -235,15 +240,58 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
     typeof id === 'string' ? store().deleteGroup(id) : UNKNOWN_GROUP,
   );
 
-  // The renderer names the repo only by its realpath. The stored URL comes
-  // from main's own scan results (ADR-0040 clauses 3 and 10).
   ipcMain.handle(IPC_CHANNELS.groupsMove, async (_event, realpath, groupId): Promise<GroupResult> => {
     const repo = deps.scannedRepos.get(realpath);
-    if (typeof realpath !== 'string' || repo === undefined) return { ok: false, error: 'unknown-repo' };
+    if (typeof realpath !== 'string' || repo === undefined) return UNKNOWN_REPO;
     if (typeof groupId !== 'string' && groupId !== null) return UNKNOWN_GROUP;
-    // `undefined` means the repo's details have not arrived yet; the store
-    // then keeps whatever URL it already holds for the repo.
-    const originUrl = typeof repo.remoteUrl === 'string' ? stripCredentials(repo.remoteUrl) : repo.remoteUrl;
-    return store().moveRepo(realpath, originUrl, groupId);
+    return store().moveRepo(realpath, scanOriginUrl(repo), groupId);
   });
+
+  ipcMain.handle(IPC_CHANNELS.groupsReorder, async (_event, id, direction): Promise<MoveGroupResult> => {
+    if (typeof id !== 'string') return UNKNOWN_GROUP;
+    if (direction !== 'up' && direction !== 'down') return { ok: false, error: 'invalid-direction' };
+    return store().moveGroup(id, direction);
+  });
+
+  // Every realpath must be in the scan before the store sees any of them, so
+  // one stale repo moves none.
+  const scannedRefs = (realpaths: unknown): RepoRef[] | null => {
+    if (!Array.isArray(realpaths)) return null;
+    const refs: RepoRef[] = [];
+    for (const realpath of new Set<unknown>(realpaths)) {
+      const repo = typeof realpath === 'string' ? deps.scannedRepos.get(realpath) : undefined;
+      if (repo === undefined) return null;
+      refs.push({ realpath: realpath as string, originUrl: scanOriginUrl(repo) });
+    }
+    return refs;
+  };
+
+  ipcMain.handle(IPC_CHANNELS.groupsMoveMany, async (_event, realpaths, groupId): Promise<GroupResult> => {
+    const refs = scannedRefs(realpaths);
+    if (refs === null) return UNKNOWN_REPO;
+    if (typeof groupId !== 'string' && groupId !== null) return UNKNOWN_GROUP;
+    return store().moveRepos(refs, groupId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.groupsCreateWithMembers, async (_event, name, realpaths): Promise<GroupResult> => {
+    const refs = scannedRefs(realpaths);
+    if (refs === null) return UNKNOWN_REPO;
+    if (typeof name !== 'string') return INVALID_NAME;
+    return store().createGroupWithMembers(name, refs);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.listPrefsSetFoldedSections, async (_event, keys): Promise<ListEditResult> => {
+    if (!Array.isArray(keys) || !keys.every((key) => typeof key === 'string')) {
+      return { ok: false, error: 'Folded sections must be a list of section keys.' };
+    }
+    return addToList(() => store().setFoldedSections(keys));
+  });
+}
+
+// The renderer names a repo only by its realpath. The stored URL comes from
+// main's own scan results, stripped of credentials (ADR-0040 clauses 3 and
+// 10). `undefined` means the repo's details have not arrived yet; the store
+// then keeps whatever URL it already holds for the repo.
+function scanOriginUrl(repo: ScannedRepo): string | null | undefined {
+  return typeof repo.remoteUrl === 'string' ? stripCredentials(repo.remoteUrl) : repo.remoteUrl;
 }

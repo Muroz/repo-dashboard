@@ -1048,6 +1048,25 @@ export type GroupResult =
   | { ok: true }
   | { ok: false; error: 'invalid-name' | 'duplicate-name' | 'unknown-group' | 'unknown-repo' | 'limit' };
 
+/** Which way `groups:reorder` moves a group in the stored order. */
+export type GroupDirection = 'up' | 'down';
+
+/**
+ * The result of moving a group up or down. Main saves nothing when `ok` is
+ * `false`:
+ * - `unknown-group`: no group has that id.
+ * - `at-edge`: the group is already first and moves up, or last and moves down.
+ * - `invalid-direction`: the direction is not `up` or `down`.
+ */
+export type MoveGroupResult = { ok: true } | { ok: false; error: 'unknown-group' | 'at-edge' | 'invalid-direction' };
+
+/**
+ * The folded-section key of the Ungrouped section. Every other key is a group
+ * id. Ungrouped is not a stored group (ADR-0065 clause 2), and main-made group
+ * ids are UUIDs, so this key can't name a group.
+ */
+export const UNGROUPED_FOLD_KEY = 'ungrouped';
+
 /**
  * What `groups:list` returns. `members` holds only records whose group
  * exists; any other repo is Ungrouped (ADR-0040 clause 7).
@@ -1248,6 +1267,29 @@ export const IPC_CHANNELS = {
    * remote from its own scan results.
    */
   groupsMove: 'groups:move',
+  /**
+   * Renderer to main, invoke. Takes a group id and a `GroupDirection`;
+   * resolves to a `MoveGroupResult`.
+   */
+  groupsReorder: 'groups:reorder',
+  /**
+   * Renderer to main, invoke. Takes a list of repo realpaths and a group id,
+   * or `null` for Ungrouped; resolves to a `GroupResult`. Main moves none of
+   * them unless every realpath is in its scan results, and reads each repo's
+   * remote from there.
+   */
+  groupsMoveMany: 'groups:moveMany',
+  /**
+   * Renderer to main, invoke. Takes a name and a list of repo realpaths;
+   * resolves to a `GroupResult`. Main checks the realpaths as `groups:moveMany`
+   * does, then adds the group and its members in one write.
+   */
+  groupsCreateWithMembers: 'groups:createWithMembers',
+  /**
+   * Renderer to main, invoke. Takes a list of folded section keys, each a
+   * group id or `UNGROUPED_FOLD_KEY`; resolves to a `ListEditResult` with the saved keys.
+   */
+  listPrefsSetFoldedSections: 'listPrefs:setFoldedSections',
   /**
    * Renderer to main, invoke. Takes `{ realpath }`; resolves to an
    * `OpenRepoPageResult`. Main rebuilds the page URL from its own scan state
@@ -1506,6 +1548,14 @@ export interface RepoDashboardApi {
   deleteGroup(id: string): Promise<GroupResult>;
   /** Moves a repo, named by its entry `id`, into a group, or to Ungrouped with `null`. */
   moveRepoToGroup(realpath: string, groupId: string | null): Promise<GroupResult>;
+  /** Swaps a group with its neighbour in the section order. */
+  moveGroup(id: string, direction: GroupDirection): Promise<MoveGroupResult>;
+  /** Moves repos, named by their entry ids, into a group, or to Ungrouped with `null`. */
+  moveRepos(realpaths: string[], groupId: string | null): Promise<GroupResult>;
+  /** Adds a group at the end of the order with these repos as its members. */
+  createGroupWithMembers(name: string, realpaths: string[]): Promise<GroupResult>;
+  /** Saves the folded section keys, each a group id or `UNGROUPED_FOLD_KEY`. */
+  setFoldedSections(keys: string[]): Promise<ListEditResult>;
   /** Opens the web page of a repo, named by its entry `id`, in the default browser. */
   openRepoWebPage(realpath: string): Promise<OpenRepoPageResult>;
   /** Opens a github.com or gitlab.com repo's issue or pull request list in the default browser. */

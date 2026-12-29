@@ -84,6 +84,10 @@ describe('settings handlers', () => {
       'groups:rename',
       'groups:delete',
       'groups:move',
+      'groups:reorder',
+      'groups:moveMany',
+      'groups:createWithMembers',
+      'listPrefs:setFoldedSections',
     ]);
   });
 
@@ -457,6 +461,155 @@ describe('group handlers (ADR-0040)', () => {
       await invoke('groups:move', '/r/app', id);
       await expect(invoke('groups:move', '/r/app', null)).resolves.toEqual({ ok: true });
       expect(onDisk().groupMembers).toEqual([]);
+    });
+  });
+
+  describe('groups:reorder', () => {
+    it('swaps the group with its neighbour through the store and returns its result', async () => {
+      const { invoke, id, store } = await setupWithGroup();
+      expect(await store.createGroup('Side')).toEqual({ ok: true });
+      const side = store.listGroups().groups[1]!.id;
+      await expect(invoke('groups:reorder', side, 'up')).resolves.toEqual({ ok: true });
+      expect(onDisk().groups.map((group: { id: string }) => group.id)).toEqual([side, id]);
+      await expect(invoke('groups:reorder', side, 'up')).resolves.toEqual({ ok: false, error: 'at-edge' });
+      await expect(invoke('groups:reorder', 'missing', 'down')).resolves.toEqual({ ok: false, error: 'unknown-group' });
+    });
+
+    it.each([
+      { args: [7, 'up'], error: 'unknown-group' },
+      { args: ['ID', 'left'], error: 'invalid-direction' },
+      { args: ['ID', undefined], error: 'invalid-direction' },
+    ])('answers $error for the payload $args without calling the store', async ({ args, error }) => {
+      const { invoke, id, store } = await setupWithGroup();
+      const moveGroup = vi.spyOn(store, 'moveGroup');
+      const before = settingsText();
+      const resolved = args.map((arg) => (arg === 'ID' ? id : arg));
+      await expect(invoke('groups:reorder', ...resolved)).resolves.toEqual({ ok: false, error });
+      expect(moveGroup).not.toHaveBeenCalled();
+      expect(settingsText()).toBe(before);
+    });
+  });
+
+  describe('groups:moveMany and groups:createWithMembers', () => {
+    const calls = [
+      { channel: 'groups:moveMany', send: (realpaths: unknown, id: string) => [realpaths, id] },
+      { channel: 'groups:createWithMembers', send: (realpaths: unknown) => ['New', realpaths] },
+    ];
+
+    describe.each(calls)('$channel', ({ channel, send }) => {
+      it.each([
+        { name: 'one realpath the scan did not find', realpaths: ['/r/known', '/r/unknown'] },
+        { name: 'a realpath that is not a string', realpaths: ['/r/known', 42] },
+        { name: 'a payload that is not a list', realpaths: '/r/known' },
+        { name: 'no payload', realpaths: undefined },
+      ])('returns unknown-repo for $name, and writes nothing for any repo', async ({ realpaths }) => {
+        const { invoke, id, repos, store } = await setupWithGroup();
+        repos.set('/r/known', { path: '/r/known', remoteUrl: null });
+        const moveRepos = vi.spyOn(store, 'moveRepos');
+        const createGroupWithMembers = vi.spyOn(store, 'createGroupWithMembers');
+        const before = settingsText();
+        await expect(invoke(channel, ...send(realpaths, id))).resolves.toEqual({ ok: false, error: 'unknown-repo' });
+        expect(moveRepos).not.toHaveBeenCalled();
+        expect(createGroupWithMembers).not.toHaveBeenCalled();
+        expect(settingsText()).toBe(before);
+      });
+    });
+
+    it('groups:moveMany stores every repo with its scan URL stripped of credentials, in one call to the store', async () => {
+      const { invoke, id, repos, store } = await setupWithGroup();
+      repos.set('/r/app', { path: '/link/app', remoteUrl: 'https://user:secret@github.com/acme/app.git' });
+      repos.set('/r/none', { path: '/r/none', remoteUrl: null });
+      const moveRepos = vi.spyOn(store, 'moveRepos');
+      await expect(
+        invoke('groups:moveMany', ['/r/app', '/r/none', '/r/app'], id, { originUrl: 'https://evil.example/x.git' }),
+      ).resolves.toEqual({ ok: true });
+      expect(moveRepos).toHaveBeenCalledTimes(1);
+      expect(onDisk().groupMembers).toEqual([
+        { realpath: '/r/app', originUrl: 'https://github.com/acme/app.git', groupId: id },
+        { realpath: '/r/none', originUrl: null, groupId: id },
+      ]);
+      expect(settingsText()).not.toContain('secret');
+    });
+
+    it('groups:moveMany keeps the stored URL of a repo whose details have not arrived', async () => {
+      const { invoke, id, repos } = await setupWithGroup();
+      repos.set('/r/app', { path: '/r/app', remoteUrl: 'https://github.com/acme/app.git' });
+      await invoke('groups:moveMany', ['/r/app'], id);
+      repos.set('/r/app', { path: '/r/app', remoteUrl: undefined });
+      await expect(invoke('groups:moveMany', ['/r/app'], id)).resolves.toEqual({ ok: true });
+      expect(onDisk().groupMembers).toEqual([{ realpath: '/r/app', originUrl: 'https://github.com/acme/app.git', groupId: id }]);
+    });
+
+    it('groups:moveMany moves known repos to Ungrouped with null and passes on unknown-group', async () => {
+      const { invoke, id, repos } = await setupWithGroup();
+      repos.set('/r/a', { path: '/r/a', remoteUrl: null });
+      repos.set('/r/b', { path: '/r/b', remoteUrl: null });
+      await invoke('groups:moveMany', ['/r/a', '/r/b'], id);
+      await expect(invoke('groups:moveMany', ['/r/a', '/r/b'], null)).resolves.toEqual({ ok: true });
+      expect(onDisk().groupMembers).toEqual([]);
+      await expect(invoke('groups:moveMany', ['/r/a'], 'missing')).resolves.toEqual({ ok: false, error: 'unknown-group' });
+      await expect(invoke('groups:moveMany', ['/r/a'], 7)).resolves.toEqual({ ok: false, error: 'unknown-group' });
+      expect(onDisk().groupMembers).toEqual([]);
+    });
+
+    it('groups:createWithMembers adds the group last with the scanned repos as members', async () => {
+      const { invoke, id, repos } = await setupWithGroup();
+      repos.set('/r/app', { path: '/r/app', remoteUrl: 'https://user:secret@github.com/acme/app.git' });
+      await expect(invoke('groups:createWithMembers', ' New ', ['/r/app'])).resolves.toEqual({ ok: true });
+      const groups = onDisk().groups;
+      expect(groups).toEqual([{ id, name: 'Work' }, { id: expect.any(String), name: 'New' }]);
+      expect(onDisk().groupMembers).toEqual([
+        { realpath: '/r/app', originUrl: 'https://github.com/acme/app.git', groupId: groups[1].id },
+      ]);
+    });
+
+    it.each([
+      { name: 'work', error: 'duplicate-name' },
+      { name: '', error: 'invalid-name' },
+      { name: 42, error: 'invalid-name' },
+    ])('groups:createWithMembers answers $error for the name $name and writes nothing', async ({ name, error }) => {
+      const { invoke, repos } = await setupWithGroup();
+      repos.set('/r/app', { path: '/r/app', remoteUrl: null });
+      const before = settingsText();
+      await expect(invoke('groups:createWithMembers', name, ['/r/app'])).resolves.toEqual({ ok: false, error });
+      expect(settingsText()).toBe(before);
+    });
+  });
+
+  describe('listPrefs:setFoldedSections', () => {
+    it('stores the keys in one queued write through the store', async () => {
+      const { invoke, id, store } = await setupWithGroup();
+      const setFoldedSections = vi.spyOn(store, 'setFoldedSections');
+      await expect(invoke('listPrefs:setFoldedSections', [id, 'ungrouped'])).resolves.toEqual({
+        ok: true,
+        list: [id, 'ungrouped'],
+      });
+      expect(setFoldedSections).toHaveBeenCalledTimes(1);
+      expect(onDisk().foldedSections).toEqual([id, 'ungrouped']);
+      expect(store.listFoldedSections()).toEqual([id, 'ungrouped']);
+    });
+
+    it.each([{ keys: 'ungrouped' }, { keys: ['ungrouped', 3] }, { keys: undefined }, { keys: { 0: 'ungrouped' } }])(
+      'refuses $keys, which is not a list of strings, and writes nothing',
+      async ({ keys }) => {
+        const { invoke, store } = await setupWithGroup();
+        const setFoldedSections = vi.spyOn(store, 'setFoldedSections');
+        const before = settingsText();
+        await expect(invoke('listPrefs:setFoldedSections', keys)).resolves.toEqual({
+          ok: false,
+          error: 'Folded sections must be a list of section keys.',
+        });
+        expect(setFoldedSections).not.toHaveBeenCalled();
+        expect(settingsText()).toBe(before);
+      },
+    );
+
+    it('returns the cap message for too many keys and writes nothing', async () => {
+      const { invoke } = await setupWithGroup();
+      const before = settingsText();
+      const keys = Array.from({ length: SETTINGS_LIST_CAP + 1 }, (_, i) => `g${i}`);
+      await expect(invoke('listPrefs:setFoldedSections', keys)).resolves.toEqual(LIST_FULL);
+      expect(settingsText()).toBe(before);
     });
   });
 

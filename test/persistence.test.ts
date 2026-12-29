@@ -153,6 +153,7 @@ describe('settings store', () => {
       ...settings,
       groups: [],
       groupMembers: [],
+      foldedSections: [],
     });
   });
 

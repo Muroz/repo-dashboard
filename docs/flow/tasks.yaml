@@ -9954,7 +9954,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-179
-    status: todo
+    status: done
     title: Add group order, bulk move, new group with members and folded sections to
       the settings store
     description: Extend `src/main/persistence/settingsStore.ts` so the order of the

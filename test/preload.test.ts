@@ -299,6 +299,27 @@ describe('preload groups bridge', () => {
       call: () => api.moveRepoToGroup('/code/app', null),
       args: ['groups:move', '/code/app', null],
     },
+    { method: 'moveGroup', call: () => api.moveGroup('g1', 'up'), args: ['groups:reorder', 'g1', 'up'] },
+    {
+      method: 'moveRepos',
+      call: () => api.moveRepos(['/code/a', '/code/b'], 'g1'),
+      args: ['groups:moveMany', ['/code/a', '/code/b'], 'g1'],
+    },
+    {
+      method: 'moveRepos to Ungrouped',
+      call: () => api.moveRepos(['/code/a'], null),
+      args: ['groups:moveMany', ['/code/a'], null],
+    },
+    {
+      method: 'createGroupWithMembers',
+      call: () => api.createGroupWithMembers('New', ['/code/a']),
+      args: ['groups:createWithMembers', 'New', ['/code/a']],
+    },
+    {
+      method: 'setFoldedSections',
+      call: () => api.setFoldedSections(['g1', 'ungrouped']),
+      args: ['listPrefs:setFoldedSections', ['g1', 'ungrouped']],
+    },
   ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
     const reply = { ok: true };
     electron.invoke.mockResolvedValueOnce(reply);

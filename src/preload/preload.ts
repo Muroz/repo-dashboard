@@ -155,6 +155,18 @@ const api: RepoDashboardApi = {
   moveRepoToGroup(realpath, groupId) {
     return ipcRenderer.invoke(IPC_CHANNELS.groupsMove, realpath, groupId);
   },
+  moveGroup(id, direction) {
+    return ipcRenderer.invoke(IPC_CHANNELS.groupsReorder, id, direction);
+  },
+  moveRepos(realpaths, groupId) {
+    return ipcRenderer.invoke(IPC_CHANNELS.groupsMoveMany, realpaths, groupId);
+  },
+  createGroupWithMembers(name, realpaths) {
+    return ipcRenderer.invoke(IPC_CHANNELS.groupsCreateWithMembers, name, realpaths);
+  },
+  setFoldedSections(keys) {
+    return ipcRenderer.invoke(IPC_CHANNELS.listPrefsSetFoldedSections, keys);
+  },
   openRepoWebPage(realpath) {
     return ipcRenderer.invoke(IPC_CHANNELS.repoOpenWebPage, { realpath });
   },

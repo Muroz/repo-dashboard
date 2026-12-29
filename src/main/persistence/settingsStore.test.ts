@@ -11,6 +11,7 @@ import {
   DEFAULT_SKIP_LIST,
   SETTINGS_LIST_CAP,
   SettingsListCapError,
+  UNGROUPED_FOLD_KEY,
   createSettingsStore,
   pluginProtocolVersion,
   type NewPlugin,
@@ -887,7 +888,7 @@ describe('first launch', () => {
 
     expect(source).toBe('defaults');
     expect(settings.roots).toEqual([path.join(homeDir, 'Coding')]);
-    expect(onDisk()).toEqual({ ...settings, groups: [], groupMembers: [] });
+    expect(onDisk()).toEqual({ ...settings, groups: [], groupMembers: [], foldedSections: [] });
     expect(readdirSync(userDataDir)).toEqual(['settings.json']);
     // Only userData exists under the temp folder: no home, no Coding.
     expect(readdirSync(base)).toEqual(['userData']);
@@ -1541,6 +1542,289 @@ describe('repo groups (ADR-0040)', () => {
       expect(onDisk().groupMembers).toEqual([
         { realpath: '/r/new', originUrl: 'git@github.com:acme/app.git', groupId: ids[0] },
       ]);
+    });
+  });
+
+  describe('moveGroup (ADR-0065 clause 1)', () => {
+    it.each([
+      { name: 'moves the middle group up', index: 1, direction: 'up', order: [1, 0, 2] },
+      { name: 'moves the middle group down', index: 1, direction: 'down', order: [0, 2, 1] },
+      { name: 'moves the last group up', index: 2, direction: 'up', order: [0, 2, 1] },
+      { name: 'moves the first group down', index: 0, direction: 'down', order: [1, 0, 2] },
+    ] as const)('$name by swapping it with its neighbour in one queued write', async ({ index, direction, order }) => {
+      const { store, ids, writes } = await storeWithGroups(['A', 'B', 'C']);
+      await store.moveRepo('/r/a', null, ids[1]!);
+      const membersBefore = JSON.stringify(onDisk().groupMembers);
+      const queued = vi.mocked(createWriteQueue).mock.results.at(-1)!.value as Mock;
+      const tasksBefore = queued.mock.calls.length;
+      const writesBefore = writes();
+
+      expect(await store.moveGroup(ids[index]!, direction)).toEqual({ ok: true });
+
+      expect(queued.mock.calls.length).toBe(tasksBefore + 1);
+      expect(writes()).toBe(writesBefore + 1);
+      expect(onDisk().groups.map((group: { id: string }) => group.id)).toEqual(order.map((i) => ids[i]));
+      expect(store.listGroups().groups.map((group) => group.id)).toEqual(order.map((i) => ids[i]));
+      expect(JSON.stringify(onDisk().groupMembers)).toBe(membersBefore);
+    });
+
+    it.each([
+      { name: 'the first group up', index: 0, direction: 'up' },
+      { name: 'the last group down', index: 2, direction: 'down' },
+    ] as const)('returns at-edge for $name and writes nothing', async ({ index, direction }) => {
+      const { store, ids, writes } = await storeWithGroups(['A', 'B', 'C']);
+      const before = fileText();
+      const writesBefore = writes();
+      expect(await store.moveGroup(ids[index]!, direction)).toEqual({ ok: false, error: 'at-edge' });
+      expect(fileText()).toBe(before);
+      expect(writes()).toBe(writesBefore);
+    });
+
+    it('returns at-edge for the only group in either direction', async () => {
+      const { store, ids, writes } = await storeWithGroups(['A']);
+      const writesBefore = writes();
+      expect(await store.moveGroup(ids[0]!, 'up')).toEqual({ ok: false, error: 'at-edge' });
+      expect(await store.moveGroup(ids[0]!, 'down')).toEqual({ ok: false, error: 'at-edge' });
+      expect(writes()).toBe(writesBefore);
+    });
+
+    it('checks the edge against the order as the queued write sees it', async () => {
+      const { store, ids } = await storeWithGroups(['A', 'B']);
+      const results = await Promise.all([store.moveGroup(ids[1]!, 'up'), store.moveGroup(ids[1]!, 'up')]);
+      expect(results).toEqual([{ ok: true }, { ok: false, error: 'at-edge' }]);
+      expect(onDisk().groups.map((group: { id: string }) => group.id)).toEqual([ids[1], ids[0]]);
+    });
+  });
+
+  describe('moveRepos (ADR-0065 clause 4)', () => {
+    it('sets the group of every listed repo in one write, replacing earlier records', async () => {
+      const { store, ids, writes } = await storeWithGroups(['Work', 'Side']);
+      await store.moveRepo('/r/a', 'https://example.com/a.git', ids[0]!);
+      await store.moveRepo('/r/keep', null, ids[0]!);
+      const writesBefore = writes();
+
+      const result = await store.moveRepos(
+        [
+          { realpath: '/r/a', originUrl: undefined },
+          { realpath: '/r/b', originUrl: 'https://example.com/b.git' },
+          { realpath: '/r/c', originUrl: null },
+        ],
+        ids[1]!,
+      );
+
+      expect(result).toEqual({ ok: true });
+      expect(writes()).toBe(writesBefore + 1);
+      expect(onDisk().groupMembers).toEqual([
+        { realpath: '/r/keep', originUrl: null, groupId: ids[0] },
+        { realpath: '/r/a', originUrl: 'https://example.com/a.git', groupId: ids[1] },
+        { realpath: '/r/b', originUrl: 'https://example.com/b.git', groupId: ids[1] },
+        { realpath: '/r/c', originUrl: null, groupId: ids[1] },
+      ]);
+    });
+
+    it('removes the record of every listed repo for null in one write', async () => {
+      const { store, ids, writes } = await storeWithGroups(['Work']);
+      for (const realpath of ['/r/a', '/r/b', '/r/c']) await store.moveRepo(realpath, null, ids[0]!);
+      const writesBefore = writes();
+
+      const refs = [
+        { realpath: '/r/a', originUrl: null },
+        { realpath: '/r/c', originUrl: null },
+        { realpath: '/r/none', originUrl: null },
+      ];
+      expect(await store.moveRepos(refs, null)).toEqual({ ok: true });
+
+      expect(writes()).toBe(writesBefore + 1);
+      expect(onDisk().groupMembers).toEqual([{ realpath: '/r/b', originUrl: null, groupId: ids[0] }]);
+    });
+
+    it('keeps one record for a realpath listed twice', async () => {
+      const { store, ids } = await storeWithGroups(['Work']);
+      const refs = [
+        { realpath: '/r/a', originUrl: null },
+        { realpath: '/r/a', originUrl: null },
+      ];
+      expect(await store.moveRepos(refs, ids[0]!)).toEqual({ ok: true });
+      expect(onDisk().groupMembers).toEqual([{ realpath: '/r/a', originUrl: null, groupId: ids[0] }]);
+    });
+
+    it('writes nothing when nothing changes', async () => {
+      const { store, ids, writes } = await storeWithGroups(['Work']);
+      const writesBefore = writes();
+      expect(await store.moveRepos([], ids[0]!)).toEqual({ ok: true });
+      expect(await store.moveRepos([{ realpath: '/r/none', originUrl: null }], null)).toEqual({ ok: true });
+      expect(writes()).toBe(writesBefore);
+    });
+  });
+
+  describe('createGroupWithMembers (ADR-0065 clause 4)', () => {
+    it('adds the group at the end of the order and moves every listed repo into it in one write', async () => {
+      const { store, ids, writes } = await storeWithGroups(['Work', 'Side']);
+      await store.moveRepo('/r/a', 'https://example.com/a.git', ids[0]!);
+      await store.moveRepo('/r/keep', null, ids[1]!);
+      const writesBefore = writes();
+      crypto.randomUUID.mockReturnValueOnce('00000000-0000-4000-8000-00000000000a');
+
+      const result = await store.createGroupWithMembers('  New  ', [
+        { realpath: '/r/a', originUrl: undefined },
+        { realpath: '/r/b', originUrl: 'https://example.com/b.git' },
+      ]);
+
+      expect(result).toEqual({ ok: true });
+      expect(writes()).toBe(writesBefore + 1);
+      const newId = '00000000-0000-4000-8000-00000000000a';
+      expect(onDisk().groups).toEqual([
+        { id: ids[0], name: 'Work' },
+        { id: ids[1], name: 'Side' },
+        { id: newId, name: 'New' },
+      ]);
+      expect(onDisk().groupMembers).toEqual([
+        { realpath: '/r/keep', originUrl: null, groupId: ids[1] },
+        { realpath: '/r/a', originUrl: 'https://example.com/a.git', groupId: newId },
+        { realpath: '/r/b', originUrl: 'https://example.com/b.git', groupId: newId },
+      ]);
+    });
+
+    it('adds an empty group when no repos are listed', async () => {
+      const { store, writes } = await countingStore();
+      expect(await store.createGroupWithMembers('Empty', [])).toEqual({ ok: true });
+      expect(writes()).toBe(1);
+      expect(onDisk().groups).toEqual([{ id: expect.any(String), name: 'Empty' }]);
+    });
+
+    it.each([
+      { name: '', error: 'invalid-name' },
+      { name: '   ', error: 'invalid-name' },
+      { name: 'x'.repeat(61), error: 'invalid-name' },
+      { name: ' wORK ', error: 'duplicate-name' },
+    ])('returns $error for the name "$name", as createGroup does, and writes nothing', async ({ name, error }) => {
+      const { store, writes } = await storeWithGroups(['Work']);
+      await store.moveRepo('/r/a', null, store.listGroups().groups[0]!.id);
+      const before = fileText();
+      const writesBefore = writes();
+      const refs = [{ realpath: '/r/a', originUrl: null }];
+      expect(await store.createGroupWithMembers(name, refs)).toEqual({ ok: false, error });
+      expect(await store.createGroup(name)).toEqual({ ok: false, error });
+      expect(fileText()).toBe(before);
+      expect(writes()).toBe(writesBefore);
+    });
+
+    it('returns limit, as createGroup does, when 100 groups exist and writes nothing', async () => {
+      writeFile({ roots: ['/a'], groups: Array.from({ length: 100 }, (_, i) => ({ id: `g${i}`, name: `Group ${i}` })) });
+      const { store, writes } = await countingStore();
+      const before = fileText();
+      const refs = [{ realpath: '/r/a', originUrl: null }];
+      expect(await store.createGroupWithMembers('One more', refs)).toEqual({ ok: false, error: 'limit' });
+      expect(fileText()).toBe(before);
+      expect(writes()).toBe(0);
+    });
+  });
+
+  describe('a group id that is no longer stored, for the order and bulk calls', () => {
+    it.each([
+      { method: 'moveGroup up', call: (s: SettingsStore) => s.moveGroup('missing', 'up') },
+      { method: 'moveGroup down', call: (s: SettingsStore) => s.moveGroup('missing', 'down') },
+      { method: 'moveRepos', call: (s: SettingsStore) => s.moveRepos([{ realpath: '/r/b', originUrl: null }], 'missing') },
+    ])('$method returns unknown-group and writes nothing', async ({ call }) => {
+      const { store, ids, writes } = await storeWithGroups(['Work', 'Side']);
+      await store.moveRepo('/r/a', null, ids[0]!);
+      const before = fileText();
+      const writesBefore = writes();
+      expect(await call(store)).toEqual({ ok: false, error: 'unknown-group' });
+      expect(fileText()).toBe(before);
+      expect(writes()).toBe(writesBefore);
+    });
+
+    it('fails a bulk move queued just after the delete of its group', async () => {
+      const { store, ids } = await storeWithGroups(['Work']);
+      const [, moved] = await Promise.all([
+        store.deleteGroup(ids[0]!),
+        store.moveRepos([{ realpath: '/r/a', originUrl: null }], ids[0]!),
+      ]);
+      expect(moved).toEqual({ ok: false, error: 'unknown-group' });
+      expect(onDisk().groupMembers).toEqual([]);
+    });
+  });
+
+  describe('folded sections (ADR-0065 clause 3)', () => {
+    it('stores the folded keys in one queued write, next to the list preferences', async () => {
+      const { store, ids, writes } = await storeWithGroups(['Work']);
+      const queued = vi.mocked(createWriteQueue).mock.results.at(-1)!.value as Mock;
+      const tasksBefore = queued.mock.calls.length;
+      const writesBefore = writes();
+
+      expect(await store.setFoldedSections([ids[0]!, UNGROUPED_FOLD_KEY, ids[0]!])).toEqual([ids[0], 'ungrouped']);
+
+      expect(queued.mock.calls.length).toBe(tasksBefore + 1);
+      expect(writes()).toBe(writesBefore + 1);
+      expect(onDisk()).toMatchObject({ sort: 'name', filter: 'all', foldedSections: [ids[0], 'ungrouped'] });
+      expect(store.listFoldedSections()).toEqual([ids[0], 'ungrouped']);
+    });
+
+    it('writes nothing when the keys are unchanged', async () => {
+      const { store, writes } = await countingStore();
+      await store.setFoldedSections(['ungrouped']);
+      const writesBefore = writes();
+      expect(await store.setFoldedSections(['ungrouped'])).toEqual(['ungrouped']);
+      expect(writes()).toBe(writesBefore);
+    });
+
+    it('rejects more than SETTINGS_LIST_CAP keys and writes nothing', async () => {
+      const { store, writes } = await countingStore();
+      const before = fileText();
+      const keys = Array.from({ length: SETTINGS_LIST_CAP + 1 }, (_, i) => `g${i}`);
+      await expect(store.setFoldedSections(keys)).rejects.toBeInstanceOf(SettingsListCapError);
+      expect(fileText()).toBe(before);
+      expect(writes()).toBe(0);
+      await expect(store.setFoldedSections(keys.slice(1))).resolves.toHaveLength(SETTINGS_LIST_CAP);
+    });
+
+    it('keeps the groups order and the folded keys across a relaunch, after other edits', async () => {
+      const { store, ids } = await storeWithGroups(['A', 'B', 'C']);
+      await store.moveGroup(ids[2]!, 'up');
+      await store.setFoldedSections([ids[2]!, UNGROUPED_FOLD_KEY]);
+      // Settings and group edits after it rewrite the whole file.
+      await store.addRoot('/work');
+      await store.renameGroup(ids[0]!, 'Alpha');
+
+      const relaunched = createSettingsStore({ userDataDir, homeDir });
+      await expect(relaunched.load()).resolves.toMatchObject({ source: 'file' });
+      expect(relaunched.listGroups().groups).toEqual([
+        { id: ids[0], name: 'Alpha' },
+        { id: ids[2], name: 'C' },
+        { id: ids[1], name: 'B' },
+      ]);
+      expect(relaunched.listFoldedSections()).toEqual([ids[2], 'ungrouped']);
+      expect(relaunched.get()).not.toHaveProperty('foldedSections');
+    });
+
+    it.each([
+      { name: 'missing', value: undefined },
+      { name: 'a string', value: 'ungrouped' },
+      { name: 'an object', value: { ungrouped: true } },
+      { name: 'a list holding a number', value: ['g1', 2] },
+      { name: 'a list holding null', value: [null] },
+      { name: 'null', value: null },
+    ])('reads a foldedSections value that is $name as an empty list and keeps the rest of the file', async ({ value }) => {
+      writeFile({ roots: ['/a'], groups: [{ id: 'g1', name: 'Work' }], foldedSections: value });
+      const store = createSettingsStore({ userDataDir, homeDir });
+      expect((await store.load()).source).toBe('file');
+      expect(store.listFoldedSections()).toEqual([]);
+      expect(store.get().roots).toEqual(['/a']);
+      expect(store.listGroups().groups).toEqual([{ id: 'g1', name: 'Work' }]);
+    });
+
+    it('keeps keys that name no stored group, and drops repeats, when it reads the file', async () => {
+      writeFile({ roots: ['/a'], foldedSections: ['gone', 'ungrouped', 'gone'] });
+      const store = await loadedStore();
+      expect(store.listFoldedSections()).toEqual(['gone', 'ungrouped']);
+    });
+
+    it('starts with no folded keys when the settings file is unusable', async () => {
+      writeFile({ roots: 'bad', foldedSections: ['ungrouped'] });
+      const store = createSettingsStore({ userDataDir, homeDir });
+      expect((await store.load()).source).toBe('recovered');
+      expect(store.listFoldedSections()).toEqual([]);
     });
   });
 });

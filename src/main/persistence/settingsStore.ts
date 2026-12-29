@@ -7,8 +7,12 @@
 //
 // The same file holds repo groups and their members (ADR-0040 clause 1). They
 // stay out of `Settings`, so `settings:get` never sends stored realpaths and
-// URLs to the renderer. Every group change runs in the same write queue as
-// the settings edits and writes the whole file once.
+// URLs to the renderer. Each group, and Ungrouped, shows as one section of the
+// repo list, and you can fold any section. The order of the `groups` array is
+// the section order (ADR-0065 clause 1). The file also holds `foldedSections`, the folded
+// section keys, next to the list preferences (ADR-0065 clause 3). Every group
+// or fold change runs in the same write queue as the settings edits and
+// writes the whole file once.
 
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
@@ -19,9 +23,12 @@ import {
   MAX_GROUP_NAME_LENGTH,
   PLUGIN_KINDS,
   THEMES,
+  UNGROUPED_FOLD_KEY,
+  type GroupDirection,
   type GroupMember,
   type GroupResult,
   type ListFilter,
+  type MoveGroupResult,
   type PluginApprovedHashes,
   type PluginKind,
   type PluginRecord,
@@ -42,7 +49,7 @@ import { DEFAULT_SKIP_LIST, defaultSettings } from './defaultSettings';
 import { assertInsideUserData, resolveStorePaths, type StoreDirs } from './paths';
 import { createWriteQueue } from './writeQueue';
 
-export { DEFAULT_SKIP_LIST };
+export { DEFAULT_SKIP_LIST, UNGROUPED_FOLD_KEY };
 
 export const SORT_ORDERS: readonly SortOrder[] = ['name', 'lastCommit'];
 export const LIST_FILTERS: readonly ListFilter[] = ['all', 'changes'];
@@ -238,6 +245,16 @@ export function groupStateFromFile(value: unknown): GroupState {
   return { groups, groupMembers };
 }
 
+/**
+ * Reads the folded section keys from parsed file contents. Anything but a
+ * list of strings loads as `[]`. Repeated keys are dropped. Keys that name no
+ * stored group stay; the section builder ignores them (ADR-0065 clause 9).
+ */
+export function foldedSectionsFromFile(value: unknown): string[] {
+  if (!isPlainObject(value) || !isStringArray(value.foldedSections)) return [];
+  return [...new Set(value.foldedSections)];
+}
+
 type NameCheck = { ok: true; name: string } | { ok: false; error: 'invalid-name' | 'duplicate-name' };
 
 /** Trims `input` and checks it against every group except `exceptId`. */
@@ -249,6 +266,39 @@ function checkGroupName(input: string, groups: readonly RepoGroup[], exceptId?: 
     return { ok: false, error: 'duplicate-name' };
   }
   return { ok: true, name };
+}
+
+type NewGroupCheck = { ok: true; name: string } | { ok: false; error: 'invalid-name' | 'duplicate-name' | 'limit' };
+
+/** The checks `createGroup` and `createGroupWithMembers` share. */
+function checkNewGroup(input: string, groups: readonly RepoGroup[]): NewGroupCheck {
+  const check = checkGroupName(input, groups);
+  if (!check.ok) return check;
+  if (groups.length >= MAX_GROUPS) return { ok: false, error: 'limit' };
+  return check;
+}
+
+/** A repo to place in a group. `originUrl` follows the `moveRepo` rules. */
+export interface RepoRef {
+  realpath: string;
+  originUrl: string | null | undefined;
+}
+
+/**
+ * `members` with each repo in `refs` moved to `groupId`, or out of every
+ * group for `null`. Each repo keeps at most one record (ADR-0040 clause 4).
+ * An `undefined` URL keeps the URL already stored for that realpath, since
+ * the stored URL is what lets the record follow the repo if its realpath
+ * changes (ADR-0040 clause 6).
+ */
+function placeMembers(members: readonly GroupMember[], refs: readonly RepoRef[], groupId: string | null): GroupMember[] {
+  let next = [...members];
+  for (const { realpath, originUrl } of refs) {
+    const stored = next.find((member) => member.realpath === realpath)?.originUrl ?? null;
+    next = next.filter((member) => member.realpath !== realpath);
+    if (groupId !== null) next.push({ realpath, originUrl: originUrl === undefined ? stored : originUrl, groupId });
+  }
+  return next;
 }
 
 const UNKNOWN_GROUP: GroupResult = { ok: false, error: 'unknown-group' };
@@ -370,8 +420,35 @@ export interface SettingsStore {
    * clause 7).
    */
   listGroups(): GroupState;
-  /** Adds a group with a new id. The name rules are in `GroupResult`. */
+  /** Adds a group with a new id at the end of the order. The name rules are in `GroupResult`. */
   createGroup(name: string): Promise<GroupResult>;
+  /**
+   * Adds a group as `createGroup` does and moves every repo in `repos` into
+   * it, in one write. Returns the error `createGroup` would, and writes
+   * nothing, for a name it refuses or when `MAX_GROUPS` groups exist.
+   */
+  createGroupWithMembers(name: string, repos: readonly RepoRef[]): Promise<GroupResult>;
+  /**
+   * Swaps the group with its neighbour in the stored order, in one write.
+   * Returns `unknown-group` for an id that is not stored and `at-edge` for the
+   * first group moved up or the last moved down, and writes nothing.
+   */
+  moveGroup(id: string, direction: GroupDirection): Promise<MoveGroupResult>;
+  /**
+   * Moves every repo in `repos` into `groupId`, or out of every group for
+   * `null`, in one write. Each URL follows the `moveRepo` rules. Returns
+   * `unknown-group`, and writes nothing, when `groupId` is not stored.
+   */
+  moveRepos(repos: readonly RepoRef[], groupId: string | null): Promise<GroupResult>;
+  /** The stored folded section keys, each a group id or `UNGROUPED_FOLD_KEY`. */
+  listFoldedSections(): string[];
+  /**
+   * Replaces the folded section keys and drops repeats. Writes once, or not
+   * at all when the keys are unchanged. Resolves to the stored keys. Rejects
+   * with `SettingsListCapError`, and writes nothing, for more than
+   * `SETTINGS_LIST_CAP` keys.
+   */
+  setFoldedSections(keys: readonly string[]): Promise<string[]>;
   /** Changes only the group's name, with the same rules as `createGroup`. */
   renameGroup(id: string, name: string): Promise<GroupResult>;
   /** Removes the group and all its members in one write. */
@@ -422,6 +499,7 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
   const enqueue = createWriteQueue();
   let current: Settings | null = null;
   let groupState: GroupState = emptyGroupState();
+  let foldedSections: string[] = [];
 
   const copy = (settings: Settings): Settings => structuredClone(settings);
 
@@ -430,18 +508,23 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
     return current;
   };
 
-  const write = async (next: Settings, nextGroups: GroupState = groupState): Promise<void> => {
+  const write = async (
+    next: Settings,
+    nextGroups: GroupState = groupState,
+    nextFolded: string[] = foldedSections,
+  ): Promise<void> => {
     assertInsideUserData(settingsFile, userDataDir);
     await mkdir(userDataDir, { recursive: true });
-    await writeJsonAtomic(settingsFile, { ...next, ...nextGroups }, fs);
+    await writeJsonAtomic(settingsFile, { ...next, foldedSections: nextFolded, ...nextGroups }, fs);
     current = next;
     groupState = nextGroups;
+    foldedSections = nextFolded;
   };
 
   // Each check runs inside the queue, against the groups as the write will
   // see them, so a delete queued just before a move makes the move fail.
-  const editGroups = (change: (state: GroupState) => { result: GroupResult; next?: GroupState }) =>
-    enqueue(async (): Promise<GroupResult> => {
+  const editGroups = <R extends GroupResult | MoveGroupResult>(change: (state: GroupState) => { result: R; next?: GroupState }) =>
+    enqueue(async (): Promise<R> => {
       const settings = loaded();
       const { result, next } = change(structuredClone(groupState));
       if (next !== undefined && JSON.stringify(next) !== JSON.stringify(groupState)) {
@@ -485,10 +568,12 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
       if (result.kind === 'ok' && fromFile !== null) {
         current = fromFile;
         groupState = groupStateFromFile(result.value);
+        foldedSections = foldedSectionsFromFile(result.value);
         return { settings: copy(current), source: 'file' };
       }
       current = defaults;
       groupState = emptyGroupState();
+      foldedSections = [];
       if (result.kind === 'missing') {
         // First launch: save the defaults, so the default root stays put even
         // if the home folder changes later (requirement R-8 in `docs/flow/prd.md`).
@@ -587,12 +672,60 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
     },
 
     createGroup: (input) =>
-      editGroups((state) => {
-        const check = checkGroupName(input, state.groups);
+      editGroups<GroupResult>((state) => {
+        const check = checkNewGroup(input, state.groups);
         if (!check.ok) return { result: check };
-        if (state.groups.length >= MAX_GROUPS) return { result: { ok: false, error: 'limit' } };
         state.groups.push({ id: randomUUID(), name: check.name });
         return { result: { ok: true }, next: state };
+      }),
+
+    createGroupWithMembers: (input, repos) =>
+      editGroups<GroupResult>((state) => {
+        const check = checkNewGroup(input, state.groups);
+        if (!check.ok) return { result: check };
+        const id = randomUUID();
+        return {
+          result: { ok: true },
+          next: {
+            groups: [...state.groups, { id, name: check.name }],
+            groupMembers: placeMembers(state.groupMembers, repos, id),
+          },
+        };
+      }),
+
+    moveGroup: (id, direction) =>
+      editGroups<MoveGroupResult>((state) => {
+        const index = state.groups.findIndex((group) => group.id === id);
+        if (index === -1) return { result: { ok: false, error: 'unknown-group' } };
+        const other = direction === 'up' ? index - 1 : index + 1;
+        if (other < 0 || other >= state.groups.length) return { result: { ok: false, error: 'at-edge' } };
+        const groups = [...state.groups];
+        [groups[index], groups[other]] = [groups[other]!, groups[index]!];
+        return { result: { ok: true }, next: { groups, groupMembers: state.groupMembers } };
+      }),
+
+    moveRepos: (repos, groupId) =>
+      editGroups((state) => {
+        if (groupId !== null && !hasGroup(state, groupId)) return { result: UNKNOWN_GROUP };
+        return {
+          result: { ok: true },
+          next: { groups: state.groups, groupMembers: placeMembers(state.groupMembers, repos, groupId) },
+        };
+      }),
+
+    listFoldedSections() {
+      loaded();
+      return [...foldedSections];
+    },
+
+    setFoldedSections: (keys) =>
+      enqueue(async () => {
+        const settings = loaded();
+        const next = [...new Set(keys)];
+        // Checked inside the queue, as the other list caps are (ADR-0030 clause 1).
+        if (next.length > SETTINGS_LIST_CAP) throw new SettingsListCapError();
+        if (JSON.stringify(next) !== JSON.stringify(foldedSections)) await write(copy(settings), groupState, next);
+        return [...foldedSections];
       }),
 
     renameGroup: (id, input) =>
@@ -620,12 +753,7 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
     moveRepo: (realpath, originUrl, groupId) =>
       editGroups((state) => {
         if (groupId !== null && !hasGroup(state, groupId)) return { result: UNKNOWN_GROUP };
-        // The stored URL is what lets the record follow the repo if its
-        // realpath changes (ADR-0040 clause 6), so an unknown URL never erases it.
-        const stored = state.groupMembers.find((member) => member.realpath === realpath)?.originUrl ?? null;
-        const url = originUrl === undefined ? stored : originUrl;
-        const others = state.groupMembers.filter((member) => member.realpath !== realpath);
-        const groupMembers = groupId === null ? others : [...others, { realpath, originUrl: url, groupId }];
+        const groupMembers = placeMembers(state.groupMembers, [{ realpath, originUrl }], groupId);
         return { result: { ok: true }, next: { groups: state.groups, groupMembers } };
       }),
 
