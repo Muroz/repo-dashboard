@@ -3,7 +3,7 @@
 
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ALL_PROJECT_TYPES, type ListPrefs, type ProjectType, type RepoDetails, type RepoEntry } from '../../shared/types';
+import { ALL_PROJECT_TYPES, UNGROUPED_FOLD_KEY, type ListPrefs, type ProjectType, type RepoDetails, type RepoEntry } from '../../shared/types';
 import { useListPrefs } from '../hooks/useListPrefs';
 import {
   compareByLastCommit,
@@ -465,6 +465,70 @@ describe('selectSections', () => {
       { id: 'g-work', name: 'Work', header: true, repos: [] },
       { id: 'ungrouped', name: 'Ungrouped', header: true, repos: ['alpha', 'bravo', 'charlie', 'delta', 'echo'] },
     ]);
+  });
+
+  describe('stored order, menus and folds', () => {
+    const a = { id: 'g-a', name: 'A' };
+    const b = { id: 'g-b', name: 'B' };
+    const c = { id: 'g-c', name: 'C' };
+    const flags = (sections: readonly RepoSection[]) =>
+      sections.map(({ id, hasMenu, canMoveUp, canMoveDown, folded }) => ({ id, hasMenu, canMoveUp, canMoveDown, folded }));
+
+    it('follows the stored order B, A, C, not the name order, with Ungrouped last', () => {
+      const sections = selectSections(entries, view, [b, a, c], []);
+      expect(sections.map((section) => section.name)).toEqual(['B', 'A', 'C', 'Ungrouped']);
+    });
+
+    it('gives every group a menu, the first no Move up, the last no Move down, and Ungrouped no menu', () => {
+      expect(flags(selectSections(entries, view, [b, a, c], []))).toEqual([
+        { id: 'g-b', hasMenu: true, canMoveUp: false, canMoveDown: true, folded: false },
+        { id: 'g-a', hasMenu: true, canMoveUp: true, canMoveDown: true, folded: false },
+        { id: 'g-c', hasMenu: true, canMoveUp: true, canMoveDown: false, folded: false },
+        { id: 'ungrouped', hasMenu: false, canMoveUp: false, canMoveDown: false, folded: false },
+      ]);
+    });
+
+    it('lets a single group move neither way', () => {
+      expect(flags(selectSections(entries, view, [a], []))[0]).toEqual({
+        id: 'g-a',
+        hasMenu: true,
+        canMoveUp: false,
+        canMoveDown: false,
+        folded: false,
+      });
+    });
+
+    it('works out the move flags from the shown groups, leaving out a group whose id is ungrouped', () => {
+      const clash = { id: 'ungrouped', name: 'Mine' };
+      expect(flags(selectSections(entries, view, [a, b, clash], [])).slice(0, 2)).toEqual([
+        { id: 'g-a', hasMenu: true, canMoveUp: false, canMoveDown: true, folded: false },
+        { id: 'g-b', hasMenu: true, canMoveUp: true, canMoveDown: false, folded: false },
+      ]);
+    });
+
+    it('ignores a folded id that names no stored group and folds only the real one', () => {
+      const sections = selectSections(entries, view, [b, a, c], [], new Map(), ['g-gone', a.id]);
+      expect(sections.map((section) => [section.id, section.folded])).toEqual([
+        ['g-b', false],
+        ['g-a', true],
+        ['g-c', false],
+        ['ungrouped', false],
+      ]);
+    });
+
+    it('folds the Ungrouped section for the ungrouped key', () => {
+      const sections = selectSections(entries, view, [b, a], [], new Map(), [UNGROUPED_FOLD_KEY]);
+      expect(sections.map((section) => [section.id, section.folded])).toEqual([
+        ['g-b', false],
+        ['g-a', false],
+        ['ungrouped', true],
+      ]);
+    });
+
+    it('never folds the header-less section, which has no way to unfold', () => {
+      const [only] = selectSections(entries, view, [], [], new Map(), [UNGROUPED_FOLD_KEY]);
+      expect(only).toMatchObject({ header: false, folded: false, hasMenu: false, canMoveUp: false, canMoveDown: false });
+    });
   });
 
   it('shows a group name exactly as given', () => {

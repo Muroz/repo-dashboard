@@ -13,6 +13,7 @@ import {
   type RepoEntry,
   type RepoGroup,
   type SortOrder,
+  UNGROUPED_FOLD_KEY,
 } from '../../shared/types';
 
 /** One toggle the type filter shows. `present` is false for a saved type that no scanned repo has. */
@@ -146,11 +147,12 @@ export function selectVisibleEntries(
   return { visible, total: entries.length };
 }
 
-/** The section id, and collapse-state key, of the repos in no group. */
-export const UNGROUPED_ID = 'ungrouped';
+/** The section id, and folded-section key, of the repos in no group. */
+export const UNGROUPED_ID = UNGROUPED_FOLD_KEY;
 
 /**
- * The groups the list and the cards show, in stored order. A hand-edited
+ * The groups the list and the cards show, in the stored order, which is the
+ * section order (ADR-0065 clause 1). A hand-edited
  * settings file could give a group the id `ungrouped`; it is left out, so its
  * repos stay Ungrouped and the two never share an id.
  */
@@ -185,6 +187,14 @@ export interface RepoSection {
   name: string;
   header: boolean;
   entries: RepoEntry[];
+  /** True for a stored group. Ungrouped is not one, so its header has no menu (ADR-0065 clause 2). */
+  hasMenu: boolean;
+  /** False for the first group and for Ungrouped. */
+  canMoveUp: boolean;
+  /** False for the last group and for Ungrouped. */
+  canMoveDown: boolean;
+  /** True when `foldedSections` holds the section's id. Always false for the header-less section. */
+  folded: boolean;
 }
 
 /**
@@ -193,6 +203,9 @@ export interface RepoSection {
  * section keeps the sorted order (ADR-0040 clause 8). Only groups make
  * sections, never tags (ADR-0040 clause 9). A member whose group is not in
  * `groups` leaves its repo Ungrouped (ADR-0040 clause 7).
+ *
+ * `foldedSections` holds group ids and `UNGROUPED_FOLD_KEY`. A key that names
+ * no shown group folds nothing (ADR-0065 clause 9).
  */
 export function selectSections(
   repos: readonly RepoEntry[],
@@ -200,16 +213,40 @@ export function selectSections(
   groups: readonly RepoGroup[],
   members: GroupList['members'],
   commitTimes: ReadonlyMap<string, number> = new Map(),
+  foldedSections: readonly string[] = [],
 ): RepoSection[] {
   const { visible } = selectVisibleEntries(repos, view, commitTimes);
   const shownGroups = selectShownGroups(groups);
-  if (shownGroups.length === 0) return [{ id: UNGROUPED_ID, name: 'Ungrouped', header: false, entries: visible }];
+  const noMenu = { hasMenu: false, canMoveUp: false, canMoveDown: false };
+  if (shownGroups.length === 0) {
+    return [{ id: UNGROUPED_ID, name: 'Ungrouped', header: false, entries: visible, ...noMenu, folded: false }];
+  }
 
+  const folded = new Set(foldedSections);
   const sections = new Map<string, RepoSection>(
-    shownGroups.map((group) => [group.id, { id: group.id, name: group.name, header: true, entries: [] }]),
+    shownGroups.map((group, index) => [
+      group.id,
+      {
+        id: group.id,
+        name: group.name,
+        header: true,
+        entries: [],
+        hasMenu: true,
+        canMoveUp: index > 0,
+        canMoveDown: index < shownGroups.length - 1,
+        folded: folded.has(group.id),
+      },
+    ]),
   );
   const groupIds = selectGroupIds(groups, members);
-  const ungrouped: RepoSection = { id: UNGROUPED_ID, name: 'Ungrouped', header: true, entries: [] };
+  const ungrouped: RepoSection = {
+    id: UNGROUPED_ID,
+    name: 'Ungrouped',
+    header: true,
+    entries: [],
+    ...noMenu,
+    folded: folded.has(UNGROUPED_FOLD_KEY),
+  };
   for (const entry of visible) {
     const groupId = groupIds.get(entry.id);
     (groupId === undefined ? ungrouped : sections.get(groupId)!).entries.push(entry);

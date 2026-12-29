@@ -9551,7 +9551,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-171
-    status: todo
+    status: done
     title: Build group sections in the stored group order with Ungrouped last, and
       mark which sections have a menu
     description: Change `selectSections` and `selectShownGroups` in
