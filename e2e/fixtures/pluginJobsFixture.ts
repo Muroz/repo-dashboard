@@ -150,22 +150,19 @@ export const SAMPLE_LABEL = 'demo';
 export const SAMPLE_CONFIRM = 'Start the sample job? It runs offline for about 2 seconds, then asks how to finish.';
 
 /**
- * Presses the card's Run sample action, checks the confirmation and then the
- * input form, fills the label and runs the job. The run opens the job's page
- * at once (ADR-0062 clause 10). The helper checks that page, then presses the
- * Repos part of its breadcrumb, so the calling test resumes in the Repos view. The dialog stays open
- * with an error card when main refuses the run, and the helper then fails.
+ * Presses the card's Run sample action, checks that one dialog holds the
+ * confirmation and the input form, fills the label and runs the job. The run
+ * opens the job's page at once (ADR-0062 clause 10). The helper checks that
+ * page, then presses the Repos part of its breadcrumb, so the calling test
+ * resumes in the Repos view. The dialog stays open with an error card when
+ * main refuses the run, and the helper then fails.
  */
 export async function startSampleJob(page: Page): Promise<void> {
   await jobsSlot(page).getByRole('button', { name: 'Run sample', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Run sample job' });
   await expect(dialog.getByText(SAMPLE_CONFIRM, { exact: true })).toBeVisible();
-  await expect(dialog.getByRole('group', { name: 'Action input' })).toHaveCount(0);
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-
   const form = dialog.getByRole('group', { name: 'Action input' });
   await expect(form).toBeVisible();
-  await expect(dialog.getByText(SAMPLE_CONFIRM, { exact: true })).toHaveCount(0);
   const label = form.getByLabel('Label', { exact: true });
   await label.fill(SAMPLE_LABEL);
   // The text field hands its value to the form on blur.

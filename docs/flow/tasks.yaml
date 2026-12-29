@@ -9403,7 +9403,7 @@ tasks:
     risk: medium
     estimate: S
   - id: T-169
-    status: todo
+    status: done
     title: Open one dialog with the confirmation text above the input form and one
       Run button
     description: Change `src/renderer/plugins/PluginActionButton.tsx` so that an

@@ -1,12 +1,13 @@
-// Starts a version 1 action as a job from the user's press (ADR-0058 clauses 4
-// and 5). The press shows the action's confirmation text first, when it has
-// some, then its input form, when it has fields or preset input, built from the
-// same field controls as plugin settings. A field the target's preset input
-// fills shows as a read-only label and value pair in place of a control
-// (ADR-0062 clause 8). `runAction` is called once, only after the last step is
-// accepted; cancelling any step calls nothing (ADR-0057 clause 6). An action
-// with no confirmation, no fields and no preset input runs on the press. A
-// `{ run, input }` target's preset input goes in the request as `presetInput`,
+// Starts a version 1 action as a job from the user's press (ADR-0058 clause 5,
+// ADR-0062 clause 8). An action with confirmation text, input fields or preset
+// input opens one dialog. The dialog shows the confirmation text first. Next it
+// shows a read-only label and value pair for each field that the target's
+// preset input fills. Then it shows the other fields, built from the same
+// controls as plugin settings. Cancel and Run buttons come last. Run stays disabled until every field has a value (ADR-0062
+// clause 9) and while a request is out. `runAction` is called once, only when
+// Run is pressed; closing the dialog calls nothing (ADR-0057 clause 6). An
+// action with no confirmation, no fields and no preset input runs on the
+// press. A `{ run, input }` target's preset input goes in the request as `presetInput`,
 // unchanged and apart from the form values: main checks it again and merges
 // the two (ADR-0061 clauses 8 and 9). A `{ page }` target's button opens no
 // dialog: a press calls `openPage`, one request at a time, and reports a
@@ -22,7 +23,13 @@
 // no inputs shows Open in place of its button while the jobs store holds a
 // running or waiting job for it.
 //
-// The confirmation and form open in a modal dialog, so nothing here changes
+// A `STALE` reply closes the dialog and goes to `onStale` when the caller
+// gives one. Any other failed reply, a `STALE` one with no `onStale`, or a
+// rejected request replaces the dialog's confirmation, form and Run button
+// with the error card and a Close button. An action that runs on the press
+// shows its errors the same way. Neither path sends the request again.
+//
+// The dialog is modal, so nothing here changes
 // the height of the card slot that holds the button (ADR-0049 clause 9).
 // Labels, confirmation text, field text and preset values come from the plugin
 // and are hostile (ADR-0058 clause 16, ADR-0061 clause 9). They render as React
@@ -194,7 +201,7 @@ function splitPresetFields(
   };
 }
 
-type Step = 'idle' | 'confirming' | 'form' | 'failed';
+type Step = 'idle' | 'open' | 'failed';
 
 // Fixed text, so it never repeats what the rejection held.
 export const PAGE_REQUEST_FAILED: FailedPluginRunResult = {
@@ -331,17 +338,12 @@ function RunTargetButton({
     }
   };
 
-  const afterConfirm = () => {
-    if (hasForm) setStep('form');
+  const press = () => {
+    if (action.confirm !== undefined || hasForm) setStep('open');
     else void submit({});
   };
 
-  const press = () => {
-    if (action.confirm !== undefined) setStep('confirming');
-    else afterConfirm();
-  };
-
-  const runFromForm = () => {
+  const run = () => {
     const input = valuesRef.current;
     if (!formFields.every((field) => fitsSettingField(field, input[field.id]))) return;
     // Send the value of every declared input that the preset input leaves out,
@@ -352,7 +354,6 @@ function RunTargetButton({
   const openJobId = fields.length === 0 ? activeJobFor(jobs, pluginPath, action.id, repo) : null;
 
   const formReady = formFields.every((field) => fitsSettingField(field, values[field.id]));
-  const lastStep = step === 'form' || (step === 'confirming' && !hasForm);
 
   return (
     <>
@@ -387,8 +388,10 @@ function RunTargetButton({
           <Dialog.Overlay {...stylex.props(dialogStyles.overlay)} />
           <Dialog.Content aria-modal="true" aria-describedby={undefined} {...stylex.props(dialogStyles.panel)}>
             <Dialog.Title {...stylex.props(dialogStyles.title, styles.text)}>{action.label}</Dialog.Title>
-            {step === 'confirming' && <p {...stylex.props(dialogStyles.text, styles.text)}>{action.confirm}</p>}
-            {step === 'form' && (
+            {step === 'open' && action.confirm !== undefined && (
+              <p {...stylex.props(dialogStyles.text, styles.text)}>{action.confirm}</p>
+            )}
+            {step === 'open' && hasForm && (
               <div role="group" aria-label="Action input" {...stylex.props(styles.fields)}>
                 {presetFields.length > 0 && presetInput !== undefined && (
                   <dl aria-label="Preset input" {...stylex.props(styles.preset)}>
@@ -430,11 +433,11 @@ function RunTargetButton({
                   </button>
                   <button
                     type="button"
-                    disabled={submitting || (step === 'form' && !formReady)}
-                    onClick={step === 'form' ? runFromForm : afterConfirm}
+                    disabled={submitting || !formReady}
+                    onClick={run}
                     {...stylex.props(controlStyles.primary, controlStyles.focusRing, dialogStyles.button)}
                   >
-                    {lastStep ? 'Run' : 'Continue'}
+                    Run
                   </button>
                 </>
               )}

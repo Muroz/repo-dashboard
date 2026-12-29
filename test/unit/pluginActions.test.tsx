@@ -101,16 +101,18 @@ function fillForm() {
 }
 
 describe('pressing an action with a confirmation and inputs', () => {
-  it('shows the confirmation, then the form, and calls runAction and onOpenJob once each, after Run, with the form values', async () => {
+  it('opens one dialog with the confirmation above the form and one Run button, and calls runAction and onOpenJob once each, after Run, with the form values', async () => {
     const { runAction, onOpenJob } = renderButton(FULL);
     await press('Ship it');
 
-    expect(within(dialog()).getByText('Ship the main branch to production?')).toBeTruthy();
-    expect(within(dialog()).queryByRole('textbox')).toBeNull();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    const text = within(dialog()).getByText('Ship the main branch to production?');
+    expect(text.tagName).toBe('P');
+    const form = within(dialog()).getByRole('group', { name: 'Action input' });
+    expect(text.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(dialog()).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', 'Run']);
     expect(runAction).not.toHaveBeenCalled();
 
-    await press('Continue');
-    expect(within(dialog()).queryByText('Ship the main branch to production?')).toBeNull();
     const run = within(dialog()).getByRole('button', { name: 'Run' }) as HTMLButtonElement;
     expect(run.disabled).toBe(true);
     expect(runAction).not.toHaveBeenCalled();
@@ -133,39 +135,36 @@ describe('pressing an action with a confirmation and inputs', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('calls nothing when the user cancels at the confirmation', async () => {
+  const pressOverlay = async () => {
+    // Radix renders the overlay as the content's sibling in the portal, and
+    // starts listening for outside presses one task after the dialog opens.
+    // A primary-button press closes the dialog on the click that follows it.
+    const overlay = dialog().previousElementSibling as HTMLElement;
+    expect(overlay.dataset.state).toBe('open');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    await act(async () => {
+      fireEvent.pointerDown(overlay);
+      fireEvent.click(overlay);
+    });
+  };
+  it.each<[string, () => Promise<void>]>([
+    ['Cancel', () => press('Cancel')],
+    ['Escape', () => act(async () => void fireEvent.keyDown(dialog(), { key: 'Escape' }))],
+    ['the overlay', pressOverlay],
+  ])('calls nothing when the user closes the filled dialog with %s', async (_way, close) => {
     const { runAction, onOpenJob } = renderButton(FULL);
     await press('Ship it');
-    await press('Cancel');
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(runAction).not.toHaveBeenCalled();
-    expect(onOpenJob).not.toHaveBeenCalled();
-  });
-
-  it('calls nothing when the user closes the confirmation with Escape', async () => {
-    const { runAction, onOpenJob } = renderButton(FULL);
-    await press('Ship it');
-    await act(async () => void fireEvent.keyDown(dialog(), { key: 'Escape' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(runAction).not.toHaveBeenCalled();
-    expect(onOpenJob).not.toHaveBeenCalled();
-  });
-
-  it('calls nothing when the user closes the form with Escape', async () => {
-    const { runAction, onOpenJob } = renderButton(FULL);
-    await press('Ship it');
-    await press('Continue');
     fillForm();
-    await act(async () => void fireEvent.keyDown(dialog(), { key: 'Escape' }));
+    await act(async () => {});
+    await close();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(runAction).not.toHaveBeenCalled();
     expect(onOpenJob).not.toHaveBeenCalled();
   });
 
-  it('calls nothing when the user cancels at the form, and starts again from the confirmation with an empty form', async () => {
+  it('calls nothing when the user cancels, and opens again with an empty form', async () => {
     const { runAction, onOpenJob } = renderButton(FULL);
     await press('Ship it');
-    await press('Continue');
     fillForm();
     await press('Cancel');
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -173,25 +172,186 @@ describe('pressing an action with a confirmation and inputs', () => {
     expect(onOpenJob).not.toHaveBeenCalled();
 
     await press('Ship it');
-    await press('Continue');
     expect((within(dialog()).getByRole('textbox', { name: 'Release note' }) as HTMLInputElement).value).toBe('');
     expect(runAction).not.toHaveBeenCalled();
   });
 
-  it('sends one request when Run is pressed twice before the reply', async () => {
+  it('keeps Run disabled until the reply, and sends one request when Run is pressed twice', async () => {
     let answer: (reply: RunActionResult) => void = () => {};
-    const { runAction } = renderButton(FULL, { reply: new Promise((resolve) => (answer = resolve)) });
+    const { runAction, onOpenJob } = renderButton(FULL, { reply: new Promise((resolve) => (answer = resolve)) });
     await press('Ship it');
-    await press('Continue');
     fillForm();
     await act(async () => {});
-    const run = within(dialog()).getByRole('button', { name: 'Run' });
+    const run = within(dialog()).getByRole('button', { name: 'Run' }) as HTMLButtonElement;
     await act(async () => {
       fireEvent.click(run);
       fireEvent.click(run);
     });
     expect(runAction).toHaveBeenCalledTimes(1);
+    expect(run.disabled).toBe(true);
+    await act(async () => void fireEvent.click(run));
+    expect(runAction).toHaveBeenCalledTimes(1);
     await act(async () => answer(started()));
+    expect(runAction).toHaveBeenCalledTimes(1);
+    expect(onOpenJob.mock.calls).toEqual([['job-9']]);
+  });
+
+  it('shows markup in the confirmation as literal text', async () => {
+    renderButton({ id: 'ship', label: 'Ship it', confirm: '<b>x</b>' });
+    await press('Ship it');
+    expect(within(dialog()).getByText('<b>x</b>').tagName).toBe('P');
+    expect(dialog().querySelector('b')).toBeNull();
+  });
+});
+
+describe('the one action dialog', () => {
+  const confirmParagraphs = () => dialog().querySelectorAll(':scope > p');
+
+  it('holds the confirmation and one Run button for an action with a confirmation and no inputs', async () => {
+    const { runAction } = renderButton({ id: 'ship', label: 'Ship it', confirm: 'Sure?' });
+    await press('Ship it');
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect([...confirmParagraphs()].map((p) => p.textContent)).toEqual(['Sure?']);
+    expect(within(dialog()).queryByRole('group', { name: 'Action input' })).toBeNull();
+    expect(within(dialog()).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', 'Run']);
+    expect((within(dialog()).getByRole('button', { name: 'Run' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(runAction).not.toHaveBeenCalled();
+  });
+
+  it('holds the form and one Run button, with no confirmation paragraph, for an action with inputs only', async () => {
+    const { confirm: _confirm, ...inputsOnly } = FULL;
+    renderButton(inputsOnly);
+    await press('Ship it');
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(confirmParagraphs()).toHaveLength(0);
+    expect(within(dialog()).getByRole('group', { name: 'Action input' })).toBeTruthy();
+    expect(within(dialog()).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', 'Run']);
+  });
+
+  const MIXED: PluginActionDescriptor = {
+    id: 'ship',
+    label: 'Ship it',
+    confirm: 'Ship it?',
+    inputs: [
+      { id: 'env', label: 'Environment', type: 'select', options: ['prod', 'staging'], default: 'staging' },
+      { id: 'note', label: 'Release note', type: 'text' },
+      { id: 'count', label: 'Replicas', type: 'number' },
+    ],
+  };
+
+  function renderMixed() {
+    const runAction = vi.fn(async (_request: RunActionRequest) => started());
+    render(
+      <PluginActionButton
+        pluginPath={PLUGIN}
+        action={MIXED}
+        repo={REPO}
+        runAction={runAction}
+        onOpenJob={() => {}}
+        presetInput={{ count: 5 }}
+      />,
+    );
+    return runAction;
+  }
+
+  it('puts the preset pairs between the confirmation and the form controls', async () => {
+    renderMixed();
+    await press('Ship it');
+    const text = within(dialog()).getByText('Ship it?');
+    const pairs = within(dialog()).getByRole('definition');
+    const select = within(dialog()).getByRole('combobox', { name: 'Environment' });
+    expect(pairs.textContent).toBe('5');
+    expect(text.compareDocumentPosition(pairs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(pairs.compareDocumentPosition(select) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
+  it('keeps Run disabled with a defaulted select and an empty text field, enables it once the text is filled, and sends input and presetInput apart', async () => {
+    const runAction = renderMixed();
+    await press('Ship it');
+    expect(within(dialog()).getByRole('combobox', { name: 'Environment' }).textContent).toContain('staging');
+    const run = within(dialog()).getByRole('button', { name: 'Run' }) as HTMLButtonElement;
+    expect(run.disabled).toBe(true);
+    await press('Run');
+    expect(runAction).not.toHaveBeenCalled();
+
+    const note = within(dialog()).getByRole('textbox', { name: 'Release note' });
+    fireEvent.change(note, { target: { value: 'v2' } });
+    fireEvent.blur(note);
+    await act(async () => {});
+    expect(run.disabled).toBe(false);
+    await press('Run');
+    expect(runAction.mock.calls).toEqual([
+      [{ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: { env: 'staging', note: 'v2' }, presetInput: { count: 5 } }],
+    ]);
+  });
+
+  const duplicate: RunActionResult = { ok: false, kind: 'DUPLICATE', jobId: 'job-7', message: 'Already running.' };
+  it.each<[string, RunActionResult, string]>([
+    ['a job id', started('job-9'), 'job-9'],
+    ['DUPLICATE', duplicate, 'job-7'],
+  ])('closes and opens the job page on %s', async (_case, reply, jobId) => {
+    const { runAction, onOpenJob } = renderButton(FULL, { reply });
+    await press('Ship it');
+    fillForm();
+    await press('Run');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onOpenJob.mock.calls).toEqual([[jobId]]);
+    expect(runAction).toHaveBeenCalledTimes(1);
+  });
+
+  // The rejected promise exists before Run is pressed, so it gets a catch at
+  // once to keep Node from reporting it as unhandled. Awaiting it still rejects.
+  const rejected = (): Promise<RunActionResult> => {
+    const promise = Promise.reject(new Error('boom'));
+    promise.catch(() => {});
+    return promise;
+  };
+  const failed: Array<[string, () => RunActionResult | Promise<RunActionResult>, string]> = [
+    ['STALE', () => ({ ok: false, kind: 'STALE', message: 'Gone.' }), 'STALE'],
+    ['REFUSED', () => ({ ok: false, kind: 'REFUSED', message: 'No.' }), 'REFUSED'],
+    ['FAILED', () => ({ ok: false, kind: 'FAILED', error: { ok: false, kind: 'EXIT', message: 'exit 2', stderr: '' } }), 'EXIT'],
+    ['a rejected request', rejected, 'SPAWN'],
+  ];
+  it.each(failed)(
+    'replaces the form with the error card for %s, as an action with no dialog shows it, and sends no second request',
+    async (_case, reply, kind) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { runAction, onOpenJob } = renderButton(FULL, { reply: reply() });
+      await press('Ship it');
+      fillForm();
+      await press('Run');
+      expect(screen.getAllByRole('dialog')).toHaveLength(1);
+      expect(within(dialog()).queryByRole('group', { name: 'Action input' })).toBeNull();
+      expect(within(dialog()).queryByText('Ship the main branch to production?')).toBeNull();
+      expect(within(dialog()).queryByRole('button', { name: 'Run' })).toBeNull();
+      expect(within(dialog()).getByRole('group', { name: /Plugin/ }).dataset.kind).toBe(kind);
+      await press('Close');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(runAction).toHaveBeenCalledTimes(1);
+      expect(onOpenJob).not.toHaveBeenCalled();
+      cleanup();
+
+      // The same reply to an action that runs on the press.
+      renderButton({ id: 'ship', label: 'Ship it' }, { reply: reply() });
+      await press('Ship it');
+      expect(within(dialog()).getByRole('group', { name: /Plugin/ }).dataset.kind).toBe(kind);
+      expect(within(dialog()).getAllByRole('button').map((button) => button.textContent)).toEqual(['Close']);
+      error.mockRestore();
+    },
+  );
+
+  it('closes and hands STALE to onStale when the caller gives one, sending no second request', async () => {
+    const onStale = vi.fn();
+    const runAction = vi.fn(async (): Promise<RunActionResult> => ({ ok: false, kind: 'STALE', message: 'Gone.' }));
+    render(
+      <PluginActionButton pluginPath={PLUGIN} action={FULL} repo={REPO} runAction={runAction} onOpenJob={() => {}} onStale={onStale} />,
+    );
+    await press('Ship it');
+    fillForm();
+    await press('Run');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onStale.mock.calls).toEqual([[{ ok: false, kind: 'STALE', message: 'Gone.', stderr: '' }]]);
     expect(runAction).toHaveBeenCalledTimes(1);
   });
 });
@@ -256,11 +416,10 @@ describe('a run target with preset input', () => {
     expect(dialog().querySelector('b')).toBeNull();
   });
 
-  it('shows the confirmation first, then the preset pairs, and keeps Run disabled until the other fields are filled', async () => {
+  it('shows the confirmation and the preset pairs together, and keeps Run disabled until the other fields are filled', async () => {
     const runAction = renderPreset(FULL, { count: 5 });
     await press('Ship it');
-    expect(within(dialog()).queryByText('5')).toBeNull();
-    await press('Continue');
+    expect(within(dialog()).getByText('Ship the main branch to production?')).toBeTruthy();
     expect(within(dialog()).getByText('5')).toBeTruthy();
     const run = within(dialog()).getByRole('button', { name: 'Run' }) as HTMLButtonElement;
     expect(run.disabled).toBe(true);
@@ -277,11 +436,9 @@ describe('a run target with preset input', () => {
   it('closing the dialog sends nothing', async () => {
     const runAction = renderPreset(FULL, { count: 5 });
     await press('Ship it');
-    await press('Continue');
     await act(async () => void fireEvent.keyDown(dialog(), { key: 'Escape' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     await press('Ship it');
-    await press('Continue');
     await press('Cancel');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(runAction).not.toHaveBeenCalled();
@@ -302,7 +459,6 @@ describe('a run target with preset input', () => {
       />,
     );
     await press('Ship it');
-    await press('Continue');
     fireEvent.click(within(dialog()).getByRole('switch', { name: 'Dry run' }));
     await press('Run');
     expect(runAction.mock.calls).toEqual([
@@ -510,14 +666,13 @@ describe('steps an action does not declare', () => {
   });
 
   const { confirm: _unused, ...INPUTS_ONLY } = FULL;
-  it.each<[string, PluginActionDescriptor, string[], () => void]>([
-    ['inputs only', INPUTS_ONLY, [], fillForm],
-    ['a confirmation only', { id: 'ship', label: 'Ship it', confirm: 'Sure?' }, [], () => {}],
-    ['a confirmation and inputs', FULL, ['Continue'], fillForm],
-  ])('with %s, sends runAction and opens the job only after Run', async (_case, action, steps, fill) => {
+  it.each<[string, PluginActionDescriptor, () => void]>([
+    ['inputs only', INPUTS_ONLY, fillForm],
+    ['a confirmation only', { id: 'ship', label: 'Ship it', confirm: 'Sure?' }, () => {}],
+    ['a confirmation and inputs', FULL, fillForm],
+  ])('with %s, sends runAction and opens the job only after Run', async (_case, action, fill) => {
     const { runAction, onOpenJob } = renderButton(action);
     await press('Ship it');
-    for (const step of steps) await press(step);
     fill();
     await act(async () => {});
     expect(dialog()).toBeTruthy();
@@ -552,7 +707,6 @@ describe('replies', () => {
     const store = createJobsStore(null);
     const { runAction, onOpenJob } = renderButton(FULL, { reply: duplicate, store });
     await press('Ship it');
-    await press('Continue');
     fillForm();
     await press('Run');
 
