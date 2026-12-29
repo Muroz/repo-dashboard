@@ -6,6 +6,7 @@ import { IPC_CHANNELS, type PluginDescribe, type PluginRecord, type PluginSettin
 import {
   createSettingsStore,
   DEFAULT_SKIP_LIST,
+  GROUP_UNDO_MS,
   SETTINGS_LIST_CAP,
   type SettingsStore,
 } from '../persistence/settingsStore';
@@ -62,6 +63,7 @@ async function setup(describes = new Map<string, PluginDescribe>()) {
 const onDisk = () => JSON.parse(readFileSync(path.join(userDataDir, 'settings.json'), 'utf8'));
 
 const LIST_FULL = { ok: false, error: `The list holds at most ${SETTINGS_LIST_CAP} items.` };
+const CHANGED = { ok: true, changeToken: expect.any(String), undoMs: GROUP_UNDO_MS };
 
 describe('settings handlers', () => {
   it('registers every channel the preload uses', async () => {
@@ -87,6 +89,7 @@ describe('settings handlers', () => {
       'groups:reorder',
       'groups:moveMany',
       'groups:createWithMembers',
+      'groups:undo',
       'listPrefs:setFoldedSections',
     ]);
   });
@@ -371,7 +374,7 @@ describe('group handlers (ADR-0040)', () => {
 
   async function setupWithGroup(name = 'Work') {
     const t = await setup();
-    await expect(t.invoke('groups:create', name)).resolves.toEqual({ ok: true });
+    await expect(t.invoke('groups:create', name)).resolves.toEqual(CHANGED);
     const id = t.store.listGroups().groups[0]!.id;
     return { ...t, id };
   }
@@ -381,7 +384,7 @@ describe('group handlers (ADR-0040)', () => {
     await expect(invoke('groups:create', 'work')).resolves.toEqual({ ok: false, error: 'duplicate-name' });
     await expect(invoke('groups:rename', id, 'Office')).resolves.toEqual({ ok: true });
     expect(onDisk().groups).toEqual([{ id, name: 'Office' }]);
-    await expect(invoke('groups:delete', id)).resolves.toEqual({ ok: true });
+    await expect(invoke('groups:delete', id)).resolves.toEqual(CHANGED);
     expect(onDisk().groups).toEqual([]);
   });
 
@@ -422,7 +425,7 @@ describe('group handlers (ADR-0040)', () => {
       repos.set('/r/app', { path: '/link/app', remoteUrl: 'https://user:secret@github.com/acme/app.git' });
       await expect(
         invoke('groups:move', '/r/app', id, { originUrl: 'https://evil.example/x.git', realpath: '/etc' }),
-      ).resolves.toEqual({ ok: true });
+      ).resolves.toEqual(CHANGED);
       expect(onDisk().groupMembers).toEqual([
         { realpath: '/r/app', originUrl: 'https://github.com/acme/app.git', groupId: id },
       ]);
@@ -443,13 +446,13 @@ describe('group handlers (ADR-0040)', () => {
 
     it('keeps the stored URL when the repo is moved again before its details arrive', async () => {
       const { invoke, id, repos, store } = await setupWithGroup();
-      expect(await store.createGroup('Side')).toEqual({ ok: true });
+      expect(await store.createGroup('Side')).toEqual(CHANGED);
       const side = store.listGroups().groups.find((group) => group.name === 'Side')!.id;
       repos.set('/r/app', { path: '/r/app', remoteUrl: 'https://github.com/acme/app.git' });
       await invoke('groups:move', '/r/app', id);
       // A new scan has found the repo again but not yet read its remote.
       repos.set('/r/app', { path: '/r/app', remoteUrl: undefined });
-      await expect(invoke('groups:move', '/r/app', side)).resolves.toEqual({ ok: true });
+      await expect(invoke('groups:move', '/r/app', side)).resolves.toEqual(CHANGED);
       expect(onDisk().groupMembers).toEqual([
         { realpath: '/r/app', originUrl: 'https://github.com/acme/app.git', groupId: side },
       ]);
@@ -459,7 +462,7 @@ describe('group handlers (ADR-0040)', () => {
       const { invoke, id, repos } = await setupWithGroup();
       repos.set('/r/app', { path: '/r/app', remoteUrl: null });
       await invoke('groups:move', '/r/app', id);
-      await expect(invoke('groups:move', '/r/app', null)).resolves.toEqual({ ok: true });
+      await expect(invoke('groups:move', '/r/app', null)).resolves.toEqual(CHANGED);
       expect(onDisk().groupMembers).toEqual([]);
     });
   });
@@ -467,7 +470,7 @@ describe('group handlers (ADR-0040)', () => {
   describe('groups:reorder', () => {
     it('swaps the group with its neighbour through the store and returns its result', async () => {
       const { invoke, id, store } = await setupWithGroup();
-      expect(await store.createGroup('Side')).toEqual({ ok: true });
+      expect(await store.createGroup('Side')).toEqual(CHANGED);
       const side = store.listGroups().groups[1]!.id;
       await expect(invoke('groups:reorder', side, 'up')).resolves.toEqual({ ok: true });
       expect(onDisk().groups.map((group: { id: string }) => group.id)).toEqual([side, id]);
@@ -522,7 +525,7 @@ describe('group handlers (ADR-0040)', () => {
       const moveRepos = vi.spyOn(store, 'moveRepos');
       await expect(
         invoke('groups:moveMany', ['/r/app', '/r/none', '/r/app'], id, { originUrl: 'https://evil.example/x.git' }),
-      ).resolves.toEqual({ ok: true });
+      ).resolves.toEqual(CHANGED);
       expect(moveRepos).toHaveBeenCalledTimes(1);
       expect(onDisk().groupMembers).toEqual([
         { realpath: '/r/app', originUrl: 'https://github.com/acme/app.git', groupId: id },
@@ -536,7 +539,7 @@ describe('group handlers (ADR-0040)', () => {
       repos.set('/r/app', { path: '/r/app', remoteUrl: 'https://github.com/acme/app.git' });
       await invoke('groups:moveMany', ['/r/app'], id);
       repos.set('/r/app', { path: '/r/app', remoteUrl: undefined });
-      await expect(invoke('groups:moveMany', ['/r/app'], id)).resolves.toEqual({ ok: true });
+      await expect(invoke('groups:moveMany', ['/r/app'], id)).resolves.toEqual({ ok: true, changeToken: null, undoMs: 0 });
       expect(onDisk().groupMembers).toEqual([{ realpath: '/r/app', originUrl: 'https://github.com/acme/app.git', groupId: id }]);
     });
 
@@ -545,7 +548,7 @@ describe('group handlers (ADR-0040)', () => {
       repos.set('/r/a', { path: '/r/a', remoteUrl: null });
       repos.set('/r/b', { path: '/r/b', remoteUrl: null });
       await invoke('groups:moveMany', ['/r/a', '/r/b'], id);
-      await expect(invoke('groups:moveMany', ['/r/a', '/r/b'], null)).resolves.toEqual({ ok: true });
+      await expect(invoke('groups:moveMany', ['/r/a', '/r/b'], null)).resolves.toEqual(CHANGED);
       expect(onDisk().groupMembers).toEqual([]);
       await expect(invoke('groups:moveMany', ['/r/a'], 'missing')).resolves.toEqual({ ok: false, error: 'unknown-group' });
       await expect(invoke('groups:moveMany', ['/r/a'], 7)).resolves.toEqual({ ok: false, error: 'unknown-group' });
@@ -555,7 +558,7 @@ describe('group handlers (ADR-0040)', () => {
     it('groups:createWithMembers adds the group last with the scanned repos as members', async () => {
       const { invoke, id, repos } = await setupWithGroup();
       repos.set('/r/app', { path: '/r/app', remoteUrl: 'https://user:secret@github.com/acme/app.git' });
-      await expect(invoke('groups:createWithMembers', ' New ', ['/r/app'])).resolves.toEqual({ ok: true });
+      await expect(invoke('groups:createWithMembers', ' New ', ['/r/app'])).resolves.toEqual(CHANGED);
       const groups = onDisk().groups;
       expect(groups).toEqual([{ id, name: 'Work' }, { id: expect.any(String), name: 'New' }]);
       expect(onDisk().groupMembers).toEqual([
@@ -574,6 +577,36 @@ describe('group handlers (ADR-0040)', () => {
       await expect(invoke('groups:createWithMembers', name, ['/r/app'])).resolves.toEqual({ ok: false, error });
       expect(settingsText()).toBe(before);
     });
+  });
+
+  describe('groups:undo', () => {
+    it('gives the token to the store and returns its result', async () => {
+      const { invoke, id, store } = await setupWithGroup();
+      const before = settingsText();
+      const deleted = (await invoke('groups:delete', id)) as { changeToken: string };
+      const undo = vi.spyOn(store, 'undoGroupChange');
+
+      await expect(invoke('groups:undo', deleted.changeToken)).resolves.toEqual({ ok: true });
+      expect(undo.mock.calls).toEqual([[deleted.changeToken]]);
+      expect(settingsText()).toBe(before);
+
+      await expect(invoke('groups:undo', deleted.changeToken)).resolves.toEqual({ ok: false, error: 'STALE' });
+      expect(undo).toHaveBeenCalledTimes(2);
+      expect(settingsText()).toBe(before);
+    });
+
+    it.each([{ token: 42 }, { token: null }, { token: undefined }, { token: { changeToken: 'x' } }])(
+      'answers STALE for the token $token without calling the store',
+      async ({ token }) => {
+        const { invoke, id, store } = await setupWithGroup();
+        await invoke('groups:delete', id);
+        const undo = vi.spyOn(store, 'undoGroupChange');
+        const before = settingsText();
+        await expect(invoke('groups:undo', token)).resolves.toEqual({ ok: false, error: 'STALE' });
+        expect(undo).not.toHaveBeenCalled();
+        expect(settingsText()).toBe(before);
+      },
+    );
   });
 
   describe('listPrefs:setFoldedSections', () => {

@@ -9,6 +9,7 @@ import { defaultJsonFs, type JsonFs } from './atomicJson';
 import { defaultSettings } from './defaultSettings';
 import {
   DEFAULT_SKIP_LIST,
+  GROUP_UNDO_MS,
   SETTINGS_LIST_CAP,
   SettingsListCapError,
   UNGROUPED_FOLD_KEY,
@@ -17,6 +18,7 @@ import {
   type NewPlugin,
   type PluginPatch,
   type SettingsStore,
+  type SettingsStoreOptions,
 } from './settingsStore';
 import { createWriteQueue } from './writeQueue';
 
@@ -50,11 +52,15 @@ afterEach(() => {
 const settingsFile = () => path.join(userDataDir, 'settings.json');
 const onDisk = () => JSON.parse(readFileSync(settingsFile(), 'utf8'));
 
-async function loadedStore(fs: JsonFs = defaultJsonFs) {
-  const store = createSettingsStore({ userDataDir, homeDir }, fs);
+async function loadedStore(fs: JsonFs = defaultJsonFs, options: SettingsStoreOptions = {}) {
+  const store = createSettingsStore({ userDataDir, homeDir }, fs, options);
   await store.load();
   return store;
 }
+
+/** What a repo move, bulk move, new group or deletion resolves to on success. */
+const CHANGED = { ok: true, changeToken: expect.any(String), undoMs: GROUP_UNDO_MS };
+const UNCHANGED = { ok: true, changeToken: null, undoMs: 0 };
 
 describe('settings store edits', () => {
   it('round-trips roots, ignore patterns and the skip list through a new store instance', async () => {
@@ -1151,25 +1157,29 @@ describe('repo groups (ADR-0040)', () => {
 
   // Counts writes after load: each atomic write opens exactly one temp file.
   // A first launch writes the defaults during load, which is not counted.
-  async function countingStore() {
+  // Setting `failRenames` makes each later write fail at its rename.
+  async function countingStore(options: SettingsStoreOptions = {}) {
     const opened: string[] = [];
+    const control = { failRenames: false };
     const fs: JsonFs = {
       ...defaultJsonFs,
       open: (async (file: string, ...rest: unknown[]) => {
         opened.push(file);
         return (defaultJsonFs.open as (...args: unknown[]) => unknown)(file, ...rest);
       }) as JsonFs['open'],
+      rename: async (from, to) =>
+        control.failRenames ? Promise.reject(new Error('disk full')) : defaultJsonFs.rename(from, to),
     };
-    const store = await loadedStore(fs);
+    const store = await loadedStore(fs, options);
     const atLoad = opened.length;
-    return { store, writes: () => opened.length - atLoad };
+    return { store, writes: () => opened.length - atLoad, control };
   }
 
   const fileText = () => readFileSync(settingsFile(), 'utf8');
 
-  async function storeWithGroups(names: string[]) {
-    const counted = await countingStore();
-    for (const name of names) expect(await counted.store.createGroup(name)).toEqual({ ok: true });
+  async function storeWithGroups(names: string[], options: SettingsStoreOptions = {}) {
+    const counted = await countingStore(options);
+    for (const name of names) expect(await counted.store.createGroup(name)).toEqual(CHANGED);
     const ids = counted.store.listGroups().groups.map((group) => group.id);
     return { ...counted, ids };
   }
@@ -1252,7 +1262,7 @@ describe('repo groups (ADR-0040)', () => {
     it('trims the name and gives the group an id from crypto.randomUUID', async () => {
       const { store, writes } = await countingStore();
       crypto.randomUUID.mockReturnValueOnce('00000000-0000-4000-8000-000000000001');
-      expect(await store.createGroup('  Work  ')).toEqual({ ok: true });
+      expect(await store.createGroup('  Work  ')).toEqual(CHANGED);
       expect(store.listGroups().groups).toEqual([{ id: '00000000-0000-4000-8000-000000000001', name: 'Work' }]);
       expect(onDisk().groups).toEqual([{ id: '00000000-0000-4000-8000-000000000001', name: 'Work' }]);
       expect(writes()).toBe(1);
@@ -1273,7 +1283,7 @@ describe('repo groups (ADR-0040)', () => {
 
     it('accepts a name of exactly 60 characters after trimming', async () => {
       const { store } = await countingStore();
-      expect(await store.createGroup(` ${'x'.repeat(60)} `)).toEqual({ ok: true });
+      expect(await store.createGroup(` ${'x'.repeat(60)} `)).toEqual(CHANGED);
       expect(store.listGroups().groups[0]?.name).toBe('x'.repeat(60));
     });
 
@@ -1290,7 +1300,7 @@ describe('repo groups (ADR-0040)', () => {
       // Seed the file directly so the test does not make 100 writes.
       writeFile({ roots: ['/a'], groups: groups.slice(1) });
       const almostFull = await loadedStore();
-      expect(await almostFull.createGroup('Last')).toEqual({ ok: true });
+      expect(await almostFull.createGroup('Last')).toEqual(CHANGED);
       expect(almostFull.listGroups().groups).toHaveLength(100);
 
       writeFile({ roots: ['/a'], groups });
@@ -1305,7 +1315,7 @@ describe('repo groups (ADR-0040)', () => {
     it('lets only one of two creates of the same name that arrive together succeed', async () => {
       const { store } = await countingStore();
       const results = await Promise.all([store.createGroup('Work'), store.createGroup('work')]);
-      expect(results).toEqual([{ ok: true }, { ok: false, error: 'duplicate-name' }]);
+      expect(results).toEqual([CHANGED, { ok: false, error: 'duplicate-name' }]);
       expect(onDisk().groups).toHaveLength(1);
     });
   });
@@ -1357,7 +1367,7 @@ describe('repo groups (ADR-0040)', () => {
       await store.moveRepo('/r/c', 'https://example.com/c.git', ids[0]!);
       const writesBefore = writes();
 
-      expect(await store.deleteGroup(ids[0]!)).toEqual({ ok: true });
+      expect(await store.deleteGroup(ids[0]!)).toEqual(CHANGED);
 
       expect(writes()).toBe(writesBefore + 1);
       expect(onDisk().groups).toEqual([{ id: ids[1], name: 'Side' }]);
@@ -1368,7 +1378,7 @@ describe('repo groups (ADR-0040)', () => {
   describe('moveRepo', () => {
     it('stores the realpath, origin URL and group id', async () => {
       const { store, ids } = await storeWithGroups(['Work']);
-      expect(await store.moveRepo('/r/a', 'https://example.com/a.git', ids[0]!)).toEqual({ ok: true });
+      expect(await store.moveRepo('/r/a', 'https://example.com/a.git', ids[0]!)).toEqual(CHANGED);
       expect(onDisk().groupMembers).toEqual([
         { realpath: '/r/a', originUrl: 'https://example.com/a.git', groupId: ids[0] },
       ]);
@@ -1380,7 +1390,7 @@ describe('repo groups (ADR-0040)', () => {
       await store.moveRepo('/r/b', null, ids[0]!);
       const writesBefore = writes();
 
-      expect(await store.moveRepo('/r/a', 'https://example.com/a.git', ids[1]!)).toEqual({ ok: true });
+      expect(await store.moveRepo('/r/a', 'https://example.com/a.git', ids[1]!)).toEqual(CHANGED);
 
       expect(writes()).toBe(writesBefore + 1);
       expect(onDisk().groupMembers).toEqual([
@@ -1394,24 +1404,30 @@ describe('repo groups (ADR-0040)', () => {
       await store.moveRepo('/r/a', null, ids[0]!);
       await store.moveRepo('/r/b', null, ids[0]!);
 
-      expect(await store.moveRepo('/r/a', null, null)).toEqual({ ok: true });
+      expect(await store.moveRepo('/r/a', null, null)).toEqual(CHANGED);
       expect(onDisk().groupMembers).toEqual([{ realpath: '/r/b', originUrl: null, groupId: ids[0] }]);
 
       const writesBefore = writes();
-      expect(await store.moveRepo('/r/none', null, null)).toEqual({ ok: true });
+      expect(await store.moveRepo('/r/none', null, null)).toEqual(UNCHANGED);
       expect(writes()).toBe(writesBefore);
     });
 
     it.each([
       { name: 'an unknown URL to another group keeps the stored URL', url: undefined, to: 1, stored: 'https://example.com/a.git' },
-      { name: 'an unknown URL to the same group keeps the stored URL', url: undefined, to: 0, stored: 'https://example.com/a.git' },
+      {
+        name: 'an unknown URL to the same group keeps the stored URL',
+        url: undefined,
+        to: 0,
+        stored: 'https://example.com/a.git',
+        result: UNCHANGED,
+      },
       { name: 'an unknown URL for a repo with no record stores null', url: undefined, to: 1, stored: null, fresh: true },
       { name: 'a new URL replaces the stored URL', url: 'https://example.com/new.git', to: 1, stored: 'https://example.com/new.git' },
       { name: 'a known missing remote replaces the stored URL', url: null, to: 1, stored: null },
-    ])('$name', async ({ url, to, stored, fresh }) => {
+    ])('$name', async ({ url, to, stored, fresh, result = CHANGED }) => {
       const { store, ids } = await storeWithGroups(['Work', 'Side']);
       if (!fresh) await store.moveRepo('/r/a', 'https://example.com/a.git', ids[0]!);
-      expect(await store.moveRepo('/r/a', url, ids[to]!)).toEqual({ ok: true });
+      expect(await store.moveRepo('/r/a', url, ids[to]!)).toEqual(result);
       expect(onDisk().groupMembers).toEqual([{ realpath: '/r/a', originUrl: stored, groupId: ids[to] }]);
     });
 
@@ -1440,7 +1456,7 @@ describe('repo groups (ADR-0040)', () => {
     it('fails a move queued just after the delete of its group', async () => {
       const { store, ids } = await storeWithGroups(['Work']);
       const [deleted, moved] = await Promise.all([store.deleteGroup(ids[0]!), store.moveRepo('/r/a', null, ids[0]!)]);
-      expect(deleted).toEqual({ ok: true });
+      expect(deleted).toEqual(CHANGED);
       expect(moved).toEqual({ ok: false, error: 'unknown-group' });
       expect(onDisk().groupMembers).toEqual([]);
     });
@@ -1612,7 +1628,7 @@ describe('repo groups (ADR-0040)', () => {
         ids[1]!,
       );
 
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual(CHANGED);
       expect(writes()).toBe(writesBefore + 1);
       expect(onDisk().groupMembers).toEqual([
         { realpath: '/r/keep', originUrl: null, groupId: ids[0] },
@@ -1632,7 +1648,7 @@ describe('repo groups (ADR-0040)', () => {
         { realpath: '/r/c', originUrl: null },
         { realpath: '/r/none', originUrl: null },
       ];
-      expect(await store.moveRepos(refs, null)).toEqual({ ok: true });
+      expect(await store.moveRepos(refs, null)).toEqual(CHANGED);
 
       expect(writes()).toBe(writesBefore + 1);
       expect(onDisk().groupMembers).toEqual([{ realpath: '/r/b', originUrl: null, groupId: ids[0] }]);
@@ -1644,15 +1660,15 @@ describe('repo groups (ADR-0040)', () => {
         { realpath: '/r/a', originUrl: null },
         { realpath: '/r/a', originUrl: null },
       ];
-      expect(await store.moveRepos(refs, ids[0]!)).toEqual({ ok: true });
+      expect(await store.moveRepos(refs, ids[0]!)).toEqual(CHANGED);
       expect(onDisk().groupMembers).toEqual([{ realpath: '/r/a', originUrl: null, groupId: ids[0] }]);
     });
 
-    it('writes nothing when nothing changes', async () => {
+    it('writes nothing, and offers no undo, when nothing changes', async () => {
       const { store, ids, writes } = await storeWithGroups(['Work']);
       const writesBefore = writes();
-      expect(await store.moveRepos([], ids[0]!)).toEqual({ ok: true });
-      expect(await store.moveRepos([{ realpath: '/r/none', originUrl: null }], null)).toEqual({ ok: true });
+      expect(await store.moveRepos([], ids[0]!)).toEqual(UNCHANGED);
+      expect(await store.moveRepos([{ realpath: '/r/none', originUrl: null }], null)).toEqual(UNCHANGED);
       expect(writes()).toBe(writesBefore);
     });
   });
@@ -1670,7 +1686,7 @@ describe('repo groups (ADR-0040)', () => {
         { realpath: '/r/b', originUrl: 'https://example.com/b.git' },
       ]);
 
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual(CHANGED);
       expect(writes()).toBe(writesBefore + 1);
       const newId = '00000000-0000-4000-8000-00000000000a';
       expect(onDisk().groups).toEqual([
@@ -1687,7 +1703,7 @@ describe('repo groups (ADR-0040)', () => {
 
     it('adds an empty group when no repos are listed', async () => {
       const { store, writes } = await countingStore();
-      expect(await store.createGroupWithMembers('Empty', [])).toEqual({ ok: true });
+      expect(await store.createGroupWithMembers('Empty', [])).toEqual(CHANGED);
       expect(writes()).toBe(1);
       expect(onDisk().groups).toEqual([{ id: expect.any(String), name: 'Empty' }]);
     });
@@ -1825,6 +1841,301 @@ describe('repo groups (ADR-0040)', () => {
       const store = createSettingsStore({ userDataDir, homeDir });
       expect((await store.load()).source).toBe('recovered');
       expect(store.listFoldedSections()).toEqual([]);
+    });
+  });
+
+  describe('undoGroupChange (ADR-0065 clauses 5 to 8)', () => {
+    const STALE = { ok: false, error: 'STALE' };
+
+    type Change = (s: SettingsStore, ids: string[]) => ReturnType<SettingsStore['moveRepo']>;
+    const CHANGES: { name: string; change: Change }[] = [
+      { name: 'moveRepo', change: (s, ids) => s.moveRepo('/r/a', 'https://example.com/a.git', ids[2]!) },
+      { name: 'moveRepo to Ungrouped', change: (s) => s.moveRepo('/r/b', null, null) },
+      {
+        name: 'moveRepos',
+        change: (s, ids) =>
+          s.moveRepos(
+            [
+              { realpath: '/r/a', originUrl: undefined },
+              { realpath: '/r/c', originUrl: null },
+            ],
+            ids[1]!,
+          ),
+      },
+      { name: 'createGroup', change: (s) => s.createGroup('New') },
+      { name: 'createGroupWithMembers', change: (s) => s.createGroupWithMembers('New', [{ realpath: '/r/b', originUrl: null }]) },
+      { name: 'deleteGroup', change: (s, ids) => s.deleteGroup(ids[0]!) },
+    ];
+
+    /** Three groups, members in two of them and two folded sections, as the file holds them. */
+    async function arranged(options: SettingsStoreOptions = {}) {
+      const counted = await storeWithGroups(['A', 'B', 'C'], options);
+      const { store, ids } = counted;
+      await store.moveRepo('/r/a', 'https://example.com/a.git', ids[0]!);
+      await store.moveRepo('/r/b', null, ids[1]!);
+      await store.moveRepo('/r/c', null, ids[0]!);
+      await store.setFoldedSections([ids[0]!, UNGROUPED_FOLD_KEY]);
+      return counted;
+    }
+
+    const tokenOf = (result: Awaited<ReturnType<Change>>): string => {
+      if (!result.ok) throw new Error(`change failed: ${result.error}`);
+      if (result.changeToken === null) throw new Error('change wrote nothing');
+      return result.changeToken;
+    };
+
+    it('exports a 10 second undo window', () => {
+      expect(GROUP_UNDO_MS).toBe(10_000);
+    });
+
+    it.each(CHANGES)('$name returns a new change token and undoMs', async ({ change }) => {
+      const { store, ids } = await arranged();
+      const first = await change(store, ids);
+      expect(first).toEqual({ ok: true, changeToken: expect.any(String), undoMs: 10_000 });
+      const second = await store.moveRepo('/r/z', null, ids[2]!);
+      expect(tokenOf(second)).not.toBe(tokenOf(first));
+    });
+
+    it.each(CHANGES)('restores the file exactly as it was before $name, in one queued write', async ({ change }) => {
+      const { store, ids, writes } = await arranged();
+      const before = fileText();
+      const listedBefore = store.listGroups();
+      const token = tokenOf(await change(store, ids));
+      expect(fileText()).not.toBe(before);
+      const queued = vi.mocked(createWriteQueue).mock.results.at(-1)!.value as Mock;
+      const tasksBefore = queued.mock.calls.length;
+      const writesBefore = writes();
+
+      expect(await store.undoGroupChange(token)).toEqual({ ok: true });
+
+      expect(queued.mock.calls.length).toBe(tasksBefore + 1);
+      expect(writes()).toBe(writesBefore + 1);
+      expect(fileText()).toBe(before);
+      expect(store.listGroups()).toEqual(listedBefore);
+      expect(store.listFoldedSections()).toEqual([ids[0], 'ungrouped']);
+    });
+
+    it('gives a deleted group back its id, its place in the order, its members and its fold', async () => {
+      const { store, ids } = await arranged();
+      const token = tokenOf(await store.deleteGroup(ids[0]!));
+      expect(store.listGroups().groups.map((group) => group.id)).toEqual([ids[1], ids[2]]);
+
+      await store.undoGroupChange(token);
+
+      expect(onDisk().groups).toEqual([
+        { id: ids[0], name: 'A' },
+        { id: ids[1], name: 'B' },
+        { id: ids[2], name: 'C' },
+      ]);
+      expect(onDisk().groupMembers).toEqual([
+        { realpath: '/r/a', originUrl: 'https://example.com/a.git', groupId: ids[0] },
+        { realpath: '/r/b', originUrl: null, groupId: ids[1] },
+        { realpath: '/r/c', originUrl: null, groupId: ids[0] },
+      ]);
+      expect(onDisk().foldedSections).toEqual([ids[0], 'ungrouped']);
+    });
+
+    it('keeps only the newest snapshot, so undoing the second change leaves the first in place', async () => {
+      const { store, ids } = await arranged();
+      const first = tokenOf(await store.moveRepo('/r/a', null, ids[2]!));
+      const afterFirst = fileText();
+      const second = tokenOf(await store.deleteGroup(ids[1]!));
+
+      expect(await store.undoGroupChange(second)).toEqual({ ok: true });
+      expect(fileText()).toBe(afterFirst);
+      expect(await store.undoGroupChange(first)).toEqual(STALE);
+      expect(fileText()).toBe(afterFirst);
+    });
+
+    it.each([
+      { name: 'the token of an older change', token: (older: string) => older },
+      { name: 'a token no change returned', token: () => 'not-a-token' },
+    ])('returns STALE for $name and writes nothing', async ({ token }) => {
+      const { store, ids, writes } = await arranged();
+      const older = tokenOf(await store.moveRepo('/r/a', null, ids[2]!));
+      await store.createGroup('New');
+      const before = fileText();
+      const writesBefore = writes();
+
+      expect(await store.undoGroupChange(token(older))).toEqual(STALE);
+
+      expect(writes()).toBe(writesBefore);
+      expect(fileText()).toBe(before);
+    });
+
+    it('accepts the undo up to GROUP_UNDO_MS after the change and returns STALE after that', async () => {
+      const clock = { at: 50_000 };
+      const { store, ids, writes } = await arranged({ now: () => clock.at });
+      const onTime = tokenOf(await store.deleteGroup(ids[0]!));
+      clock.at += GROUP_UNDO_MS;
+      expect(await store.undoGroupChange(onTime)).toEqual({ ok: true });
+
+      const late = tokenOf(await store.deleteGroup(ids[0]!));
+      const before = fileText();
+      const writesBefore = writes();
+      clock.at += GROUP_UNDO_MS + 1;
+      expect(await store.undoGroupChange(late)).toEqual(STALE);
+      expect(writes()).toBe(writesBefore);
+      expect(fileText()).toBe(before);
+    });
+
+    it.each([
+      { name: 'a rename', write: (s: SettingsStore, ids: string[]) => s.renameGroup(ids[1]!, 'Renamed') },
+      { name: 'a moveGroup call', write: (s: SettingsStore, ids: string[]) => s.moveGroup(ids[1]!, 'down') },
+      { name: 'a setFoldedSections call', write: (s: SettingsStore) => s.setFoldedSections([]) },
+      {
+        name: 'a scan reconciliation write',
+        write: (s: SettingsStore) =>
+          s.reconcileMemberships({
+            roots: ['/r'],
+            repos: [{ id: '/r/moved', name: 'moved', path: '/r/moved', realpath: '/r/moved', remoteUrl: 'https://example.com/a.git' }],
+            grouped: [],
+            rootErrors: [],
+            dirErrors: [],
+          }),
+      },
+    ])('returns STALE and writes nothing after $name', async ({ write }) => {
+      const { store, ids, writes } = await arranged();
+      const token = tokenOf(await store.createGroup('New'));
+      const writesBeforeOther = writes();
+      await write(store, ids);
+      expect(writes()).toBe(writesBeforeOther + 1);
+      const before = fileText();
+
+      expect(await store.undoGroupChange(token)).toEqual(STALE);
+
+      expect(writes()).toBe(writesBeforeOther + 1);
+      expect(fileText()).toBe(before);
+    });
+
+    it('keeps the token through a refused change and a settings edit, and keeps that edit on undo', async () => {
+      const { store, ids } = await arranged();
+      const token = tokenOf(await store.deleteGroup(ids[0]!));
+      expect(await store.moveRepo('/r/a', null, 'missing')).toEqual({ ok: false, error: 'unknown-group' });
+      expect(await store.renameGroup(ids[1]!, 'C')).toEqual({ ok: false, error: 'duplicate-name' });
+      await store.addRoot('/work');
+
+      expect(await store.undoGroupChange(token)).toEqual({ ok: true });
+      expect(store.listGroups().groups.map((group) => group.id)).toEqual(ids);
+      expect(onDisk().roots).toEqual([path.join(homeDir, 'Coding'), '/work']);
+    });
+
+    const scanOf = (realpaths: string[]) => ({
+      roots: ['/r'],
+      repos: realpaths.map((realpath) => ({ id: realpath, name: realpath, path: realpath, realpath, remoteUrl: null })),
+      grouped: [],
+      rootErrors: [],
+      dirErrors: [],
+    });
+
+    it.each([
+      { name: 'moveRepos with no repos', call: (s: SettingsStore, ids: string[]) => s.moveRepos([], ids[1]!) },
+      { name: 'moveRepos of an ungrouped repo to Ungrouped', call: (s: SettingsStore) => s.moveRepos([{ realpath: '/r/none', originUrl: null }], null) },
+      { name: 'moveRepo of an ungrouped repo to Ungrouped', call: (s: SettingsStore) => s.moveRepo('/r/none', null, null) },
+      { name: 'createGroupWithMembers refused for its name', call: (s: SettingsStore) => s.createGroupWithMembers('a', []) },
+      { name: 'deleteGroup of a missing id', call: (s: SettingsStore) => s.deleteGroup('missing') },
+      { name: 'renameGroup to its own name', call: (s: SettingsStore, ids: string[]) => s.renameGroup(ids[1]!, 'B') },
+      { name: 'moveGroup at the edge', call: (s: SettingsStore, ids: string[]) => s.moveGroup(ids[0]!, 'up') },
+      { name: 'setFoldedSections with the same keys', call: (s: SettingsStore, ids: string[]) => s.setFoldedSections([ids[0]!, UNGROUPED_FOLD_KEY]) },
+      { name: 'reconcileMemberships that moves nothing', call: (s: SettingsStore) => s.reconcileMemberships(scanOf(['/r/a', '/r/b', '/r/c'])) },
+    ])('keeps the earlier token undoable after $name, which writes nothing', async ({ call }) => {
+      const { store, ids, writes } = await arranged();
+      const before = fileText();
+      const token = tokenOf(await store.createGroup('New'));
+      const writesBefore = writes();
+
+      await call(store, ids);
+
+      expect(writes()).toBe(writesBefore);
+      expect(await store.undoGroupChange(token)).toEqual({ ok: true });
+      expect(fileText()).toBe(before);
+    });
+
+    it('keeps the earlier token undoable when a deleteGroup write fails', async () => {
+      const { store, ids, control } = await arranged();
+      const before = fileText();
+      const token = tokenOf(await store.createGroup('New'));
+      control.failRenames = true;
+      await expect(store.deleteGroup(ids[0]!)).rejects.toThrow('disk full');
+      control.failRenames = false;
+
+      expect(await store.undoGroupChange(token)).toEqual({ ok: true });
+      expect(fileText()).toBe(before);
+    });
+
+    it('times the undo window with performance.now by default, so a wall-clock jump does not end it', async () => {
+      const wall = vi.spyOn(Date, 'now');
+      const mono = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+      try {
+        const { store, ids } = await arranged();
+        wall.mockReturnValue(0);
+        const token = tokenOf(await store.deleteGroup(ids[0]!));
+        wall.mockReturnValue(GROUP_UNDO_MS * 100);
+        expect(await store.undoGroupChange(token)).toEqual({ ok: true });
+
+        const late = tokenOf(await store.deleteGroup(ids[0]!));
+        mono.mockReturnValue(1_000 + GROUP_UNDO_MS + 1);
+        expect(await store.undoGroupChange(late)).toEqual(STALE);
+      } finally {
+        wall.mockRestore();
+        mono.mockRestore();
+      }
+    });
+
+    it('returns STALE for a second undo with the same token and writes nothing', async () => {
+      const { store, ids, writes } = await arranged();
+      const token = tokenOf(await store.moveRepos([{ realpath: '/r/b', originUrl: null }], ids[2]!));
+      expect(await store.undoGroupChange(token)).toEqual({ ok: true });
+      const before = fileText();
+      const writesBefore = writes();
+
+      expect(await store.undoGroupChange(token)).toEqual(STALE);
+
+      expect(writes()).toBe(writesBefore);
+      expect(fileText()).toBe(before);
+    });
+
+    it('checks the token inside the queue, so a change queued just before the undo makes it STALE', async () => {
+      const { store, ids } = await arranged();
+      const token = tokenOf(await store.moveRepo('/r/a', null, ids[2]!));
+      const [deleted, undone] = await Promise.all([store.deleteGroup(ids[1]!), store.undoGroupChange(token)]);
+      expect(deleted).toEqual(CHANGED);
+      expect(undone).toEqual(STALE);
+      expect(store.listGroups().groups.map((group) => group.id)).toEqual([ids[0], ids[2]]);
+    });
+
+    it('keeps the token when the undo write fails, so a retry can still undo', async () => {
+      const { store, ids, control } = await arranged();
+      const before = fileText();
+      const token = tokenOf(await store.deleteGroup(ids[0]!));
+      const afterDelete = fileText();
+      control.failRenames = true;
+      await expect(store.undoGroupChange(token)).rejects.toThrow('disk full');
+      expect(fileText()).toBe(afterDelete);
+      expect(store.listGroups().groups.map((group) => group.id)).toEqual([ids[1], ids[2]]);
+
+      control.failRenames = false;
+      expect(await store.undoGroupChange(token)).toEqual({ ok: true });
+      expect(fileText()).toBe(before);
+    });
+
+    it('keeps the snapshot in memory only: the file gains no keys and a new instance knows no token', async () => {
+      const { store, ids } = await arranged();
+      const keysBefore = Object.keys(onDisk());
+      const token = tokenOf(await store.deleteGroup(ids[0]!));
+      expect(Object.keys(onDisk())).toEqual(keysBefore);
+      expect(fileText()).not.toContain(token);
+      expect(readdirSync(userDataDir)).toEqual(['settings.json']);
+
+      const relaunched = await loadedStore();
+      const before = fileText();
+      expect(await relaunched.undoGroupChange(token)).toEqual(STALE);
+      expect(fileText()).toBe(before);
+
+      // Reloading the same instance forgets the token too.
+      await store.load();
+      expect(await store.undoGroupChange(token)).toEqual(STALE);
+      expect(fileText()).toBe(before);
     });
   });
 });

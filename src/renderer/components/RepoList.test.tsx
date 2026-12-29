@@ -33,6 +33,7 @@ import { chooseOption } from './selectTesting';
 if (typeof Element.prototype.scrollIntoView !== 'function') Element.prototype.scrollIntoView = () => {};
 
 const JOB_STALE = { ok: false as const, kind: 'STALE' as const, message: '' };
+const CHANGED = { ok: true as const, changeToken: 'change', undoMs: 10_000 };
 /** The job calls, which these tests never make. */
 const JOBS_API = {
   runAction: vi.fn(async () => JOB_STALE),
@@ -109,13 +110,14 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
     getWorktreeDetails: vi.fn(async () => ({ ok: false as const, code: 'FAILED' as const, message: 'not stubbed' })),
     cancelWorktreeDetails: vi.fn(async () => {}),
     listGroups: vi.fn(async (): Promise<GroupList> => ({ groups: [], members: [] })),
-    createGroup: vi.fn(async () => ({ ok: true as const })),
+    createGroup: vi.fn(async () => CHANGED),
     renameGroup: vi.fn(async () => ({ ok: true as const })),
-    deleteGroup: vi.fn(async () => ({ ok: true as const })),
-    moveRepoToGroup: vi.fn(async (_realpath: string, _groupId: string | null) => ({ ok: true as const })),
+    deleteGroup: vi.fn(async () => CHANGED),
+    moveRepoToGroup: vi.fn(async (_realpath: string, _groupId: string | null) => CHANGED),
     moveGroup: vi.fn(async () => ({ ok: true as const })),
-    moveRepos: vi.fn(async () => ({ ok: true as const })),
-    createGroupWithMembers: vi.fn(async () => ({ ok: true as const })),
+    moveRepos: vi.fn(async () => CHANGED),
+    createGroupWithMembers: vi.fn(async () => CHANGED),
+    undoGroupChange: vi.fn(async () => ({ ok: true as const })),
     setFoldedSections: vi.fn(async (keys: string[]) => ({ ok: true as const, list: keys })),
     openRepoWebPage: vi.fn(async () => ({ ok: true as const })),
     openRepoHostList: vi.fn(async () => ({ ok: true as const })),

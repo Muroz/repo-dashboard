@@ -9,10 +9,16 @@
 // stay out of `Settings`, so `settings:get` never sends stored realpaths and
 // URLs to the renderer. Each group, and Ungrouped, shows as one section of the
 // repo list, and you can fold any section. The order of the `groups` array is
-// the section order (ADR-0065 clause 1). The file also holds `foldedSections`, the folded
-// section keys, next to the list preferences (ADR-0065 clause 3). Every group
-// or fold change runs in the same write queue as the settings edits and
+// the section order (ADR-0065 clause 1). The file also holds `foldedSections`
+// next to the list preferences (ADR-0065 clause 3). It lists one key per
+// folded section: the group's id, or `UNGROUPED_FOLD_KEY` for Ungrouped. Every
+// group or fold change runs in the same write queue as the settings edits and
 // writes the whole file once.
+//
+// A repo move, a bulk move, a new group and a deletion each return a change
+// token. The store keeps, in memory only, the groups, members and folded keys
+// from just before the newest such change, so `undoGroupChange` can put them
+// back for `GROUP_UNDO_MS` (ADR-0065 clauses 5 to 8).
 
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
@@ -24,6 +30,7 @@ import {
   PLUGIN_KINDS,
   THEMES,
   UNGROUPED_FOLD_KEY,
+  type GroupChangeResult,
   type GroupDirection,
   type GroupMember,
   type GroupResult,
@@ -41,6 +48,7 @@ import {
   type Settings,
   type SortOrder,
   type Theme,
+  type UndoGroupChangeResult,
 } from '../../shared/types';
 import { normalizeRemoteUrl, stripCredentials } from '../git/remoteUrl';
 import { placeRecords, type ReconcileScan } from '../notes/reconcile';
@@ -301,7 +309,27 @@ function placeMembers(members: readonly GroupMember[], refs: readonly RepoRef[],
   return next;
 }
 
-const UNKNOWN_GROUP: GroupResult = { ok: false, error: 'unknown-group' };
+const UNKNOWN_GROUP = { ok: false, error: 'unknown-group' } as const;
+
+/** How long, in milliseconds, `undoGroupChange` accepts the newest change's token (ADR-0065 clause 7). */
+export const GROUP_UNDO_MS = 10_000;
+
+const STALE_UNDO: UndoGroupChangeResult = { ok: false, error: 'STALE' };
+const UNCHANGED: GroupChangeResult = { ok: true, changeToken: null, undoMs: 0 };
+
+/** The state an undo puts back: groups in their order, members and folded keys. */
+interface GroupSnapshot extends GroupState {
+  foldedSections: string[];
+}
+
+/** Options for tests. */
+export interface SettingsStoreOptions {
+  /**
+   * The clock, in milliseconds, that times the undo window. Defaults to
+   * `performance.now`, which a change of the system clock does not move.
+   */
+  now?: () => number;
+}
 
 /** How `load()` found the file. */
 export type LoadSource = 'file' | 'defaults' | 'recovered';
@@ -420,14 +448,20 @@ export interface SettingsStore {
    * clause 7).
    */
   listGroups(): GroupState;
-  /** Adds a group with a new id at the end of the order. The name rules are in `GroupResult`. */
-  createGroup(name: string): Promise<GroupResult>;
+  /**
+   * Adds a group with a new id at the end of the order. The name rules are in
+   * `GroupResult`. This method, `createGroupWithMembers`, `moveRepos`,
+   * `deleteGroup` and `moveRepo` resolve, when they write, to a new change
+   * token, which replaces the one before it. A success that changes nothing
+   * resolves to a `null` token and keeps the one before it.
+   */
+  createGroup(name: string): Promise<GroupChangeResult>;
   /**
    * Adds a group as `createGroup` does and moves every repo in `repos` into
    * it, in one write. Returns the error `createGroup` would, and writes
    * nothing, for a name it refuses or when `MAX_GROUPS` groups exist.
    */
-  createGroupWithMembers(name: string, repos: readonly RepoRef[]): Promise<GroupResult>;
+  createGroupWithMembers(name: string, repos: readonly RepoRef[]): Promise<GroupChangeResult>;
   /**
    * Swaps the group with its neighbour in the stored order, in one write.
    * Returns `unknown-group` for an id that is not stored and `at-edge` for the
@@ -439,7 +473,7 @@ export interface SettingsStore {
    * `null`, in one write. Each URL follows the `moveRepo` rules. Returns
    * `unknown-group`, and writes nothing, when `groupId` is not stored.
    */
-  moveRepos(repos: readonly RepoRef[], groupId: string | null): Promise<GroupResult>;
+  moveRepos(repos: readonly RepoRef[], groupId: string | null): Promise<GroupChangeResult>;
   /** The stored folded section keys, each a group id or `UNGROUPED_FOLD_KEY`. */
   listFoldedSections(): string[];
   /**
@@ -452,14 +486,14 @@ export interface SettingsStore {
   /** Changes only the group's name, with the same rules as `createGroup`. */
   renameGroup(id: string, name: string): Promise<GroupResult>;
   /** Removes the group and all its members in one write. */
-  deleteGroup(id: string): Promise<GroupResult>;
+  deleteGroup(id: string): Promise<GroupChangeResult>;
   /**
    * Replaces any record for `realpath` with one in `groupId`, or only removes
    * it when `groupId` is `null`. The caller passes `originUrl` from its own
    * scan results, already stripped of credentials. `undefined` means the scan
    * has not read the remote yet, so the record keeps the URL it already has.
    */
-  moveRepo(realpath: string, originUrl: string | null | undefined, groupId: string | null): Promise<GroupResult>;
+  moveRepo(realpath: string, originUrl: string | null | undefined, groupId: string | null): Promise<GroupChangeResult>;
   /**
    * Moves each membership whose realpath `scan` no longer lists to the repo
    * `placeRecords` picks, keeping its group id (ADR-0040 clause 6). Every
@@ -468,6 +502,16 @@ export interface SettingsStore {
    * record moved. Resolves to whether one did.
    */
   reconcileMemberships(scan: ReconcileScan): Promise<boolean>;
+  /**
+   * Puts back the groups, their order, the members and the folded keys as
+   * they were just before the change `token` names, in one write, and then
+   * forgets the token. Returns `STALE`, and writes nothing, when `token` is
+   * not the newest change's, more than `GROUP_UNDO_MS` have passed since that
+   * change, or a rename, `moveGroup`, `setFoldedSections`, reconciliation or
+   * earlier undo has written groups or folded keys since. A
+   * `load()` also forgets the token.
+   */
+  undoGroupChange(token: string): Promise<UndoGroupChangeResult>;
 }
 
 /**
@@ -494,12 +538,19 @@ export function reconciledMembers(members: readonly GroupMember[], scan: Reconci
   });
 }
 
-export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs): SettingsStore {
+export function createSettingsStore(
+  dirs: StoreDirs,
+  fs: JsonFs = defaultJsonFs,
+  { now = () => performance.now() }: SettingsStoreOptions = {},
+): SettingsStore {
   const { userDataDir, settingsFile } = resolveStorePaths(dirs);
   const enqueue = createWriteQueue();
   let current: Settings | null = null;
   let groupState: GroupState = emptyGroupState();
   let foldedSections: string[] = [];
+  // The newest undoable change. Never written to disk (ADR-0065 clause 5), so
+  // a new store instance knows no token.
+  let lastChange: { token: string; at: number; snapshot: GroupSnapshot } | null = null;
 
   const copy = (settings: Settings): Settings => structuredClone(settings);
 
@@ -523,14 +574,35 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
 
   // Each check runs inside the queue, against the groups as the write will
   // see them, so a delete queued just before a move makes the move fail.
+  // A rename or reorder that writes ends the undo window of the change
+  // before it (ADR-0065 clause 8).
   const editGroups = <R extends GroupResult | MoveGroupResult>(change: (state: GroupState) => { result: R; next?: GroupState }) =>
     enqueue(async (): Promise<R> => {
       const settings = loaded();
       const { result, next } = change(structuredClone(groupState));
       if (next !== undefined && JSON.stringify(next) !== JSON.stringify(groupState)) {
         await write(copy(settings), next);
+        lastChange = null;
       }
       return result;
+    });
+
+  // Like `editGroups`, but a write also takes the snapshot from just before it
+  // and hands out a new token for it. A failure, a failed write or a change
+  // that writes nothing keeps the token of the change before it.
+  const changeGroups = (
+    change: (state: GroupState) => { result: Extract<GroupResult, { ok: false }> } | { next: GroupState },
+  ) =>
+    enqueue(async (): Promise<GroupChangeResult> => {
+      const settings = loaded();
+      const snapshot: GroupSnapshot = { ...structuredClone(groupState), foldedSections: [...foldedSections] };
+      const outcome = change(structuredClone(groupState));
+      if ('result' in outcome) return outcome.result;
+      if (JSON.stringify(outcome.next) === JSON.stringify(groupState)) return UNCHANGED;
+      await write(copy(settings), outcome.next);
+      const token = randomUUID();
+      lastChange = { token, at: now(), snapshot };
+      return { ok: true, changeToken: token, undoMs: GROUP_UNDO_MS };
     });
 
   const hasGroup = (state: GroupState, id: string): boolean => state.groups.some((group) => group.id === id);
@@ -563,6 +635,7 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
 
     async load() {
       const defaults = defaultSettings(dirs.homeDir);
+      lastChange = null;
       const result = await readJson(settingsFile, fs);
       const fromFile = result.kind === 'ok' ? settingsFromFile(result.value, defaults) : null;
       if (result.kind === 'ok' && fromFile !== null) {
@@ -672,20 +745,19 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
     },
 
     createGroup: (input) =>
-      editGroups<GroupResult>((state) => {
+      changeGroups((state) => {
         const check = checkNewGroup(input, state.groups);
         if (!check.ok) return { result: check };
         state.groups.push({ id: randomUUID(), name: check.name });
-        return { result: { ok: true }, next: state };
+        return { next: state };
       }),
 
     createGroupWithMembers: (input, repos) =>
-      editGroups<GroupResult>((state) => {
+      changeGroups((state) => {
         const check = checkNewGroup(input, state.groups);
         if (!check.ok) return { result: check };
         const id = randomUUID();
         return {
-          result: { ok: true },
           next: {
             groups: [...state.groups, { id, name: check.name }],
             groupMembers: placeMembers(state.groupMembers, repos, id),
@@ -705,12 +777,9 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
       }),
 
     moveRepos: (repos, groupId) =>
-      editGroups((state) => {
+      changeGroups((state) => {
         if (groupId !== null && !hasGroup(state, groupId)) return { result: UNKNOWN_GROUP };
-        return {
-          result: { ok: true },
-          next: { groups: state.groups, groupMembers: placeMembers(state.groupMembers, repos, groupId) },
-        };
+        return { next: { groups: state.groups, groupMembers: placeMembers(state.groupMembers, repos, groupId) } };
       }),
 
     listFoldedSections() {
@@ -724,12 +793,15 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
         const next = [...new Set(keys)];
         // Checked inside the queue, as the other list caps are (ADR-0030 clause 1).
         if (next.length > SETTINGS_LIST_CAP) throw new SettingsListCapError();
-        if (JSON.stringify(next) !== JSON.stringify(foldedSections)) await write(copy(settings), groupState, next);
+        if (JSON.stringify(next) !== JSON.stringify(foldedSections)) {
+          await write(copy(settings), groupState, next);
+          lastChange = null;
+        }
         return [...foldedSections];
       }),
 
     renameGroup: (id, input) =>
-      editGroups((state) => {
+      editGroups<GroupResult>((state) => {
         const group = state.groups.find((candidate) => candidate.id === id);
         if (group === undefined) return { result: UNKNOWN_GROUP };
         const check = checkGroupName(input, state.groups, id);
@@ -739,10 +811,9 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
       }),
 
     deleteGroup: (id) =>
-      editGroups((state) => {
+      changeGroups((state) => {
         if (!hasGroup(state, id)) return { result: UNKNOWN_GROUP };
         return {
-          result: { ok: true },
           next: {
             groups: state.groups.filter((group) => group.id !== id),
             groupMembers: state.groupMembers.filter((member) => member.groupId !== id),
@@ -751,10 +822,10 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
       }),
 
     moveRepo: (realpath, originUrl, groupId) =>
-      editGroups((state) => {
+      changeGroups((state) => {
         if (groupId !== null && !hasGroup(state, groupId)) return { result: UNKNOWN_GROUP };
         const groupMembers = placeMembers(state.groupMembers, [{ realpath, originUrl }], groupId);
-        return { result: { ok: true }, next: { groups: state.groups, groupMembers } };
+        return { next: { groups: state.groups, groupMembers } };
       }),
 
     reconcileMemberships: (scan) =>
@@ -764,7 +835,21 @@ export function createSettingsStore(dirs: StoreDirs, fs: JsonFs = defaultJsonFs)
         const groupMembers = reconciledMembers(groupState.groupMembers, scan);
         if (groupMembers === null) return false;
         await write(copy(settings), { groups: structuredClone(groupState.groups), groupMembers });
+        lastChange = null;
         return true;
+      }),
+
+    undoGroupChange: (token) =>
+      // Inside the queue, so a change queued before the undo has already
+      // replaced or cleared `lastChange` by the time this checks it.
+      enqueue(async (): Promise<UndoGroupChangeResult> => {
+        const settings = loaded();
+        const change = lastChange;
+        if (change === null || change.token !== token || now() - change.at > GROUP_UNDO_MS) return STALE_UNDO;
+        const { groups, groupMembers, foldedSections: folded } = structuredClone(change.snapshot);
+        await write(copy(settings), { groups, groupMembers }, folded);
+        lastChange = null;
+        return { ok: true };
       }),
   };
 }

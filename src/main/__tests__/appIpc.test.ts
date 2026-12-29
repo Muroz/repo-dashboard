@@ -854,14 +854,15 @@ describe('the group channels (ADR-0040)', () => {
     const app = await launch(scanListing(repo, [], 'https://user:secret@github.com/acme/app.git'));
     const invoke = (channel: string, ...args: unknown[]) => app.handlers.get(channel)!({}, ...args);
 
-    await expect(invoke(IPC_CHANNELS.groupsCreate, 'Work')).resolves.toEqual({ ok: true });
+    const changed = { ok: true, changeToken: expect.any(String), undoMs: 10_000 };
+    await expect(invoke(IPC_CHANNELS.groupsCreate, 'Work')).resolves.toEqual(changed);
     const { groups } = (await invoke(IPC_CHANNELS.groupsList)) as { groups: { id: string }[] };
     const id = groups[0]!.id;
     await expect(invoke(IPC_CHANNELS.groupsMove, repo, id)).resolves.toEqual({ ok: false, error: 'unknown-repo' });
 
     app.startScan();
     await app.scan.idle();
-    await expect(invoke(IPC_CHANNELS.groupsMove, repo, id)).resolves.toEqual({ ok: true });
+    await expect(invoke(IPC_CHANNELS.groupsMove, repo, id)).resolves.toEqual(changed);
     expect(await invoke(IPC_CHANNELS.groupsList)).toEqual({
       groups: [{ id, name: 'Work' }],
       members: [{ realpath: repo, groupId: id }],
@@ -871,6 +872,16 @@ describe('the group channels (ADR-0040)', () => {
     ]);
     // settings:get sends the settings only, never stored realpaths or URLs.
     expect(app.getSettings()).not.toHaveProperty('groupMembers');
+  });
+
+  it('undo the newest group change through groups:undo', async () => {
+    const app = await launch(scanListing(path.join(base, 'app'), []));
+    const invoke = (channel: string, ...args: unknown[]) => app.handlers.get(channel)!({}, ...args);
+
+    const created = (await invoke(IPC_CHANNELS.groupsCreate, 'Work')) as { changeToken: string };
+    await expect(invoke(IPC_CHANNELS.groupsUndo, created.changeToken)).resolves.toEqual({ ok: true });
+    expect(app.settings.listGroups().groups).toEqual([]);
+    await expect(invoke(IPC_CHANNELS.groupsUndo, created.changeToken)).resolves.toEqual({ ok: false, error: 'STALE' });
   });
 
   it('move a membership to the repo a later scan finds at a new realpath with the same remote', async () => {

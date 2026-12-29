@@ -316,6 +316,11 @@ describe('preload groups bridge', () => {
       args: ['groups:createWithMembers', 'New', ['/code/a']],
     },
     {
+      method: 'undoGroupChange',
+      call: () => api.undoGroupChange('token-1'),
+      args: ['groups:undo', 'token-1'],
+    },
+    {
       method: 'setFoldedSections',
       call: () => api.setFoldedSections(['g1', 'ungrouped']),
       args: ['listPrefs:setFoldedSections', ['g1', 'ungrouped']],

@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { useState, type ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
+  GroupChangeResult,
   GroupList,
   GroupResult,
   GroupsApi,
@@ -687,7 +688,7 @@ describe('RepoCard', () => {
     const side = { id: 'g-side', name: 'A side project' };
     const entry = fx.cleanWithUpstream;
     const inGroup = (groupId: string): GroupList['members'] => [{ realpath: entry.id, groupId }];
-    const refuse = (error: 'unknown-group' | 'unknown-repo' | 'limit'): GroupResult => ({ ok: false, error });
+    const refuse = (error: 'unknown-group' | 'unknown-repo' | 'limit'): GroupChangeResult => ({ ok: false, error });
 
     const select = (repoName = text(screen.getByTestId('repo-card'), 'repo-name')) =>
       screen.getByRole<HTMLButtonElement>('combobox', { name: `Group for ${repoName}` });
@@ -725,12 +726,13 @@ describe('RepoCard', () => {
     ) {
       const stored: { list: GroupList } = { list: { groups, members } };
       const ok = async (): Promise<GroupResult> => ({ ok: true });
+      const changed = async (): Promise<GroupChangeResult> => ({ ok: true, changeToken: 'change', undoMs: 10_000 });
       const api = {
         listGroups: vi.fn(async () => stored.list),
-        createGroup: vi.fn(ok),
+        createGroup: vi.fn(changed),
         renameGroup: vi.fn(ok),
-        deleteGroup: vi.fn(ok),
-        moveRepoToGroup: vi.fn(async (_realpath: string, _groupId: string | null) => ok()),
+        deleteGroup: vi.fn(changed),
+        moveRepoToGroup: vi.fn(async (_realpath: string, _groupId: string | null) => changed()),
       } satisfies GroupsApi;
       renderWithOpeners(<Card api={api} remountOn={remountOn} />);
       await settle();
@@ -852,7 +854,7 @@ describe('RepoCard', () => {
 
     it('ignores a late failure of an earlier move', async () => {
       const { api } = await renderGrouped([work, side]);
-      let replyLate!: (result: GroupResult) => void;
+      let replyLate!: (result: GroupChangeResult) => void;
       api.moveRepoToGroup.mockReturnValueOnce(new Promise((resolve) => (replyLate = resolve)));
       await choose(side.name);
       await choose(work.name);

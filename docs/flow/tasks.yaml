@@ -9484,7 +9484,7 @@ tasks:
     risk: high
     estimate: M
   - id: T-170
-    status: todo
+    status: done
     title: Return a change token for each group move, new group and deletion, and
       undo only the newest one for 10 seconds
     description: "Make each repo move, bulk move, new group and group deletion in

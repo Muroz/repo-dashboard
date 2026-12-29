@@ -2,7 +2,7 @@
 
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { GroupList, GroupResult, GroupsApi } from '../../shared/types';
+import type { GroupChangeResult, GroupList, GroupResult, GroupsApi } from '../../shared/types';
 import { useGroups } from './useGroups';
 
 afterEach(() => {
@@ -11,17 +11,18 @@ afterEach(() => {
 });
 
 const WORK: GroupList = { groups: [{ id: 'g1', name: 'Work' }], members: [{ realpath: '/code/app', groupId: 'g1' }] };
-const UNKNOWN: GroupResult = { ok: false, error: 'unknown-group' };
+const UNKNOWN: GroupChangeResult = { ok: false, error: 'unknown-group' };
+const CHANGED: GroupChangeResult = { ok: true, changeToken: 'change', undoMs: 10_000 };
 
 /** A mocked bridge whose `listGroups` returns `served` at the time of the call. */
 function fakeApi(served: GroupList = WORK) {
   const state = { served };
   const api = {
     listGroups: vi.fn(async () => state.served),
-    createGroup: vi.fn(async (_name: string): Promise<GroupResult> => ({ ok: true })),
+    createGroup: vi.fn(async (_name: string): Promise<GroupChangeResult> => CHANGED),
     renameGroup: vi.fn(async (_id: string, _name: string): Promise<GroupResult> => ({ ok: true })),
-    deleteGroup: vi.fn(async (_id: string): Promise<GroupResult> => ({ ok: true })),
-    moveRepoToGroup: vi.fn(async (_realpath: string, _groupId: string | null): Promise<GroupResult> => ({ ok: true })),
+    deleteGroup: vi.fn(async (_id: string): Promise<GroupChangeResult> => CHANGED),
+    moveRepoToGroup: vi.fn(async (_realpath: string, _groupId: string | null): Promise<GroupChangeResult> => CHANGED),
   } satisfies GroupsApi;
   return { api, state };
 }
@@ -98,7 +99,7 @@ describe('useGroups', () => {
     await act(async () => {
       returned = await call(result.current);
     });
-    expect(returned).toEqual({ ok: true });
+    expect(returned).toEqual(change === 'renameGroup' ? { ok: true } : CHANGED);
     expect(api[change]).toHaveBeenCalledTimes(1);
     expect(api.listGroups).toHaveBeenCalledTimes(2);
     expect(result.current.groups).toEqual([]);
@@ -129,7 +130,7 @@ describe('useGroups', () => {
     expect(api.listGroups).toHaveBeenCalledTimes(2);
     expect(done).not.toHaveBeenCalled();
     await act(async () => next.resolve({ groups: [], members: [] }));
-    expect(done).toHaveBeenCalledWith({ ok: true });
+    expect(done).toHaveBeenCalledWith(CHANGED);
   });
 
   it('loads them again when asked', async () => {

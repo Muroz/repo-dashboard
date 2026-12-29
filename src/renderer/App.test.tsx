@@ -359,11 +359,11 @@ describe('App groups', () => {
       listGroups: async () => ({ groups: [...groups], members }),
       createGroup: async (name) => {
         groups.push({ id: 'g1', name });
-        return { ok: true };
+        return { ok: true, changeToken: 'create', undoMs: 10_000 };
       },
       moveRepoToGroup: async (realpath, groupId) => {
         members = groupId === null ? [] : [{ realpath, groupId }];
-        return { ok: true };
+        return { ok: true, changeToken: 'move', undoMs: 10_000 };
       },
     };
     render(<App api={new Proxy(api, { get: (target, name) => Reflect.get(answers, name) ?? Reflect.get(target, name) })} />);

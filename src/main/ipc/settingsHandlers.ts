@@ -7,10 +7,12 @@
 import { declaredSettingFields, declaredSettingValues, fitsSettingField } from '../../shared/pluginSettings';
 import {
   IPC_CHANNELS,
+  type GroupChangeResult,
   type GroupList,
   type GroupResult,
   type ListEditResult,
   type MoveGroupResult,
+  type UndoGroupChangeResult,
   type PluginDescribe,
   type PluginRecord,
   type PluginSettingResult,
@@ -21,9 +23,10 @@ import { SETTINGS_LIST_CAP, SettingsListCapError, type RepoRef, type SettingsSto
 import { MAX_ITEM_LENGTH, checkIgnorePattern } from '../scan/ignorePatterns';
 import type { ScannedRepo, ScannedRepos } from '../scannedRepos';
 
-const INVALID_NAME: GroupResult = { ok: false, error: 'invalid-name' };
+const INVALID_NAME = { ok: false, error: 'invalid-name' } as const;
 const UNKNOWN_GROUP = { ok: false, error: 'unknown-group' } as const;
-const UNKNOWN_REPO: GroupResult = { ok: false, error: 'unknown-repo' };
+const UNKNOWN_REPO = { ok: false, error: 'unknown-repo' } as const;
+const STALE_UNDO: UndoGroupChangeResult = { ok: false, error: 'STALE' };
 
 const LIST_FULL_MESSAGE = `The list holds at most ${SETTINGS_LIST_CAP} items.`;
 
@@ -226,7 +229,7 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
     return { groups, members: groupMembers.map(({ realpath, groupId }) => ({ realpath, groupId })) };
   });
 
-  ipcMain.handle(IPC_CHANNELS.groupsCreate, async (_event, name): Promise<GroupResult> =>
+  ipcMain.handle(IPC_CHANNELS.groupsCreate, async (_event, name): Promise<GroupChangeResult> =>
     typeof name === 'string' ? store().createGroup(name) : INVALID_NAME,
   );
 
@@ -236,11 +239,11 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
     return store().renameGroup(id, name);
   });
 
-  ipcMain.handle(IPC_CHANNELS.groupsDelete, async (_event, id): Promise<GroupResult> =>
+  ipcMain.handle(IPC_CHANNELS.groupsDelete, async (_event, id): Promise<GroupChangeResult> =>
     typeof id === 'string' ? store().deleteGroup(id) : UNKNOWN_GROUP,
   );
 
-  ipcMain.handle(IPC_CHANNELS.groupsMove, async (_event, realpath, groupId): Promise<GroupResult> => {
+  ipcMain.handle(IPC_CHANNELS.groupsMove, async (_event, realpath, groupId): Promise<GroupChangeResult> => {
     const repo = deps.scannedRepos.get(realpath);
     if (typeof realpath !== 'string' || repo === undefined) return UNKNOWN_REPO;
     if (typeof groupId !== 'string' && groupId !== null) return UNKNOWN_GROUP;
@@ -266,19 +269,25 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
     return refs;
   };
 
-  ipcMain.handle(IPC_CHANNELS.groupsMoveMany, async (_event, realpaths, groupId): Promise<GroupResult> => {
+  ipcMain.handle(IPC_CHANNELS.groupsMoveMany, async (_event, realpaths, groupId): Promise<GroupChangeResult> => {
     const refs = scannedRefs(realpaths);
     if (refs === null) return UNKNOWN_REPO;
     if (typeof groupId !== 'string' && groupId !== null) return UNKNOWN_GROUP;
     return store().moveRepos(refs, groupId);
   });
 
-  ipcMain.handle(IPC_CHANNELS.groupsCreateWithMembers, async (_event, name, realpaths): Promise<GroupResult> => {
+  ipcMain.handle(IPC_CHANNELS.groupsCreateWithMembers, async (_event, name, realpaths): Promise<GroupChangeResult> => {
     const refs = scannedRefs(realpaths);
     if (refs === null) return UNKNOWN_REPO;
     if (typeof name !== 'string') return INVALID_NAME;
     return store().createGroupWithMembers(name, refs);
   });
+
+  // The store decides whether the token is still the newest; a token that is
+  // not text can't match one, so it gets the same answer without a queue turn.
+  ipcMain.handle(IPC_CHANNELS.groupsUndo, async (_event, token): Promise<UndoGroupChangeResult> =>
+    typeof token === 'string' ? store().undoGroupChange(token) : STALE_UNDO,
+  );
 
   ipcMain.handle(IPC_CHANNELS.listPrefsSetFoldedSections, async (_event, keys): Promise<ListEditResult> => {
     if (!Array.isArray(keys) || !keys.every((key) => typeof key === 'string')) {

@@ -164,6 +164,9 @@ const api: RepoDashboardApi = {
   createGroupWithMembers(name, realpaths) {
     return ipcRenderer.invoke(IPC_CHANNELS.groupsCreateWithMembers, name, realpaths);
   },
+  undoGroupChange(changeToken) {
+    return ipcRenderer.invoke(IPC_CHANNELS.groupsUndo, changeToken);
+  },
   setFoldedSections(keys) {
     return ipcRenderer.invoke(IPC_CHANNELS.listPrefsSetFoldedSections, keys);
   },

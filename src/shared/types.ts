@@ -1048,6 +1048,26 @@ export type GroupResult =
   | { ok: true }
   | { ok: false; error: 'invalid-name' | 'duplicate-name' | 'unknown-group' | 'unknown-repo' | 'limit' };
 
+/**
+ * The result of a group change you can undo: a repo move, a bulk move, a new
+ * group or a deletion (ADR-0065 clause 5). On success, `changeToken` names
+ * this change for `undoGroupChange`, and `undoMs` is how long, in
+ * milliseconds, main accepts that undo. A success that changed nothing has
+ * `changeToken: null` and `undoMs: 0`, offers no undo, and leaves the token
+ * of the change before it undoable. The failures are those of `GroupResult`.
+ */
+export type GroupChangeResult =
+  | { ok: true; changeToken: string | null; undoMs: number }
+  | Extract<GroupResult, { ok: false }>;
+
+/**
+ * The result of `undoGroupChange`. `STALE` means main restored nothing: the
+ * token is not text or not the newest change's, its undo time has passed, a
+ * rename, reorder, fold change or scan reconciliation wrote groups after it,
+ * or it was already used.
+ */
+export type UndoGroupChangeResult = { ok: true } | { ok: false; error: 'STALE' };
+
 /** Which way `groups:reorder` moves a group in the stored order. */
 export type GroupDirection = 'up' | 'down';
 
@@ -1255,15 +1275,15 @@ export const IPC_CHANNELS = {
   worktreeCancelDetails: 'worktree:cancelDetails',
   /** Renderer to main, invoke. Resolves to a `GroupList`. */
   groupsList: 'groups:list',
-  /** Renderer to main, invoke. Takes a name; resolves to a `GroupResult`. */
+  /** Renderer to main, invoke. Takes a name; resolves to a `GroupChangeResult`. */
   groupsCreate: 'groups:create',
   /** Renderer to main, invoke. Takes a group id and a name; resolves to a `GroupResult`. */
   groupsRename: 'groups:rename',
-  /** Renderer to main, invoke. Takes a group id; resolves to a `GroupResult`. */
+  /** Renderer to main, invoke. Takes a group id; resolves to a `GroupChangeResult`. */
   groupsDelete: 'groups:delete',
   /**
    * Renderer to main, invoke. Takes a repo's realpath and a group id, or
-   * `null` for Ungrouped; resolves to a `GroupResult`. Main reads the repo's
+   * `null` for Ungrouped; resolves to a `GroupChangeResult`. Main reads the repo's
    * remote from its own scan results.
    */
   groupsMove: 'groups:move',
@@ -1274,17 +1294,22 @@ export const IPC_CHANNELS = {
   groupsReorder: 'groups:reorder',
   /**
    * Renderer to main, invoke. Takes a list of repo realpaths and a group id,
-   * or `null` for Ungrouped; resolves to a `GroupResult`. Main moves none of
+   * or `null` for Ungrouped; resolves to a `GroupChangeResult`. Main moves none of
    * them unless every realpath is in its scan results, and reads each repo's
    * remote from there.
    */
   groupsMoveMany: 'groups:moveMany',
   /**
    * Renderer to main, invoke. Takes a name and a list of repo realpaths;
-   * resolves to a `GroupResult`. Main checks the realpaths as `groups:moveMany`
+   * resolves to a `GroupChangeResult`. Main checks the realpaths as `groups:moveMany`
    * does, then adds the group and its members in one write.
    */
   groupsCreateWithMembers: 'groups:createWithMembers',
+  /**
+   * Renderer to main, invoke. Takes a `changeToken` from a `GroupChangeResult`;
+   * resolves to an `UndoGroupChangeResult`.
+   */
+  groupsUndo: 'groups:undo',
   /**
    * Renderer to main, invoke. Takes a list of folded section keys, each a
    * group id or `UNGROUPED_FOLD_KEY`; resolves to a `ListEditResult` with the saved keys.
@@ -1542,18 +1567,20 @@ export interface RepoDashboardApi {
   /** Stops a running `getWorktreeDetails` for the same worktree. */
   cancelWorktreeDetails(ref: WorktreeRef): Promise<void>;
   listGroups(): Promise<GroupList>;
-  createGroup(name: string): Promise<GroupResult>;
+  createGroup(name: string): Promise<GroupChangeResult>;
   renameGroup(id: string, name: string): Promise<GroupResult>;
   /** Deletes the group; its repos become Ungrouped. */
-  deleteGroup(id: string): Promise<GroupResult>;
+  deleteGroup(id: string): Promise<GroupChangeResult>;
   /** Moves a repo, named by its entry `id`, into a group, or to Ungrouped with `null`. */
-  moveRepoToGroup(realpath: string, groupId: string | null): Promise<GroupResult>;
+  moveRepoToGroup(realpath: string, groupId: string | null): Promise<GroupChangeResult>;
   /** Swaps a group with its neighbour in the section order. */
   moveGroup(id: string, direction: GroupDirection): Promise<MoveGroupResult>;
   /** Moves repos, named by their entry ids, into a group, or to Ungrouped with `null`. */
-  moveRepos(realpaths: string[], groupId: string | null): Promise<GroupResult>;
+  moveRepos(realpaths: string[], groupId: string | null): Promise<GroupChangeResult>;
   /** Adds a group at the end of the order with these repos as its members. */
-  createGroupWithMembers(name: string, realpaths: string[]): Promise<GroupResult>;
+  createGroupWithMembers(name: string, realpaths: string[]): Promise<GroupChangeResult>;
+  /** Undoes the newest repo move, new group or deletion, named by its `changeToken`. */
+  undoGroupChange(changeToken: string): Promise<UndoGroupChangeResult>;
   /** Saves the folded section keys, each a group id or `UNGROUPED_FOLD_KEY`. */
   setFoldedSections(keys: string[]): Promise<ListEditResult>;
   /** Opens the web page of a repo, named by its entry `id`, in the default browser. */

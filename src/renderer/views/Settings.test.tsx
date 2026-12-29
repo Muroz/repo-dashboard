@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
+  GroupChangeResult,
   GroupList,
   GroupResult,
   GroupsApi,
@@ -44,6 +45,7 @@ import { useGroups } from '../hooks/useGroups';
 import { SettingsView, type SettingsViewProps } from './Settings';
 
 const DEFAULTS = ['node_modules', 'dist'];
+const CHANGED: GroupChangeResult = { ok: true, changeToken: 'change', undoMs: 10_000 };
 
 type Api = SettingsApi & GroupsApi;
 
@@ -152,19 +154,19 @@ function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [],
   };
   const api = {
     listGroups: vi.fn(async (): Promise<GroupList> => ({ groups: saved.groups, members: [] })),
-    createGroup: vi.fn(async (name: string): Promise<GroupResult> => {
+    createGroup: vi.fn(async (name: string): Promise<GroupChangeResult> => {
       saved.groups = [...saved.groups, { id: `new-${name}`, name }];
-      return { ok: true };
+      return CHANGED;
     }),
     renameGroup: vi.fn(async (id: string, name: string): Promise<GroupResult> => {
       saved.groups = saved.groups.map((group) => (group.id === id ? { id, name } : group));
       return { ok: true };
     }),
-    deleteGroup: vi.fn(async (id: string): Promise<GroupResult> => {
+    deleteGroup: vi.fn(async (id: string): Promise<GroupChangeResult> => {
       saved.groups = saved.groups.filter((group) => group.id !== id);
-      return { ok: true };
+      return CHANGED;
     }),
-    moveRepoToGroup: vi.fn(async (): Promise<GroupResult> => ({ ok: true })),
+    moveRepoToGroup: vi.fn(async (): Promise<GroupChangeResult> => CHANGED),
     getTheme: vi.fn(async () => saved.theme),
     setTheme: vi.fn(async (theme: Theme) => (saved.theme = theme)),
     getFetchOnRefresh: vi.fn(async () => saved.fetchOnRefresh),
@@ -519,13 +521,13 @@ describe('Settings view', () => {
 
     it('ignores a second click while the first change runs', async () => {
       const { api } = await withGroups(WORK, SIDE);
-      let resolve!: (result: GroupResult) => void;
+      let resolve!: (result: GroupChangeResult) => void;
       api.deleteGroup.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
       await click('Delete Side');
       await click('Delete Side');
       expect(api.deleteGroup).toHaveBeenCalledTimes(1);
 
-      await act(async () => resolve({ ok: true }));
+      await act(async () => resolve(CHANGED));
       await click('Delete Side');
       expect(api.deleteGroup).toHaveBeenCalledTimes(2);
     });
