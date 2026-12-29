@@ -28,6 +28,7 @@ import { TermLabel } from '../TermLabel';
 import { WorktreeSection } from '../WorktreeSection';
 import { termLookStyle } from '../termLook';
 import { homeDirFromDisplayPath } from './format';
+import { groupIdOf, groupOption, groupOptions, NEW_GROUP_OPTION, UNGROUPED_OPTION } from './groupOptions';
 import { useOpenRepoPage } from './repoPageNav';
 import { UpstreamPill } from './UpstreamPill';
 
@@ -125,7 +126,8 @@ export interface RepoCardProps {
  * saves through `NotesProvider`. Its Update button calls the one from
  * `FastForwardProvider`, only after a confirmation. Its web page link and count
  * buttons call the ones from `RepoPageProvider`, only when clicked. Its Group
- * select moves the repo through `GroupsProvider`. Its plugin slot reads the
+ * select moves the repo through `GroupsProvider`, or asks it to open the
+ * Move to group dialog, which does the same. Its plugin slot reads the
  * plugin store and opens plugin pages through `PluginCardProvider`, only when
  * an action or a listed page is clicked. Its Jobs control shows how many job
  * records the jobs store holds for the repo and opens the repo page's Jobs tab
@@ -229,23 +231,17 @@ export function RepoCard({ entry, now }: RepoCardProps) {
   );
 }
 
-// Radix rejects an empty option value. Every group's option value starts with
-// `GROUP_OPTION_PREFIX`, so none can match this one. Only the dropdown sees it:
-// a move to Ungrouped sends `null` (ADR-0045 clause 8).
-const UNGROUPED_OPTION = ':ungrouped';
-
-// The prefix keeps the value non-empty for a group whose id is empty, which a
-// hand-edited settings file can hold.
-const GROUP_OPTION_PREFIX = 'group:';
-
-const groupOption = (groupId: string) => `${GROUP_OPTION_PREFIX}${groupId}`;
-
 /**
  * Always shows the stored group, so a refused move leaves the old choice showing.
- * The user writes group names, so render them as plain text, never as HTML (ADR-0040 clause 10).
+ * "New group…" opens the Move to group dialog for this repo alone and moves
+ * nothing until the dialog's call succeeds. `GroupsProvider` renders that
+ * dialog through a portal, so the card keeps its height, and a remount of the
+ * card keeps the dialog open. The list always holds "New group…", so the
+ * select stays enabled with no groups. The user writes group names, so render
+ * them as plain text, never as HTML (ADR-0040 clause 10).
  */
 function GroupSelect({ realpath, repoName }: { realpath: string; repoName: string }) {
-  const { groups, groupIds, move } = useRepoGroups();
+  const { groups, groupIds, move, openMoveDialog } = useRepoGroups();
   const groupId = groupIds.get(realpath);
   return (
     <label {...stylex.props(styles.groupLabel)}>
@@ -254,14 +250,10 @@ function GroupSelect({ realpath, repoName }: { realpath: string; repoName: strin
         <Select
           label={`Group for ${repoName}`}
           value={groupId === undefined ? UNGROUPED_OPTION : groupOption(groupId)}
-          options={[
-            { value: UNGROUPED_OPTION, label: 'Ungrouped' },
-            ...groups.map((group) => ({ value: groupOption(group.id), label: group.name })),
-          ]}
+          options={groupOptions(groups)}
           onChange={(value) =>
-            move(realpath, value === UNGROUPED_OPTION ? null : value.slice(GROUP_OPTION_PREFIX.length), repoName)
+            value === NEW_GROUP_OPTION ? openMoveDialog([{ realpath }]) : move(realpath, groupIdOf(value), repoName)
           }
-          disabled={groups.length === 0}
         />
       </span>
     </label>

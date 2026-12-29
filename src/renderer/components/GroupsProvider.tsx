@@ -1,13 +1,14 @@
-// This provider gives each repo card's Group select and the Settings groups
-// editor their group data and calls. It also holds the Undo message for the
-// newest group change. A failed move's
-// message lives here, not in the card: the reload after it can put the card in
+// This provider gives each repo card's Group select, the Move to group dialog
+// and the Settings groups editor their group data and calls. It also holds the Undo message for the
+// newest group change. A failed move's message and the Move to group dialog
+// live here, not in the card: the reload after a change can put the card in
 // another section, which remounts it.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { GroupChangeResult, GroupList, GroupResult } from '../../shared/types';
 import type { GroupsState } from '../hooks/useGroups';
 import { selectGroupIds, selectShownGroups } from '../selectors/repoList';
+import { MoveToGroupDialog, type RepoRef } from './MoveToGroupDialog';
 
 const FAILED_MESSAGE = 'Could not change the group.';
 
@@ -31,11 +32,15 @@ interface RepoGroups {
   /** `repoName` goes in the Undo message's text. */
   move(realpath: string, groupId: string | null, repoName: string): void;
   clearError(realpath: string): void;
+  /** Loads the groups again. Resolves once the load settles, and never rejects. */
+  reload(): Promise<void>;
   // Each of these shows the Undo message when main returns a change token.
   moveRepos(realpaths: string[], groupId: string | null): Promise<GroupChangeResult>;
   createGroup(name: string): Promise<GroupChangeResult>;
   createGroupWithMembers(name: string, realpaths: string[]): Promise<GroupChangeResult>;
   deleteGroup(id: string): Promise<GroupChangeResult>;
+  /** Opens the one Move to group dialog for these repos. */
+  openMoveDialog(repos: readonly RepoRef[]): void;
 }
 
 const GroupsContext = createContext<RepoGroups>({
@@ -44,10 +49,12 @@ const GroupsContext = createContext<RepoGroups>({
   errors: new Map(),
   move: () => {},
   clearError: () => {},
+  reload: async () => {},
   moveRepos: missingProvider,
   createGroup: missingProvider,
   createGroupWithMembers: missingProvider,
   deleteGroup: missingProvider,
+  openMoveDialog: () => {},
 });
 
 export const useRepoGroups = () => useContext(GroupsContext);
@@ -80,6 +87,7 @@ export interface GroupsProviderProps {
     GroupsState,
     | 'groups'
     | 'members'
+    | 'reload'
     | 'moveRepoToGroup'
     | 'moveRepos'
     | 'createGroup'
@@ -100,6 +108,7 @@ export function GroupsProvider({ value, children }: GroupsProviderProps) {
   const {
     groups,
     members,
+    reload,
     moveRepoToGroup,
     moveRepos: moveReposCall,
     createGroup: createGroupCall,
@@ -250,6 +259,16 @@ export function GroupsProvider({ value, children }: GroupsProviderProps) {
     [deleteGroupCall, groupName, startChange, showUndo],
   );
 
+  const [moveDialog, setMoveDialog] = useState<{ repos: readonly RepoRef[]; open: boolean }>({
+    repos: [],
+    open: false,
+  });
+  const openMoveDialog = useCallback((repos: readonly RepoRef[]) => setMoveDialog({ repos, open: true }), []);
+  const onMoveDialogOpenChange = useCallback(
+    (open: boolean) => setMoveDialog((current) => ({ ...current, open })),
+    [],
+  );
+
   const context = useMemo<RepoGroups>(
     () => ({
       groups: selectShownGroups(groups),
@@ -257,17 +276,34 @@ export function GroupsProvider({ value, children }: GroupsProviderProps) {
       errors,
       move,
       clearError: (realpath) => setError(realpath, null),
+      reload,
       moveRepos,
       createGroup,
       createGroupWithMembers,
       deleteGroup,
+      openMoveDialog,
     }),
-    [groups, members, errors, move, setError, moveRepos, createGroup, createGroupWithMembers, deleteGroup],
+    [
+      groups,
+      members,
+      errors,
+      move,
+      setError,
+      reload,
+      moveRepos,
+      createGroup,
+      createGroupWithMembers,
+      deleteGroup,
+      openMoveDialog,
+    ],
   );
   const undoContext = useMemo(() => ({ undo, undoLast }), [undo, undoLast]);
   return (
     <GroupsContext.Provider value={context}>
-      <UndoContext.Provider value={undoContext}>{children}</UndoContext.Provider>
+      <UndoContext.Provider value={undoContext}>
+        {children}
+        <MoveToGroupDialog repos={moveDialog.repos} open={moveDialog.open} onOpenChange={onMoveDialogOpenChange} />
+      </UndoContext.Provider>
     </GroupsContext.Provider>
   );
 }

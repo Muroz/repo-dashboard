@@ -686,6 +686,7 @@ describe('RepoCard', () => {
   describe('the Group select', () => {
     const work = { id: 'g-work', name: 'Work' };
     const side = { id: 'g-side', name: 'A side project' };
+    const NEW_GROUP = 'New group…';
     const entry = fx.cleanWithUpstream;
     const inGroup = (groupId: string): GroupList['members'] => [{ realpath: entry.id, groupId }];
     const refuse = (error: 'unknown-group' | 'unknown-repo' | 'limit'): GroupChangeResult => ({ ok: false, error });
@@ -707,22 +708,38 @@ describe('RepoCard', () => {
     /** Takes the rendered card out of the page. Each `Card` render sets it. */
     let removeCard = () => {};
 
-    function Card({ api, remountOn }: { api: GroupsApi; remountOn: 'never' | 'groups' }) {
+    function Card({
+      api,
+      remountOn,
+      entries,
+    }: {
+      api: GroupsApi;
+      remountOn: 'never' | 'groups';
+      entries: RepoEntry[];
+    }) {
       const groups = useGroups(api);
       const [removed, setRemoved] = useState(false);
       removeCard = () => setRemoved(true);
       return (
         <GroupsProvider value={groups}>
-          {!removed && <RepoCard key={remountOn === 'groups' ? groups.groups.length : 0} entry={entry} now={fx.NOW} />}
+          {!removed &&
+            entries.map((shown) => (
+              <RepoCard
+                key={`${shown.id}:${remountOn === 'groups' ? groups.groups.length : 0}`}
+                entry={shown}
+                now={fx.NOW}
+              />
+            ))}
         </GroupsProvider>
       );
     }
 
-    /** Renders a card over the real groups hook. `stored.list` is what main holds. */
+    /** Renders cards over the real groups hook. `stored.list` is what main holds. */
     async function renderGrouped(
       groups: GroupList['groups'],
       members: GroupList['members'] = [],
       remountOn: 'never' | 'groups' = 'never',
+      entries: RepoEntry[] = [entry],
     ) {
       const stored: { list: GroupList } = { list: { groups, members } };
       const ok = async (): Promise<GroupResult> => ({ ok: true });
@@ -737,19 +754,19 @@ describe('RepoCard', () => {
         createGroupWithMembers: vi.fn(changed),
         undoGroupChange: vi.fn(async () => ({ ok: true as const })),
       } satisfies GroupsApi;
-      renderWithOpeners(<Card api={api} remountOn={remountOn} />);
+      renderWithOpeners(<Card api={api} remountOn={remountOn} entries={entries} />);
       await settle();
       return { api, stored };
     }
 
-    it('lists Ungrouped, then every group in stored order', async () => {
+    it('lists Ungrouped, then every group in stored order, then New group…', async () => {
       await renderGrouped([work, side]);
-      expect(await optionNames()).toEqual(['Ungrouped', 'Work', 'A side project']);
+      expect(await optionNames()).toEqual(['Ungrouped', 'Work', 'A side project', NEW_GROUP]);
     });
 
     it("leaves out a stored group that has Ungrouped's own id, as the list does", async () => {
       await renderGrouped([{ id: UNGROUPED_ID, name: 'Clash' }, work], inGroup(UNGROUPED_ID));
-      expect(await optionNames()).toEqual(['Ungrouped', 'Work']);
+      expect(await optionNames()).toEqual(['Ungrouped', 'Work', NEW_GROUP]);
       expect(shownGroup()).toBe('Ungrouped');
     });
 
@@ -769,13 +786,14 @@ describe('RepoCard', () => {
       expect(shownGroup()).toBe(expected);
     });
 
-    it('is disabled with no groups and enabled with one', async () => {
-      await renderGrouped([]);
-      expect(select().disabled).toBe(true);
-      expect(shownGroup()).toBe('Ungrouped');
-      cleanup();
-      await renderGrouped([work]);
+    it.each([
+      ['no groups', [], ['Ungrouped', NEW_GROUP]],
+      ['one group', [work], ['Ungrouped', 'Work', NEW_GROUP]],
+    ])('is enabled with %s', async (_name, groups, options) => {
+      await renderGrouped(groups);
       expect(select().disabled).toBe(false);
+      expect(shownGroup()).toBe('Ungrouped');
+      expect(await optionNames()).toEqual(options);
     });
 
     it.each([
@@ -821,7 +839,7 @@ describe('RepoCard', () => {
       );
       expect(api.listGroups).toHaveBeenCalledTimes(2);
       expect(shownGroup()).toBe('Work');
-      expect(await optionNames()).toEqual(['Ungrouped', 'Work']);
+      expect(await optionNames()).toEqual(['Ungrouped', 'Work', NEW_GROUP]);
     });
 
     it('keeps the message when the reload remounts the card in another section', async () => {
@@ -829,7 +847,7 @@ describe('RepoCard', () => {
       api.moveRepoToGroup.mockResolvedValueOnce(refuse('unknown-group'));
       stored.list = { groups: [], members: [] };
       await choose(work.name);
-      expect(select().disabled).toBe(true);
+      expect(await optionNames()).toEqual(['Ungrouped', NEW_GROUP]);
       expect(alertText()).toBe('That group no longer exists.');
     });
 
@@ -894,9 +912,129 @@ describe('RepoCard', () => {
       expect(document.querySelector('img')).toBeNull();
     });
 
-    it.each([fx.loading, fx.failed])('is on a card with no details: $status', (shown) => {
-      renderCard(shown);
-      expect(select().disabled).toBe(true);
+    describe('its New group… item', () => {
+      const other = fx.dirty;
+      // The open dialog hides the rest of the page from role queries.
+      const shownBehindDialog = (repoName = entry.name) =>
+        screen.getByRole('combobox', { name: `Group for ${repoName}`, hidden: true }).textContent;
+      const dialog = () => screen.queryByRole('dialog');
+      const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole('button', { name })));
+      const typeName = (name: string) =>
+        fireEvent.change(screen.getByRole('textbox', { name: 'New group' }), { target: { value: name } });
+      const moveCalls = (api: Awaited<ReturnType<typeof renderGrouped>>['api']) => [
+        ...api.moveRepoToGroup.mock.calls,
+        ...api.moveRepos.mock.calls,
+        ...api.createGroupWithMembers.mock.calls,
+      ];
+
+      it("opens the Move to group dialog for this card's repo only, and moves nothing", async () => {
+        const { api } = await renderGrouped([work, side], inGroup(work.id), 'never', [entry, other]);
+        await chooseOption(select(entry.name), NEW_GROUP);
+        expect(screen.getByRole('dialog', { name: 'Move 1 repo to a group' })).not.toBeNull();
+        expect(moveCalls(api)).toEqual([]);
+        expect(shownBehindDialog()).toBe('Work');
+
+        typeName('Clients');
+        await press('Create and move');
+        expect(api.createGroupWithMembers.mock.calls).toEqual([['Clients', [entry.id]]]);
+        expect(api.moveRepos).not.toHaveBeenCalled();
+        expect(api.moveRepoToGroup).not.toHaveBeenCalled();
+      });
+
+      it("moves only this card's repo to the group picked in the dialog", async () => {
+        const { api } = await renderGrouped([work, side], [], 'never', [entry, other]);
+        await chooseOption(select(other.name), NEW_GROUP);
+        fireEvent.click(screen.getByRole('radio', { name: side.name }));
+        await press('Move');
+        expect(api.moveRepos.mock.calls).toEqual([[[other.id], side.id]]);
+        expect(api.moveRepoToGroup).not.toHaveBeenCalled();
+      });
+
+      // The page has one dialog, so each opening must replace the repos of the last.
+      it.each([
+        ['Cancel', () => press('Cancel')],
+        ['Escape', () => act(async () => void fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' }))],
+        [
+          'a move main accepts',
+          async () => {
+            fireEvent.click(screen.getByRole('radio', { name: work.name }));
+            await press('Move');
+          },
+        ],
+      ])('moves only the second card\'s repo after the first card\'s dialog closes on %s', async (_name, close) => {
+        const { api } = await renderGrouped([work, side], [], 'never', [entry, other]);
+        await chooseOption(select(entry.name), NEW_GROUP);
+        await close();
+        expect(dialog()).toBeNull();
+        api.moveRepos.mockClear();
+
+        await chooseOption(select(other.name), NEW_GROUP);
+        expect(screen.getByRole('dialog', { name: 'Move 1 repo to a group' })).not.toBeNull();
+        fireEvent.click(screen.getByRole('radio', { name: side.name }));
+        await press('Move');
+        expect(api.moveRepos.mock.calls).toEqual([[[other.id], side.id]]);
+      });
+
+      it('keeps the stored group until the dialog succeeds, then shows the new one', async () => {
+        const { api, stored } = await renderGrouped([work], inGroup(work.id));
+        let reply!: (result: GroupChangeResult) => void;
+        api.createGroupWithMembers.mockReturnValueOnce(new Promise((resolve) => (reply = resolve)));
+        await choose(NEW_GROUP);
+        typeName('Clients');
+        await press('Create and move');
+        expect(shownBehindDialog()).toBe('Work');
+        expect(dialog()).not.toBeNull();
+
+        const clients = { id: 'g-clients', name: 'Clients' };
+        stored.list = { groups: [work, clients], members: inGroup(clients.id) };
+        await act(async () => reply({ ok: true, changeToken: 'change', undoMs: 10_000 }));
+        expect(dialog()).toBeNull();
+        expect(shownGroup()).toBe('Clients');
+      });
+
+      it('opens the dialog from a card when no groups are stored, and creates the first group', async () => {
+        const { api } = await renderGrouped([]);
+        await choose(NEW_GROUP);
+        expect(screen.getByRole('dialog', { name: 'Move 1 repo to a group' })).not.toBeNull();
+        typeName('Clients');
+        await press('Create and move');
+        expect(api.createGroupWithMembers.mock.calls).toEqual([['Clients', [entry.id]]]);
+      });
+
+      it.each([
+        ['Move', 'moveRepos', 'unknown-group', 'That group no longer exists.'],
+        ['Create and move', 'createGroupWithMembers', 'unknown-repo', 'A repo is no longer in the scan.'],
+      ] as const)(
+        'keeps the dialog and its message when the reload after a refused %s remounts the card',
+        async (button, call, error, message) => {
+          const { api, stored } = await renderGrouped([work], [], 'groups');
+          await choose(NEW_GROUP);
+          const card = screen.getByTestId('repo-card');
+          if (call === 'moveRepos') fireEvent.click(screen.getByRole('radio', { name: work.name }));
+          else typeName('Clients');
+          api[call].mockResolvedValueOnce(refuse(error));
+          stored.list = { groups: [], members: [] };
+          await press(button);
+          // The reload dropped the only group, so the card's key changed.
+          expect(document.body.contains(card)).toBe(false);
+          expect(dialog()).not.toBeNull();
+          expect(within(dialog()!).getByTestId('move-error').textContent).toBe(message);
+        },
+      );
+
+      it('keeps the stored group when the dialog is cancelled', async () => {
+        const { api } = await renderGrouped([work, side], inGroup(work.id));
+        await choose(NEW_GROUP);
+        await press('Cancel');
+        expect(dialog()).toBeNull();
+        expect(shownGroup()).toBe('Work');
+        expect(moveCalls(api)).toEqual([]);
+      });
+    });
+
+    it.each([fx.loading, fx.failed])('is enabled on a card with no details: $status', async (shown) => {
+      await renderGrouped([work], [], 'never', [shown]);
+      expect(select(shown.name).disabled).toBe(false);
     });
   });
 

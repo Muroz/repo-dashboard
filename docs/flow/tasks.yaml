@@ -9651,7 +9651,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-173
-    status: todo
+    status: done
     title: Move to group dialog with Ungrouped, every group and a New group field,
       also opened from New group… in the card's Group list
     description: Add `src/renderer/components/MoveToGroupDialog.tsx`, which gets a
