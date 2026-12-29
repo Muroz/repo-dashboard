@@ -10,6 +10,8 @@ import { FolderErrorList } from './FolderErrors';
 import { ListToolbar } from './ListToolbar';
 import { RepoListEmptyState, type RepoListEmptyStateProps } from './RepoListEmptyState';
 import { RepoCard } from './repoCard/RepoCard';
+import { SelectionBar } from './SelectionBar';
+import { useRepoGroups } from './GroupsProvider';
 import { SkeletonRows } from './skeletons/SkeletonRows';
 import { TypeFilter } from './TypeFilter';
 
@@ -141,12 +143,31 @@ function WaitingLine({ count, onOpenJobs }: { count: number; onOpenJobs(): void 
   );
 }
 
-function Cards({ entries, label }: { entries: readonly RepoEntry[]; label: string }) {
+/** Select mode's checked repos, by realpath. Components take `null` while select mode is off. */
+interface Selection {
+  checked: ReadonlySet<string>;
+  setChecked(realpath: string, checked: boolean): void;
+}
+
+function Cards({
+  entries,
+  label,
+  selection,
+}: {
+  entries: readonly RepoEntry[];
+  label: string;
+  selection: Selection | null;
+}) {
   return (
     <ul aria-label={label} {...stylex.props(styles.list)}>
       {entries.map((entry) => (
         <li key={entry.id} data-testid="repo-entry" {...stylex.props(styles.entry)}>
-          <RepoCard entry={entry} />
+          <RepoCard
+            entry={entry}
+            selectable={selection !== null}
+            checked={selection?.checked.has(entry.id) ?? false}
+            onCheckedChange={(checked) => selection?.setChecked(entry.id, checked)}
+          />
         </li>
       ))}
     </ul>
@@ -161,10 +182,12 @@ function GroupSection({
   section,
   open,
   onToggle,
+  selection,
 }: {
   section: RepoSection;
   open: boolean;
   onToggle(open: boolean): void;
+  selection: Selection | null;
 }) {
   const label = `${section.name} (${section.entries.length})`;
   return (
@@ -179,7 +202,7 @@ function GroupSection({
         {section.entries.length === 0 ? (
           <p {...stylex.props(styles.noRepos)}>No repos</p>
         ) : (
-          <Cards entries={section.entries} label={section.name} />
+          <Cards entries={section.entries} label={section.name} selection={selection} />
         )}
       </Disclosure>
     </li>
@@ -300,6 +323,39 @@ export function RepoList({
       return next;
     });
 
+  const { openMoveDialog } = useRepoGroups();
+  const [selectMode, setSelectMode] = useState(false);
+  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    // Prune against every listed entry, not the sections, so a repo the search
+    // or a filter hides stays checked and counted.
+    const live = new Set(entries.map((entry) => entry.id));
+    setChecked((current) =>
+      [...current].every((id) => live.has(id)) ? current : new Set([...current].filter((id) => live.has(id))),
+    );
+  }, [entries]);
+  const stopSelect = () => {
+    setSelectMode(false);
+    setChecked(new Set());
+  };
+  const selection: Selection | null = selectMode
+    ? {
+        checked,
+        setChecked: (realpath, on) =>
+          setChecked((current) => {
+            const next = new Set(current);
+            if (on) next.add(realpath);
+            else next.delete(realpath);
+            return next;
+          }),
+      }
+    : null;
+  const moveChecked = () =>
+    openMoveDialog(
+      entries.filter((entry) => checked.has(entry.id)).map((entry) => ({ realpath: entry.id })),
+      stopSelect,
+    );
+
   const view = selectListView({ entries: foundEntries, rootErrors, finishedRoots });
   if (view !== 'list') {
     // The add-root prompt replaces the missing-root errors, so no root error
@@ -340,6 +396,8 @@ export function RepoList({
         onPrefsChange={onPrefsChange}
         shown={shown}
         total={entries.length}
+        selectMode={selectMode}
+        onToggleSelect={() => (selectMode ? stopSelect() : setSelectMode(true))}
       />
       <TypeFilter
         lastFinishedScanRepos={lastFinishedScanRepos}
@@ -349,7 +407,7 @@ export function RepoList({
       {finding || !held.loaded ? (
         <SkeletonRows rows={FINDING_ROWS} label="Finding repositories" />
       ) : !sections[0]!.header ? (
-        <Cards entries={sections[0]!.entries} label="Repositories" />
+        <Cards entries={sections[0]!.entries} label="Repositories" selection={selection} />
       ) : (
         <ul aria-label="Repositories" {...stylex.props(styles.sections)}>
           {sections.map((section) => (
@@ -358,10 +416,12 @@ export function RepoList({
               section={section}
               open={!collapsed.has(section.id)}
               onToggle={(open) => setOpen(section.id, open)}
+              selection={selection}
             />
           ))}
         </ul>
       )}
+      {selectMode && <SelectionBar count={checked.size} onMove={moveChecked} onCancel={stopSelect} />}
     </section>
   );
 }

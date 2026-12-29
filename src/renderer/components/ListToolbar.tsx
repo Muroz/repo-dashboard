@@ -56,9 +56,21 @@ export interface ListToolbarProps {
   onPrefsChange(patch: Partial<ListPrefs>): void;
   shown: number;
   total: number;
+  /** True while every card shows a checkbox. */
+  selectMode?: boolean;
+  onToggleSelect?(): void;
 }
 
-export function ListToolbar({ query, onQueryChange, prefs, onPrefsChange, shown, total }: ListToolbarProps) {
+export function ListToolbar({
+  query,
+  onQueryChange,
+  prefs,
+  onPrefsChange,
+  shown,
+  total,
+  selectMode = false,
+  onToggleSelect = () => {},
+}: ListToolbarProps) {
   return (
     <div role="toolbar" aria-label="List controls" {...stylex.props(styles.toolbar)}>
       <input
@@ -89,6 +101,14 @@ export function ListToolbar({ query, onQueryChange, prefs, onPrefsChange, shown,
           />
         </div>
       </div>
+      <button
+        type="button"
+        aria-pressed={selectMode}
+        onClick={onToggleSelect}
+        {...stylex.props(controlStyles.button, controlStyles.focusRing)}
+      >
+        Select
+      </button>
       <p aria-live="polite" {...stylex.props(styles.count)}>
         {shown} of {total} repos
       </p>

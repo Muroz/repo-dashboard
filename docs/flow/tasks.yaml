@@ -9709,7 +9709,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-174
-    status: todo
+    status: done
     title: "Select mode: a Select button in the list toolbar, a checkbox on each
       card and a bar with the count, Move to group and Cancel"
     description: Add a Select button to `src/renderer/components/ListToolbar.tsx`

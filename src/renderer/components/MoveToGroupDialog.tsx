@@ -87,6 +87,8 @@ export interface MoveToGroupDialogProps {
   open: boolean;
   /** Called with `false` on Cancel, Escape, a click outside, and a change that main accepts. */
   onOpenChange: (open: boolean) => void;
+  /** Called only when main accepts the change, just before `onOpenChange(false)`. */
+  onMoved?: (() => void) | undefined;
 }
 
 /**
@@ -97,7 +99,7 @@ export interface MoveToGroupDialogProps {
  * `unknown-group` it also loads the groups again (ADR-0040 clause 7). Closing
  * it makes no groups call.
  */
-export function MoveToGroupDialog({ repos, open, onOpenChange }: MoveToGroupDialogProps) {
+export function MoveToGroupDialog({ repos, open, onOpenChange, onMoved }: MoveToGroupDialogProps) {
   // The form remounts on each opening, so the in-flight flag lives here. A
   // reopened dialog then still blocks a second call while the first waits.
   // The ref blocks a second press before React re-renders with `busy`.
@@ -125,7 +127,15 @@ export function MoveToGroupDialog({ repos, open, onOpenChange }: MoveToGroupDial
           {...stylex.props(dialogStyles.panel)}
         >
           {/* Inside Content, so each opening starts with no choice, name or error. */}
-          <MoveToGroupForm repos={repos} busy={busy} guard={guard} onDone={() => onOpenChange(false)} />
+          <MoveToGroupForm
+            repos={repos}
+            busy={busy}
+            guard={guard}
+            onDone={() => {
+              onMoved?.();
+              onOpenChange(false);
+            }}
+          />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

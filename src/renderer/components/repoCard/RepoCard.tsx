@@ -86,6 +86,11 @@ const styles = stylex.create({
   hostCounts: {
     height: 'var(--size-host-counts)',
   },
+  selectBox: {
+    flexShrink: 0,
+    height: 'var(--size-select-checkbox)',
+    width: 'var(--size-select-checkbox)',
+  },
   jobs: {
     flexShrink: 0,
     fontSize: 'var(--font-size-sm)',
@@ -116,6 +121,10 @@ export interface RepoCardProps {
   entry: RepoEntry;
   /** The clock for relative dates. Tests pass a fixed one. */
   now?: Date;
+  /** Shows a checkbox, named after the repo, at the start of the header row. */
+  selectable?: boolean;
+  checked?: boolean;
+  onCheckedChange?(checked: boolean): void;
 }
 
 /**
@@ -143,7 +152,7 @@ export interface RepoCardProps {
  * only the user's expand or collapse changes the height. Commit lists and the
  * note editor open inline through `Disclosure` (ADR-0019 clauses 5 and 6).
  */
-export function RepoCard({ entry, now }: RepoCardProps) {
+export function RepoCard({ entry, now, selectable = false, checked = false, onCheckedChange }: RepoCardProps) {
   const { errors, clearError } = useRepoGroups();
   // A Refresh that fails replaces the last scan's details with the error.
   const details = entry.status === 'error' ? undefined : entry.details;
@@ -166,6 +175,16 @@ export function RepoCard({ entry, now }: RepoCardProps) {
       {...stylex.props(styles.card, edge !== null && styles.edged, edge)}
     >
       <div {...stylex.props(rowStyles.rowMd, styles.header)}>
+        {/* In the fixed-height header row, so select mode never adds a row (ADR-0019 clause 5). */}
+        {selectable && (
+          <input
+            type="checkbox"
+            aria-label={entry.name}
+            checked={checked}
+            onChange={(event) => onCheckedChange?.(event.target.checked)}
+            {...stylex.props(controlStyles.checkbox, controlStyles.focusRing, styles.selectBox)}
+          />
+        )}
         <span {...stylex.props(rowStyles.shrink, styles.title)}>
           <button
             type="button"

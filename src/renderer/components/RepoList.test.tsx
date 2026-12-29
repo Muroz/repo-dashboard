@@ -9,6 +9,7 @@ import type {
   CommitsBetweenResult,
   FastForwardRequest,
   FastForwardResult,
+  GroupChangeResult,
   GroupList,
   ListPrefs,
   NoteDeleteResult,
@@ -115,7 +116,7 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
     deleteGroup: vi.fn(async () => CHANGED),
     moveRepoToGroup: vi.fn(async (_realpath: string, _groupId: string | null) => CHANGED),
     moveGroup: vi.fn(async () => ({ ok: true as const })),
-    moveRepos: vi.fn(async () => CHANGED),
+    moveRepos: vi.fn(async (_realpaths: string[], _groupId: string | null): Promise<GroupChangeResult> => CHANGED),
     createGroupWithMembers: vi.fn(async () => CHANGED),
     undoGroupChange: vi.fn(async () => ({ ok: true as const })),
     setFoldedSections: vi.fn(async (keys: string[]) => ({ ok: true as const, list: keys })),
@@ -1066,6 +1067,224 @@ describe('group sections', () => {
     expect(header('Work (1)')).toBeTruthy();
     expect(header('Side (0)')).toBeTruthy();
     expect(header('Ungrouped (0)')).toBeTruthy();
+  });
+});
+
+describe('select mode', () => {
+  const work = { id: 'g-work', name: 'Work' };
+  const grouped: GroupList = { groups: [work], members: [{ realpath: '/code/beta', groupId: work.id }] };
+
+  async function renderApp(groups: GroupList = grouped) {
+    const fake = fakeApi();
+    fake.api.listGroups.mockResolvedValue(groups);
+    render(<App api={fake.api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(fake.emit);
+    await settle();
+    return fake;
+  }
+
+  const selectButton = () => screen.getByRole('button', { name: 'Select' });
+  const cardBoxes = () =>
+    screen.getAllByTestId('repo-card').flatMap((card) => within(card).queryAllByRole<HTMLInputElement>('checkbox'));
+  const box = (name: string) =>
+    within(
+      screen.getAllByTestId('repo-card').find((card) => within(card).getByTestId('repo-name').textContent === name)!,
+    ).getByRole<HTMLInputElement>('checkbox', { name });
+  const bar = () => screen.queryByTestId('selection-bar');
+  const barCount = () => within(bar()!).getByText(/ selected$/).textContent;
+  const moveButton = () => within(bar()!).getByRole<HTMLButtonElement>('button', { name: 'Move to group' });
+  const dialog = () => screen.queryByTestId('move-to-group-dialog');
+  const groupCalls = (api: ReturnType<typeof fakeApi>['api']): unknown[] => [
+    ...api.moveRepos.mock.calls,
+    ...api.moveRepoToGroup.mock.calls,
+    ...api.createGroupWithMembers.mock.calls,
+    ...api.createGroup.mock.calls,
+    ...api.deleteGroup.mock.calls,
+    ...api.renameGroup.mock.calls,
+    ...api.moveGroup.mock.calls,
+    ...api.setFoldedSections.mock.calls,
+    ...api.undoGroupChange.mock.calls,
+  ];
+
+  it('shows a checkbox named after the repo on every card in every section, Ungrouped included', async () => {
+    await renderApp();
+    expect(cardBoxes()).toEqual([]);
+    expect(bar()).toBeNull();
+    expect(selectButton().getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(selectButton());
+    expect(selectButton().getAttribute('aria-pressed')).toBe('true');
+    const workSection = screen.getAllByTestId('repo-section').find((section) => section.dataset.sectionId === work.id)!;
+    expect(within(workSection).getAllByRole('checkbox').map((input) => input.getAttribute('aria-label'))).toEqual([
+      'beta',
+    ]);
+    expect(cardBoxes().map((input) => input.getAttribute('aria-label'))).toEqual(['beta', 'alpha', 'gamma']);
+    expect(cardBoxes().every((input) => !input.checked)).toBe(true);
+  });
+
+  it('shows the box with no groups too, where the list has no sections', async () => {
+    await renderApp({ groups: [], members: [] });
+    fireEvent.click(selectButton());
+    expect(cardBoxes().map((input) => input.getAttribute('aria-label'))).toEqual(['alpha', 'beta', 'gamma']);
+  });
+
+  it('counts the checked repos and disables Move to group while none is checked', async () => {
+    await renderApp();
+    fireEvent.click(selectButton());
+    expect(barCount()).toBe('0 selected');
+    expect(moveButton().disabled).toBe(true);
+    expect(within(bar()!).getByRole('button', { name: 'Cancel' })).toBeTruthy();
+
+    fireEvent.click(box('alpha'));
+    expect(barCount()).toBe('1 selected');
+    expect(moveButton().disabled).toBe(false);
+    fireEvent.click(box('beta'));
+    expect(barCount()).toBe('2 selected');
+    expect([box('alpha').checked, box('beta').checked, box('gamma').checked]).toEqual([true, true, false]);
+
+    fireEvent.click(box('alpha'));
+    fireEvent.click(box('beta'));
+    expect(barCount()).toBe('0 selected');
+    expect(moveButton().disabled).toBe(true);
+  });
+
+  it('opens the Move to group dialog with every checked repo and ends select mode when the move succeeds', async () => {
+    const { api } = await renderApp();
+    fireEvent.click(selectButton());
+    fireEvent.click(box('alpha'));
+    fireEvent.click(box('gamma'));
+    fireEvent.click(moveButton());
+
+    const shown = dialog()!;
+    expect(within(shown).getByRole('heading').textContent).toBe('Move 2 repos to a group');
+    fireEvent.click(within(shown).getByRole('radio', { name: work.name }));
+    await act(async () => void fireEvent.click(within(shown).getByRole('button', { name: 'Move' })));
+
+    expect(api.moveRepos.mock.calls).toEqual([[['/code/alpha', '/code/gamma'], work.id]]);
+    expect(dialog()).toBeNull();
+    expect(bar()).toBeNull();
+    expect(cardBoxes()).toEqual([]);
+    expect(selectButton().getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('keeps select mode and the checked repos when the dialog is closed without a move', async () => {
+    const { api } = await renderApp();
+    fireEvent.click(selectButton());
+    fireEvent.click(box('alpha'));
+    fireEvent.click(moveButton());
+    await act(async () => void fireEvent.click(within(dialog()!).getByRole('button', { name: 'Cancel' })));
+
+    expect(dialog()).toBeNull();
+    expect(barCount()).toBe('1 selected');
+    expect(box('alpha').checked).toBe(true);
+    expect(groupCalls(api)).toEqual([]);
+  });
+
+  it('keeps select mode when main refuses the move', async () => {
+    const { api } = await renderApp();
+    api.moveRepos.mockResolvedValueOnce({ ok: false, error: 'unknown-repo' });
+    fireEvent.click(selectButton());
+    fireEvent.click(box('alpha'));
+    fireEvent.click(moveButton());
+    fireEvent.click(within(dialog()!).getByRole('radio', { name: work.name }));
+    await act(async () => void fireEvent.click(within(dialog()!).getByRole('button', { name: 'Move' })));
+
+    expect(dialog()).not.toBeNull();
+    expect(barCount()).toBe('1 selected');
+  });
+
+  it('does not end select mode when a later single-card move from the Group list succeeds', async () => {
+    const { api } = await renderApp();
+    fireEvent.click(selectButton());
+    fireEvent.click(box('alpha'));
+    fireEvent.click(moveButton());
+    await act(async () => void fireEvent.click(within(dialog()!).getByRole('button', { name: 'Cancel' })));
+
+    // "New group…" in a card's Group list opens the same dialog for that card alone.
+    await chooseOption(screen.getByRole('combobox', { name: 'Group for gamma' }), 'New group…');
+    fireEvent.change(within(dialog()!).getByRole('textbox', { name: 'New group' }), { target: { value: 'Side' } });
+    await act(async () => void fireEvent.click(within(dialog()!).getByRole('button', { name: 'Create and move' })));
+
+    expect(api.createGroupWithMembers.mock.calls).toEqual([['Side', ['/code/gamma']]]);
+    expect(barCount()).toBe('1 selected');
+  });
+
+  it('ends select mode on Cancel, removes every checkbox and makes no groups call', async () => {
+    const { api } = await renderApp();
+    const loads = api.listGroups.mock.calls.length;
+    fireEvent.click(selectButton());
+    fireEvent.click(box('alpha'));
+    fireEvent.click(within(bar()!).getByRole('button', { name: 'Cancel' }));
+    await settle();
+
+    expect(bar()).toBeNull();
+    expect(cardBoxes()).toEqual([]);
+    expect(groupCalls(api)).toEqual([]);
+    expect(api.listGroups.mock.calls.length).toBe(loads);
+
+    // Leaving select mode forgets the checked repos.
+    fireEvent.click(selectButton());
+    expect(barCount()).toBe('0 selected');
+    expect(box('alpha').checked).toBe(false);
+  });
+
+  it('ends select mode and forgets the checked repos when Select is pressed again', async () => {
+    await renderApp();
+    fireEvent.click(selectButton());
+    fireEvent.click(box('alpha'));
+    fireEvent.click(selectButton());
+    expect(bar()).toBeNull();
+    expect(cardBoxes()).toEqual([]);
+    fireEvent.click(selectButton());
+    expect(barCount()).toBe('0 selected');
+  });
+
+  it('drops a checked repo that a Refresh no longer finds, once the Refresh ends', async () => {
+    const { emit } = await renderApp();
+    fireEvent.click(selectButton());
+    fireEvent.click(box('alpha'));
+    fireEvent.click(box('beta'));
+    expect(barCount()).toBe('2 selected');
+
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 2 }, found('/code/alpha'), found('/code/gamma'));
+    expect(barCount()).toBe('2 selected');
+    emit({ type: 'scanFinished' });
+    await settle();
+    expect(barCount()).toBe('1 selected');
+    expect(box('alpha').checked).toBe(true);
+
+    // The repo coming back later starts unchecked.
+    scanThreeRepos(emit);
+    await settle();
+    expect(box('beta').checked).toBe(false);
+    expect(barCount()).toBe('1 selected');
+  });
+
+  it('keeps a checked repo that the search or a filter hides in the count and in the move', async () => {
+    const { api } = await renderApp();
+    fireEvent.click(selectButton());
+    fireEvent.click(box('alpha'));
+    fireEvent.click(box('beta'));
+
+    fireEvent.change(searchBox(), { target: { value: 'beta' } });
+    expect(listedNames()).toEqual(['beta']);
+    expect(barCount()).toBe('2 selected');
+    fireEvent.change(searchBox(), { target: { value: '' } });
+
+    fireEvent.click(changesBox());
+    expect(listedNames()).toEqual(['beta']);
+    expect(barCount()).toBe('2 selected');
+
+    fireEvent.click(changesBox());
+    fireEvent.click(typeToggle('Node'));
+    expect(listedNames()).toEqual(['beta']);
+    expect(barCount()).toBe('2 selected');
+
+    fireEvent.click(moveButton());
+    fireEvent.click(within(dialog()!).getByRole('radio', { name: 'Ungrouped' }));
+    await act(async () => void fireEvent.click(within(dialog()!).getByRole('button', { name: 'Move' })));
+    expect(api.moveRepos.mock.calls).toEqual([[['/code/alpha', '/code/beta'], null]]);
   });
 });
 

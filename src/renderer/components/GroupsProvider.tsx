@@ -39,8 +39,11 @@ interface RepoGroups {
   createGroup(name: string): Promise<GroupChangeResult>;
   createGroupWithMembers(name: string, realpaths: string[]): Promise<GroupChangeResult>;
   deleteGroup(id: string): Promise<GroupChangeResult>;
-  /** Opens the one Move to group dialog for these repos. */
-  openMoveDialog(repos: readonly RepoRef[]): void;
+  /**
+   * Opens the one Move to group dialog for these repos. `onMoved` runs only
+   * when main accepts the change, never when the user closes the dialog.
+   */
+  openMoveDialog(repos: readonly RepoRef[], onMoved?: () => void): void;
 }
 
 const GroupsContext = createContext<RepoGroups>({
@@ -259,11 +262,19 @@ export function GroupsProvider({ value, children }: GroupsProviderProps) {
     [deleteGroupCall, groupName, startChange, showUndo],
   );
 
-  const [moveDialog, setMoveDialog] = useState<{ repos: readonly RepoRef[]; open: boolean }>({
+  const [moveDialog, setMoveDialog] = useState<{
+    repos: readonly RepoRef[];
+    open: boolean;
+    onMoved: (() => void) | undefined;
+  }>({
     repos: [],
     open: false,
+    onMoved: undefined,
   });
-  const openMoveDialog = useCallback((repos: readonly RepoRef[]) => setMoveDialog({ repos, open: true }), []);
+  const openMoveDialog = useCallback(
+    (repos: readonly RepoRef[], onMoved?: () => void) => setMoveDialog({ repos, open: true, onMoved }),
+    [],
+  );
   const onMoveDialogOpenChange = useCallback(
     (open: boolean) => setMoveDialog((current) => ({ ...current, open })),
     [],
@@ -302,7 +313,12 @@ export function GroupsProvider({ value, children }: GroupsProviderProps) {
     <GroupsContext.Provider value={context}>
       <UndoContext.Provider value={undoContext}>
         {children}
-        <MoveToGroupDialog repos={moveDialog.repos} open={moveDialog.open} onOpenChange={onMoveDialogOpenChange} />
+        <MoveToGroupDialog
+          repos={moveDialog.repos}
+          open={moveDialog.open}
+          onOpenChange={onMoveDialogOpenChange}
+          onMoved={moveDialog.onMoved}
+        />
       </UndoContext.Provider>
     </GroupsContext.Provider>
   );

@@ -286,6 +286,12 @@
   --size-icon-glyph: 16px;
 
   /*
+   * The select-mode checkbox in a card's header row. Its box fits inside
+   * --row-height-md, so showing it never changes a card's height (ADR-0019 clause 5).
+   */
+  --size-select-checkbox: 16px;
+
+  /*
    * The Undo message at the bottom of the window. It floats over the list, so
    * showing or hiding it moves no card (ADR-0019 clause 5).
    */
