@@ -3,6 +3,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { MAX_GROUP_NAME_LENGTH, MAX_GROUPS, type GroupResult, type RepoGroup } from '../../shared/types';
 import type { GroupsState } from '../hooks/useGroups';
 import { controlStyles } from './controlStyles';
+import { useRepoGroups } from './GroupsProvider';
 
 const styles = stylex.create({
   list: {
@@ -63,8 +64,12 @@ const MESSAGES: Record<Extract<GroupResult, { ok: false }>['error'], string> = {
   'unknown-repo': SAVE_FAILED,
 };
 
-/** Creates, renames and deletes repo groups. */
+/**
+ * Creates, renames and deletes repo groups. It creates and deletes through
+ * `GroupsProvider`, so each of those shows the Undo message.
+ */
 export function GroupsEditor({ groups }: { groups: GroupsState }) {
+  const { createGroup, deleteGroup } = useRepoGroups();
   const [newName, setNewName] = useState('');
   const [editing, setEditing] = useState<RepoGroup | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -98,13 +103,13 @@ export function GroupsEditor({ groups }: { groups: GroupsState }) {
 
   const add = (event: FormEvent) => {
     event.preventDefault();
-    void run(() => groups.createGroup(newName), () => setNewName(''));
+    void run(() => createGroup(newName), () => setNewName(''));
   };
   const rename = (event: FormEvent, { id, name }: RepoGroup) => {
     event.preventDefault();
     void run(() => groups.renameGroup(id, name), () => closeEdit(id));
   };
-  const remove = (id: string) => void run(() => groups.deleteGroup(id), () => closeEdit(id));
+  const remove = (id: string) => void run(() => deleteGroup(id), () => closeEdit(id));
 
   return (
     <>

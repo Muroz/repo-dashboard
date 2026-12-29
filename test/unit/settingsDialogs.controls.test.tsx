@@ -118,7 +118,7 @@ function settingsApi(): SettingsApi {
 }
 
 function groupsState(): GroupsState {
-  const ok = vi.fn(async () => ({ ok: true as const }));
+  const ok = vi.fn(async () => ({ ok: true as const, changeToken: null, undoMs: 0 }));
   return {
     loaded: true,
     groups: [
@@ -131,6 +131,9 @@ function groupsState(): GroupsState {
     renameGroup: ok,
     deleteGroup: ok,
     moveRepoToGroup: ok,
+    moveRepos: ok,
+    createGroupWithMembers: ok,
+    undoGroupChange: vi.fn(async () => ({ ok: true as const })),
   };
 }
 

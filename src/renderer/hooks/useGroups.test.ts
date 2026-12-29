@@ -2,7 +2,7 @@
 
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { GroupChangeResult, GroupList, GroupResult, GroupsApi } from '../../shared/types';
+import type { GroupChangeResult, GroupList, GroupResult, GroupsApi, UndoGroupChangeResult } from '../../shared/types';
 import { useGroups } from './useGroups';
 
 afterEach(() => {
@@ -23,6 +23,9 @@ function fakeApi(served: GroupList = WORK) {
     renameGroup: vi.fn(async (_id: string, _name: string): Promise<GroupResult> => ({ ok: true })),
     deleteGroup: vi.fn(async (_id: string): Promise<GroupChangeResult> => CHANGED),
     moveRepoToGroup: vi.fn(async (_realpath: string, _groupId: string | null): Promise<GroupChangeResult> => CHANGED),
+    moveRepos: vi.fn(async (_realpaths: string[], _groupId: string | null): Promise<GroupChangeResult> => CHANGED),
+    createGroupWithMembers: vi.fn(async (_name: string, _realpaths: string[]): Promise<GroupChangeResult> => CHANGED),
+    undoGroupChange: vi.fn(async (_token: string): Promise<UndoGroupChangeResult> => ({ ok: true })),
   } satisfies GroupsApi;
   return { api, state };
 }
@@ -90,16 +93,19 @@ describe('useGroups', () => {
     { change: 'renameGroup', call: (g: ReturnType<typeof useGroups>) => g.renameGroup('g1', 'Job') },
     { change: 'deleteGroup', call: (g: ReturnType<typeof useGroups>) => g.deleteGroup('g1') },
     { change: 'moveRepoToGroup', call: (g: ReturnType<typeof useGroups>) => g.moveRepoToGroup('/code/app', null) },
+    { change: 'moveRepos', call: (g: ReturnType<typeof useGroups>) => g.moveRepos(['/code/app'], 'g1') },
+    { change: 'createGroupWithMembers', call: (g: ReturnType<typeof useGroups>) => g.createGroupWithMembers('Side', ['/code/app']) },
+    { change: 'undoGroupChange', call: (g: ReturnType<typeof useGroups>) => g.undoGroupChange('change') },
   ] as const)('loads them again once after a successful $change, and passes the call through', async ({ change, call }) => {
     const { api, state } = fakeApi();
     const { result } = await mounted(api);
     state.served = { groups: [], members: [] };
 
-    let returned: GroupResult | undefined;
+    let returned: GroupResult | UndoGroupChangeResult | undefined;
     await act(async () => {
       returned = await call(result.current);
     });
-    expect(returned).toEqual(change === 'renameGroup' ? { ok: true } : CHANGED);
+    expect(returned).toEqual(change === 'renameGroup' || change === 'undoGroupChange' ? { ok: true } : CHANGED);
     expect(api[change]).toHaveBeenCalledTimes(1);
     expect(api.listGroups).toHaveBeenCalledTimes(2);
     expect(result.current.groups).toEqual([]);
@@ -113,11 +119,27 @@ describe('useGroups', () => {
       await result.current.renameGroup('g1', 'Job');
       await result.current.deleteGroup('g1');
       await result.current.moveRepoToGroup('/code/app', 'g2');
+      await result.current.moveRepos(['/code/app', '/code/api'], null);
+      await result.current.createGroupWithMembers('New', ['/code/api']);
+      await result.current.undoGroupChange('token-1');
     });
     expect(api.createGroup).toHaveBeenCalledWith('Side');
     expect(api.renameGroup).toHaveBeenCalledWith('g1', 'Job');
     expect(api.deleteGroup).toHaveBeenCalledWith('g1');
     expect(api.moveRepoToGroup).toHaveBeenCalledWith('/code/app', 'g2');
+    expect(api.moveRepos).toHaveBeenCalledWith(['/code/app', '/code/api'], null);
+    expect(api.createGroupWithMembers).toHaveBeenCalledWith('New', ['/code/api']);
+    expect(api.undoGroupChange).toHaveBeenCalledWith('token-1');
+  });
+
+  it('does not load again after an undo main refuses as STALE', async () => {
+    const { api } = fakeApi();
+    api.undoGroupChange.mockResolvedValueOnce({ ok: false, error: 'STALE' });
+    const { result } = await mounted(api);
+    await act(async () => {
+      expect(await result.current.undoGroupChange('old')).toEqual({ ok: false, error: 'STALE' });
+    });
+    expect(api.listGroups).toHaveBeenCalledTimes(1);
   });
 
   it('resolves a change only once the reload after it has settled', async () => {
@@ -164,6 +186,19 @@ describe('useGroups', () => {
     const { result } = await mounted(api);
     await act(async () => {
       expect(await result.current.moveRepoToGroup('/code/app', 'gone')).toEqual({ ok: false, error });
+    });
+    expect(api.listGroups).toHaveBeenCalledTimes(loads);
+  });
+
+  it.each([
+    { error: 'unknown-group', loads: 2 },
+    { error: 'unknown-repo', loads: 1 },
+  ] as const)('has loaded $loads time(s) after a bulk move main refuses with $error', async ({ error, loads }) => {
+    const { api } = fakeApi();
+    api.moveRepos.mockResolvedValueOnce({ ok: false, error });
+    const { result } = await mounted(api);
+    await act(async () => {
+      expect(await result.current.moveRepos(['/code/app'], 'gone')).toEqual({ ok: false, error });
     });
     expect(api.listGroups).toHaveBeenCalledTimes(loads);
   });

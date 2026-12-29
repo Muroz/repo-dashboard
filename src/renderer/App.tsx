@@ -14,6 +14,7 @@ import { RefreshButton } from './components/RefreshButton';
 import { HostCountsProvider, RepoPageProvider } from './components/repoCard/RepoCard';
 import { RepoPageNavProvider, type OpenRepoPage, type RepoPageTab } from './components/repoCard/repoPageNav';
 import { RepoList } from './components/RepoList';
+import { UndoMessage } from './components/UndoMessage';
 import { FastForwardProvider } from './components/UpdateButton';
 import { WorktreeRowsProvider } from './components/WorktreeSection';
 import { useGroups } from './hooks/useGroups';
@@ -607,9 +608,8 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
                   <WorktreeRowsProvider value={worktreeRows}>
                     <RepoPageProvider value={api}>
                       <HostCountsProvider value={showHostCounts === true ? state.hostCounts : null}>
-                        <GroupsProvider value={groups}>
-                          <PluginCardProvider value={pluginCards}>
-                            <RepoPageNavProvider value={showRepo}>
+                        <PluginCardProvider value={pluginCards}>
+                          <RepoPageNavProvider value={showRepo}>
                             <RepoList
                               entries={listedEntries}
                               foundEntries={entries}
@@ -633,9 +633,8 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
                               waitingCount={waitingCount}
                               onOpenJobs={openJobs}
                             />
-                            </RepoPageNavProvider>
-                          </PluginCardProvider>
-                        </GroupsProvider>
+                          </RepoPageNavProvider>
+                        </PluginCardProvider>
                       </HostCountsProvider>
                     </RepoPageProvider>
                   </WorktreeRowsProvider>
@@ -730,13 +729,17 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
           onPluginDisabled={pluginStore.pluginDisabledInSettings}
         />
       </div>
+      {/* One message for every view, so a change in Settings shows it too. */}
+      <UndoMessage />
     </main>
   );
 
   // One help dialog for the whole app, opened by every FetchHelpLink (ADR-0038 clause 3).
   return (
     <FetchHelpProvider>
-      <JobsStoreProvider value={jobsStore}>{content}</JobsStoreProvider>
+      <JobsStoreProvider value={jobsStore}>
+        <GroupsProvider value={groups}>{content}</GroupsProvider>
+      </JobsStoreProvider>
     </FetchHelpProvider>
   );
 }

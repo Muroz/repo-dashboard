@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { GroupList, GroupResult, GroupsApi } from '../../shared/types';
+import type { GroupChangeResult, GroupList, GroupResult, GroupsApi, UndoGroupChangeResult } from '../../shared/types';
 
 export interface GroupsState {
   /** False until the first load settles, whether it succeeds or fails. */
@@ -9,10 +9,13 @@ export interface GroupsState {
   /** Loads the groups again. Resolves once the load settles, and never rejects. */
   reload(): Promise<void>;
   // A change that main accepts resolves only once the reload after it settles.
-  createGroup(name: string): Promise<GroupResult>;
+  createGroup(name: string): Promise<GroupChangeResult>;
   renameGroup(id: string, name: string): Promise<GroupResult>;
-  deleteGroup(id: string): Promise<GroupResult>;
-  moveRepoToGroup(realpath: string, groupId: string | null): Promise<GroupResult>;
+  deleteGroup(id: string): Promise<GroupChangeResult>;
+  moveRepoToGroup(realpath: string, groupId: string | null): Promise<GroupChangeResult>;
+  moveRepos(realpaths: string[], groupId: string | null): Promise<GroupChangeResult>;
+  createGroupWithMembers(name: string, realpaths: string[]): Promise<GroupChangeResult>;
+  undoGroupChange(changeToken: string): Promise<UndoGroupChangeResult>;
 }
 
 const EMPTY: GroupList = { groups: [], members: [] };
@@ -54,12 +57,25 @@ export function useGroups(api: GroupsApi, scansFinished = 0): GroupsState {
   }, [reload, scansFinished]);
 
   const reloadIfOk = useCallback(
-    async (change: Promise<GroupResult>) => {
+    async <R extends { ok: boolean }>(change: Promise<R>): Promise<R> => {
       const result = await change;
       if (result.ok) await reload();
       return result;
     },
     [reload],
+  );
+
+  /**
+   * When main answers `unknown-group`, another window or change deleted that
+   * group, so the shown list is out of date. Reload it.
+   */
+  const reloadIfGroupGone = useCallback(
+    async (change: Promise<GroupChangeResult>) => {
+      const result = await reloadIfOk(change);
+      if (!result.ok && result.error === 'unknown-group') void reload();
+      return result;
+    },
+    [reload, reloadIfOk],
   );
 
   return useMemo<GroupsState>(
@@ -71,13 +87,11 @@ export function useGroups(api: GroupsApi, scansFinished = 0): GroupsState {
       createGroup: (name) => reloadIfOk(api.createGroup(name)),
       renameGroup: (id, name) => reloadIfOk(api.renameGroup(id, name)),
       deleteGroup: (id) => reloadIfOk(api.deleteGroup(id)),
-      moveRepoToGroup: async (realpath, groupId) => {
-        const result = await reloadIfOk(api.moveRepoToGroup(realpath, groupId));
-        // The user picked the group from `list`, so `list` is out of date.
-        if (!result.ok && result.error === 'unknown-group') reload();
-        return result;
-      },
+      moveRepoToGroup: (realpath, groupId) => reloadIfGroupGone(api.moveRepoToGroup(realpath, groupId)),
+      moveRepos: (realpaths, groupId) => reloadIfGroupGone(api.moveRepos(realpaths, groupId)),
+      createGroupWithMembers: (name, realpaths) => reloadIfOk(api.createGroupWithMembers(name, realpaths)),
+      undoGroupChange: (changeToken) => reloadIfOk(api.undoGroupChange(changeToken)),
     }),
-    [api, list, loaded, reload, reloadIfOk],
+    [api, list, loaded, reload, reloadIfOk, reloadIfGroupGone],
   );
 }

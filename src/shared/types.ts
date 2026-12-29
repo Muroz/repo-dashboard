@@ -1616,7 +1616,14 @@ export type NoteLinksApi = Pick<RepoDashboardApi, 'openNoteLink'>;
 /** The part of `RepoDashboardApi` that lists and changes repo groups. */
 export type GroupsApi = Pick<
   RepoDashboardApi,
-  'listGroups' | 'createGroup' | 'renameGroup' | 'deleteGroup' | 'moveRepoToGroup'
+  | 'listGroups'
+  | 'createGroup'
+  | 'renameGroup'
+  | 'deleteGroup'
+  | 'moveRepoToGroup'
+  | 'moveRepos'
+  | 'createGroupWithMembers'
+  | 'undoGroupChange'
 >;
 
 /** The part of `RepoDashboardApi` the Orphaned notes view uses. */

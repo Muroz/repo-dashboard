@@ -9591,7 +9591,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-172
-    status: todo
+    status: done
     title: Show a message with Undo at the bottom of the window for each group move,
       new group and deletion
     description: Add `src/renderer/components/UndoMessage.tsx` and mount it once in

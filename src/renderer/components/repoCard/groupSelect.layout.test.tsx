@@ -4,7 +4,7 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { GroupResult, OpenersApi, OpenResult, RepoEntry } from '../../../shared/types';
+import type { GroupChangeResult, OpenersApi, OpenResult, RepoEntry } from '../../../shared/types';
 import { NotesProvider } from '../EntryNote';
 import { GroupsProvider, type GroupsProviderProps } from '../GroupsProvider';
 import { INSTALL_CODE_MESSAGE, OpenersProvider } from '../OpenActions';
@@ -25,10 +25,16 @@ const longEntry: RepoEntry = { ...fx.severalTypes, name: long, displayPath: `~/$
 const work = { id: 'g-work', name: 'Work' };
 
 function renderCards(entries: RepoEntry[], groups: GroupsProviderProps['value']['groups'], groupId?: string) {
-  const value = {
+  const refuse = async (): Promise<GroupChangeResult> => ({ ok: false, error: 'unknown-group' });
+  const value: GroupsProviderProps['value'] = {
     groups,
     members: groupId === undefined ? [] : entries.map((entry) => ({ realpath: entry.id, groupId })),
-    moveRepoToGroup: async (): Promise<GroupResult> => ({ ok: false, error: 'unknown-group' }),
+    moveRepoToGroup: refuse,
+    moveRepos: refuse,
+    createGroup: refuse,
+    createGroupWithMembers: refuse,
+    deleteGroup: refuse,
+    undoGroupChange: async () => ({ ok: false, error: 'STALE' }),
   };
   render(
     <OpenersProvider value={openers}>

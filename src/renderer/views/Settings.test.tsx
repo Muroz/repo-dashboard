@@ -41,6 +41,7 @@ import {
   RUNS_COMMANDS_NOTE,
 } from '../components/PluginDetails';
 import { FetchHelpProvider } from '../components/FetchHelpDialog';
+import { GroupsProvider } from '../components/GroupsProvider';
 import { useGroups } from '../hooks/useGroups';
 import { SettingsView, type SettingsViewProps } from './Settings';
 
@@ -167,6 +168,9 @@ function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [],
       return CHANGED;
     }),
     moveRepoToGroup: vi.fn(async (): Promise<GroupChangeResult> => CHANGED),
+    moveRepos: vi.fn(async (): Promise<GroupChangeResult> => CHANGED),
+    createGroupWithMembers: vi.fn(async (): Promise<GroupChangeResult> => CHANGED),
+    undoGroupChange: vi.fn(async () => ({ ok: true as const })),
     getTheme: vi.fn(async () => saved.theme),
     setTheme: vi.fn(async (theme: Theme) => (saved.theme = theme)),
     getFetchOnRefresh: vi.fn(async () => saved.fetchOnRefresh),
@@ -209,9 +213,14 @@ const settle = () => act(async () => {});
 
 type Props = Omit<SettingsViewProps, 'api' | 'groups'> & { api: Api };
 
-/** Passes Settings the state of the real `useGroups`, as the app does. */
+/** Passes Settings the state of the real `useGroups`, inside `GroupsProvider`, as the app does. */
 function SettingsWithGroups(props: Props) {
-  return <SettingsView {...props} groups={useGroups(props.api)} />;
+  const groups = useGroups(props.api);
+  return (
+    <GroupsProvider value={groups}>
+      <SettingsView {...props} groups={groups} />
+    </GroupsProvider>
+  );
 }
 
 // The app renders Settings inside its one FetchHelpProvider, as these tests do.

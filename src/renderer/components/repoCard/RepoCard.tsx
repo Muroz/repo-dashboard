@@ -259,7 +259,7 @@ function GroupSelect({ realpath, repoName }: { realpath: string; repoName: strin
             ...groups.map((group) => ({ value: groupOption(group.id), label: group.name })),
           ]}
           onChange={(value) =>
-            move(realpath, value === UNGROUPED_OPTION ? null : value.slice(GROUP_OPTION_PREFIX.length))
+            move(realpath, value === UNGROUPED_OPTION ? null : value.slice(GROUP_OPTION_PREFIX.length), repoName)
           }
           disabled={groups.length === 0}
         />

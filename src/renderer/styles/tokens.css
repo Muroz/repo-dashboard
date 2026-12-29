@@ -284,6 +284,13 @@
   --size-icon-button-md: 32px;
   --size-icon-button-sm: 28px;
   --size-icon-glyph: 16px;
+
+  /*
+   * The Undo message at the bottom of the window. It floats over the list, so
+   * showing or hiding it moves no card (ADR-0019 clause 5).
+   */
+  --z-index-undo-message: 20;
+  --size-undo-message-max-width: 480px;
 }
 
 @media (prefers-color-scheme: dark) {
