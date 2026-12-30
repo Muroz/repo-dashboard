@@ -16,6 +16,7 @@ import type { JobCallReply } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
 import { useJobsStore } from '../store/jobsStore';
 import { answerFailureCard } from './DecisionBlock';
+import type { ListTargetHandlers } from './List';
 import { PluginErrorCard } from './PluginErrorCard';
 import { PluginView, type PluginViewJob } from './PluginView';
 
@@ -149,9 +150,11 @@ export interface ThreadBlockProps {
   thread: ThreadPrimitive;
   /** The job the thread belongs to. Its bodies' decisions and progress draw for this job. */
   job: PluginViewJob;
+  /** The handlers the view holding the thread gives its lists, which its bodies' lists get too. */
+  targets?: ListTargetHandlers | undefined;
 }
 
-export function ThreadBlock({ thread, job }: ThreadBlockProps) {
+export function ThreadBlock({ thread, job, targets }: ThreadBlockProps) {
   const { pluginPath, jobId } = job;
   const store = useJobsStore();
   const replyId = useId();
@@ -226,7 +229,12 @@ export function ThreadBlock({ thread, job }: ThreadBlockProps) {
                   {shownTime(message.time)}
                 </time>
               </div>
-              <PluginView primitives={bodyWithoutThreads(message.body)} job={job} />
+              <PluginView
+                primitives={bodyWithoutThreads(message.body)}
+                job={job}
+                onOpenPage={targets?.onOpenPage}
+                runTargets={targets?.runTargets}
+              />
             </li>
           );
         })}

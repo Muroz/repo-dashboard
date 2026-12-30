@@ -7,7 +7,7 @@
 // The job primitives at the end match `protocol/schemas/v1/`. The document
 // primitive is not typed here yet.
 
-import type { PluginDecision } from './types';
+import type { PluginDecision, PluginStatusActionTarget } from './types';
 
 /** The badge schema's `tone` enum. The list schema's item `tone` uses the same five. */
 export type BadgeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'error';
@@ -34,6 +34,8 @@ export interface ListItem {
   tone?: BadgeTone;
   detail?: string;
   meta?: string;
+  /** Only in version 1 page and job content (ADR-0068 clause 1). */
+  target?: ListItemTarget;
 }
 
 export interface ListGroup {
@@ -118,3 +120,9 @@ export type PageInput = Record<string, string>;
 
 /** A page target as a version 1 action or list item gives it. */
 export type PageTarget = { page: string; input?: PageInput };
+
+/** A `{ run }` or `{ run, input }` target, as an action or list item gives it. */
+export type RunActionTarget = Extract<PluginStatusActionTarget, { run: string }>;
+
+/** A list item's target: one of the four ADR-0066 clause 2 shapes. */
+export type ListItemTarget = PageTarget | RunActionTarget;

@@ -135,7 +135,11 @@ export function PluginRepoPage({
             repo={repoRealpath}
             handlers={actionHandlers}
           />
-          <PluginView primitives={result.value.primitives} />
+          <PluginView
+            primitives={result.value.primitives}
+            onOpenPage={(target) => void actionHandlers.openPage(target.page, target.input)}
+            runTargets={{ pluginPath, repo: repoRealpath, handlers: actionHandlers }}
+          />
         </>
       ) : (
         <PluginErrorCard result={result} />

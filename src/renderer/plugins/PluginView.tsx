@@ -8,16 +8,21 @@
 // The decision, progress and thread primitives belong to one job (ADR-0058
 // clause 1), so the view draws them only when the caller passes that job.
 // Without one, each shows an error card.
+//
+// The view hands `onOpenPage` and `runTargets` to every list it draws, for
+// rows that carry a target (ADR-0068 clause 7), and to every thread, whose
+// message bodies' lists get the same. Job content with no `runTargets` of its
+// own takes the job's.
 
 import * as stylex from '@stylexjs/stylex';
 import { Component, type ReactNode } from 'react';
-import type { JobPrimitive, PluginPrimitive } from '../../shared/pluginViews';
+import type { JobPrimitive, PageTarget, PluginPrimitive } from '../../shared/pluginViews';
 import type { PluginJobState, PluginJobsApi, PluginsApi } from '../../shared/types';
 import { Badge } from './Badge';
 import { CodeBlock } from './CodeBlock';
 import { DecisionBlock } from './DecisionBlock';
 import { DiffView } from './DiffView';
-import { List } from './List';
+import { List, type ListRunTargets, type ListTargetHandlers } from './List';
 import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
 import { ProgressBlock } from './ProgressBlock';
 import { Stats } from './Stats';
@@ -56,6 +61,12 @@ export interface PluginViewJob {
   jobs: Pick<PluginJobsApi, 'answer' | 'cancel' | 'message'>;
   /** `window.repoDashboard.plugins.openLink`, for links in a decision's summary and detail. */
   openLink: PluginsApi['openLink'];
+  /**
+   * What list rows with a run target in the job's content need: the job's
+   * plugin path and repo, and the action handlers. The view's own
+   * `runTargets` prop wins over it.
+   */
+  runTargets?: ListRunTargets | undefined;
 }
 
 function typeOf(value: unknown): string | null {
@@ -64,7 +75,15 @@ function typeOf(value: unknown): string | null {
   return typeof type === 'string' ? type : null;
 }
 
-function JobPrimitiveView({ primitive, job }: { primitive: JobPrimitive; job: PluginViewJob }) {
+function JobPrimitiveView({
+  primitive,
+  job,
+  targets,
+}: {
+  primitive: JobPrimitive;
+  job: PluginViewJob;
+  targets: ListTargetHandlers;
+}) {
   const { pluginPath, jobId } = job;
   switch (primitive.type) {
     case 'decision':
@@ -96,18 +115,18 @@ function JobPrimitiveView({ primitive, job }: { primitive: JobPrimitive; job: Pl
         />
       );
     case 'thread':
-      return <ThreadBlock thread={primitive} job={job} />;
+      return <ThreadBlock thread={primitive} job={job} targets={targets} />;
   }
 }
 
-function Primitive({ primitive }: { primitive: PluginPrimitive }) {
+function Primitive({ primitive, targets }: { primitive: PluginPrimitive; targets: ListTargetHandlers }) {
   switch (primitive.type) {
     case 'badge':
       return <Badge primitive={primitive} />;
     case 'stats':
       return <Stats primitive={primitive} />;
     case 'list':
-      return <List primitive={primitive} />;
+      return <List primitive={primitive} onOpenPage={targets.onOpenPage} runTargets={targets.runTargets} />;
     case 'table':
       return <Table primitive={primitive} />;
     case 'code':
@@ -158,25 +177,37 @@ export interface PluginViewProps {
   primitives: readonly unknown[];
   /** The job the primitives belong to. Leave it out for a plugin page. */
   job?: PluginViewJob | undefined;
+  /**
+   * Called with a list row's page target, as the plugin gave it. Without it,
+   * a row with a page target draws as a row without one.
+   */
+  onOpenPage?: ((target: PageTarget) => void) | undefined;
+  /**
+   * What list rows with a run target need. Without it, the view uses the
+   * job's `runTargets`, and without both, such a row draws as a row without a
+   * target.
+   */
+  runTargets?: ListRunTargets | undefined;
 }
 
-function Entry({ entry, job }: { entry: unknown; job: PluginViewJob | undefined }) {
+function Entry({ entry, job, targets }: { entry: unknown; job: PluginViewJob | undefined; targets: ListTargetHandlers }) {
   const type = typeOf(entry);
-  if (type !== null && KNOWN_TYPES.has(type)) return <Primitive primitive={entry as PluginPrimitive} />;
+  if (type !== null && KNOWN_TYPES.has(type)) return <Primitive primitive={entry as PluginPrimitive} targets={targets} />;
   if (type !== null && JOB_TYPES.has(type)) {
     if (job === undefined) return <PluginErrorCard result={failure(NO_JOB_PRIMITIVE_MESSAGE)} />;
-    return <JobPrimitiveView primitive={entry as JobPrimitive} job={job} />;
+    return <JobPrimitiveView primitive={entry as JobPrimitive} job={job} targets={targets} />;
   }
   return <PluginErrorCard result={failure(UNKNOWN_PRIMITIVE_MESSAGE)} />;
 }
 
-export function PluginView({ primitives, job }: PluginViewProps) {
+export function PluginView({ primitives, job, onOpenPage, runTargets }: PluginViewProps) {
+  const targets: ListTargetHandlers = { onOpenPage, runTargets: runTargets ?? job?.runTargets };
   return (
     <div {...stylex.props(styles.root)}>
       {primitives.map((entry, index) => (
         // Entries have no id of their own, so the key is the position.
         <PrimitiveBoundary key={index} entry={entry}>
-          <Entry entry={entry} job={job} />
+          <Entry entry={entry} job={job} targets={targets} />
         </PrimitiveBoundary>
       ))}
     </div>

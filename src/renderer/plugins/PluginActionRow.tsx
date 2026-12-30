@@ -14,6 +14,7 @@
 
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
+import type { PageInput } from '../../shared/pluginViews';
 import type { PluginAction, PluginJobsApi, PluginRunResult, PluginStatus, PluginStatusAction } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
 import { PluginActionButton } from './PluginActionButton';
@@ -28,9 +29,10 @@ export interface PluginActionHandlers {
   onOpenJob(jobId: string): void;
   /**
    * Asks main for the page `pageId` of the row's plugin and resolves to the
-   * reply. Unless the reply is `STALE`, the caller also shows the page.
+   * reply. Unless the reply is `STALE`, the caller also shows the page. A list
+   * row's page target also passes its `input`, when it has one.
    */
-  openPage(pageId: string): Promise<PluginRunResult<PluginStatus>>;
+  openPage(pageId: string, input?: PageInput): Promise<PluginRunResult<PluginStatus>>;
 }
 
 export interface PluginActionRowProps {

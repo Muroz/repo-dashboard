@@ -10801,7 +10801,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-195
-    status: todo
+    status: done
     title: Render a v1 list row with a target as one row-sized button with a
       chevron, and send its target through the action path
     description: "Change `src/renderer/plugins/List.tsx` so that a row with a

@@ -106,7 +106,11 @@ export function PluginNavPage({ openPage, pluginPath, pageId, title, actionHandl
             repo={null}
             handlers={actionHandlers}
           />
-          <PluginView primitives={result.value.primitives} />
+          <PluginView
+            primitives={result.value.primitives}
+            onOpenPage={(target) => void actionHandlers.openPage(target.page, target.input)}
+            runTargets={{ pluginPath, repo: null, handlers: actionHandlers }}
+          />
         </>
       ) : (
         <PluginErrorCard result={result} />
