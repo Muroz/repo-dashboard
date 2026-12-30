@@ -82,11 +82,18 @@ function run(...args: string[]) {
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
+/** The schema the app checks `view`'s status against: the page schema for a view that backs only pages, else the card schema. */
+function statusSchemaOf(view: string): string {
+  const kinds = manifest.contributions.filter((contribution) => contribution.view === view).map((contribution) => contribution.kind);
+  if (kinds.includes('repo.card')) return 'status.schema.json';
+  return kinds.includes('repo.page') || kinds.includes('nav.page') ? 'page-status.schema.json' : 'status.schema.json';
+}
+
 function status(view: string, ...extra: string[]): StatusOutput {
   const result = run('status', '--view', view, ...extra);
   expect(result).toMatchObject({ code: 0, stderr: '' });
   const output = JSON.parse(result.stdout) as unknown;
-  expectValid('status.schema.json', output);
+  expectValid(statusSchemaOf(view), output);
   return output as StatusOutput;
 }
 
@@ -140,7 +147,10 @@ describe('example plugin manifest', () => {
         id: 'sample',
         label: expect.any(String) as string,
         scope: 'repo',
-        inputs: [expect.objectContaining({ id: 'label', type: 'text' })],
+        inputs: [
+          expect.objectContaining({ id: 'label', type: 'text' }),
+          expect.objectContaining({ id: 'pace', type: 'select', options: ['steady', 'brisk'], default: 'steady' }),
+        ],
         confirm: expect.stringMatching(/\S/) as string,
         cancellable: true,
         acceptsText: true,
@@ -180,7 +190,7 @@ describe('example plugin status', () => {
   });
 
   for (const view of views) {
-    it(`prints output for view ${view} that passes the version 1 status.schema.json`, () => {
+    it(`prints output for view ${view} that passes the version 1 ${statusSchemaOf(view)}`, () => {
       status(view);
     });
   }
@@ -288,6 +298,7 @@ interface JobEvent {
   message?: ThreadMessage;
   outcome?: string;
   summary?: string;
+  nextSteps?: { label: string; target: Record<string, unknown> }[];
 }
 
 describe('example plugin sample job', () => {
@@ -810,6 +821,46 @@ describe('example plugin sample job', () => {
     expect(events(stateDir, jobId, seen.length + 2)).toEqual([]);
   });
 
+  it('offers the detail page and a Run again step that presets the label and pace once an answered repo job ends', () => {
+    const stateDir = tempDir();
+    const jobId = start(stateDir, 'sample', '--repo', '/tmp/example-name', '--input', JSON.stringify({ label: 'demo', pace: 'brisk' }));
+    age(stateDir, jobId, 2000);
+    answer(stateDir, jobId, '--choice', 'discard');
+    age(stateDir, jobId, 1000);
+    expect(events(stateDir, jobId).at(-1)).toMatchObject({
+      kind: 'done',
+      outcome: 'failed',
+      nextSteps: [
+        { label: 'Open detail', target: { page: 'example-page' } },
+        { label: 'Run again', target: { run: 'sample', input: { label: 'demo', pace: 'brisk' } } },
+      ],
+    });
+  });
+
+  it('gives a job stored without a pace the default pace in its Run again step', () => {
+    const stateDir = tempDir();
+    const { jobId } = toDecision(stateDir);
+    const jobFile = join(stateDir, `${jobId}.json`);
+    const { pace, ...job } = JSON.parse(readFileSync(jobFile, 'utf8')) as Record<string, unknown>;
+    expect(pace).toBe('steady');
+    writeFileSync(jobFile, JSON.stringify({ ...job, pace: undefined }));
+    answer(stateDir, jobId, '--choice', 'merge');
+    age(stateDir, jobId, 1000);
+    expect(events(stateDir, jobId).at(-1)?.nextSteps?.[1]?.target).toEqual({ run: 'sample', input: { label: 'demo', pace: 'steady' } });
+  });
+
+  it('offers only no-repo next steps once an answered job without a repo ends', () => {
+    const stateDir = tempDir();
+    const jobId = start(stateDir, 'sample-global');
+    age(stateDir, jobId, 2000);
+    answer(stateDir, jobId, '--choice', 'merge');
+    age(stateDir, jobId, 1000);
+    expect(events(stateDir, jobId).at(-1)?.nextSteps).toEqual([
+      { label: 'Overview', target: { page: 'example-nav' } },
+      { label: 'Run again', target: { run: 'sample-global' } },
+    ]);
+  });
+
   it('after answer revise with notes, ends done, and refuses revise without notes', () => {
     const stateDir = tempDir();
     const { jobId, seen } = toDecision(stateDir);
@@ -932,6 +983,9 @@ describe('example plugin sample job', () => {
     [['run', 'sample', '--repo', '/x', '--input', '{"colour":"red"}'], 'unknown input "colour"'],
     [['run', 'sample-global', '--input', '{"label":"x"}'], 'unknown input "label"'],
     [['run', 'sample', '--repo', '/x', '--input', '{"label":3}'], 'input label must be a string'],
+    [['run', 'sample', '--repo', '/x', '--input', '{"pace":"fast"}'], 'input pace must be one of ["steady","brisk"]'],
+    [['run', 'sample', '--repo', '/x', '--input', '{"pace":1}'], 'input pace must be one of ["steady","brisk"]'],
+    [['run', 'sample-global', '--input', '{"pace":"steady"}'], 'unknown input "pace"'],
     [['run', 'sample', '--repo', '/x', '--force', 'yes'], 'unknown option "--force"'],
     [['events', '--job', 'a'], 'events needs --after'],
     [['events', '--after', '0'], 'events needs --job'],

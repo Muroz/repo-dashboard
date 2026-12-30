@@ -91,14 +91,14 @@ describe('plugin-check on the example plugin', () => {
     expect(exampleCheck(['--repo', missing])).toMatchObject({ status: 0, stderr: '' });
   });
 
-  it('has a sample job that asks a decision and, once answered with its first option, ends done', () => {
+  it('has a sample job that asks a decision and, once answered with its first option, ends done with 1 to 3 next steps', () => {
     const env = { ...process.env, EXAMPLE_PLUGIN_STATE_DIR: tempDir() };
     const runExample = (...args: string[]): string => {
       const result = spawnSync(EXAMPLE, args, { encoding: 'utf8', env });
       expect(result.status).toBe(0);
       return result.stdout;
     };
-    type Event = { seq: number; kind: string; outcome?: string; decision?: { id: string; options: { id: string }[] } };
+    type Event = { seq: number; kind: string; outcome?: string; decision?: { id: string; options: { id: string }[] }; nextSteps?: unknown[] };
     const eventsAfter = (jobId: string, after: number): Event[] =>
       runExample('events', '--job', jobId, '--after', String(after))
         .split('\n')
@@ -117,7 +117,49 @@ describe('plugin-check on the example plugin', () => {
     const decision = waitFor(jobId, 'decision').find((event) => event.kind === 'decision')?.decision;
     expect(decision).toBeDefined();
     runExample('answer', '--job', jobId, '--decision', decision!.id, '--choice', decision!.options[0]!.id);
-    expect(waitFor(jobId, 'done').at(-1)).toMatchObject({ kind: 'done', outcome: 'done' });
+    const done = waitFor(jobId, 'done').at(-1);
+    expect(done).toMatchObject({ kind: 'done', outcome: 'done' });
+    expect(done?.nextSteps?.length).toBeGreaterThanOrEqual(1);
+    expect(done?.nextSteps?.length).toBeLessThanOrEqual(3);
+  });
+
+  describe('uses each addition of ADR-0061', () => {
+    type Target = { page?: string; run?: string; input?: Record<string, unknown> };
+    type Field = { id: string; type: string; options?: string[]; default?: string };
+    type Description = {
+      contributions: { kind: string; id: string; view?: string }[];
+      actions: { id: string; scope: string; inputs?: Field[] }[];
+    };
+    const exampleOut = (...args: string[]): unknown => {
+      const result = spawnSync(EXAMPLE, args, { encoding: 'utf8', env: { ...process.env, EXAMPLE_PLUGIN_STATE_DIR: tempDir() } });
+      expect(result.status).toBe(0);
+      return JSON.parse(result.stdout);
+    };
+    const description = (): Description => exampleOut('describe') as Description;
+
+    it('declares an action input of type select whose default is one of its options', () => {
+      const selects = description()
+        .actions.flatMap((action) => action.inputs ?? [])
+        .filter((field) => field.type === 'select' && field.default !== undefined);
+      expect(selects.length).toBeGreaterThan(0);
+      for (const field of selects) expect(field.options).toContain(field.default);
+    });
+
+    it('returns at least 3 actions from its repo.page view, one a run target with preset input', () => {
+      const out = description();
+      const page = out.contributions.find((contribution) => contribution.kind === 'repo.page');
+      const { actions } = exampleOut('status', '--view', page!.view!, '--repo', '/tmp/example-name') as { actions?: { target: Target }[] };
+      expect(actions?.length).toBeGreaterThanOrEqual(3);
+      const preset = actions!.filter(({ target }) => target.run !== undefined && target.input !== undefined);
+      expect(preset.length).toBeGreaterThan(0);
+      // Each preset names a repo action and only its declared fields.
+      for (const { target } of preset) {
+        const action = out.actions.find((declared) => declared.id === target.run);
+        expect(action?.scope).toBe('repo');
+        const fields = (action?.inputs ?? []).map((field) => field.id);
+        for (const key of Object.keys(target.input!)) expect(fields).toContain(key);
+      }
+    });
   });
 
   it('uses every primitive schema and every contribution kind across its outputs', () => {
@@ -183,10 +225,11 @@ describe('plugin-check protocol versions', () => {
     expect(result).toEqual({ status: 1, stdout: '', stderr: 'describe - /protocolVersion must be one of [0,1]\n' });
   });
 
-  it('checks describe and status of a plugin that declares version 1 against the version 1 schemas', () => {
-    // No actions, so no sample job to run.
+  it('checks describe and a page status of a plugin that declares version 1 against the version 1 schemas', () => {
+    // No actions, so no sample job to run. Only the version 1 page schema allows 3 actions.
     const describeOut = { ...DESCRIBE_ONE_VIEW, protocolVersion: 1, actions: [] };
-    const result = pluginCheck([printingStub(JSON.stringify(describeOut), JSON.stringify({ ...RUN_STATUS, protocolVersion: 1 }))]);
+    const actions = ['One', 'Two', 'Three'].map((label) => ({ label, target: { page: 'stub' } }));
+    const result = pluginCheck([printingStub(JSON.stringify(describeOut), JSON.stringify({ protocolVersion: 1, primitives: [], actions }))]);
     expect(result).toEqual({ status: 0, stdout: 'plugin-check: describe and 1 status run(s) pass.\n', stderr: '' });
   });
 
@@ -397,7 +440,11 @@ describe('plugin-check sample job', () => {
   interface JobStub {
     /** The describe's `actions`. */
     actions?: unknown[];
+    /** The describe's `contributions`. */
+    contributions?: unknown[];
     protocolVersion?: number;
+    /** What `status` prints, for every view. */
+    status?: string;
     /** What `run` prints. */
     run?: string;
     /** The lines `events` prints, every call, before and after `answer` runs. */
@@ -424,9 +471,10 @@ describe('plugin-check sample job', () => {
       describe: JSON.stringify({
         ...DESCRIBE_ONE_VIEW,
         protocolVersion: stub.protocolVersion ?? 1,
-        contributions: [],
+        contributions: stub.contributions ?? [],
         actions: stub.actions ?? [SAMPLE],
       }),
+      status: stub.status ?? '',
       run: stub.run ?? JSON.stringify({ protocolVersion: 1, jobId: JOB_ID }),
       before: stub.before ?? [LOG, DECISION],
       after: stub.after ?? [LOG, DECISION, DONE],
@@ -442,6 +490,7 @@ describe('plugin-check sample job', () => {
         'const [verb] = process.argv.slice(2);',
         "appendFileSync(c.log, JSON.stringify({ at: Date.now(), argv: process.argv.slice(2) }) + '\\n');",
         "if (verb === 'describe') process.stdout.write(c.describe);",
+        "else if (verb === 'status') process.stdout.write(c.status);",
         "else if (verb === 'run') { process.stdout.write(c.run); process.exitCode = c.runExit; }",
         "else if (verb === 'answer') { writeFileSync(c.answered, ''); process.stdout.write(c.answer); process.exitCode = c.answerExit; }",
         "else if (verb === 'events') {",
@@ -601,6 +650,110 @@ describe('plugin-check sample job', () => {
     expect(pluginCheck([command])).toMatchObject({ status: 0, stderr: '' });
     const answers = readCalls(log).filter((call) => call.argv[0] === 'answer');
     expect(answers.map((call) => call.argv)).toEqual([['answer', '--job', JOB_ID, '--decision', 'gate', '--choice', 'keep']]);
+  });
+
+  describe('checks against the describe', () => {
+    const PAGE = { kind: 'repo.page', id: 'page', title: 'Page', view: 'page-view' };
+    const NAV = { kind: 'nav.page', id: 'nav', title: 'Nav', view: 'nav-view' };
+    const CARD = { kind: 'repo.card', id: 'card', title: 'Card', view: 'card-view' };
+    const SETTINGS = { kind: 'settings.section', id: 'settings', title: 'Settings', view: 'settings-view' };
+    const TARGET_FIELD = { id: 'target', label: 'Target', type: 'select', options: ['debug', 'release'], default: 'release' };
+    const WITH_INPUT = { ...SAMPLE, inputs: [TARGET_FIELD] };
+    const statusOut = (actions: unknown[], protocolVersion = 1) => JSON.stringify({ protocolVersion, primitives: [], actions });
+    const go = (target: unknown) => ({ label: 'Go', target });
+    const doneWith = (nextSteps: unknown[]) => event(3, { kind: 'done', outcome: 'done', summary: 'Kept.', nextSteps });
+
+    it('exits 1 naming the field when a page preset input names a field the action does not declare', () => {
+      const { command } = jobStub({ actions: [WITH_INPUT], contributions: [PAGE], status: statusOut([go({ run: 'sample', input: { colour: 'red' } })]) });
+      expect(pluginCheck([command])).toEqual({
+        status: 1,
+        stdout: '',
+        stderr: 'status page-view /actions/0/target input "colour" is not a field of action "sample"\n',
+      });
+    });
+
+    it('passes a repo.page status with 3 actions, one a run target with preset input that fits its fields', () => {
+      const actions = [go({ run: 'sample', input: { target: 'debug' } }), go({ run: 'sample' }), go({ page: 'page' })];
+      const { command } = jobStub({ actions: [WITH_INPUT], contributions: [PAGE], status: statusOut(actions) });
+      expect(pluginCheck([command])).toEqual({ status: 0, stdout: 'plugin-check: describe, 1 status run(s) and the sample job pass.\n', stderr: '' });
+    });
+
+    it.each([
+      ['a select value outside its options', [PAGE], [go({ run: 'sample', input: { target: 'beta' } })], 'page-view /actions/0/target input "target" must be one of ["debug","release"]'],
+      ['a value of another type', [PAGE], [go({ run: 'sample', input: { target: 1 } })], 'page-view /actions/0/target input "target" must be a string for a select field, got number'],
+      ['a run id that names no action', [PAGE], [go({ page: 'page' }), go({ run: 'nope' })], 'page-view /actions/1/target run "nope" names no declared action'],
+      ['a page id that names no page', [CARD], [go({ page: 'missing' })], 'card-view /actions/0/target page "missing" names no repo.page or nav.page contribution'],
+      ['a repo action on a nav.page', [NAV], [go({ run: 'sample' })], 'nav-view /actions/0/target run "sample" has scope "repo", but this place needs "none"'],
+      [
+        'a repo action on a view that backs a repo.page and a nav.page',
+        [PAGE, { ...NAV, view: 'page-view' }],
+        [go({ run: 'sample' })],
+        'page-view /actions/0/target run "sample" has scope "repo", but this place needs "none"',
+      ],
+      ['3 actions on a repo.card', [CARD], [go({ page: 'card' }), go({ page: 'card' }), go({ page: 'card' })], 'card-view /actions must have at most 2 items'],
+      [
+        '3 actions on a view that backs a repo.card and a repo.page',
+        [CARD, { ...PAGE, view: 'card-view' }],
+        [go({ page: 'page' }), go({ page: 'page' }), go({ page: 'page' })],
+        'card-view /actions must have at most 2 items',
+      ],
+      ['any action on a view only a settings.section backs', [SETTINGS], [go({ run: 'sample' })], 'settings-view /actions the view backs no repo.card, repo.page or nav.page, so it can have no actions'],
+    ])('exits 1 for %s', (_case, contributions, actions, line) => {
+      const { command } = jobStub({ actions: [WITH_INPUT], contributions, status: statusOut(actions) });
+      const result = pluginCheck([command]);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr.split('\n')).toContain(`status ${line}`);
+    });
+
+    it('checks a version 0 repo.page view against the one version 0 status schema, which allows 2 actions', () => {
+      const actions = [go({ page: 'page' }), go({ page: 'page' }), go({ page: 'page' })];
+      const { command } = jobStub({ protocolVersion: 0, contributions: [PAGE], status: statusOut(actions, 0) });
+      const result = pluginCheck([command]);
+      expect(result.status).toBe(1);
+      expect(result.stderr.split('\n')).toContain('status page-view /actions must have at most 2 items');
+    });
+
+    it('checks a version 0 settings.section view with a page target, which fits either place', () => {
+      const { command } = jobStub({ protocolVersion: 0, contributions: [SETTINGS, NAV], status: statusOut([go({ page: 'missing' })], 0) });
+      const result = pluginCheck([command]);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('status settings-view /actions/0/target page "missing" names no repo.page or nav.page contribution\n');
+    });
+
+    it('exits 1, running nothing more, when a select default is not one of its options', () => {
+      const { command, log } = jobStub({ actions: [{ ...WITH_INPUT, inputs: [{ ...TARGET_FIELD, default: 'beta' }] }], contributions: [PAGE] });
+      expect(pluginCheck([command])).toEqual({
+        status: 1,
+        stdout: '',
+        stderr: 'describe - /actions/0/inputs/0/default "beta" is not one of ["debug","release"]\n',
+      });
+      expect(readCalls(log).map((call) => call.argv)).toEqual([['describe']]);
+    });
+
+    it.each([
+      ['names no action', [SAMPLE], [go({ run: 'nope' })], '/nextSteps/0/target run "nope" names no declared action'],
+      [
+        'runs a no-repo action after a repo job',
+        [SAMPLE, { id: 'other', label: 'Other', scope: 'none' }],
+        [go({ run: 'sample' }), go({ run: 'other' })],
+        '/nextSteps/1/target run "other" has scope "none", but this place needs "repo"',
+      ],
+      ['presets an undeclared field', [WITH_INPUT], [go({ run: 'sample', input: { colour: 'red' } })], '/nextSteps/0/target input "colour" is not a field of action "sample"'],
+    ])('exits 1 when a done next step %s', (_case, actions, steps, line) => {
+      const { command } = jobStub({ actions, after: [LOG, DECISION, doneWith(steps)] });
+      expect(pluginCheck([command])).toEqual({ status: 1, stdout: '', stderr: `events ${JOB_ID} ${line}\n` });
+    });
+
+    it('checks next steps against the sample action scope, so a no-repo job may run itself again', () => {
+      const { command } = jobStub({ actions: [{ ...SAMPLE, scope: 'none' }], before: [LOG, doneWith([go({ run: 'sample' })])] });
+      expect(pluginCheck([command])).toMatchObject({ status: 0, stderr: '' });
+    });
+
+    it('passes a done event whose next steps fit', () => {
+      const { command } = jobStub({ actions: [WITH_INPUT], after: [LOG, DECISION, doneWith([go({ run: 'sample', input: { target: 'debug' } })])] });
+      expect(pluginCheck([command])).toMatchObject({ status: 0, stderr: '' });
+    });
   });
 
   it.each(['0', 'abc', '-5', ''])('exits 2, running nothing, when PLUGIN_CHECK_JOB_TIMEOUT_MS is %j', (value) => {

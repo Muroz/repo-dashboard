@@ -963,7 +963,7 @@ describe('running a job of a plugin approved this session', () => {
       sendJobUpdate: vi.fn(),
     });
     const runAction = () =>
-      handlers.get(IPC_CHANNELS.pluginRunAction)!({}, { pluginPath: plugin.folder, actionId: 'sample', repo, input: { label: 'x' } });
+      handlers.get(IPC_CHANNELS.pluginRunAction)!({}, { pluginPath: plugin.folder, actionId: 'sample', repo, input: { label: 'x', pace: 'steady' } });
     return { store, registry, jobStore, runAction, resume, repo, ...plugin };
   }
 
@@ -973,7 +973,7 @@ describe('running a job of a plugin approved this session', () => {
     await expect(t.runAction()).resolves.toMatchObject({ ok: true, jobId: 'job-1' });
     expect(await t.jobStore.listJobs()).toMatchObject([{ pluginPath: t.folder, jobId: 'job-1', actionId: 'sample', state: 'running' }]);
     expect(spawnSpy).toHaveBeenCalledTimes(1);
-    expect(t.calls()).toEqual([['run', 'sample', '--repo', t.repo, '--input', '{"label":"x"}']]);
+    expect(t.calls()).toEqual([['run', 'sample', '--repo', t.repo, '--input', '{"label":"x","pace":"steady"}']]);
     expect(t.resume).toHaveBeenCalledWith({ pluginPath: t.folder, jobId: 'job-1' });
   });
 

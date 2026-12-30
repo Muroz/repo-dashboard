@@ -8,6 +8,12 @@
 // network call: each `events` call works out from the clock which steps are
 // due, so the job advances with time. Its progress, log lines and thread
 // messages, and its one decision, cover the version 1 primitives.
+//
+// It also shows the four later version 1 additions (ADR-0061). The `page`
+// view has 3 actions. One of them is a `run` target with preset input. The
+// sample action's `pace` input is a `select` with a `default`. An answered
+// job's `done` event carries next steps.
+//
 // `jobState.mjs` keeps each job in files between calls.
 //
 // `describe` never touches the file system. `status` reads only the job state
@@ -17,8 +23,18 @@
 
 import { BadJobIdError, JobStateError, addAction, createJob, listJobs, loadJob, newJobId } from './jobState.mjs';
 
+const PACES = ['steady', 'brisk'];
+
 const SAMPLE_INPUTS = [
   { id: 'label', label: 'Label', type: 'text', description: 'A name for this run. The job shows it in its log and its final summary.' },
+  {
+    id: 'pace',
+    label: 'Pace',
+    type: 'select',
+    options: PACES,
+    default: PACES[0],
+    description: 'A choice the job keeps for its Run again step. It never changes how fast the job runs.',
+  },
 ];
 
 const DESCRIBE = {
@@ -90,6 +106,12 @@ const VIEWS = {
       },
       { type: 'table', title: 'Runs', columns: ['Run', 'Tokens'], rows: [['first', 1200], ['second', 'n/a']] },
       { type: 'code', title: 'Log', language: 'text', text: 'ok 1 - example\n' },
+    ],
+    // A page may show up to 8 actions, where a card shows at most 2.
+    actions: [
+      { label: 'Run sample', target: { run: 'sample' } },
+      { label: 'Run a brisk check', target: { run: 'sample', input: { label: 'brisk check', pace: 'brisk' } } },
+      { label: 'Overview', target: { page: 'example-nav' } },
     ],
   }),
   nav: () => ({
@@ -267,9 +289,27 @@ function tick(state, until) {
     const { choice } = state.answer;
     const outcome = choice === 'discard' ? 'failed' : 'done';
     const summary = { merge: 'Merged', revise: 'Sent back for revision', discard: 'Discarded' }[choice];
-    append(state, state.answer.at + ANSWER_TO_DONE_MS, { kind: 'done', outcome, summary: `${summary} "${job.label}".` });
+    append(state, state.answer.at + ANSWER_TO_DONE_MS, { kind: 'done', outcome, summary: `${summary} "${job.label}".`, nextSteps: nextSteps(job) });
     state.finished = true;
   }
+}
+
+/**
+ * What to offer once an answered job ends. A next step must fit the job's
+ * scope, so a job without a repo offers the nav page and the `sample-global` action.
+ */
+function nextSteps(job) {
+  if (job.repo === null) {
+    return [
+      { label: 'Overview', target: { page: 'example-nav' } },
+      { label: 'Run again', target: { run: 'sample-global' } },
+    ];
+  }
+  return [
+    { label: 'Open detail', target: { page: 'example-page' } },
+    // A job stored before `pace` existed has none, so it gets the default.
+    { label: 'Run again', target: { run: 'sample', input: { label: job.label, pace: job.pace ?? PACES[0] } } },
+  ];
 }
 
 /**
@@ -340,9 +380,14 @@ function act(id, action, output) {
   else print(output);
 }
 
-/** Parses `--input`. Returns the label, or undefined after reporting why not. */
-function readLabel(action, inputText) {
-  if (inputText === undefined) return 'untitled';
+/**
+ * Parses `--input`. Returns `{ label, pace }`, or undefined after reporting
+ * why not. An action without a `pace` input gets no `pace`.
+ */
+function readInput(action, inputText) {
+  const declared = ACTION_INPUTS[action].map((field) => field.id);
+  const defaults = { label: 'untitled', ...(declared.includes('pace') ? { pace: PACES[0] } : {}) };
+  if (inputText === undefined) return defaults;
   let input;
   try {
     input = JSON.parse(inputText);
@@ -354,18 +399,24 @@ function readLabel(action, inputText) {
     fail('--input must be a JSON object');
     return undefined;
   }
-  const declared = ACTION_INPUTS[action].map((field) => field.id);
   const extra = Object.keys(input).find((key) => !declared.includes(key));
   if (extra !== undefined) {
     fail(`unknown input ${JSON.stringify(extra)}`);
     return undefined;
   }
-  if (input.label === undefined || input.label === '') return 'untitled';
-  if (typeof input.label !== 'string') {
+  if (input.label !== undefined && typeof input.label !== 'string') {
     fail('input label must be a string');
     return undefined;
   }
-  return input.label;
+  if (input.pace !== undefined && !PACES.includes(input.pace)) {
+    fail(`input pace must be one of ${JSON.stringify(PACES)}`);
+    return undefined;
+  }
+  return {
+    ...defaults,
+    ...(input.label === undefined || input.label === '' ? {} : { label: input.label }),
+    ...(input.pace === undefined ? {} : { pace: input.pace }),
+  };
 }
 
 function runVerb(args) {
@@ -389,13 +440,13 @@ function runVerb(args) {
     fail(`action ${action} takes no --repo`);
     return;
   }
-  const label = readLabel(action, options.input);
-  if (label === undefined) return;
+  const input = readInput(action, options.input);
+  if (input === undefined) return;
   const job = {
     jobId: newJobId(),
     action,
     repo: options.repo ?? null,
-    label,
+    ...input,
     startedAt: Date.now(),
   };
   createJob(job);

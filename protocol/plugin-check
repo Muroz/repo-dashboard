@@ -11,10 +11,20 @@
 // plugin-check starts <command> without a shell, so give a path such as
 // ./plugin.mjs or the name of a program on PATH. It runs `<command> describe`,
 // then `<command> status --view <id>` for each contribution that declares a
-// view, adding `--repo <dir>` for repo.card and repo.page views. <dir>
+// view, adding `--repo <dir>` for `repo.card` and `repo.page` views. <dir>
 // defaults to the real path of the working directory. plugin-check passes it
 // on as given and never reads it. The plugin's stderr goes to plugin-check's
 // stderr.
+//
+// Beyond the schemas, it runs the cross-describe checks from ./validate.mjs,
+// which compare an output with the describe, as the app does (ADR-0061
+// clauses 4 to 6): `describeErrors` on the describe, and `actionTargetErrors`
+// on each status's actions and each `done` event's next steps. A status action must
+// fit the place of its view: repo scope for `repo.card` and `repo.page`, no
+// repo for `nav.page`. A next step must fit the sample action's scope. In
+// version 1, plugin-check checks a view that backs only a `repo.page` or
+// `nav.page` against `page-status.schema.json`, which allows 8 actions in
+// place of 2.
 //
 // For a plugin that declares version 1 and any actions, plugin-check then runs
 // the one action marked `sample: true` (ADR-0055 clause 8):
@@ -34,15 +44,22 @@
 //
 // Each failure prints one line to stderr. It starts with the verb and an id:
 // the view id for `status`, the action id for `run`, the job id for `events`
-// and `answer`, or `-` for `describe`. A schema error adds the JSON Pointer to the bad value, or
-// `(root)`, and the message. A failed run adds what went wrong. When describe
-// fails, plugin-check stops there, because it can't trust the views that
-// output declares. A failure in the sample job stops the job checks.
+// and `answer`, or `-` for `describe`. A schema or cross-describe check error
+// adds the JSON Pointer to the bad value, or `(root)`, and the message. A failed run
+// adds what went wrong. When describe fails, plugin-check stops there,
+// because it can't trust the views that output declares. A failure in the
+// sample job stops the job checks.
 //
-// Exit codes: 0 when every output passes, 1 on any schema error, failed run,
-// non-JSON stdout, run longer than TIMEOUT_MS, sample job that waits longer
-// than its limit, no sample action or more than one, or error of its own, and 2
-// on bad usage or a bad PLUGIN_CHECK_JOB_TIMEOUT_MS.
+// Exit codes:
+//
+// - 0 when every output passes.
+// - 1 on any of these:
+//   - a schema or cross-describe check error
+//   - a failed run, non-JSON stdout or a run longer than TIMEOUT_MS
+//   - a sample job that waits longer than its limit
+//   - no sample action, or more than one
+//   - an error of plugin-check's own
+// - 2 on bad usage or a bad PLUGIN_CHECK_JOB_TIMEOUT_MS.
 
 'use strict';
 
@@ -57,11 +74,25 @@ const JOB_TIMEOUT_MS = 30_000;
 const JOB_TIMEOUT_ENV = 'PLUGIN_CHECK_JOB_TIMEOUT_MS';
 const POLL_MS = 200;
 const REPO_KINDS = new Set(['repo.card', 'repo.page']);
+// Where each kind's actions appear, which a `run` target's action scope must
+// match (ADR-0061 clause 4). Other kinds show no actions.
+const PLACES = { 'repo.card': 'repo', 'repo.page': 'repo', 'nav.page': 'none' };
 const USAGE = 'usage: plugin-check <command> [--repo <dir>]';
 
 /** Escapes control characters, so a key the plugin chose can't split a line or carry a terminal escape. */
 function oneLine(text) {
   return String(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+/**
+ * The status schema for a view that backs contributions of `kinds`, as the
+ * app's runner picks it. Version 0 has one status schema. In version 1 a page
+ * view takes `page-status.schema.json`, which allows 8 actions, unless the
+ * view also backs a `repo.card`, whose limit is 2.
+ */
+function statusSchemaName(version, kinds) {
+  if (version === 0 || kinds.has('repo.card')) return 'status.schema.json';
+  return kinds.has('repo.page') || kinds.has('nav.page') ? 'page-status.schema.json' : 'status.schema.json';
 }
 
 /** Returns `{ command, repo }`, or undefined when the arguments don't fit the usage line. */
@@ -119,7 +150,7 @@ async function main(args) {
     process.stderr.write(`plugin-check: ${JOB_TIMEOUT_ENV} must be a whole number of milliseconds above 0\n`);
     return 2;
   }
-  const { createProtocolValidator, loadProtocolSchemas } = await import('./validate.mjs');
+  const { actionTargetErrors, createProtocolValidator, describeErrors, loadProtocolSchemas } = await import('./validate.mjs');
   const { supported, schemaSets } = loadProtocolSchemas(__dirname);
   const validate = createProtocolValidator(supported, schemaSets);
   let failed = false;
@@ -155,10 +186,48 @@ async function main(args) {
     return false;
   };
 
-  /** Runs `events` once and validates each line. Returns the events, or undefined after printing why it failed. */
-  const checkEvents = (jobId, after, version) => {
-    const label = `events ${oneLine(jobId)}`;
-    const result = runText(options.command, ['events', '--job', jobId, '--after', String(after)]);
+  /**
+   * Prints each `<pointer>: <problem>` message from `describeErrors` or
+   * `actionTargetErrors` under `label`, as `<prefix><pointer> <problem>`.
+   * Returns whether there were none.
+   */
+  const noCrossErrors = (label, prefix, messages) => {
+    for (const message of messages) {
+      const split = message.indexOf(': ');
+      print(`${label} ${oneLine(`${prefix}${message.slice(0, split)} ${message.slice(split + 2)}`)}`);
+      failed = true;
+    }
+    return messages.length === 0;
+  };
+
+  /**
+   * Checks a status's actions against the describe, as the app's runner does
+   * (ADR-0061 clause 4). A view that backs contributions in both places must
+   * fit each. A version 1 view with no place may hold no actions. Version 0
+   * allows only page targets, which fit either place.
+   */
+  const checkStatusTargets = (description, view, kinds, actions, version) => {
+    const label = `status ${oneLine(view)}`;
+    const places = new Set([...kinds].map((kind) => PLACES[kind]).filter((place) => place !== undefined));
+    if (places.size === 0 && version === 0) places.add('repo');
+    if (places.size === 0 && actions.length > 0) {
+      print(`${label} /actions the view backs no repo.card, repo.page or nav.page, so it can have no actions`);
+      failed = true;
+      return;
+    }
+    for (const place of places) {
+      if (!noCrossErrors(label, '/actions', actionTargetErrors(description, actions, place))) return;
+    }
+  };
+
+  /**
+   * Runs `events` once and validates each line. A `done` event's next steps
+   * must also be backed by `job.describe` and fit `job.scope`. Returns the
+   * events, or undefined after printing why it failed.
+   */
+  const checkEvents = (job, version) => {
+    const label = `events ${oneLine(job.jobId)}`;
+    const result = runText(options.command, ['events', '--job', job.jobId, '--after', String(job.lastSeq)]);
     if (result.failure !== undefined) {
       print(`${label} ${result.failure}`);
       failed = true;
@@ -178,8 +247,9 @@ async function main(args) {
         ok = false;
         return;
       }
-      if (passes(label, 'events.schema.json', event, version)) events.push(event);
-      else ok = false;
+      if (!passes(label, 'events.schema.json', event, version)) ok = false;
+      else if (event.kind === 'done' && !noCrossErrors(label, '/nextSteps', actionTargetErrors(job.describe, event.nextSteps ?? [], job.scope))) ok = false;
+      else events.push(event);
     });
     return ok ? events : undefined;
   };
@@ -193,7 +263,7 @@ async function main(args) {
   const follow = async (job, kinds, version) => {
     const deadline = Date.now() + jobTimeoutMs;
     for (;;) {
-      const events = checkEvents(job.jobId, job.lastSeq, version);
+      const events = checkEvents(job, version);
       if (events === undefined) return undefined;
       for (const event of events) {
         if (event.seq <= job.lastSeq) continue;
@@ -210,14 +280,14 @@ async function main(args) {
   };
 
   /** Runs the sample action to `done`, answering the first decision. Prints each failure and stops at the first. */
-  const checkSampleJob = async (sample, version) => {
+  const checkSampleJob = async (description, sample, version) => {
     let repoDir;
     try {
       if (sample.scope === 'repo') repoDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'plugin-check-repo-')));
       const runArgs = ['run', sample.id, ...(repoDir === undefined ? [] : ['--repo', repoDir])];
       const started = check('run', sample.id, runArgs, 'run.schema.json', version);
       if (started === undefined) return;
-      const job = { jobId: started.jobId, lastSeq: 0 };
+      const job = { jobId: started.jobId, lastSeq: 0, describe: description, scope: sample.scope };
       const stop = await follow(job, ['decision', 'done'], version);
       if (stop === undefined || stop.kind === 'done') return;
       const { decision } = stop;
@@ -233,11 +303,14 @@ async function main(args) {
   // declares, as the app does (ADR-0055 clause 6).
   const description = check('describe', '-', ['describe'], 'describe.schema.json');
   if (description === undefined) return 1;
+  if (!noCrossErrors('describe -', '', describeErrors(description))) return 1;
   const version = description.protocolVersion;
   const viewContributions = description.contributions.filter((contribution) => contribution.view !== undefined);
   for (const { kind, view } of viewContributions) {
     const repoArgs = REPO_KINDS.has(kind) ? ['--repo', options.repo] : [];
-    check('status', view, ['status', '--view', view, ...repoArgs], 'status.schema.json', version);
+    const kinds = new Set(viewContributions.filter((contribution) => contribution.view === view).map((contribution) => contribution.kind));
+    const status = check('status', view, ['status', '--view', view, ...repoArgs], statusSchemaName(version, kinds), version);
+    if (status !== undefined) checkStatusTargets(description, view, kinds, status.actions ?? [], version);
   }
   const actions = version === 1 ? (description.actions ?? []) : [];
   if (actions.length > 0) {
@@ -246,7 +319,7 @@ async function main(args) {
       print(`describe - /actions must mark exactly one action "sample": true, but ${samples.length} do`);
       return 1;
     }
-    await checkSampleJob(samples[0], version);
+    await checkSampleJob(description, samples[0], version);
   }
   if (failed) return 1;
   const runs = `${viewContributions.length} status run(s)`;

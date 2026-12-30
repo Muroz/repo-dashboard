@@ -35,7 +35,15 @@
       "label": "Run sample job",
       "scope": "repo",
       "inputs": [
-        { "id": "label", "label": "Label", "type": "text", "description": "A name for this run. The job shows it in its log and its final summary." }
+        { "id": "label", "label": "Label", "type": "text", "description": "A name for this run. The job shows it in its log and its final summary." },
+        {
+          "id": "pace",
+          "label": "Pace",
+          "type": "select",
+          "options": ["steady", "brisk"],
+          "default": "steady",
+          "description": "A choice the job keeps for its Run again step. It never changes how fast the job runs."
+        }
       ],
       "confirm": "Start the sample job? It runs offline for about 2 seconds, then asks how to finish.",
       "cancellable": true,

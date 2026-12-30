@@ -9865,7 +9865,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-177
-    status: todo
+    status: done
     title: Example plugin uses the four additions, and plugin-check checks targets
       and next steps
     description: Extend the example plugin under `protocol/examples/example-plugin/`
