@@ -10311,3 +10311,33 @@ tasks:
         reload succeeds.
     risk: low
     estimate: S
+  - id: T-186
+    status: ready
+    title: Retry a failed fold read, and merge a late read with folds made before it
+    description: "T-181 keeps folded sections in the list preferences. Two edges
+      remain in `src/renderer/hooks/useListPrefs.ts`. After one failed read of
+      the folded set, the hook never saves folds again in that session. And a
+      fold made before a slow read arrives can overwrite the stored set with only
+      that fold. Retry the read, and merge the stored set with folds made
+      before it arrived."
+    requirementIds: []
+    adrRefs:
+      - ADR-0065
+    dependsOn:
+      - T-181
+    acceptanceCriteria:
+      - "If the first read of the folded set fails, then `useListPrefs.ts` shall
+        read it again before the next fold write, and shall save folds once a
+        read succeeds. (Test: `src/renderer/selectors/repoList.test.ts`, with a
+        mock API whose first read rejects.)"
+      - "When the user folds a section before the stored set arrives, the hook
+        shall write the stored set with that change applied, not the user's set
+        alone. (Test: `src/renderer/selectors/repoList.test.ts`, with a deferred
+        read.)"
+      - "`pnpm run typecheck` and `pnpm test` shall pass. (Check: the delivery
+        checks.)"
+    outOfScope:
+      - The task shall not change how folded sections look or where they are
+        stored.
+    risk: low
+    estimate: S
