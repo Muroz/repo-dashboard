@@ -170,6 +170,9 @@ const api: RepoDashboardApi = {
   setFoldedSections(keys) {
     return ipcRenderer.invoke(IPC_CHANNELS.listPrefsSetFoldedSections, keys);
   },
+  getFoldedSections() {
+    return ipcRenderer.invoke(IPC_CHANNELS.listPrefsGetFoldedSections);
+  },
   openRepoWebPage(realpath) {
     return ipcRenderer.invoke(IPC_CHANNELS.repoOpenWebPage, { realpath });
   },

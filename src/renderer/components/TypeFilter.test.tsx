@@ -19,6 +19,12 @@ const openers: OpenersApi = {
   openTerminal: vi.fn(async () => ({ ok: true as const })),
 };
 
+/** The folded-section calls `useListPrefs` also makes, which these tests don't check. */
+const NO_FOLDS_API = {
+  getFoldedSections: vi.fn(async (): Promise<string[]> => []),
+  setFoldedSections: vi.fn(async (keys: string[]) => ({ ok: true as const, list: keys })),
+};
+
 function entryWithTypes(projectTypes: ProjectType[]): RepoEntry {
   return {
     id: '/code/app',
@@ -128,11 +134,12 @@ describe('TypeFilter', () => {
     const api = {
       getListPrefs: vi.fn(async () => saved),
       updateListPrefs: vi.fn(async (patch: Partial<ListPrefs>) => ({ ...saved, ...patch })),
+      ...NO_FOLDS_API,
     };
     const repos = [entryWithTypes(['node'])];
     let selection: readonly ProjectType[] = [];
     function Harness() {
-      const [prefs, update] = useListPrefs(api);
+      const { prefs, updatePrefs: update } = useListPrefs(api);
       selection = prefs.typeFilter;
       return (
         <TypeFilter
@@ -164,10 +171,11 @@ describe('useListPrefs type filter on load', () => {
     const api = {
       getListPrefs: vi.fn(async () => saved),
       updateListPrefs: vi.fn(async () => saved),
+      ...NO_FOLDS_API,
     };
     const { result } = renderHook(() => useListPrefs(api));
     await act(async () => {});
-    return result.current[0];
+    return result.current.prefs;
   };
 
   it('ignores saved values that are not a ProjectType and keeps the rest, absent or not', async () => {

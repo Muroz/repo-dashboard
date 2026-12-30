@@ -324,7 +324,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
   const [notesChanged, setNotesChanged] = useState(0);
   const onNotesChanged = useCallback(() => setNotesChanged((count) => count + 1), []);
 
-  const [listPrefs, updateListPrefs] = useListPrefs(api);
+  const listPrefs = useListPrefs(api);
   const notes = useNotes(api, `${scansFinished}:${notesChanged}`);
   const groups = useGroups(api, scansFinished);
   const entries = useMemo(() => [...state.entries.values()], [state.entries]);
@@ -626,8 +626,10 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
                               folderErrors={state.folderErrors}
                               finishedRoots={state.finishedRoots}
                               scanError={state.scanError}
-                              prefs={listPrefs}
-                              onPrefsChange={updateListPrefs}
+                              prefs={listPrefs.prefs}
+                              onPrefsChange={listPrefs.updatePrefs}
+                              foldedSections={listPrefs.foldedSections}
+                              onFoldedSectionsChange={listPrefs.setFoldedSections}
                               onAddRoot={addRoot}
                               onOpenSettings={openSettings}
                               waitingCount={waitingCount}

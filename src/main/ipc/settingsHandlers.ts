@@ -295,6 +295,8 @@ export function registerSettingsHandlers(deps: SettingsHandlersDeps): void {
     }
     return addToList(() => store().setFoldedSections(keys));
   });
+
+  ipcMain.handle(IPC_CHANNELS.listPrefsGetFoldedSections, (): string[] => store().listFoldedSections());
 }
 
 // The renderer names a repo only by its realpath. The stored URL comes from

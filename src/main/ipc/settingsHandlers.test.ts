@@ -91,6 +91,7 @@ describe('settings handlers', () => {
       'groups:createWithMembers',
       'groups:undo',
       'listPrefs:setFoldedSections',
+      'listPrefs:getFoldedSections',
     ]);
   });
 
@@ -607,6 +608,15 @@ describe('group handlers (ADR-0040)', () => {
         expect(settingsText()).toBe(before);
       },
     );
+  });
+
+  describe('listPrefs:getFoldedSections', () => {
+    it('resolves to the keys the store holds, which a set call changed', async () => {
+      const { invoke, id } = await setupWithGroup();
+      expect(await invoke('listPrefs:getFoldedSections')).toEqual([]);
+      await invoke('listPrefs:setFoldedSections', ['ungrouped', id]);
+      expect(await invoke('listPrefs:getFoldedSections')).toEqual(['ungrouped', id]);
+    });
   });
 
   describe('listPrefs:setFoldedSections', () => {

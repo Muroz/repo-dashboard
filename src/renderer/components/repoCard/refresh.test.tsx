@@ -60,8 +60,9 @@ function fakeApi() {
       if (name === 'getWorktreeDetails') return getWorktreeDetails;
       if (name === 'cancelWorktreeDetails') return cancelWorktreeDetails;
       if (name === 'onHostCounts') return () => () => {};
-      // The list waits for the first group load and the counts setting before it shows entries.
+      // The list waits for the first group load, the folded sections and the counts setting before it shows entries.
       if (name === 'listGroups') return async () => ({ groups: [], members: [] });
+      if (name === 'getFoldedSections') return async () => [];
       if (name === 'getShowHostCounts') return async () => false;
       // No plugin is enabled, so the list never waits for plugin contributions.
       if (name === 'plugins') {

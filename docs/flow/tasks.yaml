@@ -10093,7 +10093,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-181
-    status: todo
+    status: done
     title: Show a fold arrow on each section header and keep the folded sections in
       the list preferences
     description: Add a fold arrow to each section header in

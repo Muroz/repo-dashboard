@@ -3,7 +3,7 @@
 
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ALL_PROJECT_TYPES, UNGROUPED_FOLD_KEY, type ListPrefs, type ProjectType, type RepoDetails, type RepoEntry } from '../../shared/types';
+import { ALL_PROJECT_TYPES, UNGROUPED_FOLD_KEY, type ListEditResult, type ListPrefs, type ProjectType, type RepoDetails, type RepoEntry } from '../../shared/types';
 import { useListPrefs } from '../hooks/useListPrefs';
 import {
   compareByLastCommit,
@@ -324,30 +324,36 @@ describe('type lists', () => {
   });
 });
 
-describe('type filter saved through useListPrefs', () => {
-  /** A fake bridge whose `saved` stands in for `settings.json`, so it outlives a remount. */
-  function fakeApi() {
-    let saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [] };
-    return {
-      getListPrefs: vi.fn(async () => saved),
-      updateListPrefs: vi.fn(async (patch: Partial<ListPrefs>) => {
-        saved = { ...saved, ...patch };
-        return saved;
-      }),
-    };
-  }
+/** A fake bridge whose saved values stand in for `settings.json`, so they outlive a remount. */
+function fakePrefsApi() {
+  let saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [] };
+  let folded: string[] = [];
+  return {
+    getListPrefs: vi.fn(async () => saved),
+    updateListPrefs: vi.fn(async (patch: Partial<ListPrefs>) => {
+      saved = { ...saved, ...patch };
+      return saved;
+    }),
+    getFoldedSections: vi.fn(async () => [...folded]),
+    setFoldedSections: vi.fn(async (keys: string[]): Promise<ListEditResult> => {
+      folded = [...keys];
+      return { ok: true, list: [...folded] };
+    }),
+  };
+}
 
+describe('type filter saved through useListPrefs', () => {
   it('restores the selection after a remount, and it still combines with search and Has changes', async () => {
-    const api = fakeApi();
+    const api = fakePrefsApi();
     const first = renderHook(() => useListPrefs(api));
     await act(async () => {});
-    act(() => first.result.current[1]({ typeFilter: ['rust'], filter: 'changes' }));
+    act(() => first.result.current.updatePrefs({ typeFilter: ['rust'], filter: 'changes' }));
     await act(async () => {});
     first.unmount();
 
     const second = renderHook(() => useListPrefs(api));
     await act(async () => {});
-    const [prefs] = second.result.current;
+    const { prefs } = second.result.current;
     expect(prefs.typeFilter).toEqual(['rust']);
 
     const entries = [
@@ -363,6 +369,104 @@ describe('type filter saved through useListPrefs', () => {
       sort: prefs.sort,
     };
     expect(names(select(entries, restored).visible)).toEqual(['engine']);
+  });
+});
+
+describe('folded sections saved through useListPrefs', () => {
+  it('reads back, in a second hook on the same bridge, the set the first one wrote', async () => {
+    const api = fakePrefsApi();
+    const first = renderHook(() => useListPrefs(api));
+    expect(first.result.current.foldedSections).toBeNull();
+    await act(async () => {});
+    expect(first.result.current.foldedSections).toEqual([]);
+
+    act(() => first.result.current.setFoldedSections(['g-work', UNGROUPED_FOLD_KEY]));
+    expect(first.result.current.foldedSections).toEqual(['g-work', UNGROUPED_FOLD_KEY]);
+    await act(async () => {});
+    expect(api.setFoldedSections.mock.calls).toEqual([[['g-work', UNGROUPED_FOLD_KEY]]]);
+    expect(api.updateListPrefs).not.toHaveBeenCalled();
+    first.unmount();
+
+    const second = renderHook(() => useListPrefs(api));
+    await act(async () => {});
+    expect(second.result.current.foldedSections).toEqual(['g-work', UNGROUPED_FOLD_KEY]);
+    expect(api.setFoldedSections).toHaveBeenCalledTimes(1);
+
+    const work = { id: 'g-work', name: 'Work' };
+    const sections = selectSections([], view, [work], [], new Map(), second.result.current.foldedSections!);
+    expect(sections.map((section) => [section.id, section.folded])).toEqual([
+      ['g-work', true],
+      ['ungrouped', true],
+    ]);
+  });
+
+  it('keeps a fold made before the stored set arrives', async () => {
+    const api = fakePrefsApi();
+    let resolve!: (keys: string[]) => void;
+    api.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    const { result } = renderHook(() => useListPrefs(api));
+    act(() => result.current.setFoldedSections(['g-new']));
+    await act(async () => resolve(['g-old']));
+    expect(result.current.foldedSections).toEqual(['g-new']);
+  });
+
+  it('opens every section and logs when the stored set cannot be read', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const api = fakePrefsApi();
+    api.getFoldedSections.mockRejectedValueOnce(new Error('ipc down'));
+    const { result } = renderHook(() => useListPrefs(api));
+    await act(async () => {});
+    expect(result.current.foldedSections).toEqual([]);
+    expect(error).toHaveBeenCalledWith('Could not read the folded sections', expect.any(Error));
+    error.mockRestore();
+  });
+
+  it.each([
+    { read: 'resolved', writes: [[['g-a']]] },
+    { read: 'rejected', writes: [] },
+    { read: 'pending', writes: [] },
+  ] as const)('saves a fold only after the stored set was read ($read)', async ({ read, writes }) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const api = fakePrefsApi();
+    let resolve!: (keys: string[]) => void;
+    if (read === 'rejected') api.getFoldedSections.mockRejectedValueOnce(new Error('ipc down'));
+    if (read === 'pending') api.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    const { result } = renderHook(() => useListPrefs(api));
+    await act(async () => {});
+
+    act(() => result.current.setFoldedSections(['g-a']));
+    await act(async () => {});
+    expect(result.current.foldedSections).toEqual(['g-a']);
+    expect(api.setFoldedSections.mock.calls).toEqual(writes);
+
+    if (read === 'pending') {
+      await act(async () => resolve(['g-old']));
+      act(() => result.current.setFoldedSections(['g-a', 'g-b']));
+      await act(async () => {});
+      expect(api.setFoldedSections.mock.calls).toEqual([[['g-a', 'g-b']]]);
+    }
+    error.mockRestore();
+  });
+
+  it('keeps the new set on screen and logs when the write is refused or fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const api = fakePrefsApi();
+    api.setFoldedSections
+      .mockResolvedValueOnce({ ok: false, error: 'The list holds at most 500 items.' })
+      .mockRejectedValueOnce(new Error('disk full'));
+    const { result } = renderHook(() => useListPrefs(api));
+    await act(async () => {});
+
+    act(() => result.current.setFoldedSections(['g-a']));
+    await act(async () => {});
+    expect(result.current.foldedSections).toEqual(['g-a']);
+    expect(error).toHaveBeenLastCalledWith('Could not save the folded sections', 'The list holds at most 500 items.');
+
+    act(() => result.current.setFoldedSections(['g-a', 'g-b']));
+    await act(async () => {});
+    expect(result.current.foldedSections).toEqual(['g-a', 'g-b']);
+    expect(error).toHaveBeenLastCalledWith('Could not save the folded sections', expect.any(Error));
+    error.mockRestore();
   });
 });
 
@@ -513,6 +617,22 @@ describe('selectSections', () => {
         ['g-a', true],
         ['g-c', false],
         ['ungrouped', false],
+      ]);
+    });
+
+    it('throws no error and folds nothing when every stored id names a missing group', () => {
+      let sections: RepoSection[] = [];
+      expect(() => (sections = selectSections(entries, view, [a, b], [], new Map(), ['g-gone', 'g-older']))).not.toThrow();
+      expect(sections.map((section) => section.folded)).toEqual([false, false, false]);
+    });
+
+    it('folds every section whose key is stored, and leaves the rest open', () => {
+      const sections = selectSections(entries, view, [a, b, c], [], new Map(), [c.id, a.id, UNGROUPED_FOLD_KEY]);
+      expect(sections.map((section) => [section.id, section.folded])).toEqual([
+        ['g-a', true],
+        ['g-b', false],
+        ['g-c', true],
+        ['ungrouped', true],
       ]);
     });
 

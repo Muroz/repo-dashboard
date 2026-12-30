@@ -392,6 +392,7 @@ describe('App page action wiring', () => {
       startScan: () => {},
       getShowHostCounts: async () => false,
       listGroups: async () => ({ groups: [], members: [] }),
+      getFoldedSections: async () => [],
       getListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
       updateListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
       plugins: new Proxy(plugins as PluginsApi, { get: (target, name) => Reflect.get(target, name) ?? pending }),

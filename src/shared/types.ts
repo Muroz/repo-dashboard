@@ -1315,6 +1315,8 @@ export const IPC_CHANNELS = {
    * group id or `UNGROUPED_FOLD_KEY`; resolves to a `ListEditResult` with the saved keys.
    */
   listPrefsSetFoldedSections: 'listPrefs:setFoldedSections',
+  /** Renderer to main, invoke. Resolves to the stored folded section keys. */
+  listPrefsGetFoldedSections: 'listPrefs:getFoldedSections',
   /**
    * Renderer to main, invoke. Takes `{ realpath }`; resolves to an
    * `OpenRepoPageResult`. Main rebuilds the page URL from its own scan state
@@ -1583,6 +1585,8 @@ export interface RepoDashboardApi {
   undoGroupChange(changeToken: string): Promise<UndoGroupChangeResult>;
   /** Saves the folded section keys, each a group id or `UNGROUPED_FOLD_KEY`. */
   setFoldedSections(keys: string[]): Promise<ListEditResult>;
+  /** The stored folded section keys, each a group id or `UNGROUPED_FOLD_KEY`. */
+  getFoldedSections(): Promise<string[]>;
   /** Opens the web page of a repo, named by its entry `id`, in the default browser. */
   openRepoWebPage(realpath: string): Promise<OpenRepoPageResult>;
   /** Opens a github.com or gitlab.com repo's issue or pull request list in the default browser. */

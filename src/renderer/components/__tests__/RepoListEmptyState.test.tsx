@@ -76,6 +76,7 @@ function fakeApi() {
     createGroupWithMembers: vi.fn(async () => CHANGED),
     undoGroupChange: vi.fn(async () => ({ ok: true as const })),
     setFoldedSections: vi.fn(async (keys: string[]) => ({ ok: true as const, list: keys })),
+    getFoldedSections: vi.fn(async (): Promise<string[]> => []),
     openRepoWebPage: vi.fn(async () => ({ ok: true as const })),
     openRepoHostList: vi.fn(async () => ({ ok: true as const })),
     getPluginSettingsSections: vi.fn(async () => []),

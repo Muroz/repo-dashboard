@@ -325,6 +325,11 @@ describe('preload groups bridge', () => {
       call: () => api.setFoldedSections(['g1', 'ungrouped']),
       args: ['listPrefs:setFoldedSections', ['g1', 'ungrouped']],
     },
+    {
+      method: 'getFoldedSections',
+      call: () => api.getFoldedSections(),
+      args: ['listPrefs:getFoldedSections'],
+    },
   ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {
     const reply = { ok: true };
     electron.invoke.mockResolvedValueOnce(reply);

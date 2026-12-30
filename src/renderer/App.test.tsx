@@ -85,12 +85,13 @@ const baseJobs: PluginJobsApi = {
 };
 
 // Every async call stays pending, so the test sees only the first render. The
-// counts setting answers, because the list waits for it.
+// counts setting and the folded sections answer, because the list waits for them.
 const api = new Proxy({} as RepoDashboardApi, {
   get: (_target, name) => {
     if (name === 'onScanEvent' || name === 'onHostCounts') return () => () => {};
     if (name === 'startScan') return () => {};
     if (name === 'getShowHostCounts') return async () => false;
+    if (name === 'getFoldedSections') return async () => [];
     if (name === 'plugins') return basePlugins;
     if (name === 'jobs') return baseJobs;
     return pending;
@@ -255,6 +256,7 @@ describe('App issue and pull request counts', () => {
       getShowHostCounts,
       setShowHostCounts: async (on) => on,
       listGroups: async () => ({ groups: [], members: [] }),
+      getFoldedSections: async () => [],
       getScanSettings: async () => ({ roots: ['/code'], ignorePatterns: [], skipList: [] }),
       getFetchOnRefresh: async () => false,
       getAllowFastForward: async () => false,
@@ -357,6 +359,7 @@ describe('App groups', () => {
       getShowHostCounts: async () => false,
       getTheme: async () => 'system',
       listGroups: async () => ({ groups: [...groups], members }),
+      getFoldedSections: async () => [],
       createGroup: async (name) => {
         groups.push({ id: 'g1', name });
         return { ok: true, changeToken: 'create', undoMs: 10_000 };
@@ -674,6 +677,7 @@ describe('App plugin store wiring', () => {
       startScan: () => void order.push('startScan'),
       plugins: pluginsApi,
       listGroups: async () => ({ groups: [], members: [] }),
+      getFoldedSections: async () => [],
       getScanSettings: async () => ({ roots: ['/code'], ignorePatterns: [], skipList: [] }),
       getFetchOnRefresh: async () => false,
       getAllowFastForward: async () => false,
@@ -1227,6 +1231,7 @@ describe('App plugin repo pages', () => {
       plugins: { ...basePlugins, openPage } as PluginsApi,
       // The list waits for the first group load before it shows entries.
       listGroups: async () => ({ groups: [], members: [] }),
+      getFoldedSections: async () => [],
       getListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
       updateListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
     };

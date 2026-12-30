@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
 import '../notes/testDom';
+import { readFileSync } from 'node:fs';
+import * as stylex from '@stylexjs/stylex';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Editor } from '@tiptap/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -21,12 +23,13 @@ import type {
   ProjectType,
   RepoDashboardApi,
   RepoDetails,
+  RepoEntry,
   ScanEvent,
   Theme,
 } from '../../shared/types';
 import { App } from '../App';
 import { createScanStore } from '../store/scanStore';
-import { RepoList } from './RepoList';
+import { foldArrowStyles, RepoList } from './RepoList';
 import { chooseOption } from './selectTesting';
 
 // jsdom does no layout, so it has no `scrollIntoView`, which Radix calls on the
@@ -54,7 +57,7 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
   const unsubscribe = vi.fn(() => {
     listener = null;
   });
-  const store = { prefs: { ...saved }, allowFastForward: false };
+  const store = { prefs: { ...saved }, allowFastForward: false, folded: [] as string[] };
   const api = {
     startScan: vi.fn(),
     onScanEvent: vi.fn((next: (event: ScanEvent) => void) => {
@@ -119,7 +122,11 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
     moveRepos: vi.fn(async (_realpaths: string[], _groupId: string | null): Promise<GroupChangeResult> => CHANGED),
     createGroupWithMembers: vi.fn(async () => CHANGED),
     undoGroupChange: vi.fn(async () => ({ ok: true as const })),
-    setFoldedSections: vi.fn(async (keys: string[]) => ({ ok: true as const, list: keys })),
+    setFoldedSections: vi.fn(async (keys: string[]) => {
+      store.folded = [...keys];
+      return { ok: true as const, list: [...keys] };
+    }),
+    getFoldedSections: vi.fn(async (): Promise<string[]> => [...store.folded]),
     openRepoWebPage: vi.fn(async () => ({ ok: true as const })),
     openRepoHostList: vi.fn(async () => ({ ok: true as const })),
     getPluginSettingsSections: vi.fn(async () => []),
@@ -945,9 +952,9 @@ describe('group sections', () => {
     expect(region.hasAttribute('inert')).toBe(false);
   });
 
-  it('keeps collapse state across reloads, and drops it for a group that is deleted', async () => {
+  it("keeps the fold state across reloads, and keeps a deleted group's key for when the group comes back", async () => {
     const both = list([work, side]);
-    const { api, emit } = await withGroups(both);
+    const { api, emit, store } = await withGroups(both);
     fireEvent.click(header('Work (0)'));
     fireEvent.click(header('Side (0)'));
     fireEvent.click(header('Ungrouped (3)'));
@@ -958,13 +965,125 @@ describe('group sections', () => {
     expect(screen.queryByRole('button', { name: /^Side/ })).toBeNull();
     expect(header('Work (0)').getAttribute('aria-expanded')).toBe('false');
 
-    // The same id coming back starts open, as a new group would.
+    // An Undo of the delete brings back the same id, and its stored fold with it.
     api.listGroups.mockResolvedValue(both);
     scanThreeRepos(emit);
     await settle();
-    expect(header('Side (0)').getAttribute('aria-expanded')).toBe('true');
+    expect(header('Side (0)').getAttribute('aria-expanded')).toBe('false');
     expect(header('Work (0)').getAttribute('aria-expanded')).toBe('false');
     expect(header('Ungrouped (3)').getAttribute('aria-expanded')).toBe('false');
+    expect(store.folded).toEqual([work.id, side.id, 'ungrouped']);
+  });
+
+  it('shows a hidden fold arrow that points down while open and turns right while folded', async () => {
+    await withGroups(list([work], [{ realpath: '/code/beta', groupId: work.id }]));
+    const button = header('Work (1)');
+    const arrow = within(button).getByTestId('fold-arrow');
+    const svg = arrow.querySelector('svg')!;
+    expect(svg.getAttribute('aria-hidden')).toBe('true');
+    expect(svg.querySelector('path')!.getAttribute('d')).toBe('m6 9 6 6 6-6');
+    const open = stylex.props(foldArrowStyles.arrow).className;
+    const folded = stylex.props(foldArrowStyles.arrow, foldArrowStyles.folded).className;
+    expect(open).not.toBe(folded);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(arrow.className).toBe(open);
+
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(arrow.className).toBe(folded);
+    // The Ungrouped arrow stays down.
+    expect(within(header('Ungrouped (2)')).getByTestId('fold-arrow').className).toBe(open);
+
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(arrow.className).toBe(open);
+  });
+
+  it('shows a section the stored prefs fold as closed on its first render, and the others open', async () => {
+    const fake = fakeApi();
+    fake.store.folded = [work.id];
+    let resolve!: (keys: string[]) => void;
+    fake.api.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    fake.api.listGroups.mockResolvedValue(list([work, side], [{ realpath: '/code/beta', groupId: work.id }]));
+    render(<App api={fake.api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(fake.emit);
+    await settle();
+    // Until the stored set arrives the list shows placeholders, so no section shows open first.
+    expect(screen.getByRole('status', { name: 'Finding repositories' })).toBeTruthy();
+    expect(screen.queryAllByTestId('repo-section')).toEqual([]);
+
+    await act(async () => resolve([work.id]));
+    expect(header('Work (1)').getAttribute('aria-expanded')).toBe('false');
+    expect(regionOf(header('Work (1)')).hasAttribute('inert')).toBe(true);
+    expect(header('Side (0)').getAttribute('aria-expanded')).toBe('true');
+    expect(header('Ungrouped (2)').getAttribute('aria-expanded')).toBe('true');
+    expect(fake.api.setFoldedSections).not.toHaveBeenCalled();
+  });
+
+  it('folds Ungrouped from its stored key, and ignores a stored key that names no group', async () => {
+    const fake = fakeApi();
+    fake.store.folded = ['g-gone', 'ungrouped'];
+    fake.api.listGroups.mockResolvedValue(list([work]));
+    render(<App api={fake.api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(fake.emit);
+    await settle();
+    expect(header('Work (0)').getAttribute('aria-expanded')).toBe('true');
+    expect(header('Ungrouped (3)').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it("makes one folded-set write per header click, adding or removing that section's key", async () => {
+    const { api } = await withGroups(list([work, side]));
+    fireEvent.click(header('Work (0)'));
+    expect(api.setFoldedSections.mock.calls).toEqual([[[work.id]]]);
+    fireEvent.click(header('Ungrouped (3)'));
+    expect(api.setFoldedSections.mock.calls.at(-1)).toEqual([[work.id, 'ungrouped']]);
+    fireEvent.click(header('Work (0)'));
+    expect(api.setFoldedSections.mock.calls.at(-1)).toEqual([['ungrouped']]);
+    fireEvent.click(header('Ungrouped (3)'));
+    expect(api.setFoldedSections.mock.calls.at(-1)).toEqual([[]]);
+    expect(api.setFoldedSections).toHaveBeenCalledTimes(4);
+    expect(api.updateListPrefs).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { kind: 'the Ungrouped key', key: 'ungrouped', kept: true },
+    { kind: 'a shown group deleted mid-scan', key: side.id, kept: true },
+    { kind: 'a group created mid-scan and not shown yet', key: 'g-fresh', kept: true },
+    { kind: 'a group in neither list', key: 'g-gone', kept: false },
+  ])('on a header click, keeps or drops the stored key of $kind', ({ key, kept }) => {
+    const onFoldedSectionsChange = vi.fn();
+    const alpha: RepoEntry = { id: '/code/alpha', name: 'alpha', path: '/code/alpha', displayPath: '/code/alpha', status: 'loading' };
+    const props = {
+      entries: [alpha],
+      rootErrors: [],
+      folderErrors: new Map(),
+      finishedRoots: ['/code'],
+      lastFinishedScanRepos: [],
+      // Has changes hides the clean entry, so no card renders and no card provider is needed.
+      prefs: { sort: 'name', filter: 'changes', typeFilter: [] } satisfies ListPrefs,
+      onPrefsChange: () => {},
+      foldedSections: [key],
+      onFoldedSectionsChange,
+      onAddRoot: async () => null,
+      onOpenSettings: () => {},
+    };
+    const { rerender } = render(<RepoList {...props} groups={[work, side]} members={[]} />);
+    // Mid-scan the list keeps showing the groups it had; the latest list differs.
+    rerender(<RepoList {...props} scanning groups={[work, { id: 'g-fresh', name: 'Fresh' }]} members={[]} />);
+    expect(screen.getByRole('button', { name: 'Side (0)' })).toBeTruthy();
+
+    fireEvent.click(header('Work (0)'));
+    expect(onFoldedSectionsChange.mock.calls).toEqual([[kept ? [key, work.id] : [work.id]]]);
+  });
+
+  it('keeps no fold or collapse state of its own in RepoList.tsx', () => {
+    const source = readFileSync('src/renderer/components/RepoList.tsx', 'utf8');
+    const stateNames = [...source.matchAll(/const \[(\w+),\s*\w+\]\s*=\s*useState/g)].map((match) => match[1]);
+    expect(stateNames.length).toBeGreaterThan(0);
+    expect(stateNames.filter((name) => /fold|collaps|open/i.test(name!))).toEqual([]);
+    expect(source).not.toMatch(/collapsed/);
   });
 
   it.each([
@@ -1661,6 +1780,8 @@ describe('waiting line', () => {
         finding
         prefs={PREFS}
         onPrefsChange={() => {}}
+        foldedSections={[]}
+        onFoldedSectionsChange={() => {}}
         onAddRoot={async () => null}
         onOpenSettings={() => {}}
         waitingCount={waitingCount}

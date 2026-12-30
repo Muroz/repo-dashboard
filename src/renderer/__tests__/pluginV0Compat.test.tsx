@@ -93,6 +93,7 @@ function makeApi({ records = [], contributions = [], jobs: heldJobs = [] }: ApiO
     plugins,
     jobs,
     listGroups: async () => ({ groups: [], members: [] }),
+    getFoldedSections: async () => [],
     getScanSettings: async () => ({ roots: ['/code'], ignorePatterns: [], skipList: [] }),
     getFetchOnRefresh: async () => false,
     getAllowFastForward: async () => false,

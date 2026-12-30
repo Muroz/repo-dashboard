@@ -9,14 +9,16 @@ import {
   type ListPrefs,
   type MoveGroupResult,
   type RepoEntry,
+  UNGROUPED_FOLD_KEY,
 } from '../../shared/types';
 import { selectListView } from '../selectors/listView';
-import { selectSections, UNGROUPED_ID, type RepoSection } from '../selectors/repoList';
+import { selectSections, type RepoSection } from '../selectors/repoList';
 import { controlStyles } from './controlStyles';
 import { Disclosure } from './Disclosure';
 import type { FolderError, FolderErrorGroup, RootError } from '../store/scanStore';
 import { FolderErrorList } from './FolderErrors';
 import { GroupSectionMenu } from './GroupSectionMenu';
+import { ChevronDownIcon } from './icons';
 import { ListToolbar } from './ListToolbar';
 import { RepoListEmptyState, type RepoListEmptyStateProps } from './RepoListEmptyState';
 import { RepoCard } from './repoCard/RepoCard';
@@ -28,6 +30,7 @@ import { TypeFilter } from './TypeFilter';
 const NO_COMMIT_TIMES: ReadonlyMap<string, number> = new Map();
 const NO_GROUPS: GroupList['groups'] = [];
 const NO_MEMBERS: GroupList['members'] = [];
+const NO_FOLDS: readonly string[] = [];
 const FINDING_ROWS = 3;
 
 const styles = stylex.create({
@@ -76,6 +79,7 @@ const styles = stylex.create({
     padding: 0,
   },
   sectionHeader: {
+    alignItems: 'center',
     backgroundColor: {
       default: 'var(--color-transparent)',
       ':hover': 'var(--color-surface-hover)',
@@ -85,27 +89,36 @@ const styles = stylex.create({
     borderStyle: 'solid',
     borderWidth: 1,
     color: 'var(--color-text)',
+    display: 'flex',
     fontFamily: 'inherit',
     fontSize: 'var(--font-size-lg)',
     fontWeight: 'var(--font-weight-semibold)',
     flexGrow: 1,
+    gap: 'var(--space-3)',
     lineHeight: 'var(--line-height-tight)',
     minWidth: 0,
     overflow: 'hidden',
     paddingBlock: 'var(--space-2)',
     paddingInline: 'var(--space-3)',
     textAlign: 'start',
+  },
+  sectionTitle: {
+    minWidth: 0,
+    overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
   sectionHeaderBlock: {
     marginBottom: 'var(--space-4)',
   },
-  // The header button, or the rename field, then the group menu.
+  // The header button, or the rename field, then the group menu. The fixed
+  // height keeps the row the same whether the section is open or folded, and
+  // whether or not the row has a menu (ADR-0019 clause 5).
   sectionHeaderRow: {
     alignItems: 'center',
     display: 'flex',
     gap: 'var(--space-2)',
+    height: 'var(--row-height-md)',
   },
   renameField: {
     flexGrow: 1,
@@ -145,6 +158,25 @@ const styles = stylex.create({
   },
   waitingButton: {
     flexShrink: 0,
+  },
+});
+
+/**
+ * The section header's fold arrow: it points down while the section is open
+ * and turns to point right while it is folded. The glyph takes its size from
+ * `--size-icon-glyph` in `ChevronDownIcon`.
+ */
+export const foldArrowStyles = stylex.create({
+  arrow: {
+    color: 'var(--color-text-muted)',
+    display: 'flex',
+    flexShrink: 0,
+    transitionDuration: 'var(--motion-duration-fast)',
+    transitionProperty: 'transform',
+    transitionTimingFunction: 'var(--motion-easing-standard)',
+  },
+  folded: {
+    transform: 'rotate(-90deg)',
   },
 });
 
@@ -222,16 +254,15 @@ const HEADER_MESSAGES: Record<Extract<HeaderResult, { ok: false }>['error'], str
  * One group's header and, inline below it, its cards. The header text, the
  * rename field's value and the error are React text, so React escapes the
  * user's group name (ADR-0040 clause 10). A stored group's header also has the
- * group menu; Ungrouped's has none (ADR-0065 clause 2).
+ * group menu; Ungrouped's has none (ADR-0065 clause 2). The section is open
+ * exactly when `section.folded` is false.
  */
 function GroupSection({
   section,
-  open,
   onToggle,
   selection,
 }: {
   section: RepoSection;
-  open: boolean;
   onToggle(open: boolean): void;
   selection: Selection | null;
 }) {
@@ -341,9 +372,16 @@ function GroupSection({
   return (
     <li data-testid="repo-section" data-section-id={section.id}>
       <Disclosure
-        label={label}
+        label={
+          <>
+            <span data-testid="fold-arrow" {...stylex.props(foldArrowStyles.arrow, section.folded && foldArrowStyles.folded)}>
+              <ChevronDownIcon />
+            </span>
+            <span {...stylex.props(styles.sectionTitle)}>{label}</span>
+          </>
+        }
         title={label}
-        open={open}
+        open={!section.folded}
         onToggle={onToggle}
         triggerStyle={styles.sectionHeader}
         renderTrigger={header}
@@ -390,6 +428,14 @@ export interface RepoListProps {
   scanning?: boolean;
   prefs: ListPrefs;
   onPrefsChange(patch: Partial<ListPrefs>): void;
+  /**
+   * The folded section keys, from `useListPrefs`. `null` while the stored
+   * keys load; the list shows skeleton rows until then, so a stored fold
+   * never closes a section that has already shown open.
+   */
+  foldedSections: readonly string[] | null;
+  /** Called once per header click with the new keys. */
+  onFoldedSectionsChange(keys: readonly string[]): void;
   onAddRoot: RepoListEmptyStateProps['onAddRoot'];
   onOpenSettings(): void;
   /**
@@ -417,6 +463,8 @@ export function RepoList({
   scanning = false,
   prefs,
   onPrefsChange,
+  foldedSections,
+  onFoldedSectionsChange,
   onAddRoot,
   onOpenSettings,
   waitingCount = 0,
@@ -449,28 +497,23 @@ export function RepoList({
         groups,
         members,
         commitTimes,
+        foldedSections ?? NO_FOLDS,
       ),
-    [entries, query, prefs.filter, prefs.typeFilter, prefs.sort, groups, members, commitTimes],
+    [entries, query, prefs.filter, prefs.typeFilter, prefs.sort, groups, members, commitTimes, foldedSections],
   );
   const shown = sections.reduce((sum, section) => sum + section.entries.length, 0);
 
-  // Ids of collapsed sections. Every section starts open. The state lives
-  // only in memory, so a relaunch opens them all again.
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  useEffect(() => {
-    // Drop a deleted group's id, so its state can't outlive it.
-    const live = new Set([UNGROUPED_ID, ...groups.map((group) => group.id)]);
-    setCollapsed((current) =>
-      [...current].every((id) => live.has(id)) ? current : new Set([...current].filter((id) => live.has(id))),
-    );
-  }, [groups]);
-  const setOpen = (id: string, open: boolean) =>
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (open) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  // A section's id is its fold key: the group id, or `UNGROUPED_FOLD_KEY` for
+  // Ungrouped. Until the next fold write, a deleted group's key stays, so a
+  // group that Undo brings back shows folded as before. The write drops keys
+  // of groups gone from both the shown and the latest list: any fold write
+  // makes the pending Undo `STALE` (ADR-0065 clause 8), so no Undo can bring
+  // those groups back.
+  const setOpen = (id: string, open: boolean) => {
+    const live = new Set([UNGROUPED_FOLD_KEY, ...groups.map((g) => g.id), ...latestGroups.map((g) => g.id)]);
+    const others = (foldedSections ?? NO_FOLDS).filter((key) => key !== id && live.has(key));
+    onFoldedSectionsChange(open ? others : [...others, id]);
+  };
 
   const { openMoveDialog } = useRepoGroups();
   const [selectMode, setSelectMode] = useState(false);
@@ -553,7 +596,7 @@ export function RepoList({
         selected={prefs.typeFilter}
         onChange={(typeFilter) => onPrefsChange({ typeFilter })}
       />
-      {finding || !held.loaded ? (
+      {finding || !held.loaded || foldedSections === null ? (
         <SkeletonRows rows={FINDING_ROWS} label="Finding repositories" />
       ) : !sections[0]!.header ? (
         <Cards entries={sections[0]!.entries} label="Repositories" selection={selection} />
@@ -563,7 +606,6 @@ export function RepoList({
             <GroupSection
               key={section.id}
               section={section}
-              open={!collapsed.has(section.id)}
               onToggle={(open) => setOpen(section.id, open)}
               selection={selection}
             />

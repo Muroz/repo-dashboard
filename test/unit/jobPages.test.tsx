@@ -788,6 +788,7 @@ describe('App job entry points', () => {
       startScan: () => {},
       getShowHostCounts: async () => false,
       listGroups: async () => ({ groups: [], members: [] }),
+      getFoldedSections: async () => [],
       getListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
       updateListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
       plugins: { ...basePlugins, ...pluginsOver },
