@@ -147,6 +147,7 @@ function fakeApi(saved: ListPrefs = { sort: 'name', filter: 'all', typeFilter: [
       onCardResult: vi.fn(() => () => {}),
     },
     jobs: JOBS_API,
+    onNavigateBack: vi.fn(() => () => {}),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {

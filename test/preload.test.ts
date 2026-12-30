@@ -42,6 +42,23 @@ describe('preload host counts bridge', () => {
   });
 });
 
+describe('preload back navigation bridge', () => {
+  it('onNavigateBack subscribes to navigate:back, calls back with no arguments, and stops after unsubscribe', () => {
+    electron.on.mockClear();
+    electron.removeListener.mockClear();
+    const callback = vi.fn();
+    const unsubscribe = api.onNavigateBack(callback);
+    expect(electron.on.mock.calls).toEqual([['navigate:back', expect.any(Function)]]);
+
+    const handler = electron.on.mock.calls[0]![1] as (event: unknown, ...args: unknown[]) => void;
+    handler({ sender: {} }, 'extra');
+    expect(callback.mock.calls).toEqual([[]]);
+
+    unsubscribe();
+    expect(electron.removeListener.mock.calls).toEqual([['navigate:back', handler]]);
+  });
+});
+
 describe('preload list prefs bridge', () => {
   const saved: ListPrefs = { sort: 'lastCommit', filter: 'changes', typeFilter: ['rust'] };
 

@@ -185,6 +185,13 @@ const api: RepoDashboardApi = {
   setPluginSettingValue(pluginPath, fieldId, value) {
     return ipcRenderer.invoke(IPC_CHANNELS.settingsSetPluginValue, pluginPath, fieldId, value);
   },
+  onNavigateBack(callback) {
+    const handler = () => callback();
+    ipcRenderer.on(IPC_CHANNELS.navigateBack, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.navigateBack, handler);
+    };
+  },
   plugins: {
     list() {
       return ipcRenderer.invoke(IPC_CHANNELS.pluginsList);

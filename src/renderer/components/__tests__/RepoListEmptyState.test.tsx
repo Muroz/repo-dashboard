@@ -97,6 +97,7 @@ function fakeApi() {
       onCardResult: vi.fn(() => () => {}),
     },
     jobs: JOBS_API,
+    onNavigateBack: vi.fn(() => () => {}),
   } satisfies RepoDashboardApi;
   const emit = (...events: ScanEvent[]) =>
     act(() => {

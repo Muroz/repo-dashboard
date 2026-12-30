@@ -1423,6 +1423,11 @@ export const IPC_CHANNELS = {
   jobsMarkOpened: 'jobs:markOpened',
   /** Main to renderer. Carries one `PluginJobUpdate`. */
   pluginJobUpdate: 'plugin:jobUpdate',
+  /**
+   * Main to renderer. Carries nothing. Main sends it once for each back swipe
+   * or `browser-backward` app command the window gets.
+   */
+  navigateBack: 'navigate:back',
 } as const;
 
 /**
@@ -1636,9 +1641,17 @@ export interface RepoDashboardApi {
   getPluginSettingsSections(): Promise<PluginSettingsSection[]>;
   /** Saves one plugin settings value under that plugin's record in `settings.json`. */
   setPluginSettingValue(pluginPath: string, fieldId: string, value: PluginSettingValue): Promise<PluginSettingResult>;
+  /**
+   * Calls `callback` for each back swipe or `browser-backward` app command
+   * that main forwards. Returns a function that removes the callback.
+   */
+  onNavigateBack(callback: () => void): () => void;
   plugins: PluginsApi;
   jobs: PluginJobsApi;
 }
+
+/** The part of `RepoDashboardApi` that `useBackNavigation` uses. */
+export type BackNavigationApi = Pick<RepoDashboardApi, 'onNavigateBack'>;
 
 /** The part of `RepoDashboardApi` the worktree rows use. */
 export type WorktreeDetailsApi = Pick<RepoDashboardApi, 'getWorktreeDetails' | 'cancelWorktreeDetails'>;

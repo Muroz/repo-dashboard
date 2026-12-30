@@ -20,6 +20,7 @@ import { getJobStore, getNotesStore, getSettingsStore, initStores } from './pers
 import { lockDownSession } from './sessionLockdown';
 import { openWhenStoresLoad } from './startup';
 import { applyTheme } from './theme';
+import { IPC_CHANNELS } from '../shared/types';
 
 const RENDERER_DIR = path.join(__dirname, '../renderer');
 const PRELOAD_PATH = path.join(__dirname, '../preload/preload.js');
@@ -50,6 +51,12 @@ function createWindow(): void {
   // The `title` option only sets the starting title. Without this, every page
   // load and `document.title` change would replace it.
   window.on('page-title-updated', (event) => event.preventDefault());
+  window.on('swipe', (_event, direction) => {
+    if (direction === 'left') window.webContents.send(IPC_CHANNELS.navigateBack);
+  });
+  window.on('app-command', (_event, command) => {
+    if (command === 'browser-backward') window.webContents.send(IPC_CHANNELS.navigateBack);
+  });
   installWindowGuards(window.webContents);
   void window.loadURL(RENDERER_URL);
 }

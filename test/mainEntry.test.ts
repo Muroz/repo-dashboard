@@ -12,7 +12,8 @@ const fake = vi.hoisted(() => {
     resolveReady = resolve;
   });
   const windows: Array<Record<string, unknown>> = [];
-  const windowListeners = new Map<string, (event: { preventDefault(): void }, title: string) => void>();
+  const windowListeners = new Map<string, (event: { preventDefault(): void }, arg: string) => void>();
+  const sent: unknown[][] = [];
   let userData: string | undefined;
   return {
     log,
@@ -20,6 +21,7 @@ const fake = vi.hoisted(() => {
     resolveReady: () => resolveReady(),
     windows,
     windowListeners,
+    sent,
     setUserData: (v: string) => (userData = v),
     userData: () => userData,
   };
@@ -30,13 +32,13 @@ const APP_DATA = '/fake/Library/Application Support';
 vi.mock('electron', () => {
   class BrowserWindow {
     static fromWebContents = vi.fn();
-    webContents = { setWindowOpenHandler: vi.fn(), on: vi.fn() };
+    webContents = { setWindowOpenHandler: vi.fn(), on: vi.fn(), send: (...args: unknown[]) => fake.sent.push(args) };
     constructor(options: Record<string, unknown>) {
       fake.log.push('BrowserWindow');
       fake.windows.push(options);
     }
     loadURL = vi.fn(() => Promise.resolve());
-    on(name: string, listener: (event: { preventDefault(): void }, title: string) => void) {
+    on(name: string, listener: (event: { preventDefault(): void }, arg: string) => void) {
       fake.log.push(`window.on:${name}`);
       fake.windowListeners.set(name, listener);
       return this;
@@ -148,6 +150,25 @@ describe('main entry', () => {
       expect(event.preventDefault).toHaveBeenCalledOnce();
     },
   );
+
+  // Needs the window the first test opened, because it reads the listeners
+  // main registered on it. The channel name is spelled out so a rename in
+  // main or the preload alone fails here.
+  it.each([
+    { event: 'swipe', arg: 'left', sends: 1 },
+    { event: 'swipe', arg: 'right', sends: 0 },
+    { event: 'swipe', arg: 'up', sends: 0 },
+    { event: 'swipe', arg: 'down', sends: 0 },
+    { event: 'app-command', arg: 'browser-backward', sends: 1 },
+    { event: 'app-command', arg: 'browser-forward', sends: 0 },
+    { event: 'app-command', arg: 'media-play-pause', sends: 0 },
+  ])('sends $sends navigate:back message for $event $arg', ({ event, arg, sends }) => {
+    const listener = fake.windowListeners.get(event);
+    expect(listener).toBeDefined();
+    fake.sent.length = 0;
+    listener!({ preventDefault: vi.fn() }, arg);
+    expect(fake.sent).toEqual(Array.from({ length: sends }, () => ['navigate:back']));
+  });
 });
 
 describe('renderer page', () => {

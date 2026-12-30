@@ -10897,7 +10897,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-197
-    status: todo
+    status: done
     title: "Back navigation signal: Cmd+[, mouse back and the macOS swipe go to one
       renderer back handler"
     description: Forward the BrowserWindow `swipe` back gesture and the
