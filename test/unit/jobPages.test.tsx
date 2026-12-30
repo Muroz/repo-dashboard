@@ -792,6 +792,7 @@ describe('App job entry points', () => {
       getFoldedSections: async () => [],
       getListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
       updateListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
+      onNavigateBack: () => () => {},
       plugins: { ...basePlugins, ...pluginsOver },
       jobs,
     };

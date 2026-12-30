@@ -274,7 +274,7 @@ export interface JobThreadPageProps {
    * with the job's repo or `null`. Unless the reply is `STALE`, the caller
    * also shows the page.
    */
-  openPage(pageId: string, repo: string | null): Promise<PluginRunResult<PluginStatus>>;
+  openPage(pageId: string, repo: string | null): Promise<PluginRunResult<PluginStatus> | null>;
   origin: JobPageOrigin;
   /** The latest scan's name for a realpath, or `undefined` when the scan has none. */
   repoName(realpath: string): string | undefined;

@@ -560,7 +560,9 @@ export interface PluginDescribe {
  * action its `describe` declares, with optional preset input keyed by input id
  * (ADR-0061 clause 3). Treat every value in `input` as hostile.
  */
-export type PluginStatusActionTarget = { page: string } | { run: string; input?: Record<string, string | number | boolean> };
+export type PluginStatusActionTarget =
+  | { page: string; input?: Record<string, string> }
+  | { run: string; input?: Record<string, string | number | boolean> };
 
 /** One action of a `status` output or of a `done` event's next steps. Treat `label` as hostile text. */
 export interface PluginStatusAction {

@@ -10933,7 +10933,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-198
-    status: todo
+    status: done
     title: Open a page with input as its own history entry with a breadcrumb title,
       cached result first, then a fresh status call
     description: Keep a stack of `PageInputRoute` entries in the renderer and push

@@ -59,7 +59,7 @@ function fakeApi() {
       if (name === 'startScan') return () => {};
       if (name === 'getWorktreeDetails') return getWorktreeDetails;
       if (name === 'cancelWorktreeDetails') return cancelWorktreeDetails;
-      if (name === 'onHostCounts') return () => () => {};
+      if (name === 'onHostCounts' || name === 'onNavigateBack') return () => () => {};
       // The list waits for the first group load, the folded sections and the counts setting before it shows entries.
       if (name === 'listGroups') return async () => ({ groups: [], members: [] });
       if (name === 'getFoldedSections') return async () => [];

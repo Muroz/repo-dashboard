@@ -180,8 +180,8 @@ export interface RepoPageProps {
   onOpenRepos(): void;
   /** `PluginsApi.openPage` with the repo's realpath, as a `repo.page` needs. */
   openPage(pluginPath: string, pageId: string, repoRealpath: string): Promise<PageResult>;
-  /** What the action buttons of the plugin at `pluginPath` call. */
-  actionHandlers(pluginPath: string): PluginActionHandlers;
+  /** What the action buttons and list rows of the page `pageId` from the plugin at `pluginPath` call. */
+  actionHandlers(pluginPath: string, pageId: string): PluginActionHandlers;
   runAction: PluginJobsApi['runAction'];
   onOpenJob(pluginPath: string, jobId: string): void;
   /** Changes each time an action opens a page, so the tab mounts afresh even when it is the one shown. */
@@ -275,7 +275,7 @@ function ScannedRepo({
         repoRealpath={realpath}
         title={shown.label}
         repoName={entry.name}
-        actionHandlers={actionHandlers(shown.pluginPath)}
+        actionHandlers={actionHandlers(shown.pluginPath, shown.pageId)}
       />
     );
   }

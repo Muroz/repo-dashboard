@@ -125,6 +125,7 @@ async function renderApp({ enabled = [], records = [], openPage, cards = [], det
     getFoldedSections: async () => [],
     getListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
     updateListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
+    onNavigateBack: () => () => {},
     plugins: new Proxy(plugins as PluginsApi, { get: (target, name) => Reflect.get(target, name) ?? pending }),
     jobs,
   };

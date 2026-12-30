@@ -1,6 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { PageInput } from '../shared/pluginViews';
 import type { PluginRunResult, PluginStatus, RepoDashboardApi, RepoDetails, RunActionRequest } from '../shared/types';
+import type { BreadcrumbPart } from './components/Breadcrumb';
 import { CommitsProvider } from './components/CommitListDisclosure';
 import { controlStyles } from './components/controlStyles';
 import { NotesProvider } from './components/EntryNote';
@@ -17,12 +19,15 @@ import { RepoList } from './components/RepoList';
 import { UndoMessage } from './components/UndoMessage';
 import { FastForwardProvider } from './components/UpdateButton';
 import { WorktreeRowsProvider } from './components/WorktreeSection';
+import { useBackNavigation } from './hooks/useBackNavigation';
 import { useGroups } from './hooks/useGroups';
 import { useListPrefs } from './hooks/useListPrefs';
 import { useNotes } from './hooks/useNotes';
 import { NoteLinksProvider } from './notes/NoteLinks';
 import { JobThreadPage, type JobPageOrigin } from './plugins/JobThreadPage';
+import type { PluginActionHandlers } from './plugins/PluginActionRow';
 import { PluginCardProvider } from './plugins/PluginCardSlot';
+import { PluginInputPage } from './plugins/PluginInputPage';
 import { PAGE_UNREACHABLE_MESSAGE, PluginNavPage } from './plugins/PluginNavPage';
 import { isPluginEnabled, selectWaitingCount } from './selectors/jobList';
 import { createJobsStore, JobsStoreProvider, type JobsStore } from './store/jobsStore';
@@ -138,6 +143,23 @@ interface OpenJob {
 interface OpenNavPage {
   pluginPath: string;
   pageId: string;
+}
+
+/**
+ * A page opened with input from a list row or an action: one in-app history
+ * entry above the nav page or repo page shown (ADR-0069 clause 1). App keeps a
+ * stack of them. Back navigation and the breadcrumb remove entries, and any
+ * other navigation clears the stack.
+ */
+export interface PageInputRoute {
+  pluginPath: string;
+  /** The page id of the page opened. */
+  viewId: string;
+  /** The repo the opened page shows, or `null` for a `nav.page`. */
+  repoRealpath: string | null;
+  input: PageInput;
+  /** The page id of the page whose row or action opened this one. */
+  fromViewId: string;
 }
 
 /** Which repo page is open, by realpath (ADR-0064 clause 8), and the tab asked for; `null` means its first tab. */
@@ -336,9 +358,17 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
   // every page request from an action button. A page reply that arrives after a bump finds the user has moved
   // on, so `openActionPage` doesn't navigate for it.
   const navigation = useRef(0);
+  // Pages opened with input, oldest first, above the nav page or repo page shown.
+  const [inputRoutes, setInputRoutes] = useState<readonly PageInputRoute[]>([]);
   const setView = useCallback((next: View) => {
     navigation.current += 1;
     setChosenView(next);
+    setInputRoutes([]);
+  }, []);
+  // Keeps the first `length` input pages. A page reply still on its way then finds the user has moved on.
+  const truncateInputRoutes = useCallback((length: number) => {
+    navigation.current += 1;
+    setInputRoutes((routes) => (routes.length > length ? routes.slice(0, length) : routes));
   }, []);
   const [openNavPage, setOpenNavPage] = useState<OpenNavPage | null>(null);
   const navPage = chosenView === 'pluginPage' ? pageEntries.find((entry) => isNavPage(entry, openNavPage)) : undefined;
@@ -419,17 +449,39 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
   // waited. A `nav.page` opens with no repo. A `repo.page` needs
   // the action's repo. When the repo is missing, or the plugin no longer
   // declares the page, App returns a `STALE` reply and doesn't call main.
+  //
+  // A target with non-empty input, from the page `withInput.fromViewId`,
+  // instead pushes one `PageInputRoute` at once and resolves to `null`. The
+  // input page asks main itself, after its cached result (ADR-0069 clause 8).
+  // With `keepOnFailure`, which an input page passes, every failed reply
+  // returns without navigating, so the input page and its history stay. A
+  // reply that arrives after App navigated resolves to `null` then, so an
+  // input page still mounted below a newer one records nothing.
   const openActionPage = useCallback(
-    async (pluginPath: string, pageId: string, repo: string | null): Promise<PluginRunResult<PluginStatus>> => {
+    async (
+      pluginPath: string,
+      pageId: string,
+      repo: string | null,
+      withInput?: { input: PageInput | undefined; fromViewId: string; keepOnFailure?: boolean },
+    ): Promise<PluginRunResult<PluginStatus> | null> => {
       const nav = pageEntries.some((entry) => isNavPage(entry, { pluginPath, pageId }));
       if (!nav && findRepoPage(pluginState, { pluginPath, pageId }) === undefined) return MISSING_PAGE;
       if (!nav && repo === null) return PAGE_NEEDS_REPO;
+      const input = withInput?.input;
+      if (withInput !== undefined && input !== undefined && Object.keys(input).length > 0) {
+        navigation.current += 1;
+        const route: PageInputRoute = { pluginPath, viewId: pageId, repoRealpath: nav ? null : repo, input, fromViewId: withInput.fromViewId };
+        setInputRoutes((routes) => [...routes, route]);
+        return null;
+      }
       const request = ++navigation.current;
       const answer = (
         nav || repo === null ? api.plugins.openPage(pluginPath, pageId) : api.plugins.openPage(pluginPath, pageId, repo)
       ).catch(() => PAGE_UNREACHABLE);
       const reply = await answer;
-      if ((!reply.ok && reply.kind === 'STALE') || request !== navigation.current) return reply;
+      if (withInput?.keepOnFailure === true && request !== navigation.current) return null;
+      const keep = !reply.ok && (reply.kind === 'STALE' || withInput?.keepOnFailure === true);
+      if (keep || request !== navigation.current) return reply;
       setPageVisit((count) => count + 1);
       if (nav || repo === null) {
         preloadedPage.current = { key: `${pluginPath}\0${pageId}`, answer };
@@ -447,6 +499,48 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
     setView('repos');
     setOpenRepo(null);
   }, [setView]);
+
+  // Pages opened with input sit only on a nav page or a repo page.
+  const inputHost = view === 'pluginPage' && navPage !== undefined ? 'nav' : view === 'repo' && openRepo !== null ? 'repo' : null;
+  const inputShown = inputHost !== null && inputRoutes.length > 0;
+  // Cmd+[, the mouse back button and the back swipe leave the top input page
+  // for the view it was opened from (ADR-0069 clause 1). Elsewhere they do nothing.
+  useBackNavigation(() => {
+    if (inputShown) truncateInputRoutes(inputRoutes.length - 1);
+  }, api);
+  /** The page's title from the plugin's latest `describe`, or its id. */
+  const pageLabel = (pluginPath: string, pageId: string): string =>
+    pluginState.contributions
+      .get(pluginPath)
+      ?.find((c) => (c.kind === 'repo.page' || c.kind === 'nav.page') && c.id === pageId)?.title ?? pageId;
+  /**
+   * The breadcrumb parts before the title of the input page at `index`: on a
+   * repo page, Repos and the repo, then the page each entry up to `index` was
+   * opened from. Each part returns to its view (ADR-0069 clause 2).
+   */
+  const inputCrumbs = (index: number): BreadcrumbPart[] => {
+    const repoParts: BreadcrumbPart[] =
+      inputHost === 'repo' && openRepo !== null
+        ? [
+            { label: 'Repos', onSelect: backToRepos },
+            { label: state.entries.get(openRepo.realpath)?.name ?? openRepo.realpath, onSelect: () => showRepo(openRepo.realpath) },
+          ]
+        : [];
+    const pageParts = inputRoutes.slice(0, index + 1).map((route, depth) => ({
+      label: pageLabel(route.pluginPath, route.fromViewId),
+      onSelect: () => truncateInputRoutes(depth),
+    }));
+    return [...repoParts, ...pageParts];
+  };
+  const inputPageHandlers = (route: PageInputRoute): PluginActionHandlers => ({
+    declared: pluginState.actions.get(route.pluginPath),
+    runAction: api.jobs.runAction,
+    // A nav page takes no repo, so its jobs belong under Jobs.
+    onOpenJob: (jobId) => showJob(route.pluginPath, jobId, route.repoRealpath === null ? 'jobs' : 'repos'),
+    // The input page shows a failed open itself, in place of its result.
+    openPage: (pageId, input) =>
+      openActionPage(route.pluginPath, pageId, route.repoRealpath, { input, fromViewId: route.viewId, keepOnFailure: true }),
+  });
 
   // A card action may name a `nav.page` of the same plugin (ADR-0049 clause
   // 11). Main answers `STALE` to a `nav.page` opened with a repo, so that
@@ -656,44 +750,65 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
         </div>
       </NoteLinksProvider>
       {navPage !== undefined && (
-        <PluginNavPage
-          // A new key for another page, so its first call and result start fresh.
-          key={`${navPage.pluginPath}\0${navPage.id}\0${pageVisit}`}
-          openPage={openNavPageView}
-          pluginPath={navPage.pluginPath}
-          pageId={navPage.id}
-          title={navPage.title ?? navPage.id}
-          actionHandlers={{
-            declared: pluginState.actions.get(navPage.pluginPath),
-            runAction: api.jobs.runAction,
-            // A nav page takes no repo, so its jobs belong under Jobs.
-            onOpenJob: (jobId) => showJob(navPage.pluginPath, jobId, 'jobs'),
-            openPage: (pageId) => openActionPage(navPage.pluginPath, pageId, null),
-          }}
-        />
+        // Hidden, not unmounted, under a page opened with input, so going back shows it as it was.
+        <div hidden={inputShown}>
+          <PluginNavPage
+            // A new key for another page, so its first call and result start fresh.
+            key={`${navPage.pluginPath}\0${navPage.id}\0${pageVisit}`}
+            openPage={openNavPageView}
+            pluginPath={navPage.pluginPath}
+            pageId={navPage.id}
+            title={navPage.title ?? navPage.id}
+            actionHandlers={{
+              declared: pluginState.actions.get(navPage.pluginPath),
+              runAction: api.jobs.runAction,
+              // A nav page takes no repo, so its jobs belong under Jobs.
+              onOpenJob: (jobId) => showJob(navPage.pluginPath, jobId, 'jobs'),
+              openPage: (pageId, input) => openActionPage(navPage.pluginPath, pageId, null, { input, fromViewId: navPage.id }),
+            }}
+          />
+        </div>
       )}
       {view === 'repo' && openRepo !== null && (
-        <RepoPage
-          // A new key for another repo, so its tabs start fresh.
-          key={openRepo.realpath}
-          realpath={openRepo.realpath}
-          entry={state.entries.get(openRepo.realpath)}
-          plugins={pluginState}
-          tab={openRepo.tab}
-          onSelectTab={selectRepoTab}
-          onOpenRepos={backToRepos}
-          openPage={openRepoPageView}
-          actionHandlers={(pluginPath) => ({
-            declared: pluginState.actions.get(pluginPath),
-            runAction: api.jobs.runAction,
-            onOpenJob: (jobId) => showJob(pluginPath, jobId, 'repos'),
-            openPage: (pageId) => openActionPage(pluginPath, pageId, openRepo.realpath),
-          })}
-          runAction={api.jobs.runAction}
-          onOpenJob={(pluginPath, jobId) => showJob(pluginPath, jobId, 'repos')}
-          visit={pageVisit}
-        />
+        <div hidden={inputShown}>
+          <RepoPage
+            // A new key for another repo, so its tabs start fresh.
+            key={openRepo.realpath}
+            realpath={openRepo.realpath}
+            entry={state.entries.get(openRepo.realpath)}
+            plugins={pluginState}
+            tab={openRepo.tab}
+            onSelectTab={selectRepoTab}
+            onOpenRepos={backToRepos}
+            openPage={openRepoPageView}
+            actionHandlers={(pluginPath, fromViewId) => ({
+              declared: pluginState.actions.get(pluginPath),
+              runAction: api.jobs.runAction,
+              onOpenJob: (jobId) => showJob(pluginPath, jobId, 'repos'),
+              openPage: (pageId, input) => openActionPage(pluginPath, pageId, openRepo.realpath, { input, fromViewId }),
+            })}
+            runAction={api.jobs.runAction}
+            onOpenJob={(pluginPath, jobId) => showJob(pluginPath, jobId, 'repos')}
+            visit={pageVisit}
+          />
+        </div>
       )}
+      {inputHost !== null &&
+        inputRoutes.map((route, index) => (
+          // Every entry stays mounted and only the top one shows, so going back shows the one below as it was.
+          <div key={index} hidden={index !== inputRoutes.length - 1}>
+            <PluginInputPage
+              openPage={api.plugins.openPage}
+              cachedPage={api.plugins.cachedPage}
+              pluginPath={route.pluginPath}
+              pageId={route.viewId}
+              repoRealpath={route.repoRealpath}
+              input={route.input}
+              crumbs={inputCrumbs(index)}
+              actionHandlers={inputPageHandlers(route)}
+            />
+          </div>
+        ))}
       {view === 'jobs' && (
         <JobsView
           plugins={pluginState}

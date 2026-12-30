@@ -25,9 +25,9 @@ export type PluginActionButtonProps = RunTargetProps | PageTargetProps;
 /** A `{ page }` target's button. Showing the page is the caller's job. */
 export interface PageTargetProps {
   buttonLabel: string;
-  /** Asks main for the page and resolves to its reply. */
-  openPage(): Promise<PluginRunResult<PluginStatus>>;
-  /** Called with the `STALE` reply, or with `PAGE_REQUEST_FAILED` when `openPage` rejects. Other replies call nothing. */
+  /** Asks main for the page and resolves to its reply, or to `null` when the page it showed asks main itself. */
+  openPage(): Promise<PluginRunResult<PluginStatus> | null>;
+  /** Called with the `STALE` reply, or with `PAGE_REQUEST_FAILED` when `openPage` rejects. Other replies and `null` call nothing. */
   onStale(failure: FailedPluginRunResult): void;
   buttonStyle?: stylex.StyleXStyles;
 }
@@ -72,7 +72,7 @@ function PageTargetButton({ buttonLabel, openPage, onStale, buttonStyle }: PageT
     setOpening(true);
     try {
       const reply = await openPage();
-      if (!reply.ok && reply.kind === 'STALE') onStale(reply);
+      if (reply !== null && !reply.ok && reply.kind === 'STALE') onStale(reply);
     } catch (error) {
       console.error('Could not open a plugin page', error);
       onStale(PAGE_REQUEST_FAILED);

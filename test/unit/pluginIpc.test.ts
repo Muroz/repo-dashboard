@@ -425,7 +425,8 @@ describe('pages opened with input and the real pageInputCache (ADR-0069 clauses 
       const t = pageSetup();
       await t.invoke(IPC_CHANNELS.pluginsOpenPage, TASKS.path, 'find', undefined, { q: 'bug' });
       t.runner.runPlugin.mockClear();
-      expect(t.invoke(IPC_CHANNELS.pluginsCachedPage, { pluginPath: TASKS.path, pageId: 'find', input: { q: 'bug' } })).toMatchObject({
+      const reply = await t.invoke(IPC_CHANNELS.pluginsCachedPage, { pluginPath: TASKS.path, pageId: 'find', input: { q: 'bug' } });
+      expect(reply).toMatchObject({
         entry: { result: OK, inputKeys: ['q'] },
       });
       expect(t.runner.runPlugin).not.toHaveBeenCalled();

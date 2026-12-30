@@ -103,6 +103,7 @@ function makeApi({ records = [], contributions = [], jobs: heldJobs = [] }: ApiO
     getPluginSettingsSections: async () => [],
     getListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
     updateListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
+    onNavigateBack: () => () => {},
   };
   const api = new Proxy({} as RepoDashboardApi, {
     get: (_target, name) => Reflect.get(answers, name) ?? pending,

@@ -475,7 +475,7 @@ describe('the app', () => {
     const api = new Proxy({} as RepoDashboardApi, {
       get: (_target, name) => {
         if (name in groupsApi) return groupsApi[name as keyof typeof groupsApi];
-        if (name === 'onScanEvent' || name === 'onHostCounts') return () => () => {};
+        if (name === 'onScanEvent' || name === 'onHostCounts' || name === 'onNavigateBack') return () => () => {};
         if (name === 'startScan') return () => {};
         if (name === 'getShowHostCounts' || name === 'getFetchOnRefresh' || name === 'getAllowFastForward') {
           return async () => false;

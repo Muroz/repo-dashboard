@@ -24,6 +24,10 @@ const styles = stylex.create({
     gap: 'var(--space-3)',
     minWidth: 0,
   },
+  // Only the last part shrinks, so a longer or shorter title never moves the parts before it.
+  earlier: {
+    flexShrink: 0,
+  },
   separator: {
     color: 'var(--color-text-muted)',
     flexShrink: 0,
@@ -51,7 +55,7 @@ export function Breadcrumb({ parts }: { parts: readonly BreadcrumbPart[] }) {
       <ol {...stylex.props(styles.list)}>
         {parts.map((part, index) => (
           // Parts never reorder while shown, so the index is a stable key.
-          <li key={index} {...stylex.props(styles.item)}>
+          <li key={index} {...stylex.props(styles.item, index < last && styles.earlier)}>
             {index > 0 && (
               <span aria-hidden="true" {...stylex.props(styles.separator)}>
                 ›

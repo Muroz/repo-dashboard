@@ -11,7 +11,9 @@ import '../../src/renderer/notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type {
+  PageInputCacheEntry,
   PluginAction,
+  PluginCachedPageResult,
   PluginRunResult,
   PluginsApi,
   PluginStatus,
@@ -21,10 +23,12 @@ import type {
   RunActionResult,
   ScanEvent,
 } from '../../src/shared/types';
+import type { PageInput } from '../../src/shared/pluginViews';
 import { App } from '../../src/renderer/App';
 import { PAGE_REQUEST_FAILED } from '../../src/renderer/plugins/PluginActionButton';
 import { ACTION_NOT_DECLARED, type PluginActionHandlers } from '../../src/renderer/plugins/PluginActionRow';
 import { PLUGIN_ERROR_TITLES } from '../../src/renderer/plugins/PluginErrorCard';
+import { PluginInputPage } from '../../src/renderer/plugins/PluginInputPage';
 import { PAGE_UNREACHABLE_MESSAGE, PluginNavPage } from '../../src/renderer/plugins/PluginNavPage';
 import { PluginRepoPage } from '../../src/renderer/plugins/PluginRepoPage';
 import { JobThreadPage } from '../../src/renderer/plugins/JobThreadPage';
@@ -358,22 +362,30 @@ describe('App page action wiring', () => {
   };
 
   /**
-   * Replies by `pageId` or `pageId@repo`, used in order. An `Error` rejects, a
-   * promise answers when it settles, and past the end the call never answers.
+   * Replies by `pageId`, `pageId@repo`, then `?` and the input's JSON when the
+   * call has input, used in order. An `Error` rejects, a promise answers when
+   * it settles, and past the end the call never answers.
    */
-  async function renderApp(pages: Record<string, (PageResult | Error | Promise<PageResult>)[]>) {
+  async function renderApp(
+    pages: Record<string, (PageResult | Error | Promise<PageResult>)[]>,
+    options: { plugin?: EnabledPlugin; cachedPage?: PluginsApi['cachedPage'] } = {},
+  ) {
     const replies = new Map(Object.entries(pages).map(([key, list]) => [key, [...list]]));
-    const openPage = vi.fn<PluginsApi['openPage']>(async (_path, pageId, repo) => {
-      const reply = replies.get(`${pageId}${repo === undefined ? '' : `@${repo}`}`)?.shift();
+    const openPage = vi.fn<PluginsApi['openPage']>(async (_path, pageId, repo, input) => {
+      const key = `${pageId}${repo === undefined ? '' : `@${repo}`}${input === undefined ? '' : `?${JSON.stringify(input)}`}`;
+      const reply = replies.get(key)?.shift();
       if (reply instanceof Error) throw reply;
       return reply ?? pending();
     });
+    const cachedPage = vi.fn<PluginsApi['cachedPage']>(options.cachedPage ?? (async () => ({ entry: null })));
+    let back: () => void = () => {};
     const runAction = vi.fn<RepoDashboardApi['jobs']['runAction']>(async () => started());
     let send: (event: ScanEvent) => void = () => {};
     const plugins: Partial<PluginsApi> = {
       list: async () => [],
       summaries: async () => [],
       openPage,
+      cachedPage,
       onCardResult: () => () => {},
     };
     const jobs: Partial<RepoDashboardApi['jobs']> = {
@@ -395,12 +407,16 @@ describe('App page action wiring', () => {
       getFoldedSections: async () => [],
       getListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
       updateListPrefs: async () => ({ sort: 'name', filter: 'all', typeFilter: [] }),
+      onNavigateBack: (listener) => {
+        back = listener;
+        return () => {};
+      },
       plugins: new Proxy(plugins as PluginsApi, { get: (target, name) => Reflect.get(target, name) ?? pending }),
       jobs: jobs as RepoDashboardApi['jobs'],
     };
     const api = new Proxy({} as RepoDashboardApi, { get: (_target, name) => Reflect.get(answers, name) ?? pending });
     const store = createPluginStore();
-    store.setContributions([NAV]);
+    store.setContributions([options.plugin ?? NAV]);
     render(<App api={api} plugins={store} />);
     await act(async () => {
       send({ type: 'scanStarted', roots: ['/code'], scanId: 1 });
@@ -424,7 +440,9 @@ describe('App page action wiring', () => {
       send({ type: 'scanFinished' });
     });
     await settle();
-    return { openPage, runAction, store };
+    /** Sends one back swipe or `browser-backward` command from main. */
+    const navigateBack = () => act(async () => back());
+    return { openPage, cachedPage, runAction, store, navigateBack };
   }
 
   const pageNav = () => within(screen.getByRole('navigation', { name: 'Plugin pages' }));
@@ -613,5 +631,507 @@ describe('App page action wiring', () => {
     expect(screen.getByText("The plugin's latest describe declares no such page.")).toBeTruthy();
     expect(screen.getByText('This page shows one repo, and the action that opens it has none.')).toBeTruthy();
     expect(openPage.mock.calls).toEqual([[PLUGIN, 'board']]);
+  });
+
+  describe('a page opened with input', () => {
+    const INPUT_PLUGIN: EnabledPlugin = {
+      ...NAV,
+      contributions: [
+        ...NAV.contributions,
+        { kind: 'nav.page', id: 'find', title: 'Find', view: 'find-view' },
+        { kind: 'repo.page', id: 'task', title: 'Task', view: 'task-view' },
+      ],
+    };
+    const BUG = { q: 'bug' };
+    const BUG_KEY = `find?${JSON.stringify(BUG)}`;
+
+    const result = (primitives: unknown[], actions?: PluginStatusAction[]): PageResult =>
+      ({
+        ok: true,
+        value: { protocolVersion: 1, primitives, ...(actions === undefined ? {} : { actions }) },
+      }) as PageResult;
+    const badge = (label: string) => ({ type: 'badge', label, tone: 'neutral' });
+    const rows = (...items: { title: string; target: { page: string; input?: Record<string, string> } }[]) => ({
+      type: 'list',
+      groups: [{ items }],
+    });
+    const BOARD = result([rows({ title: 'Bug row', target: { page: 'find', input: BUG } })]);
+
+    function deferred<T>() {
+      let resolve: (value: T) => void = () => {};
+      const promise = new Promise<T>((done) => (resolve = done));
+      return { promise, resolve };
+    }
+
+    /** The shown breadcrumb's parts, in order: each earlier part's button text, then the title. */
+    const crumbs = () => {
+      const trail = screen.getByRole('navigation', { name: 'Breadcrumb' });
+      return [...trail.querySelectorAll('button, [aria-current="page"]')].map((part) => part.textContent);
+    };
+    const crumb = (name: string) => within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('button', { name });
+    const noBack = () => {
+      expect(screen.queryByRole('button', { name: /back/i })).toBeNull();
+      expect(screen.queryByRole('link', { name: /back/i })).toBeNull();
+    };
+
+    async function openBoard(pages: Record<string, (PageResult | Error | Promise<PageResult>)[]>, cachedPage?: PluginsApi['cachedPage']) {
+      const app = await renderApp({ board: [BOARD], ...pages }, { plugin: INPUT_PLUGIN, ...(cachedPage === undefined ? {} : { cachedPage }) });
+      await click(pageNav().getByRole('button', { name: 'Board' }));
+      return app;
+    }
+
+    async function openDetail(pages: Record<string, (PageResult | Error | Promise<PageResult>)[]>) {
+      const app = await renderApp(pages, { plugin: INPUT_PLUGIN });
+      act(() =>
+        app.store.applyResult({
+          scanId: 1,
+          pluginPath: PLUGIN,
+          viewId: 'card',
+          repoRealpath: REPO,
+          result: { ok: true, value: { protocolVersion: 0, primitives: [], actions: [{ label: 'Open detail', target: { page: 'detail' } }] } },
+        }),
+      );
+      await click(within(screen.getByTestId('plugin-card-slot')).getByRole('button', { name: 'Open detail' }));
+      return app;
+    }
+
+    it("pushes one entry for a list row's page input, asks the cache and then main with the input, and draws no Back control", async () => {
+      const { openPage, cachedPage, navigateBack } = await openBoard({ [BUG_KEY]: [result([badge('Bug 12')])] });
+      await click(screen.getByRole('button', { name: 'Bug row' }));
+
+      expect(cachedPage.mock.calls).toEqual([[{ pluginPath: PLUGIN, pageId: 'find', input: BUG }]]);
+      expect(openPage.mock.calls).toEqual([
+        [PLUGIN, 'board'],
+        [PLUGIN, 'find', undefined, BUG],
+      ]);
+      expect(screen.queryByRole('toolbar', { name: 'Plugin page' })).toBeNull();
+      expect(crumbs()).toEqual(['Board', 'Bug 12']);
+      expect(screen.getByRole('region', { name: 'Bug 12' })).toBeTruthy();
+      noBack();
+
+      // One back leaves the page for the board, which kept its result, so exactly one entry was pushed.
+      await navigateBack();
+      expect(heading()).toBe('Board');
+      expect(screen.getByRole('button', { name: 'Bug row' })).toBeTruthy();
+      expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
+      expect(openPage).toHaveBeenCalledTimes(2);
+    });
+
+    it("opens a repo page action's page input under Repos, the repo and the page it came from, and each crumb returns to its view", async () => {
+      const detail = result([badge('Detail badge')], [{ label: 'Open task', target: { page: 'task', input: { task: 't-1' } } }]);
+      const taskKey = `task@${REPO}?${JSON.stringify({ task: 't-1' })}`;
+      const { openPage, cachedPage } = await openDetail({
+        [`detail@${REPO}`]: [detail, detail],
+        [taskKey]: [result([{ type: 'document', markdown: '# Task <b>one</b>' }]), result([]), result([])],
+      });
+
+      await click(within(actionRow()).getByRole('button', { name: 'Open task' }));
+      expect(cachedPage.mock.calls).toEqual([[{ pluginPath: PLUGIN, pageId: 'task', repoRealpath: REPO, input: { task: 't-1' } }]]);
+      expect(openPage.mock.calls.at(-1)).toEqual([PLUGIN, 'task', REPO, { task: 't-1' }]);
+      expect(crumbs()).toEqual(['Repos', 'app', 'Detail', 'Task <b>one</b>']);
+      expect(screen.getByRole('navigation', { name: 'Breadcrumb' }).querySelector('b')).toBeNull();
+      // The repo page stays mounted but hidden, so going back shows it as it was.
+      expect(screen.getByText('Detail badge').closest('[hidden]')).not.toBeNull();
+      noBack();
+
+      await click(crumb('Detail'));
+      expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Detail');
+      expect(screen.getByText('Detail badge')).toBeTruthy();
+      expect(crumbs()).toEqual(['Repos', 'app']);
+
+      // An empty result has no title of its own, so the title is the input's value.
+      await click(within(actionRow()).getByRole('button', { name: 'Open task' }));
+      expect(crumbs()).toEqual(['Repos', 'app', 'Detail', 't-1']);
+      await click(crumb('app'));
+      expect(screen.getByRole('tab', { name: 'Detail' }).getAttribute('aria-selected')).toBe('true');
+      expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('app');
+
+      await click(within(actionRow()).getByRole('button', { name: 'Open task' }));
+      await click(crumb('Repos'));
+      expect(viewTab('Repos').getAttribute('aria-current')).toBe('page');
+      expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
+    });
+
+    it('goes back from a repo page input page to the repo page on Cmd+[, and does nothing more on a second press', async () => {
+      const detail = result([], [{ label: 'Open task', target: { page: 'task', input: { task: 't-1' } } }]);
+      await openDetail({ [`detail@${REPO}`]: [detail], [`task@${REPO}?${JSON.stringify({ task: 't-1' })}`]: [result([badge('T1')])] });
+      await click(within(actionRow()).getByRole('button', { name: 'Open task' }));
+      expect(crumbs()).toEqual(['Repos', 'app', 'Detail', 'T1']);
+
+      const cmdBracket = () => act(async () => void fireEvent.keyDown(window, { key: '[', metaKey: true }));
+      await cmdBracket();
+      expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Detail');
+      expect(crumbs()).toEqual(['Repos', 'app']);
+      await cmdBracket();
+      expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Detail');
+    });
+
+    it('shows the cached result with its age at once, asks main only after the cache answers, then swaps in the reply without touching the earlier crumbs', async () => {
+      const cache = deferred<PluginCachedPageResult>();
+      const fresh = deferred<PageResult>();
+      const { openPage } = await openBoard({ [BUG_KEY]: [fresh.promise] }, () => cache.promise);
+      await click(screen.getByRole('button', { name: 'Bug row' }));
+
+      expect(openPage).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('status', { name: 'Loading page' })).toBeTruthy();
+      expect(crumbs()).toEqual(['Board', 'bug']);
+      const boardCrumb = crumb('Board');
+
+      const cachedAt = Date.now() - 3 * 60 * 60 * 1000;
+      const cachedResult = result([badge('Old bug')]) as PageInputCacheEntry['result'];
+      await act(async () => cache.resolve({ entry: { result: cachedResult, cachedAt, hashes: { command: 'c1' }, inputKeys: ['q'] } }));
+      // The badge, and the title taken from it.
+      expect(screen.getAllByText('Old bug')).toHaveLength(2);
+      expect(screen.getByTestId('plugin-page-age').textContent).toBe('Cached 3 hours ago');
+      expect(screen.queryByRole('status', { name: 'Loading page' })).toBeNull();
+      expect(crumbs()).toEqual(['Board', 'Old bug']);
+      expect(openPage.mock.calls.at(-1)).toEqual([PLUGIN, 'find', undefined, BUG]);
+
+      await act(async () => fresh.resolve(result([badge('New bug')])));
+      expect(screen.getAllByText('New bug')).toHaveLength(2);
+      expect(screen.queryByText('Old bug')).toBeNull();
+      expect(screen.queryByTestId('plugin-page-age')).toBeNull();
+      expect(crumbs()).toEqual(['Board', 'New bug']);
+      expect(crumb('Board')).toBe(boardCrumb);
+      expect(openPage).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows the size-reserving placeholder, and no primitive, until main answers when nothing is cached', async () => {
+      const fresh = deferred<PageResult>();
+      await openBoard({ [BUG_KEY]: [fresh.promise] });
+      await click(screen.getByRole('button', { name: 'Bug row' }));
+      const placeholder = screen.getByTestId('plugin-page-placeholder');
+      expect(placeholder.getAttribute('role')).toBe('status');
+      expect(screen.queryByTestId('plugin-page-age')).toBeNull();
+      expect(screen.getByRole('region', { name: 'bug' }).textContent).toBe('Board›bug');
+
+      await act(async () => fresh.resolve(result([badge('Bug 12')])));
+      expect(screen.queryByTestId('plugin-page-placeholder')).toBeNull();
+      expect(screen.getByRole('region', { name: 'Bug 12' }).querySelector('[data-tone]')?.textContent).toBe('Bug 12');
+    });
+
+    it('shows PluginErrorCard in place of the cached page when main answers STALE', async () => {
+      const cachedResult = result([badge('Old bug')]) as PageInputCacheEntry['result'];
+      await openBoard(
+        { [BUG_KEY]: [{ ok: false, kind: 'STALE', message: 'The page no longer takes q.', stderr: '' }] },
+        async () => ({ entry: { result: cachedResult, cachedAt: Date.now(), hashes: { command: 'c1' }, inputKeys: ['q'] } }),
+      );
+      await click(screen.getByRole('button', { name: 'Bug row' }));
+      const card = screen.getByRole('group', { name: PLUGIN_ERROR_TITLES.STALE });
+      expect(within(card).getByText('The page no longer takes q.')).toBeTruthy();
+      expect(screen.queryByText('Old bug')).toBeNull();
+      expect(screen.queryByTestId('plugin-page-age')).toBeNull();
+      expect(crumbs()).toEqual(['Board', 'bug']);
+    });
+
+    it('still asks main when the cache call rejects, and shows the fixed error card when main rejects', async () => {
+      const { openPage } = await openBoard({ [BUG_KEY]: [new Error('<b>ipc</b>')] }, async () => Promise.reject(new Error('no cache')));
+      await click(screen.getByRole('button', { name: 'Bug row' }));
+      expect(openPage.mock.calls.at(-1)).toEqual([PLUGIN, 'find', undefined, BUG]);
+      expect(screen.getByText(PAGE_UNREACHABLE_MESSAGE)).toBeTruthy();
+      expect(screen.queryByText('<b>ipc</b>')).toBeNull();
+    });
+
+    it('drops a reply that arrives after the user went back', async () => {
+      const fresh = deferred<PageResult>();
+      const { navigateBack } = await openBoard({ [BUG_KEY]: [fresh.promise] });
+      await click(screen.getByRole('button', { name: 'Bug row' }));
+      await navigateBack();
+      await act(async () => fresh.resolve(result([badge('Late bug')])));
+      expect(heading()).toBe('Board');
+      expect(screen.queryByText('Late bug')).toBeNull();
+    });
+
+    it('stacks a page opened from an input page, and its crumb for the first input page returns to it as it was', async () => {
+      const next = { q: 'bug', id: '12' };
+      const { openPage } = await openBoard({
+        [BUG_KEY]: [result([badge('Bug list'), rows({ title: 'Bug 12 row', target: { page: 'find', input: next } })])],
+        [`find?${JSON.stringify(next)}`]: [result([badge('Bug 12')])],
+      });
+      await click(screen.getByRole('button', { name: 'Bug row' }));
+      await click(screen.getByRole('button', { name: 'Bug 12 row' }));
+      expect(crumbs()).toEqual(['Board', 'Find', 'Bug 12']);
+      expect(openPage).toHaveBeenCalledTimes(3);
+
+      await click(crumb('Find'));
+      expect(crumbs()).toEqual(['Board', 'Bug list']);
+      expect(screen.getByRole('button', { name: 'Bug 12 row' })).toBeTruthy();
+      expect(openPage).toHaveBeenCalledTimes(3);
+      await click(crumb('Board'));
+      expect(heading()).toBe('Board');
+    });
+
+    it('clears every input page when the user picks another view', async () => {
+      await openBoard({ [BUG_KEY]: [result([badge('Bug 12')])], board: [BOARD, BOARD] });
+      await click(screen.getByRole('button', { name: 'Bug row' }));
+      await click(viewTab('Repos'));
+      await click(pageNav().getByRole('button', { name: 'Board' }));
+      expect(heading()).toBe('Board');
+      expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
+    });
+
+    it('does nothing on back navigation while no input page shows', async () => {
+      const { navigateBack } = await openBoard({});
+      await navigateBack();
+      expect(heading()).toBe('Board');
+      expect(screen.getByRole('button', { name: 'Bug row' })).toBeTruthy();
+    });
+
+    it('opens a target with empty input as before, asking main first and no cache', async () => {
+      const { openPage, cachedPage } = await openBoard({ board: [result([rows({ title: 'All', target: { page: 'find', input: {} } })])], find: [result([badge('Everything')])] });
+      await click(screen.getByRole('button', { name: 'All' }));
+      expect(heading()).toBe('Find');
+      expect(screen.getByText('Everything')).toBeTruthy();
+      expect(cachedPage).not.toHaveBeenCalled();
+      expect(openPage.mock.calls.at(-1)).toEqual([PLUGIN, 'find']);
+    });
+
+    it('replaces an action with the STALE card, and pushes nothing, for page input to a page the plugin no longer declares', async () => {
+      const { cachedPage } = await openBoard({
+        board: [result([], [{ label: 'Gone', target: { page: 'nowhere', input: BUG } }])],
+      });
+      await click(within(actionRow()).getByRole('button', { name: 'Gone' }));
+      expect(rowLabels()).toEqual([`card:${PLUGIN_ERROR_TITLES.STALE}`]);
+      expect(heading()).toBe('Board');
+      expect(cachedPage).not.toHaveBeenCalled();
+    });
+
+    // An input page holding one row or action per way to open another page.
+    const BUG_PAGE = result(
+      [
+        badge('Bug 12'),
+        rows(
+          { title: 'Other row', target: { page: 'other' } },
+          { title: 'Missing row', target: { page: 'nowhere' } },
+          { title: 'Detail row', target: { page: 'detail' } },
+          { title: 'Missing input row', target: { page: 'nowhere', input: BUG } },
+        ),
+      ],
+      [{ label: 'Other action', target: { page: 'other' } }],
+    );
+    const NO_PAGE = "The plugin's latest describe declares no such page.";
+    const NO_REPO = 'This page shows one repo, and the action that opens it has none.';
+    const failed = (kind: 'STALE' | 'NEEDS_REVIEW', message: string): PageResult => ({ ok: false, kind, message, stderr: '' });
+
+    it.each([
+      { press: 'Other row', other: [failed('STALE', 'Re-described.')], title: PLUGIN_ERROR_TITLES.STALE, text: 'Re-described.' },
+      { press: 'Other row', other: [failed('NEEDS_REVIEW', 'Review it.')], title: PLUGIN_ERROR_TITLES.NEEDS_REVIEW, text: 'Review it.' },
+      { press: 'Other row', other: [new Error('<b>ipc</b>')], title: PLUGIN_ERROR_TITLES.SPAWN, text: PAGE_UNREACHABLE_MESSAGE },
+      { press: 'Missing row', other: [], title: PLUGIN_ERROR_TITLES.STALE, text: NO_PAGE },
+      { press: 'Detail row', other: [], title: PLUGIN_ERROR_TITLES.STALE, text: NO_REPO },
+      { press: 'Missing input row', other: [], title: PLUGIN_ERROR_TITLES.STALE, text: NO_PAGE },
+      { press: 'Other action', other: [failed('NEEDS_REVIEW', 'Review it.')], title: PLUGIN_ERROR_TITLES.NEEDS_REVIEW, text: 'Review it.' },
+      { press: 'Other action', other: [new Error('<b>ipc</b>')], title: PLUGIN_ERROR_TITLES.SPAWN, text: PAGE_UNREACHABLE_MESSAGE },
+    ])('shows the error card on the input page, keeping its crumbs and history, when $press fails to open ($title)', async ({ press, other, title, text }) => {
+      const { openPage, cachedPage, navigateBack } = await openBoard({ [BUG_KEY]: [BUG_PAGE], other });
+      await click(screen.getByRole('button', { name: 'Bug row' }));
+      await click(screen.getByRole('button', { name: press }));
+
+      const card = within(screen.getByRole('region', { name: 'Bug 12' })).getByRole('group', { name: title });
+      expect(within(card).getByText(text)).toBeTruthy();
+      expect(screen.queryByText('<b>ipc</b>')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Other row' })).toBeNull();
+      expect(crumbs()).toEqual(['Board', 'Bug 12']);
+      expect(screen.queryByRole('heading', { name: 'Other board' })).toBeNull();
+      expect(cachedPage).toHaveBeenCalledTimes(1);
+      noBack();
+
+      // One back still returns to the board, so the failed open pushed and cleared nothing.
+      await navigateBack();
+      expect(heading()).toBe('Board');
+      expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
+      expect(openPage.mock.calls.filter(([, pageId]) => pageId === 'board')).toHaveLength(1);
+    });
+
+    it('keeps the STALE card in place of the pressed action on an input page, as on any page', async () => {
+      await openBoard({ [BUG_KEY]: [BUG_PAGE], other: [failed('STALE', 'Re-described.')] });
+      await click(screen.getByRole('button', { name: 'Bug row' }));
+      await click(within(actionRow()).getByRole('button', { name: 'Other action' }));
+      expect(rowLabels()).toEqual([`card:${PLUGIN_ERROR_TITLES.STALE}`]);
+      expect(screen.getByRole('button', { name: 'Other row' })).toBeTruthy();
+      expect(crumbs()).toEqual(['Board', 'Bug 12']);
+    });
+
+    it('drops a failed open whose reply arrives after back navigation unmounted its input page and another input page opened', async () => {
+      const late = deferred<PageResult>();
+      const feature = { q: 'feature' };
+      const board = result([
+        rows({ title: 'Bug row', target: { page: 'find', input: BUG } }, { title: 'Feature row', target: { page: 'find', input: feature } }),
+      ]);
+      const { navigateBack } = await openBoard({
+        board: [board],
+        [BUG_KEY]: [BUG_PAGE],
+        [`find?${JSON.stringify(feature)}`]: [result([badge('Feature 3')])],
+        other: [late.promise],
+      });
+      await click(screen.getByRole('button', { name: 'Bug row' }));
+      await click(screen.getByRole('button', { name: 'Other row' }));
+      await navigateBack();
+      await click(screen.getByRole('button', { name: 'Feature row' }));
+      await act(async () => late.resolve(failed('NEEDS_REVIEW', 'Review it.')));
+      expect(screen.queryByRole('group', { name: PLUGIN_ERROR_TITLES.NEEDS_REVIEW })).toBeNull();
+      expect(crumbs()).toEqual(['Board', 'Feature 3']);
+      expect(screen.getByRole('region', { name: 'Feature 3' }).querySelector('[data-tone]')?.textContent).toBe('Feature 3');
+    });
+
+    // The input page stays mounted, hidden, under the one pushed above it.
+    it.each([
+      { press: 'Other row', reply: 'NEEDS_REVIEW' },
+      { press: 'Other row', reply: 'STALE' },
+      { press: 'Other row', reply: 'rejects' },
+      { press: 'Other action', reply: 'NEEDS_REVIEW' },
+      { press: 'Other action', reply: 'STALE' },
+      { press: 'Other action', reply: 'rejects' },
+    ] as const)(
+      'drops a failed open ($press, $reply) whose reply arrives after another input page was pushed over its own',
+      async ({ press, reply }) => {
+        let settleLate: () => void = () => {};
+        const late = new Promise<PageResult>((resolve, reject) => {
+          settleLate = () =>
+            reply === 'rejects' ? reject(new Error('<b>ipc</b>')) : resolve(failed(reply, 'Late failure.'));
+        });
+        const next = { q: 'bug', id: '12' };
+        const page = result(
+          [badge('Bug 12'), rows({ title: 'Other row', target: { page: 'other' } }, { title: 'Next row', target: { page: 'find', input: next } })],
+          [{ label: 'Other action', target: { page: 'other' } }],
+        );
+        const { navigateBack } = await openBoard({
+          [BUG_KEY]: [page],
+          [`find?${JSON.stringify(next)}`]: [result([badge('Bug 12 detail')])],
+          other: [late],
+        });
+        await click(screen.getByRole('button', { name: 'Bug row' }));
+        await click(screen.getByRole('button', { name: press }));
+        await click(screen.getByRole('button', { name: 'Next row' }));
+        expect(crumbs()).toEqual(['Board', 'Find', 'Bug 12 detail']);
+        await act(async () => settleLate());
+        await navigateBack();
+
+        expect(crumbs()).toEqual(['Board', 'Bug 12']);
+        expect(screen.queryByRole('group', { name: PLUGIN_ERROR_TITLES[reply === 'rejects' ? 'SPAWN' : reply] })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Other row' })).toBeTruthy();
+        expect(within(actionRow()).getByRole('button', { name: 'Other action' })).toBeTruthy();
+      },
+    );
+
+    it('hides the cached age line while a failed open shows, and keeps the card when the fresh reply arrives', async () => {
+      const fresh = deferred<PageResult>();
+      const cachedResult = BUG_PAGE as PageInputCacheEntry['result'];
+      await openBoard({ [BUG_KEY]: [fresh.promise], other: [failed('NEEDS_REVIEW', 'Review it.')] }, async () => ({
+        entry: { result: cachedResult, cachedAt: Date.now() - 60 * 60 * 1000, hashes: { command: 'c1' }, inputKeys: ['q'] },
+      }));
+      await click(screen.getByRole('button', { name: 'Bug row' }));
+      expect(screen.getByTestId('plugin-page-age')).toBeTruthy();
+
+      await click(screen.getByRole('button', { name: 'Other row' }));
+      expect(screen.getByRole('group', { name: PLUGIN_ERROR_TITLES.NEEDS_REVIEW })).toBeTruthy();
+      expect(screen.queryByTestId('plugin-page-age')).toBeNull();
+
+      await act(async () => fresh.resolve(BUG_PAGE));
+      expect(screen.getByRole('group', { name: PLUGIN_ERROR_TITLES.NEEDS_REVIEW })).toBeTruthy();
+      expect(screen.queryByTestId('plugin-page-age')).toBeNull();
+    });
+
+    it.each(['Other row', 'Other action'])(
+      'drops a failed open from %s whose reply arrives after the mounted input page switched to another input',
+      async (press) => {
+        const late = deferred<PageResult>();
+        const actionOpenPage = vi.fn(() => late.promise);
+        const feature = { q: 'feature' };
+        const openPage = async (_plugin: string, _page: string, _repo: string | undefined, input: PageInput) =>
+          input.q === 'bug' ? BUG_PAGE : result([badge('Feature 3')]);
+        const cachedPage = async () => ({ entry: null });
+        const crumbParts = [{ label: 'Board', onSelect: () => {} }];
+        const actionHandlers = handlers({ openPage: actionOpenPage });
+        const page = (input: PageInput) => (
+          <PluginInputPage
+            openPage={openPage}
+            cachedPage={cachedPage}
+            pluginPath={PLUGIN}
+            pageId="find"
+            repoRealpath={null}
+            input={input}
+            crumbs={crumbParts}
+            actionHandlers={actionHandlers}
+          />
+        );
+        const { rerender } = render(page(BUG));
+        await settle();
+        await click(screen.getByRole('button', { name: press }));
+        expect(actionOpenPage).toHaveBeenCalledTimes(1);
+
+        rerender(page(feature));
+        await settle();
+        expect(crumbs()).toEqual(['Board', 'Feature 3']);
+        await act(async () => late.resolve(failed('NEEDS_REVIEW', 'Review it.')));
+        expect(screen.queryByRole('group', { name: PLUGIN_ERROR_TITLES.NEEDS_REVIEW })).toBeNull();
+        expect(screen.getByRole('region', { name: 'Feature 3' }).querySelector('[data-tone]')?.textContent).toBe('Feature 3');
+      },
+    );
+
+    it.each([
+      {
+        from: 'a nav page input page',
+        open: async () => {
+          const app = await openBoard({ [BUG_KEY]: [BUG_PAGE], other: [status([{ label: 'Board again', target: { page: 'board' } }])] });
+          await click(screen.getByRole('button', { name: 'Bug row' }));
+          await click(screen.getByRole('button', { name: 'Other row' }));
+          return app;
+        },
+        landed: () => {
+          expect(heading()).toBe('Other board');
+          expect(rowLabels()).toEqual(['Board again']);
+          expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
+        },
+        calls: [[PLUGIN, 'board'], [PLUGIN, 'find', undefined, BUG], [PLUGIN, 'other']],
+      },
+      {
+        from: 'a repo page input page',
+        open: async () => {
+          const task = { task: 't-1' };
+          const app = await openDetail({
+            [`detail@${REPO}`]: [result([], [{ label: 'Open task', target: { page: 'task', input: task } }]), result([badge('Detail again')])],
+            [`task@${REPO}?${JSON.stringify(task)}`]: [result([badge('T1'), rows({ title: 'Detail row', target: { page: 'detail' } })])],
+          });
+          await click(within(actionRow()).getByRole('button', { name: 'Open task' }));
+          await click(screen.getByRole('button', { name: 'Detail row' }));
+          return app;
+        },
+        landed: () => {
+          expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Detail');
+          expect(screen.getByText('Detail again')).toBeTruthy();
+          expect(crumbs()).toEqual(['Repos', 'app']);
+        },
+        calls: [[PLUGIN, 'detail', REPO], [PLUGIN, 'task', REPO, { task: 't-1' }], [PLUGIN, 'detail', REPO]],
+      },
+    ])('opens a row page target without input from $from as that plain page, leaving no input page to go back to', async ({ open, landed, calls }) => {
+      const { openPage, navigateBack } = await open();
+      landed();
+      expect(openPage.mock.calls).toEqual(calls);
+      await navigateBack();
+      landed();
+    });
+
+    it('shows the fixed error card on the input page when its page handler itself rejects', async () => {
+      const openPage = vi.fn(async () => Promise.reject(new Error('<b>ipc</b>')));
+      render(
+        <PluginInputPage
+          openPage={async () => BUG_PAGE}
+          cachedPage={async () => ({ entry: null })}
+          pluginPath={PLUGIN}
+          pageId="find"
+          repoRealpath={null}
+          input={BUG}
+          crumbs={[{ label: 'Board', onSelect: () => {} }]}
+          actionHandlers={handlers({ openPage })}
+        />,
+      );
+      await settle();
+      await click(screen.getByRole('button', { name: 'Other row' }));
+      expect(openPage.mock.calls).toEqual([['other', undefined]]);
+      expect(screen.getByText(PAGE_REQUEST_FAILED.message)).toBeTruthy();
+      expect(screen.queryByText('<b>ipc</b>')).toBeNull();
+      expect(crumbs()).toEqual(['Board', 'Bug 12']);
+    });
   });
 });

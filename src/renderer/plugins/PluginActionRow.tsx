@@ -5,8 +5,8 @@
 // (ADR-0061 clause 2), so the row draws every action it gets, in order.
 //
 // Every target goes through `PluginActionButton`, the card slot's button: a
-// `{ run }` target with any preset input, and a `{ page }` target that asks
-// for the page first and lets the caller show it. When either request returns
+// `{ run }` target with any preset input, and a `{ page }` or `{ page, input }`
+// target that calls `openPage` and lets the caller show it. When either request returns
 // `STALE`, or the page request rejects, an error card takes the pressed
 // button's place and the other buttons stay. Labels and error text come from
 // the plugin and render as React text children; each button's label also goes
@@ -28,11 +28,14 @@ export interface PluginActionHandlers {
   /** Opens the job `jobId` of the row's plugin, from a run button's Open control. */
   onOpenJob(jobId: string): void;
   /**
-   * Asks main for the page `pageId` of the row's plugin and resolves to the
-   * reply. Unless the reply is `STALE`, the caller also shows the page. A list
-   * row's page target also passes its `input`, when it has one.
+   * Opens the page `pageId` of the row's plugin. Without `input`, it asks main
+   * for the page and resolves to the reply, and unless the reply is `STALE`
+   * the caller also shows the page. With `input`, it may show the page at once
+   * and resolve to `null`, because that page asks main itself (ADR-0069
+   * clause 8). An action or list row's page target passes its `input`, when it
+   * has one.
    */
-  openPage(pageId: string, input?: PageInput): Promise<PluginRunResult<PluginStatus>>;
+  openPage(pageId: string, input?: PageInput): Promise<PluginRunResult<PluginStatus> | null>;
 }
 
 export interface PluginActionRowProps {
@@ -88,7 +91,7 @@ export function PluginActionRow({ label, pluginPath, actions, repo, handlers }: 
             <PluginActionButton
               key={index}
               buttonLabel={actionLabel}
-              openPage={() => handlers.openPage(target.page)}
+              openPage={() => (target.input === undefined ? handlers.openPage(target.page) : handlers.openPage(target.page, target.input))}
               onStale={fail(index)}
               buttonStyle={buttonStyle}
             />

@@ -89,7 +89,7 @@ const baseJobs: PluginJobsApi = {
 // counts setting and the folded sections answer, because the list waits for them.
 const api = new Proxy({} as RepoDashboardApi, {
   get: (_target, name) => {
-    if (name === 'onScanEvent' || name === 'onHostCounts') return () => () => {};
+    if (name === 'onScanEvent' || name === 'onHostCounts' || name === 'onNavigateBack') return () => () => {};
     if (name === 'startScan') return () => {};
     if (name === 'getShowHostCounts') return async () => false;
     if (name === 'getFoldedSections') return async () => [];
