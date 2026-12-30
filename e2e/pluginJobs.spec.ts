@@ -294,9 +294,8 @@ test.describe('plugin jobs', () => {
 
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       const plugins = page.getByRole('region', { name: 'Plugins', exact: true });
-      // The row names the plugin from its manifest and opens its details.
+      // The row names the plugin from its manifest and opens in place on its review.
       await plugins.getByRole('list', { name: 'Plugins' }).getByRole('button', { name: /Needs review$/ }).click();
-      await plugins.getByRole('button', { name: 'Review', exact: true }).click();
       await plugins.getByRole('button', { name: 'Enable', exact: true }).click();
       await expect(plugins.getByRole('list', { name: 'Plugins' })).toContainText('Enabled');
 

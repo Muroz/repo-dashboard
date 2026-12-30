@@ -213,19 +213,15 @@ describe('hover and focus ring on every control in Settings, Orphaned notes, the
     expect(screen.getAllByRole('switch')).toHaveLength(3);
     expect(screen.getAllByRole('radio')).toHaveLength(3);
 
-    // An enabled plugin's details and their Disable, Remove and Back buttons.
+    // An enabled plugin's open row and its Disable and Remove buttons.
     fireEvent.click(screen.getByRole('button', { name: 'On 1.0.0 Enabled' }));
     await settle();
-    expectStyled(['Disable', 'Remove', 'Back']);
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    await settle();
+    expectStyled(['On 1.0.0 Enabled', 'Disable', 'Remove']);
 
-    // The plugin review screen and its Enable button, filled with the accent.
+    // A needs-review row opens on the review and its Enable button, filled with the accent.
     fireEvent.click(screen.getByRole('button', { name: 'off Needs review' }));
     await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    await settle();
-    expectStyled(['Enable', 'Cancel']);
+    expectStyled(['off Needs review', 'Enable', 'Cancel']);
   });
 
   it('Orphaned notes and its Reattach dialog', async () => {

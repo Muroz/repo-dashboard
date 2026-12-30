@@ -907,22 +907,30 @@ describe('Settings view', () => {
       fireEvent.click(area().getByRole('button', { name }));
       await settle();
     };
-    const rows = () =>
-      within(area().queryByRole('list', { name: 'Plugins' }) ?? document.createElement('ul'))
-        .queryAllByRole('button')
-        .map((button) => button.textContent);
-    const rowButtons = () => within(area().getByRole('list', { name: 'Plugins' })).getAllByRole('button');
-    /** Opens the details of the plugin in row `index`. */
+    /** Each row's header button, in list order. */
+    const rowButtons = () =>
+      Array.from(
+        area().queryByRole('list', { name: 'Plugins' })?.querySelectorAll<HTMLButtonElement>(':scope > li > button') ?? [],
+      );
+    const rows = () => rowButtons().map((button) => button.textContent);
+    /** The list item of row `index`, which holds its header and, while open, its body. */
+    const rowItem = (index = 0) => rowButtons()[index]!.closest('li')!;
+    const expanded = () => rowButtons().map((button) => button.getAttribute('aria-expanded'));
+    /** Clicks the header of row `index`, which opens it, or closes it when open. */
     const openRow = async (index = 0) => {
       fireEvent.click(rowButtons()[index]!);
       await settle();
     };
-    /** Starts the review flow from the details of the plugin in row `index`. */
-    const reviewRow = async (index = 0) => {
-      await openRow(index);
-      await click('Review');
+    const details = (index = 0) => within(rowItem(index)).getByRole('group', { name: 'Plugin details' });
+    const reviewPanel = (index = 0) => within(rowItem(index)).getByRole('group', { name: 'Review plugin' });
+    const warningPanel = (index = 0) => within(rowItem(index)).getByRole('group', { name: 'Before this plugin runs' });
+    const buttonsIn = (element: HTMLElement) => within(element).getAllByRole('button').map((button) => button.textContent);
+    /** The section never offers a way back, because the list never leaves the screen. */
+    const expectNoBack = () => {
+      expect(area().queryByRole('button', { name: 'Back' })).toBeNull();
+      expect(area().queryByRole('button', { name: 'Back to plugins' })).toBeNull();
+      expect(area().getByRole('list', { name: 'Plugins' })).toBeTruthy();
     };
-    const details = () => area().getByRole('group', { name: 'Plugin details' });
     const EXE_NAME = 'flows-plugin';
     const FOLDER_NAME = 'flows';
     const needsReview = (path: string, kind: PluginKind): PluginRecord => ({
@@ -952,45 +960,72 @@ describe('Settings view', () => {
     const FORBIDDEN = /sandbox|limit|block|restrict|isolat|contain|protect|safe|monitor|filter|check|enforces/i;
 
     const ENABLED_EXE: PluginRecord = { path: EXE, kind: 'executable', enabled: true, approvedHashes: { command: 'e'.repeat(64) } };
+    const DISABLED_FOLDER: PluginRecord = {
+      path: FOLDER,
+      kind: 'folder',
+      enabled: false,
+      approvedHashes: { command: 'c'.repeat(64), manifest: 'm' },
+    };
     const MANIFEST: PluginDescribe = { ...DESCRIBE, name: 'Flows folder', version: '0.3.0', command: 'plugin.mjs' };
 
-    it('labels each row with the name and version, then the status, never the path, and has no enable control', async () => {
+    it('shows each plugin as a closed row whose header holds the name, version, status and a chevron, never the path', async () => {
       // The resolved describe names the executable, the manifest the folder, and the path the bare executable.
       const plugins = await withPlugins(
-        [
-          ENABLED_EXE,
-          { path: FOLDER, kind: 'folder', enabled: false, approvedHashes: { command: 'c'.repeat(64), manifest: 'm' } },
-          needsReview('/Users/me/new-plugin', 'executable'),
-        ],
+        [ENABLED_EXE, DISABLED_FOLDER, needsReview('/Users/me/new-plugin', 'executable')],
         { [EXE]: DESCRIBE, [FOLDER]: MANIFEST },
       );
 
       expect(plugins.summaries).toHaveBeenCalledTimes(1);
-      expect(rowButtons().map((button) => button.textContent)).toEqual([
-        'Flows 1.2.0 Enabled',
-        'Flows folder 0.3.0 Disabled',
-        'new-plugin Needs review',
-      ]);
+      expect(rows()).toEqual(['Flows 1.2.0 Enabled', 'Flows folder 0.3.0 Disabled', 'new-plugin Needs review']);
       expect(rowButtons().map((button) => button.tagName)).toEqual(['BUTTON', 'BUTTON', 'BUTTON']);
+      expect(expanded()).toEqual(['false', 'false', 'false']);
+      for (const header of rowButtons()) {
+        const chevron = header.querySelector('[data-testid="plugin-row-arrow"] svg');
+        expect(chevron?.getAttribute('aria-hidden')).toBe('true');
+        expect(document.getElementById(header.getAttribute('aria-controls')!)).toBe(header.nextElementSibling);
+      }
       expect(area().getByRole('button', { name: 'new-plugin Needs review' })).toBe(rowButtons()[2]);
       expect(section('Plugins').textContent).not.toContain('/Users/me');
       expect(area().queryByRole('checkbox')).toBeNull();
       expect(area().queryByRole('switch')).toBeNull();
       expect(area().queryByRole('button', { name: /^(Enable|Disable|Remove|Review)$/ })).toBeNull();
       expect(section('Plugins').querySelector('input')).toBeNull();
+      expectNoBack();
       // No attribute in the list holds plugin text.
       for (const element of section('Plugins').querySelectorAll('*')) {
         for (const attribute of element.attributes) expect(attribute.value).not.toMatch(/Flows|new-plugin|\/Users/);
       }
     });
 
-    it('shows an enabled plugin’s details with Disable and Remove, and Disable keeps the details open', async () => {
+    it('opens a row in place below its header, closes it on a second click, and keeps at most one row open', async () => {
+      await withPlugins([ENABLED_EXE, { ...ENABLED_EXE, path: '/Users/me/bin/other' }], { [EXE]: DESCRIBE });
+
+      await openRow(0);
+      expect(expanded()).toEqual(['true', 'false']);
+      expect(rows()).toEqual(['Flows 1.2.0 Enabled', 'other Enabled']);
+      // The body sits in the region the header controls, right after the header.
+      const header = rowButtons()[0]!;
+      expect(header.nextElementSibling!.contains(details(0))).toBe(true);
+      expect(within(rowItem(1)).queryByRole('group')).toBeNull();
+
+      await openRow(1);
+      expect(expanded()).toEqual(['false', 'true']);
+      expect(within(rowItem(0)).queryByRole('group', { name: 'Plugin details' })).toBeNull();
+      expect(within(details(1)).getByTestId('plugin-review-path').textContent).toBe('/Users/me/bin/other');
+      expect(area().getAllByRole('group', { name: 'Plugin details' })).toHaveLength(1);
+
+      await openRow(1);
+      expect(expanded()).toEqual(['false', 'false']);
+      expect(area().queryByRole('group', { name: 'Plugin details' })).toBeNull();
+      expectNoBack();
+    });
+
+    it('shows an enabled plugin’s details with Disable and Remove, and Disable keeps the row open', async () => {
       const plugins = await withPlugins([ENABLED_EXE], {
         [EXE]: { ...DESCRIBE, protocolVersion: 1, actions: [{ id: 'build', label: 'Build', scope: 'repo' }] },
       });
       await openRow();
 
-      expect(area().queryByRole('list', { name: 'Plugins' })).toBeNull();
       const card = within(details());
       expect(card.getByTestId('plugin-details-status').textContent).toBe('Enabled');
       expect(card.getByTestId('plugin-review-path').textContent).toBe(EXE);
@@ -1006,20 +1041,23 @@ describe('Settings view', () => {
       expect(card.getByTestId('plugin-capability-usesNetwork').textContent).toBe('Yes');
       expect(card.getByText(FULL_RIGHTS_WARNING)).toBeTruthy();
       expect(card.getByText(BACKGROUND_PROCESSES_NOTE)).toBeTruthy();
-      expect(card.getAllByRole('button').map((button) => button.textContent)).toEqual(['Disable', 'Remove', 'Back']);
-      expect(card.queryByRole('button', { name: 'Enable' })).toBeNull();
+      expect(buttonsIn(details())).toEqual(['Disable', 'Remove']);
+      expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
+      expectNoBack();
 
       await click('Disable');
       expect(plugins.disable.mock.calls).toEqual([[EXE]]);
+      expect(expanded()).toEqual(['true']);
       // Main resolves no describe for a disabled executable, so its details shrink to path, status and Review.
       plugins.setDescribe(EXE, null);
-      await click('Back');
+      await openRow();
+      expect(expanded()).toEqual(['false']);
       await openRow();
       expect(within(details()).getByTestId('plugin-details-status').textContent).toBe('Disabled');
-      expect(within(details()).getAllByRole('button').map((button) => button.textContent)).toEqual(['Review', 'Back']);
+      expect(buttonsIn(details())).toEqual(['Review']);
     });
 
-    it('removes an enabled plugin from its details and returns to the list', async () => {
+    it('removes an enabled plugin from its row, and the row leaves the list', async () => {
       const changed = vi.fn();
       const { api } = fakeApi();
       api.plugins.setRecords([ENABLED_EXE]);
@@ -1030,68 +1068,100 @@ describe('Settings view', () => {
       await click('Remove');
       expect(api.plugins.remove.mock.calls).toEqual([[EXE]]);
       expect(changed).toHaveBeenCalledTimes(1);
-      expect(area().queryByRole('group', { name: 'Plugin details' })).toBeNull();
+      expect(rows()).toEqual([]);
       expect(area().getByText('No plugins yet.')).toBeTruthy();
     });
 
-    it.each([
-      { result: 'refused', reply: { ok: false, error: 'STALE', message: 'That plugin is no longer stored.' } as const },
-      { result: 'thrown', reply: new Error('ipc down') },
-    ])('keeps the details open and shows why when Remove is $result', async ({ reply }) => {
+    it.each(
+      (['disable', 'remove'] as const).flatMap((verb) => [
+        { verb, result: 'refused', reply: { ok: false, error: 'STALE', message: 'That plugin is no longer stored.' } as const },
+        { verb, result: 'thrown', reply: new Error('ipc down') },
+      ]),
+    )('keeps the row open and shows why inside it when $verb is $result', async ({ verb, reply }) => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       const plugins = await withPlugins([ENABLED_EXE], { [EXE]: DESCRIBE });
-      if (reply instanceof Error) plugins.remove.mockRejectedValueOnce(reply);
-      else plugins.remove.mockResolvedValueOnce(reply);
+      if (reply instanceof Error) plugins[verb].mockRejectedValueOnce(reply);
+      else plugins[verb].mockResolvedValueOnce(reply);
       await openRow();
-      await click('Remove');
-      expect(within(details()).getByRole('alert').textContent).toBe(
-        reply instanceof Error ? 'Could not reach the app. Try again.' : 'That plugin is no longer stored.',
-      );
-      // Back clears the message, so the list doesn't show it.
-      await click('Back');
+      await click(verb === 'disable' ? 'Disable' : 'Remove');
+      if (reply instanceof Error) {
+        expect(within(details()).getByRole('alert').textContent).toBe('Could not reach the app. Try again.');
+      } else {
+        const card = within(details()).getByRole('group', { name: PLUGIN_ERROR_TITLES.STALE });
+        expect(card.textContent).toContain('That plugin is no longer stored.');
+      }
+      expect(rows()).toEqual(['Flows 1.2.0 Enabled']);
+      expect(expanded()).toEqual(['true']);
+      expect(within(rowItem()).queryByTestId('plugin-failed-path')).toBeNull();
+      expectNoBack();
+      // Closing the row clears the message, so the list doesn't show it.
+      await openRow();
       expect(area().queryByRole('alert')).toBeNull();
+      expect(area().queryByRole('group', { name: PLUGIN_ERROR_TITLES.STALE })).toBeNull();
       error.mockRestore();
     });
 
-    it('shows a needs-review folder’s manifest in its details with only Review, which starts the review flow', async () => {
+    it('opens a needs-review folder on its review, which alone holds Enable', async () => {
       const plugins = await withPlugins([needsReview(FOLDER, 'folder')], { [FOLDER]: MANIFEST });
+      expect(plugins.review).not.toHaveBeenCalled();
       await openRow();
 
-      const card = within(details());
-      expect(card.getByTestId('plugin-details-status').textContent).toBe('Needs review');
-      expect(card.getByTestId('plugin-review-name').textContent).toBe('Flows folder');
-      expect(card.getByText(FULL_RIGHTS_WARNING)).toBeTruthy();
-      expect(card.getAllByRole('button').map((button) => button.textContent)).toEqual(['Review', 'Back']);
-      expect(plugins.review).not.toHaveBeenCalled();
-
-      await click('Review');
       expect(plugins.review.mock.calls).toEqual([[FOLDER]]);
-      expect(area().getByRole('group', { name: 'Review plugin' })).toBeTruthy();
+      const review = within(reviewPanel());
+      // The fields ADR-0047 clause 6 asks for, and the hashes note.
+      expect(review.getByTestId('plugin-review-name').textContent).toBe('Flows');
+      expect(review.getByTestId('plugin-review-version').textContent).toBe('1.2.0');
+      expect(review.getByRole('list', { name: 'Where it appears' })).toBeTruthy();
+      expect(review.getByTestId('plugin-capability-usesNetwork').textContent).toBe('Yes');
+      expect(review.getByText(FULL_RIGHTS_WARNING)).toBeTruthy();
+      expect(review.getByText(HASHES_NOTE)).toBeTruthy();
+      expect(buttonsIn(reviewPanel())).toEqual(['Enable', 'Cancel']);
+      expect(area().queryByRole('group', { name: 'Plugin details' })).toBeNull();
+      expect(plugins.confirmWarning).not.toHaveBeenCalled();
+      expectNoBack();
     });
 
-    it.each([
-      { case: 'a needs-review executable', record: needsReview(EXE, 'executable'), status: 'Needs review' },
-      { case: 'an enabled executable after a relaunch, before its first call', record: ENABLED_EXE, status: 'Enabled' },
-    ])('shows only the path, the status and Review for $case, which main knows no describe for', async ({ record, status }) => {
-      const plugins = await withPlugins([record]);
+    it('says it is reading the plugin while the review call for an opening row is out', async () => {
+      const plugins = await withPlugins([needsReview(FOLDER, 'folder')]);
+      let resolve!: (review: PluginReview) => void;
+      plugins.review.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
       await openRow();
-      const card = details();
-      expect(card.textContent).toBe(`Plugin detailsStatus${status}Path${EXE}ReviewBack`);
-      expect(within(card).queryByText(FULL_RIGHTS_WARNING)).toBeNull();
+      expect(within(rowItem()).getByText('Reading the plugin…')).toBeTruthy();
+      expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
+      await act(async () => resolve(reviewOf(FOLDER, 'folder')));
+      expect(within(rowItem()).queryByText('Reading the plugin…')).toBeNull();
+      expect(reviewPanel()).toBeTruthy();
+    });
+
+    it('opens a needs-review executable on the warning and its path, and runs nothing', async () => {
+      const plugins = await withPlugins([needsReview(EXE, 'executable')]);
+      await openRow();
+      expect(plugins.review.mock.calls).toEqual([[EXE]]);
+      expect(warningPanel().textContent).toBe(`Before this plugin runs${EXE}${FULL_RIGHTS_WARNING}ContinueCancel`);
+      expect(plugins.confirmWarning).not.toHaveBeenCalled();
+      expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
+    });
+
+    it('shows only the status, the path and Review for an enabled executable main knows no describe for', async () => {
+      const plugins = await withPlugins([ENABLED_EXE]);
+      await openRow();
+      expect(details().textContent).toBe(`Plugin detailsStatusEnabledPath${EXE}Review`);
+      expect(within(details()).queryByText(FULL_RIGHTS_WARNING)).toBeNull();
+      expect(plugins.review).not.toHaveBeenCalled();
 
       // Review on an executable runs the existing flow: the warning first, with nothing run.
       await click('Review');
       expect(plugins.review.mock.calls).toEqual([[EXE]]);
-      expect(area().getByRole('group', { name: 'Before this plugin runs' })).toBeTruthy();
+      expect(warningPanel()).toBeTruthy();
       expect(plugins.confirmWarning).not.toHaveBeenCalled();
     });
 
     it.each([
-      ['Enter', { key: 'Enter' }],
-      ['Space', { key: ' ' }],
-    ])('opens the details from the keyboard with %s, and Back returns focus to the row', async (_key, press) => {
+      ['Enter', '{Enter}'],
+      ['Space', ' '],
+    ])('opens and closes a row from the keyboard with %s, and focus stays on its header', async (_key, press) => {
       const user = userEvent.setup();
-      await withPlugins([needsReview(FOLDER, 'folder'), needsReview(EXE, 'executable')]);
+      await withPlugins([DISABLED_FOLDER, ENABLED_EXE], { [FOLDER]: MANIFEST });
       // Tab moves from the last control before the list onto each row in turn.
       const before = screen.getAllByRole('radio').at(-1)!;
       before.focus();
@@ -1100,37 +1170,39 @@ describe('Settings view', () => {
       await user.tab();
       expect(document.activeElement).toBe(rowButtons()[1]);
 
-      await user.keyboard(press.key === ' ' ? ' ' : '{Enter}');
+      await user.keyboard(press);
       await settle();
-      expect(document.activeElement?.textContent).toBe('Plugin details');
-      expect(within(details()).getByTestId('plugin-review-path').textContent).toBe(EXE);
+      expect(expanded()).toEqual(['false', 'true']);
+      expect(document.activeElement).toBe(rowButtons()[1]);
+      expect(within(details(1)).getByTestId('plugin-review-path').textContent).toBe(EXE);
+      // Tab moves into the open row's body.
+      await user.tab();
+      expect(document.activeElement?.textContent).toBe('Review');
 
-      await user.tab();
-      await user.tab();
-      expect(document.activeElement?.textContent).toBe('Back');
-      await user.keyboard('{Enter}');
+      await user.tab({ shift: true });
+      await user.keyboard(press);
       await settle();
-      expect(area().queryByRole('group', { name: 'Plugin details' })).toBeNull();
+      expect(expanded()).toEqual(['false', 'false']);
       expect(document.activeElement).toBe(rowButtons()[1]);
     });
 
-    it('draws the review screen and the details from the same component, so both show the same fields', async () => {
+    it('draws the review and the details from the same component, so both show the same fields', async () => {
       const describe: PluginDescribe = {
         ...DESCRIBE,
         protocolVersion: 1,
         actions: [{ id: 'build', label: 'Build', scope: 'repo' }],
         capabilities: { writesFiles: true, usesNetwork: false, runsCommandsInRepos: true },
       };
-      const plugins = await withPlugins([needsReview(FOLDER, 'folder')], { [FOLDER]: describe });
+      const plugins = await withPlugins([DISABLED_FOLDER], { [FOLDER]: describe });
       plugins.review.mockResolvedValue(reviewOf(FOLDER, 'folder', describe));
 
       await openRow();
       const shownInDetails = within(details()).getByTestId('plugin-details').outerHTML;
       await click('Review');
-      const shownInReview = within(area().getByRole('group', { name: 'Review plugin' })).getByTestId('plugin-details').outerHTML;
+      const shownInReview = within(reviewPanel()).getByTestId('plugin-details').outerHTML;
       expect(shownInReview).toBe(shownInDetails);
 
-      // And the shared component draws every field the review screen promises.
+      // And the shared component draws every field the review promises.
       cleanup();
       render(<PluginDetails path={FOLDER} describe={describe} />);
       const fields = within(screen.getByTestId('plugin-details'));
@@ -1159,7 +1231,7 @@ describe('Settings view', () => {
       expect(fields.getByText(BACKGROUND_PROCESSES_NOTE)).toBeTruthy();
     });
 
-    it('renders a hostile name, version and path in the list and the details as literal text', async () => {
+    it('renders a hostile name, version and path in the header and the open row as literal text', async () => {
       const hostile = '<img src=x onerror="alert(1)">';
       const path = `/Users/me/${hostile}`;
       await withPlugins([{ path, kind: 'folder', enabled: true, approvedHashes: { command: 'c', manifest: 'm' } }], {
@@ -1198,40 +1270,47 @@ describe('Settings view', () => {
       error.mockRestore();
     });
 
-    it('clears a list failure once a later reload succeeds', async () => {
+    it('opens the new row even when the list can’t be read after the add, and clears the failure once a reload succeeds', async () => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       const plugins = await withPlugins();
       picks(plugins, needsReview(EXE, 'executable'));
       // The reload after the pick fails, and the one after Cancel succeeds.
       plugins.summaries.mockRejectedValueOnce(new Error('ipc down'));
       await click('Add plugin…');
+      expect(rows()).toEqual([`${EXE_NAME} Needs review`]);
+      expect(within(warningPanel()).getByTestId('plugin-warning-path').textContent).toBe(EXE);
+      expect(area().getByRole('alert').textContent).toBe('Could not reach the app. Try again.');
       await click('Cancel');
       expect(area().queryByRole('alert')).toBeNull();
       expect(rows()).toEqual([`${EXE_NAME} Needs review`]);
       error.mockRestore();
     });
 
-    it('takes an executable from the warning to review without running it first, then enables it', async () => {
+    it('opens an added executable on the warning and runs nothing until Continue, then enables it and shows its details', async () => {
       const plugins = await withPlugins();
       picks(plugins, needsReview(EXE, 'executable'));
       await click('Add plugin…');
       expect(plugins.pick).toHaveBeenCalledTimes(1);
 
-      // The warning screen: only the path and the full-rights text, and nothing has run.
-      const warning = area().getByRole('group', { name: 'Before this plugin runs' });
+      // The new row opens on the warning: only the path and the full-rights text, and nothing has run.
+      expect(rows()).toEqual([`${EXE_NAME} Needs review`]);
+      expect(expanded()).toEqual(['true']);
+      const warning = warningPanel();
       expect(within(warning).getByTestId('plugin-warning-path').textContent).toBe(EXE);
       expect(within(warning).getByText(FULL_RIGHTS_WARNING)).toBeTruthy();
       expect(warning.textContent).toBe(`Before this plugin runs${EXE}${FULL_RIGHTS_WARNING}ContinueCancel`);
       expect(FULL_RIGHTS_WARNING).toBe(
         "This plugin runs with your full user rights. Repo Dashboard can't enforce anything it claims.",
       );
+      expect(plugins.review.mock.calls).toEqual([[EXE]]);
       expect(plugins.confirmWarning).not.toHaveBeenCalled();
       expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
+      expectNoBack();
 
       await click('Continue');
       expect(plugins.confirmWarning.mock.calls).toEqual([[EXE]]);
 
-      const review = within(area().getByRole('group', { name: 'Review plugin' }));
+      const review = within(reviewPanel());
       expect(review.getByTestId('plugin-review-path').textContent).toBe(EXE);
       expect(review.getByTestId('plugin-review-name').textContent).toBe('Flows');
       expect(review.getByTestId('plugin-review-version').textContent).toBe('1.2.0');
@@ -1246,10 +1325,15 @@ describe('Settings view', () => {
       expect(review.getByText('Uses the network')).toBeTruthy();
       expect(review.getByText('Runs commands in your repos')).toBeTruthy();
       expect(review.getByText(HASHES_NOTE)).toBeTruthy();
+      expectNoBack();
 
       await click('Enable');
       expect(plugins.approve.mock.calls).toEqual([[EXE, { command: 'e'.repeat(64) }]]);
       expect(rows()).toEqual([`${EXE_NAME} Enabled`]);
+      // The row stays open, now on its details.
+      expect(expanded()).toEqual(['true']);
+      expect(within(details()).getByTestId('plugin-details-status').textContent).toBe('Enabled');
+      expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
     });
 
     it.each([
@@ -1260,8 +1344,8 @@ describe('Settings view', () => {
     ])('says the plugin may run commands in your repos when its claim is $claim', async ({ capabilities, row }) => {
       const plugins = await withPlugins([needsReview(FOLDER, 'folder')]);
       plugins.review.mockResolvedValueOnce(reviewOf(FOLDER, 'folder', { ...DESCRIBE, capabilities }));
-      await reviewRow();
-      const review = within(area().getByRole('group', { name: 'Review plugin' }));
+      await openRow();
+      const review = within(reviewPanel());
       expect(review.getByText(RUNS_COMMANDS_NOTE)).toBeTruthy();
       expect(RUNS_COMMANDS_NOTE).toMatch(/may run commands in your repos/);
       // The declared capability stays a separate row under the plugin's own claims.
@@ -1278,7 +1362,7 @@ describe('Settings view', () => {
       expect(HASHES_NOTE).toMatch(/not a file swapped just before a run/);
     });
 
-    it('drops back to the list from the warning with Cancel, and runs nothing', async () => {
+    it('closes the row from the warning with Cancel, and runs nothing', async () => {
       const plugins = await withPlugins();
       picks(plugins, needsReview(EXE, 'executable'));
       await click('Add plugin…');
@@ -1286,64 +1370,81 @@ describe('Settings view', () => {
       expect(plugins.confirmWarning).not.toHaveBeenCalled();
       expect(plugins.approve).not.toHaveBeenCalled();
       expect(rows()).toEqual([`${EXE_NAME} Needs review`]);
+      expect(expanded()).toEqual(['false']);
     });
 
-    it('takes a folder straight to review with the describe data main validated, and enables it with both hashes', async () => {
+    it('opens an added folder on its review with the describe data main validated, and enables it with both hashes', async () => {
       const plugins = await withPlugins();
       picks(plugins, needsReview(FOLDER, 'folder'));
       await click('Add plugin…');
       expect(plugins.review.mock.calls).toEqual([[FOLDER]]);
       expect(plugins.confirmWarning).not.toHaveBeenCalled();
       expect(area().queryByRole('group', { name: 'Before this plugin runs' })).toBeNull();
-      const review = within(area().getByRole('group', { name: 'Review plugin' }));
-      expect(review.getByTestId('plugin-review-name').textContent).toBe('Flows');
+      expect(expanded()).toEqual(['true']);
+      expect(within(reviewPanel()).getByTestId('plugin-review-name').textContent).toBe('Flows');
 
       await click('Enable');
       expect(plugins.approve.mock.calls).toEqual([[FOLDER, { command: 'c'.repeat(64), manifest: 'm'.repeat(64) }]]);
       expect(rows()).toEqual([`${FOLDER_NAME} Enabled`]);
+      expect(within(details()).getByTestId('plugin-details-status').textContent).toBe('Enabled');
     });
 
-    it('opens the review from a row’s Review button and goes back with Cancel', async () => {
-      const plugins = await withPlugins([needsReview(FOLDER, 'folder')]);
-      await reviewRow();
+    it('shows the error in the new row when the review after an add throws', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const plugins = await withPlugins();
+      picks(plugins, needsReview(FOLDER, 'folder'));
+      plugins.review.mockRejectedValueOnce(new Error('ipc down'));
+      await click('Add plugin…');
+      expect(within(rowItem()).getByRole('alert').textContent).toBe('Could not reach the app. Try again.');
+      expect(within(rowItem()).getByTestId('plugin-failed-path').textContent).toBe(FOLDER);
+      expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
+      expectNoBack();
+      error.mockRestore();
+    });
+
+    it('opens the review from a disabled row’s Review button and closes the row with Cancel', async () => {
+      const plugins = await withPlugins([DISABLED_FOLDER]);
+      await openRow();
+      expect(plugins.review).not.toHaveBeenCalled();
+      await click('Review');
       expect(plugins.review.mock.calls).toEqual([[FOLDER]]);
-      expect(area().getByRole('group', { name: 'Review plugin' })).toBeTruthy();
+      expect(reviewPanel()).toBeTruthy();
       await click('Cancel');
       expect(plugins.approve).not.toHaveBeenCalled();
-      expect(rows()).toEqual([`${FOLDER_NAME} Needs review`]);
+      expect(rows()).toEqual([`${FOLDER_NAME} Disabled`]);
+      expect(expanded()).toEqual(['false']);
     });
 
-    it('shows the error card and keeps the plugin off when approve returns NEEDS_REVIEW', async () => {
+    it('shows the error card in the row and keeps the plugin off when approve returns NEEDS_REVIEW', async () => {
       const plugins = await withPlugins([needsReview(FOLDER, 'folder')]);
       plugins.approve.mockResolvedValueOnce({
         ok: false,
         error: 'NEEDS_REVIEW',
         message: 'The plugin files are missing or changed since the review. Review the plugin again.',
       });
-      await reviewRow();
+      await openRow();
       await click('Enable');
 
-      const card = area().getByRole('group', { name: PLUGIN_ERROR_TITLES.NEEDS_REVIEW });
+      const card = within(rowItem()).getByRole('group', { name: PLUGIN_ERROR_TITLES.NEEDS_REVIEW });
       expect(card.getAttribute('data-kind')).toBe('NEEDS_REVIEW');
       expect(card.textContent).toMatch(/changed since the review/);
       expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
-      expect(area().queryByText('Enabled')).toBeNull();
+      expect(rows()).toEqual([`${FOLDER_NAME} Needs review`]);
+      expect(expanded()).toEqual(['true']);
       expect(plugins.summaries).toHaveBeenCalledTimes(2);
       expect(plugins.list).not.toHaveBeenCalled();
-
-      await click('Back to plugins');
-      expect(rows()).toEqual([`${FOLDER_NAME} Needs review`]);
+      expectNoBack();
     });
 
-    it('shows the error card for a STALE approve', async () => {
+    it('shows the error card in the row for a STALE approve', async () => {
       const plugins = await withPlugins([needsReview(FOLDER, 'folder')]);
       plugins.approve.mockResolvedValueOnce({ ok: false, error: 'STALE', message: 'Not stored.' });
-      await reviewRow();
+      await openRow();
       await click('Enable');
-      expect(area().getByRole('group', { name: PLUGIN_ERROR_TITLES.STALE })).toBeTruthy();
+      expect(within(rowItem()).getByRole('group', { name: PLUGIN_ERROR_TITLES.STALE })).toBeTruthy();
     });
 
-    it('shows the error card with no Enable when describe fails after the warning', async () => {
+    it('shows the error card in the row with no Enable when describe fails after the warning', async () => {
       const plugins = await withPlugins([needsReview(EXE, 'executable')]);
       plugins.confirmWarning.mockResolvedValueOnce({
         stage: 'review',
@@ -1353,16 +1454,16 @@ describe('Settings view', () => {
         result: { ok: false, kind: 'EXIT', message: 'The plugin exited with code 2.', stderr: 'boom' },
         hashes: { command: 'e'.repeat(64) },
       });
-      await reviewRow();
+      await openRow();
       await click('Continue');
 
-      const card = area().getByRole('group', { name: PLUGIN_ERROR_TITLES.EXIT });
-      expect(card.textContent).toMatch(/exited with code 2/);
-      expect(area().getByTestId('plugin-failed-path').textContent).toBe(EXE);
+      const row = within(rowItem());
+      expect(row.getByRole('group', { name: PLUGIN_ERROR_TITLES.EXIT }).textContent).toMatch(/exited with code 2/);
+      expect(row.getByTestId('plugin-failed-path').textContent).toBe(EXE);
       expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
       expect(plugins.approve).not.toHaveBeenCalled();
-      await click('Back to plugins');
       expect(rows()).toEqual([`${EXE_NAME} Needs review`]);
+      expectNoBack();
     });
 
     it.each([
@@ -1370,31 +1471,36 @@ describe('Settings view', () => {
       { call: 'confirmWarning', error: 'STALE', message: 'That plugin is no longer stored.' },
       { call: 'review', error: 'REFUSED', message: 'The manifest names a command outside the folder.' },
       { call: 'review', error: 'STALE', message: 'That plugin is no longer stored.' },
-    ] as const)('shows the error card and keeps the plugin off when $call refuses with $error', async ({ call, error, message }) => {
+    ] as const)('shows the error card in the row and keeps the plugin off when $call refuses with $error', async ({ call, error, message }) => {
       const path = call === 'confirmWarning' ? EXE : FOLDER;
       const plugins = await withPlugins([needsReview(path, call === 'confirmWarning' ? 'executable' : 'folder')]);
       plugins[call].mockResolvedValueOnce({ stage: 'refused', path, error, message });
-      await reviewRow();
+      await openRow();
       if (call === 'confirmWarning') await click('Continue');
 
-      const card = area().getByRole('group', { name: PLUGIN_ERROR_TITLES[error] });
+      const row = within(rowItem());
+      const card = row.getByRole('group', { name: PLUGIN_ERROR_TITLES[error] });
       expect(card.getAttribute('data-kind')).toBe(error);
       expect(card.textContent).toContain(message);
-      expect(area().getByTestId('plugin-failed-path').textContent).toBe(path);
+      expect(row.getByTestId('plugin-failed-path').textContent).toBe(path);
       expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
       expect(plugins.approve).not.toHaveBeenCalled();
-      await click('Back to plugins');
       expect(rows()).toEqual([`${path.split('/').at(-1)} Needs review`]);
+      expectNoBack();
     });
 
-    it('says so when a call to main throws', async () => {
+    it.each(['review', 'confirmWarning', 'approve'] as const)('says so in the row when a %s call throws', async (call) => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      const plugins = await withPlugins([needsReview(EXE, 'executable')]);
-      plugins.confirmWarning.mockRejectedValueOnce(new Error('ipc down'));
-      await reviewRow();
-      await click('Continue');
-      expect(area().getByRole('alert').textContent).toBe('Could not reach the app. Try again.');
+      const kind = call === 'confirmWarning' ? 'executable' : 'folder';
+      const path = kind === 'executable' ? EXE : FOLDER;
+      const plugins = await withPlugins([needsReview(path, kind)]);
+      plugins[call].mockRejectedValueOnce(new Error('ipc down'));
+      await openRow();
+      if (call === 'confirmWarning') await click('Continue');
+      if (call === 'approve') await click('Enable');
+      expect(within(rowItem()).getByRole('alert').textContent).toBe('Could not reach the app. Try again.');
       expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
+      expectNoBack();
       error.mockRestore();
     });
 
@@ -1411,7 +1517,7 @@ describe('Settings view', () => {
       expect(plugins.review).not.toHaveBeenCalled();
     });
 
-    it('reports a pick that throws in the list', async () => {
+    it('reports a pick that throws under the list', async () => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       const plugins = await withPlugins();
       plugins.pick.mockRejectedValueOnce(new Error('ipc down'));
@@ -1431,25 +1537,25 @@ describe('Settings view', () => {
       expect(plugins.pick).toHaveBeenCalledTimes(1);
     });
 
-    it('disables an enabled plugin from its details, and the list then shows it as Disabled', async () => {
+    it('disables an enabled plugin from its row, and the header then shows it as Disabled', async () => {
       const plugins = await withPlugins([ENABLED_EXE], { [EXE]: DESCRIBE });
       await openRow();
       await click('Disable');
       expect(plugins.disable.mock.calls).toEqual([[EXE]]);
       expect(within(details()).getByTestId('plugin-details-status').textContent).toBe('Disabled');
-      await click('Back');
       expect(rows()).toEqual(['Flows 1.2.0 Disabled']);
     });
 
     it.each(['disable', 'remove'] as const)(
-      'keeps every details button, Back too, disabled while a %s is in flight, so its result lands on the details',
+      'keeps the row’s buttons disabled and the row open while a %s is in flight, so its result lands in that row',
       async (verb) => {
-        const plugins = await withPlugins([ENABLED_EXE], { [EXE]: DESCRIBE });
+        const plugins = await withPlugins([ENABLED_EXE, { ...ENABLED_EXE, path: '/Users/me/bin/other' }], {
+          [EXE]: DESCRIBE,
+        });
         let resolve!: (result: PluginChangeResult) => void;
         plugins[verb].mockImplementationOnce(() => new Promise((r) => (resolve = r)));
         await openRow();
         expect(within(details()).getAllByRole<HTMLButtonElement>('button').map((button) => button.disabled)).toEqual([
-          false,
           false,
           false,
         ]);
@@ -1459,47 +1565,174 @@ describe('Settings view', () => {
         ).toEqual([
           ['Disable', true],
           ['Remove', true],
-          ['Back', true],
         ]);
+        // Header clicks wait for the call, so neither this row nor another opens or closes.
+        await openRow(1);
+        await openRow(0);
+        expect(expanded()).toEqual(['true', 'false']);
         await act(async () => resolve({ ok: false, error: 'STALE', message: 'That plugin is no longer stored.' }));
-        expect(within(details()).getByRole('alert').textContent).toBe('That plugin is no longer stored.');
-        expect(within(details()).getByRole<HTMLButtonElement>('button', { name: 'Back' }).disabled).toBe(false);
+        expect(within(details()).getByRole('group', { name: PLUGIN_ERROR_TITLES.STALE }).textContent).toContain(
+          'That plugin is no longer stored.',
+        );
+        expect(within(details()).getByRole<HTMLButtonElement>('button', { name: 'Disable' }).disabled).toBe(false);
       },
     );
 
     it('shows Disable and Remove for an enabled folder whose details main read from its manifest', async () => {
-      await withPlugins([{ path: FOLDER, kind: 'folder', enabled: true, approvedHashes: { command: 'c'.repeat(64), manifest: 'm' } }], {
-        [FOLDER]: MANIFEST,
-      });
+      await withPlugins([{ ...DISABLED_FOLDER, enabled: true }], { [FOLDER]: MANIFEST });
       expect(rows()).toEqual(['Flows folder 0.3.0 Enabled']);
       await openRow();
-      const card = within(details());
-      expect(card.getByTestId('plugin-review-name').textContent).toBe('Flows folder');
-      expect(card.getAllByRole('button').map((button) => button.textContent)).toEqual(['Disable', 'Remove', 'Back']);
+      expect(within(details()).getByTestId('plugin-review-name').textContent).toBe('Flows folder');
+      expect(buttonsIn(details())).toEqual(['Disable', 'Remove']);
     });
 
-    it('falls back to the list, with main’s message, when the plugin left the store while its details were open', async () => {
-      const plugins = await withPlugins([ENABLED_EXE], { [EXE]: DESCRIBE });
-      plugins.disable.mockImplementationOnce(async () => {
-        plugins.setRecords([]);
-        return { ok: false, error: 'STALE', message: 'That plugin is no longer stored.' };
+    it.each(['disable', 'remove'] as const)(
+      'closes the row and shows main’s message under the list when the plugin left the store before a refused %s',
+      async (verb) => {
+        const plugins = await withPlugins([ENABLED_EXE], { [EXE]: DESCRIBE });
+        plugins[verb].mockImplementationOnce(async () => {
+          plugins.setRecords([]);
+          return { ok: false, error: 'STALE', message: 'That plugin is no longer stored.' };
+        });
+        await openRow();
+        await click(verb === 'disable' ? 'Disable' : 'Remove');
+        expect(area().queryByRole('group', { name: 'Plugin details' })).toBeNull();
+        expect(area().getByText('No plugins yet.')).toBeTruthy();
+        expect(area().getByRole('alert').textContent).toBe('That plugin is no longer stored.');
+        expect(area().queryByRole('group', { name: PLUGIN_ERROR_TITLES.STALE })).toBeNull();
+      },
+    );
+
+    it.each(
+      (['disable', 'remove'] as const).flatMap((first) =>
+        (['disable', 'remove'] as const).map((second) => ({ first, second })),
+      ),
+    )('clears a refused $first from the row once a $second starts, and keeps it clear when that succeeds', async ({ first, second }) => {
+      const plugins = await withPlugins([ENABLED_EXE, { ...ENABLED_EXE, path: '/Users/me/bin/other' }], {
+        [EXE]: DESCRIBE,
       });
+      plugins[first].mockResolvedValueOnce({ ok: false, error: 'NEEDS_REVIEW', message: 'Review it again.' });
       await openRow();
-      await click('Disable');
-      expect(area().queryByRole('group', { name: 'Plugin details' })).toBeNull();
-      expect(area().getByText('No plugins yet.')).toBeTruthy();
-      expect(area().getByRole('alert').textContent).toBe('That plugin is no longer stored.');
+      await click(first === 'disable' ? 'Disable' : 'Remove');
+      expect(within(rowItem()).getByRole('group', { name: PLUGIN_ERROR_TITLES.NEEDS_REVIEW })).toBeTruthy();
+
+      let resolve!: () => void;
+      const reply = plugins[second].getMockImplementation()!;
+      plugins[second].mockImplementationOnce((path) => new Promise((r) => (resolve = () => r(reply(path)))));
+      await click(second === 'disable' ? 'Disable' : 'Remove');
+      // Cleared while the call is out, before main answers.
+      expect(within(rowItem()).queryByRole('group', { name: PLUGIN_ERROR_TITLES.NEEDS_REVIEW })).toBeNull();
+      await act(async () => resolve());
+      expect(area().queryByRole('group', { name: PLUGIN_ERROR_TITLES.NEEDS_REVIEW })).toBeNull();
+      expect(area().queryByRole('alert')).toBeNull();
+      expect(rows()).toEqual(second === 'disable' ? ['Flows 1.2.0 Disabled', 'other Enabled'] : ['other Enabled']);
     });
 
-    it('shows main’s message in the details when a disable is refused', async () => {
+    describe('focus after the pressed button leaves the page', () => {
+      const OTHER = { ...ENABLED_EXE, path: '/Users/me/bin/other' };
+      const REFUSAL = { ok: false, error: 'NEEDS_REVIEW', message: 'Review it again.' } as const;
+      type Plugins = Awaited<ReturnType<typeof withPlugins>>;
+
+      /**
+       * Clicks `name` after focusing it, as a keyboard press would. A browser
+       * moves focus to the body when the focused button turns disabled, and
+       * jsdom does not, so the helper does it here.
+       */
+      const press = async (name: string) => {
+        const target = area().getByRole<HTMLButtonElement>('button', { name });
+        target.focus();
+        fireEvent.click(target);
+        if (target.disabled) target.blur();
+        await settle();
+      };
+
+      it.each([
+        { from: 'the warning', record: needsReview(EXE, 'executable') },
+        { from: 'the review', record: needsReview(FOLDER, 'folder') },
+      ])('moves focus to the row’s header when Cancel closes $from', async ({ record }) => {
+        await withPlugins([record, OTHER]);
+        await openRow();
+        await press('Cancel');
+        expect(expanded()).toEqual(['false', 'false']);
+        expect(document.activeElement).toBe(rowButtons()[0]);
+      });
+
+      it.each([
+        { removed: 'the first row', records: [ENABLED_EXE, OTHER], index: 0, focus: () => rowButtons()[0] },
+        { removed: 'the last row', records: [OTHER, ENABLED_EXE], index: 1, focus: () => area().getByRole('button', { name: 'Add plugin…' }) },
+        { removed: 'the only row', records: [ENABLED_EXE], index: 0, focus: () => area().getByRole('button', { name: 'Add plugin…' }) },
+      ])('moves focus to the next row’s header, or to Add plugin, after Remove takes $removed away', async ({ records, index, focus }) => {
+        await withPlugins(records, { [EXE]: DESCRIBE, [OTHER.path]: DESCRIBE });
+        await openRow(index);
+        await press('Remove');
+        expect(rows()).toHaveLength(records.length - 1);
+        expect(document.activeElement).toBe(focus());
+      });
+
+      it.each([
+        { step: 'Continue', record: needsReview(EXE, 'executable'), throws: false },
+        { step: 'Enable', record: needsReview(FOLDER, 'folder'), throws: false },
+        { step: 'Review', record: DISABLED_FOLDER, throws: false },
+        { step: 'Continue', record: needsReview(EXE, 'executable'), throws: true },
+      ])('moves focus to the row’s header when $step replaces the row’s content (throws: $throws)', async ({ step, record, throws }) => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const plugins = await withPlugins([OTHER, record]);
+        if (throws) plugins.confirmWarning.mockRejectedValueOnce(new Error('ipc down'));
+        await openRow(1);
+        await press(step);
+        expect(expanded()).toEqual(['false', 'true']);
+        expect(document.activeElement).toBe(rowButtons()[1]);
+        error.mockRestore();
+      });
+
+      it.each([
+        { name: 'Disable', when: 'main refuses it', setup: (p: Plugins) => p.disable.mockResolvedValueOnce(REFUSAL) },
+        { name: 'Remove', when: 'main refuses it', setup: (p: Plugins) => p.remove.mockResolvedValueOnce(REFUSAL) },
+        { name: 'Disable', when: 'the call throws', setup: (p: Plugins) => p.disable.mockRejectedValueOnce(new Error('ipc down')) },
+        {
+          name: 'Disable',
+          when: 'it succeeds but the reload fails',
+          setup: (p: Plugins) => p.summaries.mockRejectedValueOnce(new Error('ipc down')),
+        },
+        { name: 'Add plugin…', when: 'the pick is canceled', setup: () => undefined },
+      ])('returns focus to $name, which stays in the page, when $when', async ({ name, setup }) => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const plugins = await withPlugins([ENABLED_EXE], { [EXE]: DESCRIBE });
+        setup(plugins);
+        await openRow();
+        await press(name);
+        expect(document.activeElement).toBe(area().getByRole('button', { name }));
+        error.mockRestore();
+      });
+
+      it('moves focus to the row’s header when Remove succeeds but the reload after it fails', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const plugins = await withPlugins([ENABLED_EXE, OTHER], { [EXE]: DESCRIBE, [OTHER.path]: DESCRIBE });
+        await openRow();
+        plugins.summaries.mockRejectedValueOnce(new Error('ipc down'));
+        await press('Remove');
+        expect(plugins.remove).toHaveBeenCalledWith(EXE);
+        expect(expanded()).toEqual(['false', 'false']);
+        expect(document.activeElement).toBe(rowButtons()[0]);
+        expect(area().getByRole('alert').textContent).toBe('Could not reach the app. Try again.');
+        error.mockRestore();
+      });
+    });
+
+    it('shows main’s refusal in the row when a disable is refused, even when the reload after it fails', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       const plugins = await withPlugins([ENABLED_EXE], { [EXE]: DESCRIBE });
-      plugins.disable.mockResolvedValueOnce({ ok: false, error: 'STALE', message: 'That plugin is no longer stored.' });
+      plugins.disable.mockResolvedValueOnce({ ok: false, error: 'NEEDS_REVIEW', message: 'Review it again.' });
+      plugins.summaries.mockRejectedValueOnce(new Error('ipc down'));
       await openRow();
       await click('Disable');
-      expect(within(details()).getByRole('alert').textContent).toBe('That plugin is no longer stored.');
+      const card = within(details()).getByRole('group', { name: PLUGIN_ERROR_TITLES.NEEDS_REVIEW });
+      expect(card.textContent).toContain('Review it again.');
+      expect(rows()).toEqual(['Flows 1.2.0 Enabled']);
+      error.mockRestore();
     });
 
-    it('renders hostile plugin text as literal text', async () => {
+    it('renders hostile plugin text in the review as literal text', async () => {
       const hostile = '<img src=x onerror="alert(1)">';
       const path = `/Users/me/${hostile}`;
       const plugins = await withPlugins([needsReview(path, 'folder')]);
@@ -1511,8 +1744,8 @@ describe('Settings view', () => {
           contributions: [{ kind: '<i>repo.card</i>', id: 'x', title: hostile } as PluginDescribe['contributions'][0]],
         }),
       );
-      await reviewRow();
-      const review = within(area().getByRole('group', { name: 'Review plugin' }));
+      await openRow();
+      const review = within(reviewPanel());
       expect(review.getByTestId('plugin-review-path').textContent).toBe(path);
       expect(review.getByTestId('plugin-review-name').textContent).toBe(hostile);
       expect(review.getByTestId('plugin-review-version').textContent).toBe('<b>1</b>');
@@ -1529,8 +1762,8 @@ describe('Settings view', () => {
       async function reviewWith(describe: PluginDescribe) {
         const plugins = await withPlugins([needsReview(FOLDER, 'folder')]);
         plugins.review.mockResolvedValueOnce(reviewOf(FOLDER, 'folder', describe));
-        await reviewRow();
-        return area().getByRole('group', { name: 'Review plugin' });
+        await openRow();
+        return reviewPanel();
       }
 
       it('lists each action label with One repo or No repo for its scope', async () => {
@@ -1597,7 +1830,7 @@ describe('Settings view', () => {
       { failure: 'a refusal after the warning', kind: 'executable', stderr: false },
       { failure: 'a refused review', kind: 'folder', stderr: false },
       { failure: 'a refused approve', kind: 'folder', stderr: false },
-    ] as const)('renders hostile text on the failure screen as literal text, for $failure', async ({ failure, kind, stderr }) => {
+    ] as const)('renders hostile text in the row’s error card as literal text, for $failure', async ({ failure, kind, stderr }) => {
       const hostile = '<img src=x onerror="alert(1)"><b>x</b><i>y</i>';
       const path = `/Users/me/${hostile}`;
       const plugins = await withPlugins([needsReview(path, kind)]);
@@ -1617,13 +1850,14 @@ describe('Settings view', () => {
       } else {
         plugins.approve.mockResolvedValueOnce({ ok: false, error: 'NEEDS_REVIEW', message: hostile });
       }
-      await reviewRow();
+      await openRow();
       if (kind === 'executable') await click('Continue');
       if (failure === 'a refused approve') await click('Enable');
       if (stderr) await click('Plugin stderr');
 
-      expect(area().getByTestId('plugin-failed-path').textContent).toBe(path);
-      const card = area().getByRole('group', { name: /^Plugin / });
+      const row = within(rowItem());
+      expect(row.getByTestId('plugin-failed-path').textContent).toBe(path);
+      const card = row.getByRole('group', { name: /^Plugin / });
       expect(within(card).getByText(hostile, { selector: 'p' }).textContent).toBe(hostile);
       if (stderr) expect(card.querySelector('pre')?.textContent).toBe(hostile);
       expect(section('Plugins').querySelector('img, b, i')).toBeNull();
@@ -1634,18 +1868,18 @@ describe('Settings view', () => {
       plugins.review.mockResolvedValueOnce(
         reviewOf(FOLDER, 'folder', { contributions: [], name: 7, capabilities: { usesNetwork: 'yes' } }),
       );
-      await reviewRow();
-      const review = within(area().getByRole('group', { name: 'Review plugin' }));
+      await openRow();
+      const review = within(reviewPanel());
       expect(review.getByTestId('plugin-review-name').textContent).toBe('');
       expect(review.getByTestId('plugin-capability-usesNetwork').textContent).toBe('No');
       expect(review.getByText('Nothing.')).toBeTruthy();
     });
 
-    it('never says the app limits, sandboxes or checks what a plugin does, on any screen', async () => {
-      const plugins = await withPlugins([
-        { path: FOLDER, kind: 'folder', enabled: true, approvedHashes: { command: 'c'.repeat(64), manifest: 'm' } },
-      ]);
+    it('never says the app limits, sandboxes or checks what a plugin does, in any state of a row', async () => {
+      const plugins = await withPlugins([{ ...DISABLED_FOLDER, enabled: true }]);
       const texts = [section('Plugins').textContent];
+      await openRow();
+      texts.push(section('Plugins').textContent);
       picks(plugins, needsReview(EXE, 'executable'));
       await click('Add plugin…');
       texts.push(section('Plugins').textContent);
@@ -1788,7 +2022,8 @@ describe('plugin settings sections (ADR-0049 clause 12)', () => {
     {
       action: 'Enable',
       record: { path: FOLDER, kind: 'folder' as const, enabled: false, approvedHashes: null },
-      steps: ['Review', 'Enable'],
+      // A needs-review row opens on its review.
+      steps: ['Enable'],
       before: [] as PluginSettingsSection[],
       after: [sectionOf([CONTROLS.text.field])],
     },

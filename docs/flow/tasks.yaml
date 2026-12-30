@@ -10342,7 +10342,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-187
-    status: ready
+    status: done
     title: Show each plugin in Settings as a row that opens in place
     description: "In Settings, Plugins replaces the whole list with a details
       screen, a review screen, a warning screen or a failure screen, and each

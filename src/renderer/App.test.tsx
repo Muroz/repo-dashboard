@@ -786,8 +786,8 @@ describe('App plugin store wiring', () => {
     expect(slots()).toHaveLength(1);
 
     await openSettings();
+    // A needs-review row opens on its review.
     await click('size Needs review');
-    await click('Review');
     await click('Enable');
     expect(pluginsApi.approve).toHaveBeenCalledTimes(1);
     expect(spies.setContributions.mock.calls).toEqual([[[lint]], [[lint, { path: SIZE, contributions: [] }]]]);
@@ -956,8 +956,8 @@ describe('App plugin store wiring', () => {
     await startScan(1);
 
     await openSettings();
+    // A needs-review row opens on its review.
     await click('size Needs review');
-    await click('Review');
     await click('Enable');
     expect(store.getState().pendingApproval.has(SIZE)).toBe(true);
     const result = { scanId: 1, pluginPath: SIZE, viewId: 'size', repoRealpath: REPO, result: badge('Small') };
@@ -986,8 +986,8 @@ describe('App plugin store wiring', () => {
     expect(contributions).toHaveBeenCalledTimes(2);
 
     await openSettings();
+    // A needs-review row opens on its review.
     await click('size Needs review');
-    await click('Review');
     await click('Enable');
     await act(async () => answerOld([lint]));
     expect(store.getState().pendingApproval.has(SIZE)).toBe(true);

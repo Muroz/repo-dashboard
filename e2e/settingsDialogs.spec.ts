@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { _electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import type { NoteRecord } from '../src/shared/types';
-import { AHEAD_REPOS, buildAheadFixture, fixtureGit } from './fixtures/buildFixtures';
+import { AHEAD_REPOS, buildAheadFixture, fixtureGit, writeUnapprovedExamplePluginSettings } from './fixtures/buildFixtures';
 
 const APP_DIR = path.resolve(__dirname, '..');
 
@@ -67,7 +67,8 @@ test.beforeEach(() => {
       note({ id: 'orphan', realpath: ORPHAN_PATH, lastKnownPath: ORPHAN_PATH, text: 'Left behind', orphaned: true }),
     ]),
   );
-  writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ roots: [root], allowFastForward: true }));
+  // The example plugin, added but never approved, gives Settings a plugin row. Nothing spawns it.
+  writeUnapprovedExamplePluginSettings(userDataDir, { roots: [root], allowFastForward: true });
 });
 
 test.afterEach(() => {
@@ -198,6 +199,13 @@ test('every control in Settings and in each dialog shows the focus ring', async 
     // Settings, from its first control to the checked Theme radio.
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(page.getByRole('radiogroup', { name: 'Theme' })).toBeVisible({ timeout: 30_000 });
+    // Open the plugin's row with a click, so the walk also reaches its header and the buttons inside it.
+    const plugins = page.getByRole('region', { name: 'Plugins', exact: true });
+    const pluginRow = plugins.getByRole('list', { name: 'Plugins' }).getByRole('button', { name: /Needs review$/ });
+    await pluginRow.click();
+    await expect(pluginRow).toHaveAttribute('aria-expanded', 'true');
+    await expect(plugins.getByRole('button', { name: 'Enable', exact: true })).toBeVisible();
+    await expect(plugins.getByRole('button', { name: /^Back/ })).toHaveCount(0);
     await page.getByRole('button', { name: 'Settings', exact: true }).focus();
     stops.push(...(await tabThrough(page, 'section[aria-labelledby^="settings-"]', MAX_TABS)));
 
@@ -222,6 +230,8 @@ test('every control in Settings and in each dialog shows the focus ring', async 
       'button Reset to defaults',
       'input[checkbox]',
       'input[radio]',
+      'button Example',
+      'button Enable',
     ]) {
       // The missing name goes last, so a log that cuts the head of a long message still shows it.
       expect(names.some((name) => name.startsWith(expected)), `${names.join(' | ')} lacks ${expected}`).toBe(true);

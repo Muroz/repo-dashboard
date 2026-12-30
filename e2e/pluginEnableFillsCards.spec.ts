@@ -1,5 +1,5 @@
 // Launches the built app with the example plugin added but never approved,
-// then enables it on the review screen and checks that the card slot of a
+// then enables it from the review in its Settings row and checks that the card slot of a
 // repo with `.flows.yaml` fills with no Refresh. Disabling it again empties
 // the slot, also with no Refresh (ADR-0059). Every step is a page click. The
 // app's e2e tests run against the example plugin only (ADR-0046 clause 10).
@@ -50,19 +50,29 @@ test.describe('enabling a plugin fills its card slots', () => {
       await expect(slot).toHaveCount(0);
 
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
-      await pluginList.getByRole('button', { name: /Needs review$/ }).click();
-      await plugins.getByRole('button', { name: 'Review', exact: true }).click();
-      await plugins.getByRole('button', { name: 'Enable', exact: true }).click();
-      await expect(pluginList).toContainText('Enabled');
+      // A needs-review row opens in place on its review, and the list stays on screen.
+      const unapproved = pluginList.getByRole('button', { name: /Needs review$/ });
+      await unapproved.click();
+      await expect(unapproved).toHaveAttribute('aria-expanded', 'true');
+      await pluginList.getByRole('button', { name: 'Enable', exact: true }).click();
+      // The row stays open, now on its details.
+      const enabled = pluginList.getByRole('button', { name: /Enabled$/ });
+      await expect(enabled).toHaveAttribute('aria-expanded', 'true');
+      await expect(pluginList.getByTestId('plugin-details-status')).toHaveText('Enabled');
+      await expect(plugins.getByRole('button', { name: /^Back/ })).toHaveCount(0);
 
       await views.getByRole('button', { name: 'Repos', exact: true }).click();
       await expect(slot).toContainText('Example', { timeout: TIMEOUT });
 
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
-      await pluginList.getByRole('button', { name: /Enabled$/ }).click();
-      await plugins.getByRole('button', { name: 'Disable', exact: true }).click();
-      // A disable keeps the details open.
-      await expect(plugins.getByTestId('plugin-details-status')).toHaveText('Disabled');
+      // Settings stays mounted while hidden, so the row is still open. Close it and open it again.
+      await enabled.click();
+      await expect(enabled).toHaveAttribute('aria-expanded', 'false');
+      await expect(pluginList.getByTestId('plugin-details-status')).toHaveCount(0);
+      await enabled.click();
+      await pluginList.getByRole('button', { name: 'Disable', exact: true }).click();
+      // A disable keeps the row open.
+      await expect(pluginList.getByTestId('plugin-details-status')).toHaveText('Disabled');
 
       await views.getByRole('button', { name: 'Repos', exact: true }).click();
       await expect(slot).toHaveCount(0);
