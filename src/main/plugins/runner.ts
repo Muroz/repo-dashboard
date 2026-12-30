@@ -5,8 +5,9 @@
 // `protocol/validate.mjs`, the checker plugin authors run too (ADR-0046
 // clause 4), against the schemas of the protocol version stored at approval
 // only (ADR-0055 clauses 6 and 11). It also runs that file's checks against
-// the describe: `describeErrors` on each describe and `actionTargetErrors` on
-// each status's actions (ADR-0061). Every failure becomes a `PluginRunResult` error, and no part of an
+// the describe: `describeErrors` on each describe, and `actionTargetErrors` on
+// each status's actions and `listTargetErrors` on its list items (ADR-0061,
+// ADR-0068 clause 2). Every failure becomes a `PluginRunResult` error, and no part of an
 // output that fails reaches the caller (ADR-0047 clauses 7, 8, 10 and 11).
 //
 // Plugin stdout and stderr are hostile: they may echo repo content (ADR-0047
@@ -32,7 +33,7 @@ import { pluginProtocolVersion, type SettingsStore } from '../persistence/settin
 import type { ScannedRepos } from '../scannedRepos';
 import { declaredSettingFields, declaredSettingValues } from '../../shared/pluginSettings';
 import { describeErrors, type DescribeForChecks } from '../../../protocol/validate.mjs';
-import { actionTargetError, contributionPlace } from './actionTargets';
+import { actionTargetError, contributionPlace, listTargetError } from './actionTargets';
 import { type JobCall, jobCallArgs } from './jobCallArgs';
 import { hashesMatch, hashPluginFiles } from './pluginHash';
 import { declaredProtocolVersion, validateProtocol, validationErrorText } from './protocolSchemas';
@@ -229,8 +230,11 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
     if (places.size === 0 && actions.length > 0) {
       return fail('SCHEMA', '/actions: the view backs no repo.card, repo.page or nav.page, so it can have no actions', output.stderr);
     }
+    // Only the page status schema lets a list item carry `target`, and only a
+    // page view gets that schema, so a view with no place has none to check.
     for (const place of places) {
-      const badTarget = actionTargetError(describe, actions, place, '/actions');
+      const badTarget =
+        actionTargetError(describe, actions, place, '/actions') ?? listTargetError(describe, result.value.primitives, place, '/primitives');
       if (badTarget !== null) return fail('SCHEMA', badTarget, output.stderr);
     }
     return result;

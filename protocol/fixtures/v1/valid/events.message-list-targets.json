@@ -1,0 +1,28 @@
+{
+  "seq": 5,
+  "time": "2026-12-06T10:04:00Z",
+  "jobId": "job-2026.12.06_1",
+  "kind": "message",
+  "message": {
+    "id": "m5",
+    "from": "plugin",
+    "time": "2026-12-06T10:04:00Z",
+    "body": [
+      { "type": "document", "markdown": "I found these tasks." },
+      {
+        "type": "list",
+        "groups": [
+          {
+            "items": [
+              { "title": "All tasks", "target": { "page": "task-list" } },
+              { "title": "Fix the login bug", "target": { "page": "task", "input": { "task": "t-1" } } },
+              { "title": "Build", "target": { "run": "build" } },
+              { "title": "Release build", "target": { "run": "build", "input": { "target": "release" } } },
+              { "title": "Written down, not linked" }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

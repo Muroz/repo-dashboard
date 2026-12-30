@@ -2,11 +2,24 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "page-status.schema.json",
   "title": "page status output, protocol version 1",
-  "description": "What a version 1 plugin prints for a `repo.page` or `nav.page` view's `status --view <id>`. It is `status.schema.json` with up to 8 actions in place of 2, and takes every field from that file by `$ref`.",
+  "description": "What a version 1 plugin prints for a `repo.page` or `nav.page` view's `status --view <id>`. It is `status.schema.json` with up to 8 actions in place of 2, and with the version 1 list, whose items may carry `target` (ADR-0068 clause 1), in place of the version 0 list. Every other field comes from `status.schema.json` by `$ref`, and the primitives are the same files the card status names.",
   "type": "object",
   "properties": {
     "protocolVersion": { "$ref": "status.schema.json#/properties/protocolVersion" },
-    "primitives": { "$ref": "status.schema.json#/properties/primitives" },
+    "primitives": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "$ref": "badge.schema.json" },
+          { "$ref": "stats.schema.json" },
+          { "$ref": "list.schema.json" },
+          { "$ref": "table.schema.json" },
+          { "$ref": "code.schema.json" },
+          { "$ref": "diff.schema.json" },
+          { "$ref": "document.schema.json" }
+        ]
+      }
+    },
     "actions": {
       "type": "array",
       "maxItems": 8,

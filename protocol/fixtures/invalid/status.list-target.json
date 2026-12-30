@@ -1,0 +1,9 @@
+{
+  "protocolVersion": 0,
+  "primitives": [
+    {
+      "type": "list",
+      "groups": [{ "items": [{ "title": "Task list", "target": { "page": "task-list" } }] }]
+    }
+  ]
+}

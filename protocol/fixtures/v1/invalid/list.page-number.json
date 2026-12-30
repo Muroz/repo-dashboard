@@ -1,0 +1,4 @@
+{
+  "type": "list",
+  "groups": [{ "items": [{ "title": "Task", "target": { "page": 3 } }] }]
+}

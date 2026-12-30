@@ -1,0 +1,16 @@
+{
+  "type": "list",
+  "title": "Tasks",
+  "groups": [
+    {
+      "title": "Open",
+      "items": [
+        { "title": "All tasks", "target": { "page": "task-list" } },
+        { "title": "Fix the login bug", "target": { "page": "task", "input": { "task": "t-1" } } },
+        { "title": "Build", "target": { "run": "build" } },
+        { "title": "Release build", "target": { "run": "build", "input": { "target": "release" } } },
+        { "title": "Written down, not linked", "tone": "neutral", "detail": "No target", "meta": "today" }
+      ]
+    }
+  ]
+}

@@ -6,11 +6,13 @@ import {
   createProtocolValidator,
   createValidator,
   describeErrors,
+  listTargetErrors,
   loadProtocolSchemas,
   loadSchemas,
   type ActionPlace,
   type ActionWithTarget,
   type DescribeForChecks,
+  type PrimitiveWithTargets,
   type Schemas,
 } from '../../protocol/validate.mjs';
 
@@ -93,6 +95,8 @@ const expectedErrorPaths: Record<string, string[]> = {
   'status.job-events.json': ['/protocolVersion', '/primitives', '/seq', '/time', '/jobId', '/kind', '/line'],
   'status.job-message.json': ['/primitives', '/protocolVersion'],
   'status.job-run.json': ['/primitives', '/protocolVersion', '/jobId'],
+  // The list branch refuses `target`, so no primitive branch matches.
+  'status.list-target.json': ['/primitives/0'],
   'status.no-primitives.json': ['/primitives'],
   'status.page-input.json': ['/actions/0/target/input'],
   'status.protocol-version.json': ['/protocolVersion'],
@@ -507,13 +511,15 @@ describe('schema rules', () => {
 
 // Protocol version 1 (ADR-0055): the version 0 files, with each file in
 // schemas/v1/ taking the place of the version 0 file of the same name, and the
-// version 0 describe kept under an alias that the version 1 describe `$ref`s.
+// version 0 describe and list kept under aliases that the version 1 files `$ref`.
 const V0_DESCRIBE_ALIAS = 'v0/describe.schema.json';
+const V0_LIST_ALIAS = 'v0/list.schema.json';
 const v1SchemaDir = new URL('schemas/v1/', protocolDir);
 const v1Schemas: Schemas = {
   ...schemas,
   ...loadSchemas(fileURLToPath(v1SchemaDir)),
   [V0_DESCRIBE_ALIAS]: schemas['describe.schema.json'],
+  [V0_LIST_ALIAS]: schemas['list.schema.json'],
 };
 const validateV1 = createValidator(v1Schemas);
 const v1SchemaNames = readdirSync(v1SchemaDir)
@@ -577,6 +583,7 @@ const expectedV1ErrorPaths: Record<string, string[]> = {
   'events.seq-zero.json': ['/seq'],
   // Each field's value is fine; only the mix of two kinds' payloads fails.
   'events.two-kinds.json': [''],
+  'list.page-number.json': ['/groups/0/items/0/target/page', '/groups/0/items/0/target'],
   'message.extra-key.json': ['/reply'],
   'page-status.nine-actions.json': ['/actions'],
   'page-status.page-and-run.json': ['/actions/0/target'],
@@ -591,6 +598,8 @@ const expectedV1ErrorPaths: Record<string, string[]> = {
   'status.input-nested-value.json': ['/actions/0/target/input/env'],
   'status.input-not-object.json': ['/actions/0/target/input'],
   'status.input-only.json': ['/actions/0/target'],
+  // The card status keeps the version 0 list, which refuses `target`.
+  'status.list-target.json': ['/primitives/0'],
   // A number fits the outer `run` input rule, so only the page branch, which
   // takes strings only, fails.
   'status.input-with-page.json': ['/actions/0/target'],
@@ -604,13 +613,14 @@ const expectedV1ErrorPaths: Record<string, string[]> = {
 };
 
 describe('protocol version 1 schema files', () => {
-  it('holds the seven version 1 verbs, the page status, the page target, and the decision, progress and thread primitives', () => {
+  it('holds the seven version 1 verbs, the page status, the page target, the list, and the decision, progress and thread primitives', () => {
     expect(v1SchemaNames).toEqual([
       'answer',
       'cancel',
       'decision',
       'describe',
       'events',
+      'list',
       'message',
       'page-status',
       'pageInput',
@@ -621,26 +631,35 @@ describe('protocol version 1 schema files', () => {
     ]);
   });
 
-  it('keeps every version 0 file in the version 1 set, adds the three primitives and the version 0 describe alias', () => {
+  it('keeps every version 0 file in the version 1 set, adds the three primitives and the version 0 describe and list aliases', () => {
     expect(Object.keys(v1Schemas).sort()).toEqual(
       [
         ...new Set([
           ...Object.keys(schemas),
           ...v1SchemaNames.map((name) => `${name}${SCHEMA_SUFFIX}`),
           V0_DESCRIBE_ALIAS,
+          V0_LIST_ALIAS,
         ]),
       ].sort(),
     );
     expect(v1Schemas['badge.schema.json']).toBe(schemas['badge.schema.json']);
     expect(v1Schemas['describe.schema.json']).not.toBe(schemas['describe.schema.json']);
     expect(v1Schemas[V0_DESCRIBE_ALIAS]).toBe(schemas['describe.schema.json']);
+    expect(v1Schemas['list.schema.json']).not.toBe(schemas['list.schema.json']);
+    expect(v1Schemas[V0_LIST_ALIAS]).toBe(schemas['list.schema.json']);
   });
 
-  it('refuses to build the version 1 set without the version 0 describe alias', () => {
-    const withoutAlias: Record<string, unknown> = { ...v1Schemas };
-    delete withoutAlias[V0_DESCRIBE_ALIAS];
-    expect(() => createValidator(withoutAlias)).toThrow(/names no loaded schema: v0\/describe\.schema\.json/);
+  it('builds the same version 1 set as loadProtocolSchemas', () => {
+    expect(loadProtocolSchemas(fileURLToPath(protocolDir)).schemaSets[1]).toEqual(v1Schemas);
   });
+
+  for (const alias of [V0_DESCRIBE_ALIAS, V0_LIST_ALIAS]) {
+    it(`refuses to build the version 1 set without the ${alias} alias`, () => {
+      const withoutAlias: Record<string, unknown> = { ...v1Schemas };
+      delete withoutAlias[alias];
+      expect(() => createValidator(withoutAlias)).toThrow(`names no loaded schema: ${alias}`);
+    });
+  }
 });
 
 describe('protocol version 1 fixtures', () => {
@@ -1109,14 +1128,26 @@ describe('protocol version 1 schema rules', () => {
     }
   });
 
-  it('takes every page status field from the card status by $ref, with 8 actions in place of 2', () => {
+  it('takes every page status field from the card status by $ref, with 8 actions in place of 2 and the version 1 list', () => {
     type Schema = { properties: Record<string, unknown>; required: string[]; additionalProperties: unknown };
+    type Primitives = { type: string; items: { oneOf: { $ref: string }[] } };
     const card = v1Schemas['status.schema.json'] as Schema;
     const page = v1Schemas['page-status.schema.json'] as Schema;
     expect(Object.keys(page.properties)).toEqual(Object.keys(card.properties));
-    for (const key of Object.keys(card.properties).filter((name) => name !== 'actions')) {
+    for (const key of Object.keys(card.properties).filter((name) => name !== 'actions' && name !== 'primitives')) {
       expect(page.properties[key], key).toEqual({ $ref: `status.schema.json#/properties/${key}` });
     }
+    // The same primitive files, except that the card's version 0 list is the version 1 list here.
+    const cardPrimitives = card.properties.primitives as Primitives;
+    const pagePrimitives = page.properties.primitives as Primitives;
+    expect(cardPrimitives.items.oneOf).toContainEqual({ $ref: V0_LIST_ALIAS });
+    expect(pagePrimitives).toEqual({
+      type: 'array',
+      items: {
+        oneOf: cardPrimitives.items.oneOf.map((branch) => (branch.$ref === V0_LIST_ALIAS ? { $ref: 'list.schema.json' } : branch)),
+      },
+    });
+    expect(cardPrimitives.type).toBe('array');
     expect(page.properties.actions).toEqual({
       type: 'array',
       maxItems: 8,
@@ -1699,6 +1730,233 @@ describe('page target with input', () => {
 
   it('still lists protocol versions 0 and 1 only', () => {
     expect(JSON.parse(readFileSync(new URL('version.json', protocolDir), 'utf8'))).toMatchObject({ supported: [0, 1] });
+  });
+});
+
+// ADR-0068 clauses 1 and 2: a version 1 list item may carry an action target
+// on a page status or in a thread message, never in a card or version 0 list,
+// and each target gets the same describe checks as an action target.
+describe('list item targets', () => {
+  type ListSchema = {
+    properties: Record<string, unknown>;
+    required: string[];
+    additionalProperties: unknown;
+    $defs: { item: { properties: Record<string, unknown>; required: string[]; additionalProperties: unknown }; target: Record<string, unknown> };
+  };
+  type V0ListSchema = {
+    properties: { groups: { items: { properties: { items: { items: { properties: Record<string, unknown>; required: string[] } } } } } };
+    required: string[];
+  };
+  const v1List = v1Schemas['list.schema.json'] as ListSchema;
+  const v0List = schemas['list.schema.json'] as V0ListSchema;
+  const ACTION_TARGET = 'status.schema.json#/properties/actions/items/properties/target';
+  const plugin = readV1Fixture('valid', 'describe.list-targets.json') as DescribeForChecks;
+  const oneOfNone = (path: string) => ({ path, message: 'must match exactly one oneOf schema, matched 0' });
+  const list = (...items: unknown[]): PrimitiveWithTargets => ({ type: 'list', groups: [{ items: items as { title: string; target?: ActionWithTarget['target'] }[] }] });
+  const pageStatus = (...items: unknown[]) => ({ protocolVersion: 1, primitives: [list(...items)] });
+  const fourShapes = [
+    { title: 'Page', target: { page: 'task-list' } },
+    { title: 'Page with input', target: { page: 'task', input: { task: 't-1' } } },
+    { title: 'Run', target: { run: 'build' } },
+    { title: 'Run with input', target: { run: 'build', input: { target: 'release' } } },
+  ];
+
+  it('defines the item target as the four action target shapes, by $ref to the run branches and pageTarget', () => {
+    const { target } = v1List.$defs;
+    expect(v1List.$defs.item.properties.target).toEqual({ $ref: 'list.schema.json#/$defs/target' });
+    expect(target.oneOf).toEqual([
+      { $ref: 'pageInput.schema.json#/$defs/pageTarget' },
+      { $ref: `${ACTION_TARGET}/oneOf/1` },
+      { $ref: `${ACTION_TARGET}/oneOf/2` },
+    ]);
+    expect(target.properties).toEqual({
+      page: { $ref: `${ACTION_TARGET}/properties/page` },
+      run: { $ref: `${ACTION_TARGET}/properties/run` },
+      input: { $ref: `${ACTION_TARGET}/properties/input` },
+    });
+    expect(target.additionalProperties).toBe(false);
+    // The run branches it names are the action target's own.
+    const card = v1Schemas['status.schema.json'] as { properties: { actions: { items: { properties: { target: { oneOf: unknown[] } } } } } };
+    const branches = card.properties.actions.items.properties.target.oneOf;
+    expect(branches).toHaveLength(3);
+    expect(branches[0]).toEqual({ $ref: 'pageInput.schema.json#/$defs/pageTarget' });
+    expect(branches.slice(1)).toEqual([
+      expect.objectContaining({ required: ['run'] }),
+      expect.objectContaining({ required: ['run', 'input'] }),
+    ]);
+  });
+
+  it('takes every version 0 list field from the version 0 file by $ref, and adds only target to the item', () => {
+    const v0Item = v0List.properties.groups.items.properties.items.items;
+    const itemPointer = `${V0_LIST_ALIAS}#/properties/groups/items/properties/items/items/properties`;
+    expect(Object.keys(v1List.$defs.item.properties)).toEqual([...Object.keys(v0Item.properties), 'target']);
+    for (const key of Object.keys(v0Item.properties)) {
+      expect(v1List.$defs.item.properties[key], key).toEqual({ $ref: `${itemPointer}/${key}` });
+    }
+    expect(v1List.$defs.item.required).toEqual(v0Item.required);
+    expect(v1List.$defs.item.additionalProperties).toBe(false);
+    expect(v1List.properties.type).toEqual({ $ref: `${V0_LIST_ALIAS}#/properties/type` });
+    expect(v1List.properties.title).toEqual({ $ref: `${V0_LIST_ALIAS}#/properties/title` });
+    expect(v1List.required).toEqual(v0List.required);
+    expect(v1List.additionalProperties).toBe(false);
+  });
+
+  it('accepts every version 0 list fixture and refuses every version 0 invalid list fixture at the same paths', () => {
+    for (const file of fixtureFiles('valid').filter((name) => schemaOf(name) === 'list')) {
+      expect(validateV1('list.schema.json', readFixture('valid', file)), file).toEqual([]);
+    }
+    const invalid = fixtureFiles('invalid').filter((name) => schemaOf(name) === 'list');
+    expect(invalid.length).toBeGreaterThan(0);
+    for (const file of invalid) {
+      expect(validateV1('list.schema.json', readFixture('invalid', file)), file).toEqual(validate('list.schema.json', readFixture('invalid', file)));
+    }
+  });
+
+  const places: { name: string; schema: string; build: (...items: unknown[]) => unknown; at: string }[] = [
+    { name: 'a page status', schema: 'page-status', build: pageStatus, at: '/primitives/0/groups/0/items' },
+    {
+      name: 'a thread message event',
+      schema: 'events',
+      build: (...items) => {
+        const event = readV1Fixture('valid', 'events.message.json') as { message: Record<string, unknown> };
+        return { ...event, message: { ...event.message, body: [list(...items)] } };
+      },
+      at: '/message/body/0/groups/0/items',
+    },
+    {
+      name: 'a thread primitive',
+      schema: 'thread',
+      build: (...items) => ({
+        type: 'thread',
+        id: 'job-1',
+        acceptsText: false,
+        messages: [{ id: 'm1', from: 'plugin', time: '2026-12-06T10:00:00Z', body: [list(...items)] }],
+      }),
+      at: '/messages/0/body/0/groups/0/items',
+    },
+  ];
+
+  for (const place of places) {
+    it(`accepts each of the four target shapes and an item without target in ${place.name}`, () => {
+      expect(validateV1(`${place.schema}${SCHEMA_SUFFIX}`, place.build(...fourShapes, { title: 'Plain' }))).toEqual([]);
+      expect(validateV1(`${place.schema}${SCHEMA_SUFFIX}`, place.build({ title: 'Plain', tone: 'success', detail: 'd', meta: 'm' }))).toEqual([]);
+    });
+  }
+
+  // Inside a page status, the list is one branch of the primitive oneOf, so a
+  // bad target shows only as that primitive matching no branch.
+  it('rejects a malformed target in a list, at the target and its key', () => {
+    const errors = (target: unknown) => validateV1('list.schema.json', list({ title: 'x', target }));
+    const at = '/groups/0/items/0/target';
+    expect(errors({ page: 3 })).toEqual([{ path: `${at}/page`, message: 'expected string, got number' }, oneOfNone(at)]);
+    expect(errors({ page: 'Task' })).toEqual([{ path: `${at}/page`, message: 'must match ^[a-z0-9][a-z0-9-]*$' }, oneOfNone(at)]);
+    expect(errors({ run: 'Build' })).toEqual([{ path: `${at}/run`, message: 'must match ^[a-z0-9][a-z0-9-]*$' }]);
+    expect(errors({})).toEqual([oneOfNone(at)]);
+    expect(errors({ page: 'task', run: 'build' })).toEqual([oneOfNone(at)]);
+    expect(errors({ input: { task: 't-1' } })).toEqual([oneOfNone(at)]);
+    expect(errors({ page: 'task', input: { task: 1 } })).toEqual([oneOfNone(at)]);
+    expect(errors({ run: 'build', input: { a: null } })).toEqual([oneOfNone(`${at}/input/a`)]);
+    expect(errors({ url: 'https://example.com' })).toEqual([{ path: `${at}/url`, message: 'is not allowed' }, oneOfNone(at)]);
+    // The run branches name no type, so `oneOf` counts a string as matching two of them.
+    expect(errors('task')).toEqual([
+      { path: at, message: 'expected object, got string' },
+      { path: at, message: 'must match exactly one oneOf schema, matched 2' },
+    ]);
+    expect(validateV1('page-status.schema.json', pageStatus({ title: 'x', target: { page: 3 } }))).toEqual([oneOfNone('/primitives/0')]);
+  });
+
+  it('refuses a list item target in a version 1 card status and in a version 0 status, and only for the target', () => {
+    const card = readV1Fixture('invalid', 'status.list-target.json') as { primitives: { groups: { items: Record<string, unknown>[] }[] }[] };
+    expect(card).toMatchObject({ protocolVersion: 1, primitives: [{ type: 'list', groups: [{ items: [{ target: {} }] }] }] });
+    expect(validateV1('status.schema.json', card)).toEqual([oneOfNone('/primitives/0')]);
+    expect(validateV1('page-status.schema.json', card)).toEqual([]);
+    const withoutTarget = structuredClone(card);
+    delete withoutTarget.primitives[0]?.groups[0]?.items[0]?.target;
+    expect(validateV1('status.schema.json', withoutTarget)).toEqual([]);
+
+    const v0 = readFixture('invalid', 'status.list-target.json') as { primitives: unknown[] };
+    expect(v0).toMatchObject({ protocolVersion: 0, primitives: [{ type: 'list', groups: [{ items: [{ target: { page: 'task-list' } }] }] }] });
+    expect(validate('status.schema.json', v0)).toEqual([oneOfNone('/primitives/0')]);
+    expect(validate('list.schema.json', v0.primitives[0])).toEqual([{ path: '/groups/0/items/0/target', message: 'is not allowed' }]);
+    expect(validateV1('page-status.schema.json', { ...v0, protocolVersion: 1 })).toEqual([]);
+  });
+
+  it('holds the invalid fixture with a page target that is a number', () => {
+    expect(readV1Fixture('invalid', 'list.page-number.json')).toMatchObject({ groups: [{ items: [{ target: { page: 3 } }] }] });
+  });
+
+  const validOutputs = [
+    { file: 'page-status.list-targets-repo.json', place: 'repo', primitives: (value: Record<string, unknown>) => value.primitives },
+    { file: 'page-status.list-targets-nav.json', place: 'none', primitives: (value: Record<string, unknown>) => value.primitives },
+    {
+      file: 'events.message-list-targets.json',
+      place: 'repo',
+      primitives: (value: Record<string, unknown>) => (value.message as { body: unknown }).body,
+    },
+  ] as const;
+
+  for (const { file, place, primitives } of validOutputs) {
+    it(`v1/valid/${file} holds the four target shapes and an item without one, each backed at place ${place}`, () => {
+      const output = readV1Fixture('valid', file) as Record<string, unknown>;
+      expect(validateV1(`${schemaOf(file)}${SCHEMA_SUFFIX}`, output)).toEqual([]);
+      const body = primitives(output) as PrimitiveWithTargets[];
+      const items = body.flatMap((primitive) => (primitive.groups ?? []).flatMap((group) => group.items));
+      const shapes = items.map((item) => (item.target === undefined ? 'none' : Object.keys(item.target).sort().join('+')));
+      expect(shapes.sort()).toEqual(['input+page', 'input+run', 'none', 'page', 'run']);
+      expect(listTargetErrors(plugin, body, place)).toEqual([]);
+      // The other place backs none of the run targets or page targets with input.
+      expect(listTargetErrors(plugin, body, place === 'repo' ? 'none' : 'repo')).toHaveLength(3);
+    });
+  }
+
+  it('checks the describe fixture the valid outputs are backed by', () => {
+    expect(validateV1('describe.schema.json', plugin)).toEqual([]);
+    expect(describeErrors(plugin)).toEqual([]);
+  });
+
+  // Each row is a target that passes the schema but not the describe checks.
+  const unbacked: [string, ActionWithTarget['target'], ActionPlace, string][] = [
+    ['a run target naming an undeclared action', { run: 'deploy' }, 'repo', 'run "deploy" names no declared action'],
+    ['a run target with the wrong scope', { run: 'sync-all' }, 'repo', 'run "sync-all" has scope "none", but this place needs "repo"'],
+    ['a repo action on a no-repo place', { run: 'build' }, 'none', 'run "build" has scope "repo", but this place needs "none"'],
+    ['preset input with an undeclared field', { run: 'build', input: { jobs: 4 } }, 'repo', 'input "jobs" is not a field of action "build"'],
+    [
+      'preset input of the wrong type',
+      { run: 'sync-all', input: { 'dry-run': 'yes' } },
+      'none',
+      'input "dry-run" must be a boolean for a boolean field, got string',
+    ],
+    ['preset input outside the select options', { run: 'build', input: { target: 'Release' } }, 'repo', 'input "target" must be one of ["debug","release"]'],
+    ['a page target naming an undeclared page', { page: 'gone' }, 'repo', 'page "gone" names no repo.page or nav.page contribution'],
+    ['page input with an undeclared key', { page: 'task', input: { env: 'prod' } }, 'repo', 'input "env" is not an input of page "task"'],
+    ['page input on a page without inputs', { page: 'task-list', input: { task: 't-1' } }, 'repo', 'input "task" is not an input of page "task-list"'],
+    [
+      'page input for the wrong page kind',
+      { page: 'task', input: { task: 't-1' } },
+      'none',
+      'input for page "task" needs a nav.page here, but page "task" is a repo.page',
+    ],
+  ];
+
+  for (const [name, target, place, problem] of unbacked) {
+    it(`gives an error for the whole output for ${name}, as actionTargetErrors does`, () => {
+      expect(validateV1('page-status.schema.json', pageStatus({ title: 'Row', target }))).toEqual([]);
+      const primitives = [{ type: 'badge', label: 'x' }, list({ title: 'Fine', target: { page: 'task-list' } }, { title: 'Plain' }, { title: 'Row', target })];
+      expect(listTargetErrors(plugin, primitives, place)).toEqual([`/1/groups/0/items/2/target: ${problem}`]);
+      expect(actionTargetErrors(plugin, [{ target }], place)).toEqual([`/0/target: ${problem}`]);
+    });
+  }
+
+  it('reports each unbacked target in every list and group, and skips other primitives and items without target', () => {
+    const bad = { title: 'Bad', target: { run: 'deploy' } };
+    const primitives = [
+      list(bad),
+      { type: 'document', markdown: 'x' },
+      { type: 'list', groups: [{ items: [{ title: 'Plain' }] }, { items: [{ title: 'Fine', target: { run: 'build' } }, bad] }] },
+    ];
+    expect(listTargetErrors(plugin, primitives, 'repo').map(pointerOf)).toEqual(['/0/groups/0/items/0/target', '/2/groups/1/items/1/target']);
+    expect(listTargetErrors(plugin, [], 'repo')).toEqual([]);
+    expect(listTargetErrors(plugin, [{ type: 'badge', label: 'x' }], 'repo')).toEqual([]);
   });
 });
 

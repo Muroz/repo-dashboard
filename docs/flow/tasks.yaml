@@ -10530,7 +10530,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-190
-    status: todo
+    status: done
     title: Add an optional `target` to v1 list items outside the repo.card slot,
       with fixtures, SPEC.md section and describe checks
     description: Create `protocol/schemas/v1/list.schema.json`, a list primitive

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "thread.schema.json",
   "title": "Thread primitive",
-  "description": "A job's conversation, oldest message first. A message body holds any version 0 or version 1 primitive except another thread (ADR-0058 clause 10).",
+  "description": "A job's conversation, oldest message first. A message body holds any version 0 or version 1 primitive except another thread (ADR-0058 clause 10). In the version 1 set, `list.schema.json` is the version 1 list, so a list item in a message body may carry `target` (ADR-0068 clause 1).",
   "type": "object",
   "properties": {
     "type": { "const": "thread" },

@@ -897,6 +897,81 @@ describe('done next steps', () => {
   });
 });
 
+// ADR-0068 clause 2: list item targets in a message body get the same checks as next steps.
+describe('message list item targets', () => {
+  const ROWS_DESCRIBE: PluginDescribe = {
+    contributions: [{ kind: 'repo.page', id: 'detail' }],
+    actions: [
+      { id: 'build', label: 'Build', scope: 'repo' },
+      { id: 'sync-all', label: 'Sync all', scope: 'none' },
+    ],
+  };
+  const resolveDescribe = (): ResolvedDescribe => ({ ok: true, describe: ROWS_DESCRIBE });
+  const repoJob = (): JobRecord => ({ ...job('job-1', 'running'), repo: '/repos/a' });
+  const rows = (...targets: unknown[]) => ({
+    type: 'list',
+    groups: [{ items: [{ title: 'Plain' }, ...targets.map((target) => ({ title: 'Row', target }))] }],
+  });
+  const messageWith = (...body: unknown[]) =>
+    event(2, 'message', { message: { id: 'm1', from: 'plugin', time: '2026-12-06T10:00:00Z', body } });
+
+  it.each([
+    ['a repo job', repoJob(), 'build'],
+    ['a no-repo job', job('job-1', 'running'), 'sync-all'],
+  ])('passes a message whose rows are backed at the place of %s', async (_case, record, run) => {
+    const message = messageWith({ type: 'document', markdown: 'Rows' }, rows({ page: 'detail' }, { run }));
+    const t = setup({ records: [record], resolveDescribe, respond: () => ({ ok: true, value: [event(1), message] }) });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.updates).toEqual([expect.objectContaining({ type: 'events', events: [event(1), message] })]);
+    expect(t.poller.getEvents(KEY).at(-1)).toEqual(message);
+  });
+
+  it.each([
+    ['a repo job', repoJob(), { run: 'sync-all' }, 'run "sync-all" has scope "none", but this place needs "repo"'],
+    ['a no-repo job', job('job-1', 'running'), { run: 'build' }, 'run "build" has scope "repo", but this place needs "none"'],
+    ['a repo job', repoJob(), { run: 'deploy' }, 'run "deploy" names no declared action'],
+    ['a repo job', repoJob(), { page: 'detail', input: { task: 't-1' } }, 'input "task" is not an input of page "detail"'],
+  ])('treats the whole batch of %s as a SCHEMA failure for a row target %j', async (_case, record, target, problem) => {
+    const t = setup({
+      records: [record],
+      resolveDescribe,
+      respond: () => ({ ok: true, value: [event(1, 'log'), messageWith({ type: 'badge', label: 'x' }, rows({ page: 'detail' }, target))] }),
+    });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    expect(t.updates).toEqual([
+      {
+        type: 'error',
+        key: KEY,
+        error: { ok: false, kind: 'SCHEMA', message: `Event 2: /message/body/1/groups/0/items/2/target: ${problem}`, stderr: '' },
+      },
+    ]);
+    expect(t.poller.getEvents(KEY)).toEqual([]);
+    expect(t.memory.applyEventBatch).not.toHaveBeenCalled();
+  });
+
+  it('takes the row targets off a message when the app holds no describe, and keeps the rows', async () => {
+    const message = messageWith({ type: 'document', markdown: 'Rows' }, rows({ run: 'deploy' }, { page: 'detail' }));
+    const t = setup({
+      records: [repoJob()],
+      resolveDescribe: () => ({ ok: false, kind: 'STALE', message: 'none' }),
+      respond: () => ({ ok: true, value: [event(1, 'log'), message] }),
+    });
+    await t.poller.start();
+    await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
+
+    const stripped = messageWith(
+      { type: 'document', markdown: 'Rows' },
+      { type: 'list', groups: [{ items: [{ title: 'Plain' }, { title: 'Row' }, { title: 'Row' }] }] },
+    );
+    expect(t.updates).toEqual([expect.objectContaining({ type: 'events', events: [event(1, 'log'), stripped] })]);
+    expect(t.poller.getEvents(KEY).at(-1)).toEqual(stripped);
+  });
+});
+
 describe('stopping and resuming', () => {
   it('stops polling a key once jobStore reports it STALE before the call', async () => {
     const t = setup();

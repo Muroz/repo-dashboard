@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "list.schema.json",
+  "title": "List primitive, protocol version 1",
+  "description": "The version 0 list, whose item may also carry `target`: one of the four action target shapes (ADR-0068 clause 1). The version 1 set loads this file under the version 0 name and the version 0 list under `v0/list.schema.json`, so every version 0 field `$ref`s that alias. `page-status.schema.json` and thread message bodies use this list. The card status keeps the version 0 list, so a `repo.card` list item can't carry `target`. The schema checks only the shape. ADR-0068 clause 2 also requires a target to name a declared action or page that fits the place, which the schema can't check.",
+  "type": "object",
+  "properties": {
+    "type": { "$ref": "v0/list.schema.json#/properties/type" },
+    "title": { "$ref": "v0/list.schema.json#/properties/title" },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": { "$ref": "v0/list.schema.json#/properties/groups/items/properties/title" },
+          "items": { "type": "array", "items": { "$ref": "list.schema.json#/$defs/item" } }
+        },
+        "required": ["items"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["type", "groups"],
+  "additionalProperties": false,
+  "$defs": {
+    "item": {
+      "description": "A version 0 list item with an optional `target`.",
+      "type": "object",
+      "properties": {
+        "title": { "$ref": "v0/list.schema.json#/properties/groups/items/properties/items/items/properties/title" },
+        "tone": { "$ref": "v0/list.schema.json#/properties/groups/items/properties/items/items/properties/tone" },
+        "detail": { "$ref": "v0/list.schema.json#/properties/groups/items/properties/items/items/properties/detail" },
+        "meta": { "$ref": "v0/list.schema.json#/properties/groups/items/properties/items/items/properties/meta" },
+        "target": { "$ref": "list.schema.json#/$defs/target" }
+      },
+      "required": ["title"],
+      "additionalProperties": false
+    },
+    "target": {
+      "description": "Open a page or run an action, each with or without input. The outer keys take the action target's rules, so a bad value fails at its own key. Each branch then fixes which keys go together.",
+      "type": "object",
+      "properties": {
+        "page": { "$ref": "status.schema.json#/properties/actions/items/properties/target/properties/page" },
+        "run": { "$ref": "status.schema.json#/properties/actions/items/properties/target/properties/run" },
+        "input": { "$ref": "status.schema.json#/properties/actions/items/properties/target/properties/input" }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        { "$ref": "pageInput.schema.json#/$defs/pageTarget" },
+        { "$ref": "status.schema.json#/properties/actions/items/properties/target/oneOf/1" },
+        { "$ref": "status.schema.json#/properties/actions/items/properties/target/oneOf/2" }
+      ]
+    }
+  }
+}

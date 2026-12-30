@@ -87,9 +87,9 @@ function schemaFileNames(folder) {
  * Reads `version.json` and the schema set of each version it lists from the
  * protocol folder `protocolDir`. Version 0 is `schemas/` with its primitives.
  * Version 1 is the version 0 set with each file in `schemas/v1/` in place of
- * its namesake, plus the version 0 describe as `v0/describe.schema.json`
- * (ADR-0055 clauses 2 and 3). Throws when `version.json` lists a version this
- * function has no set for.
+ * its namesake, plus the version 0 describe and list as
+ * `v0/describe.schema.json` and `v0/list.schema.json` (ADR-0055 clauses 2 and
+ * 3). Throws when `version.json` lists a version this function has no set for.
  */
 export function loadProtocolSchemas(protocolDir) {
   const { supported } = JSON.parse(readFileSync(join(protocolDir, 'version.json'), 'utf8'));
@@ -97,7 +97,12 @@ export function loadProtocolSchemas(protocolDir) {
   const v0 = loadSchemas(schemasDir);
   const known = {
     0: v0,
-    1: { ...v0, ...loadSchemas(join(schemasDir, 'v1')), 'v0/describe.schema.json': v0['describe.schema.json'] },
+    1: {
+      ...v0,
+      ...loadSchemas(join(schemasDir, 'v1')),
+      'v0/describe.schema.json': v0['describe.schema.json'],
+      'v0/list.schema.json': v0['list.schema.json'],
+    },
   };
   const schemaSets = {};
   for (const version of supported) {
@@ -505,6 +510,32 @@ export function actionTargetErrors(describe, actions, place) {
   actions.forEach((action, index) => {
     const problem = targetProblem(action.target, pages, declared, place);
     if (problem !== null) errors.push(`/${index}/target: ${problem}`);
+  });
+  return errors;
+}
+
+/**
+ * Checks the `target` of each list item in `primitives` against `describe`,
+ * with the same rules and `place` as `actionTargetErrors` (ADR-0068 clause 2).
+ * Pass a page status's `primitives` or a thread message's `body`. Primitives
+ * other than lists, and items without `target`, are skipped. Returns one
+ * message per target that `describe` doesn't back, each starting with the
+ * target's JSON Pointer into `primitives`, such as `/1/groups/0/items/2/target`.
+ * An empty array means every target is backed.
+ */
+export function listTargetErrors(describe, primitives, place) {
+  const pages = pageContributions(describe);
+  const declared = new Map((describe.actions ?? []).map((action) => [action.id, action]));
+  const errors = [];
+  primitives.forEach((primitive, index) => {
+    if (primitive.type !== 'list') return;
+    primitive.groups.forEach((group, groupIndex) => {
+      group.items.forEach((item, itemIndex) => {
+        if (!Object.hasOwn(item, 'target')) return;
+        const problem = targetProblem(item.target, pages, declared, place);
+        if (problem !== null) errors.push(`/${index}/groups/${groupIndex}/items/${itemIndex}/target: ${problem}`);
+      });
+    });
   });
   return errors;
 }

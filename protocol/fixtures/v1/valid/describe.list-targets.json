@@ -1,0 +1,28 @@
+{
+  "id": "tasks",
+  "name": "Tasks",
+  "version": "1.0.0",
+  "protocolVersion": 1,
+  "contributions": [
+    { "kind": "repo.card", "id": "task-badge", "title": "Tasks", "view": "summary" },
+    { "kind": "repo.page", "id": "task-list", "title": "Task list", "view": "task-list" },
+    { "kind": "repo.page", "id": "task", "title": "Task", "view": "task", "inputs": ["task"] },
+    { "kind": "nav.page", "id": "all-tasks", "title": "All tasks", "view": "all-tasks", "inputs": ["task"] }
+  ],
+  "settingsFields": [],
+  "capabilities": { "writesFiles": true, "usesNetwork": false, "runsCommandsInRepos": true },
+  "actions": [
+    {
+      "id": "build",
+      "label": "Build",
+      "scope": "repo",
+      "inputs": [{ "id": "target", "label": "Target", "type": "select", "options": ["debug", "release"] }]
+    },
+    {
+      "id": "sync-all",
+      "label": "Sync all",
+      "scope": "none",
+      "inputs": [{ "id": "dry-run", "label": "Dry run", "type": "boolean" }]
+    }
+  ]
+}

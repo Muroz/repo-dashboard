@@ -1,9 +1,16 @@
-// Checks action targets against the plugin's latest valid `describe`, which a
+// Checks action and list item targets against the plugin's latest valid `describe`, which a
 // schema can't do because the two come from separate runs. The check itself is
-// `actionTargetErrors` in `protocol/validate.mjs`, where all validation code
-// lives (ADR-0046 clause 4, ADR-0061 clauses 4 and 5).
+// `actionTargetErrors` or `listTargetErrors` in `protocol/validate.mjs`, where
+// all validation code lives (ADR-0046 clause 4, ADR-0061 clauses 4 and 5,
+// ADR-0068 clause 2).
 
-import { actionTargetErrors, type ActionPlace, type DescribeForChecks } from '../../../protocol/validate.mjs';
+import {
+  actionTargetErrors,
+  listTargetErrors,
+  type ActionPlace,
+  type DescribeForChecks,
+  type PrimitiveWithTargets,
+} from '../../../protocol/validate.mjs';
 import type { PluginDescribe, PluginStatusAction } from '../../shared/types';
 
 export type { ActionPlace };
@@ -49,4 +56,22 @@ export function actionTargetError(
   const at = `${pointer}/${match[1]}/target`;
   if (match[2] === 'page') return `${at}/page names no repo.page or nav.page in the latest describe`;
   return `${at}/run names no action with ${place === 'repo' ? 'repo' : 'no-repo'} scope in the latest describe`;
+}
+
+/**
+ * The first list item target in `primitives` that `describe` doesn't back at
+ * `place`, as `listTargetErrors` reports it after `pointer`, or `null` when
+ * every target is backed (ADR-0068 clause 2). `pointer` locates `primitives`
+ * in the output, for example `/primitives`. Both values must already have
+ * passed the version 1 schemas.
+ */
+export function listTargetError(
+  describe: PluginDescribe,
+  primitives: readonly unknown[],
+  place: ActionPlace,
+  pointer: string,
+): string | null {
+  // The schemas have already checked the list shape that `listTargetErrors` reads.
+  const [first] = listTargetErrors(describe as DescribeForChecks, primitives as readonly PrimitiveWithTargets[], place);
+  return first === undefined ? null : `${pointer}${first}`;
 }

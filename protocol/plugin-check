@@ -18,10 +18,12 @@
 //
 // Beyond the schemas, it runs the cross-describe checks from ./validate.mjs,
 // which compare an output with the describe, as the app does (ADR-0061
-// clauses 4 to 6): `describeErrors` on the describe, and `actionTargetErrors`
-// on each status's actions and each `done` event's next steps. A status action must
-// fit the place of its view: repo scope for `repo.card` and `repo.page`, no
-// repo for `nav.page`. A next step must fit the sample action's scope. In
+// clauses 4 to 6, ADR-0068 clause 2): `describeErrors` on the describe,
+// `actionTargetErrors` on each status's actions and each `done` event's next
+// steps, and `listTargetErrors` on the list items of each status and each
+// `message` event's body. A status target must fit the place of its view: repo
+// scope for `repo.card` and `repo.page`, no repo for `nav.page`. A next step or
+// message target must fit the sample action's scope. In
 // version 1, plugin-check checks a view that backs only a `repo.page` or
 // `nav.page` against `page-status.schema.json`, which allows 8 actions in
 // place of 2.
@@ -150,7 +152,7 @@ async function main(args) {
     process.stderr.write(`plugin-check: ${JOB_TIMEOUT_ENV} must be a whole number of milliseconds above 0\n`);
     return 2;
   }
-  const { actionTargetErrors, createProtocolValidator, describeErrors, loadProtocolSchemas } = await import('./validate.mjs');
+  const { actionTargetErrors, createProtocolValidator, describeErrors, listTargetErrors, loadProtocolSchemas } = await import('./validate.mjs');
   const { supported, schemaSets } = loadProtocolSchemas(__dirname);
   const validate = createProtocolValidator(supported, schemaSets);
   let failed = false;
@@ -201,12 +203,14 @@ async function main(args) {
   };
 
   /**
-   * Checks a status's actions against the describe, as the app's runner does
-   * (ADR-0061 clause 4). A view that backs contributions in both places must
-   * fit each. A version 1 view with no place may hold no actions. Version 0
-   * allows only page targets, which fit either place.
+   * Checks a status's action and list item targets against the describe, as
+   * the app's runner does (ADR-0061 clause 4, ADR-0068 clause 2). A view that
+   * backs contributions in both places must fit each. A version 1 view with no
+   * place may hold no actions, and only a page view's schema lets a list item
+   * carry a target. Version 0 allows only page targets, which fit either place.
    */
-  const checkStatusTargets = (description, view, kinds, actions, version) => {
+  const checkStatusTargets = (description, view, kinds, status, version) => {
+    const actions = status.actions ?? [];
     const label = `status ${oneLine(view)}`;
     const places = new Set([...kinds].map((kind) => PLACES[kind]).filter((place) => place !== undefined));
     if (places.size === 0 && version === 0) places.add('repo');
@@ -217,6 +221,7 @@ async function main(args) {
     }
     for (const place of places) {
       if (!noCrossErrors(label, '/actions', actionTargetErrors(description, actions, place))) return;
+      if (!noCrossErrors(label, '/primitives', listTargetErrors(description, status.primitives, place))) return;
     }
   };
 
@@ -249,6 +254,7 @@ async function main(args) {
       }
       if (!passes(label, 'events.schema.json', event, version)) ok = false;
       else if (event.kind === 'done' && !noCrossErrors(label, '/nextSteps', actionTargetErrors(job.describe, event.nextSteps ?? [], job.scope))) ok = false;
+      else if (event.kind === 'message' && !noCrossErrors(label, '/message/body', listTargetErrors(job.describe, event.message.body, job.scope))) ok = false;
       else events.push(event);
     });
     return ok ? events : undefined;
@@ -310,7 +316,7 @@ async function main(args) {
     const repoArgs = REPO_KINDS.has(kind) ? ['--repo', options.repo] : [];
     const kinds = new Set(viewContributions.filter((contribution) => contribution.view === view).map((contribution) => contribution.kind));
     const status = check('status', view, ['status', '--view', view, ...repoArgs], statusSchemaName(version, kinds), version);
-    if (status !== undefined) checkStatusTargets(description, view, kinds, status.actions ?? [], version);
+    if (status !== undefined) checkStatusTargets(description, view, kinds, status, version);
   }
   const actions = version === 1 ? (description.actions ?? []) : [];
   if (actions.length > 0) {

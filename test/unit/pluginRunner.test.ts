@@ -266,22 +266,36 @@ describe('protocolSchemas', () => {
     const v1Dir = path.join(schemasDir, 'v1');
     const v1Listing = readdirSync(v1Dir).filter((name) => name.endsWith('.json'));
     expect(v1Listing.sort()).toEqual(
-      ['answer', 'cancel', 'decision', 'describe', 'events', 'message', 'page-status', 'pageInput', 'progress', 'run', 'status', 'thread'].map(
-        (name) => `${name}.schema.json`,
-      ),
+      [
+        'answer',
+        'cancel',
+        'decision',
+        'describe',
+        'events',
+        'list',
+        'message',
+        'page-status',
+        'pageInput',
+        'progress',
+        'run',
+        'status',
+        'thread',
+      ].map((name) => `${name}.schema.json`),
     );
     const v0 = loadSchemas(schemasDir);
-    const listing = new Set([...Object.keys(v0), ...v1Listing, 'v0/describe.schema.json']);
+    const listing = new Set([...Object.keys(v0), ...v1Listing, 'v0/describe.schema.json', 'v0/list.schema.json']);
     expect(Object.keys(PROTOCOL_SCHEMAS_V1).sort()).toEqual([...listing].sort());
     expect(PROTOCOL_SCHEMAS_V1).toEqual({
       ...v0,
       ...loadSchemas(v1Dir),
       'v0/describe.schema.json': v0['describe.schema.json'],
+      'v0/list.schema.json': v0['list.schema.json'],
     });
   });
 
-  it('keeps the version 0 describe under v0/describe.schema.json, so the version 1 describe can reach it', () => {
+  it('keeps the version 0 describe and list under v0/ names, so the version 1 files can reach them', () => {
     expect(PROTOCOL_SCHEMAS_V1['v0/describe.schema.json']).toBe(PROTOCOL_SCHEMAS['describe.schema.json']);
+    expect(PROTOCOL_SCHEMAS_V1['v0/list.schema.json']).toBe(PROTOCOL_SCHEMAS['list.schema.json']);
     expect(() => createValidator(PROTOCOL_SCHEMAS_V1)).not.toThrow();
   });
 });
@@ -1464,6 +1478,46 @@ describe('protocol versions (ADR-0055 clauses 6 and 11)', () => {
           ? { ok: true, value: out }
           : { ok: false, kind: 'SCHEMA', message: '/actions/0/target/page names no repo.page or nav.page in the latest describe', stderr: '' },
       );
+    });
+
+    // ADR-0068 clauses 1 and 2.
+    describe('list item targets', () => {
+      const listOf = (...items: unknown[]) => ({ type: 'list', groups: [{ items }] });
+      const withRows = (...items: unknown[]) => ({ ...STATUS_V1, primitives: [...STATUS_V1.primitives, listOf(...items)] });
+      const rowsAt = (index: number) => `/primitives/${STATUS_V1.primitives.length}/groups/0/items/${index}/target`;
+
+      it.each([
+        ['repo.page', 'detail-view', [{ page: 'detail' }, { run: 'build' }, { run: 'build', input: { target: 'release' } }]],
+        ['nav.page', 'overview-view', [{ page: 'detail' }, { run: 'sync-all' }]],
+      ])('returns a %s status whose list rows hold backed targets', async (_kind, viewId, targets) => {
+        const out = withRows({ title: 'Plain' }, ...targets.map((target) => ({ title: 'Row', target })));
+        await expect(statusOf(viewId, out)).resolves.toEqual({ ok: true, value: out });
+      });
+
+      it.each([
+        ['an undeclared action', 'detail-view', { run: 'deploy' }, 'run "deploy" names no declared action'],
+        ['an action of the other scope', 'detail-view', { run: 'sync-all' }, 'run "sync-all" has scope "none", but this place needs "repo"'],
+        ['a repo action on a nav.page', 'overview-view', { run: 'build' }, 'run "build" has scope "repo", but this place needs "none"'],
+        ['a preset input outside the options', 'detail-view', { run: 'build', input: { target: 'fast' } }, 'input "target" must be one of ["debug","release"]'],
+        ['page input the page does not declare', 'detail-view', { page: 'detail', input: { task: 't-1' } }, 'input "task" is not an input of page "detail"'],
+        ['an undeclared page', 'detail-view', { page: 'nowhere' }, 'page "nowhere" names no repo.page or nav.page contribution'],
+      ])('returns SCHEMA and no value for a list row with %s', async (_case, viewId, target, problem) => {
+        const out = withRows({ title: 'Fine', target: { page: 'detail' } }, { title: 'Row', target });
+        const result = await statusOf(viewId, out);
+        expect(result).toEqual({ ok: false, kind: 'SCHEMA', message: `${rowsAt(1)}: ${problem}`, stderr: '' });
+        expect(result).not.toHaveProperty('value');
+      });
+
+      it('refuses a list row target on a view that backs a repo.card, from the card schema', async () => {
+        const out = withRows({ title: 'Row', target: { page: 'detail' } });
+        await expect(statusOf('summary', out)).resolves.toEqual({
+          ok: false,
+          kind: 'SCHEMA',
+          message: `/primitives/${STATUS_V1.primitives.length} must match exactly one oneOf schema, matched 0`,
+          stderr: '',
+        });
+        expect(validateCalls.at(-1)?.[0]).toBe('status.schema.json');
+      });
     });
   });
 

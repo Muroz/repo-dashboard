@@ -754,6 +754,54 @@ describe('plugin-check sample job', () => {
       const { command } = jobStub({ actions: [WITH_INPUT], after: [LOG, DECISION, doneWith([go({ run: 'sample', input: { target: 'debug' } })])] });
       expect(pluginCheck([command])).toMatchObject({ status: 0, stderr: '' });
     });
+
+    // ADR-0068 clause 2: list item targets get the same checks as action targets.
+    const rows = (...targets: unknown[]) => ({
+      type: 'list',
+      groups: [{ items: [{ title: 'Plain' }, ...targets.map((target) => ({ title: 'Row', target }))] }],
+    });
+    const statusWithRows = (...targets: unknown[]) => JSON.stringify({ protocolVersion: 1, primitives: [rows(...targets)] });
+    const messageWith = (...targets: unknown[]) =>
+      event(3, { kind: 'message', message: { id: 'm1', from: 'plugin', time: '2026-12-06T10:00:00Z', body: [rows(...targets)] } });
+
+    it('passes a repo.page status and a message whose list rows hold backed targets', () => {
+      const targets = [{ page: 'page' }, { run: 'sample' }, { run: 'sample', input: { target: 'debug' } }];
+      const { command } = jobStub({
+        actions: [WITH_INPUT],
+        contributions: [PAGE],
+        status: statusWithRows(...targets),
+        after: [LOG, DECISION, messageWith(...targets), event(4, { kind: 'done', outcome: 'done', summary: 'x' })],
+      });
+      expect(pluginCheck([command])).toEqual({ status: 0, stdout: 'plugin-check: describe, 1 status run(s) and the sample job pass.\n', stderr: '' });
+    });
+
+    it.each([
+      ['a run id that names no action', [PAGE], { run: 'nope' }, 'page-view /primitives/0/groups/0/items/1/target run "nope" names no declared action'],
+      ['a repo action on a nav.page', [NAV], { run: 'sample' }, 'nav-view /primitives/0/groups/0/items/1/target run "sample" has scope "repo", but this place needs "none"'],
+      [
+        'a page input the page does not declare',
+        [PAGE],
+        { page: 'page', input: { task: 't-1' } },
+        'page-view /primitives/0/groups/0/items/1/target input "task" is not an input of page "page"',
+      ],
+    ])('exits 1 for a status list row with %s', (_case, contributions, target, line) => {
+      const { command } = jobStub({ actions: [WITH_INPUT], contributions, status: statusWithRows(target) });
+      const result = pluginCheck([command]);
+      expect(result.status).toBe(1);
+      expect(result.stderr.split('\n')).toContain(`status ${line}`);
+    });
+
+    it('exits 1 when a message list row names an action of the wrong scope for the job', () => {
+      const { command } = jobStub({
+        actions: [SAMPLE, { id: 'other', label: 'Other', scope: 'none' }],
+        after: [LOG, DECISION, messageWith({ run: 'other' })],
+      });
+      expect(pluginCheck([command])).toEqual({
+        status: 1,
+        stdout: '',
+        stderr: `events ${JOB_ID} /message/body/0/groups/0/items/1/target run "other" has scope "none", but this place needs "repo"\n`,
+      });
+    });
   });
 
   it.each(['0', 'abc', '-5', ''])('exits 2, running nothing, when PLUGIN_CHECK_JOB_TIMEOUT_MS is %j', (value) => {

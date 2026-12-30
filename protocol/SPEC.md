@@ -202,7 +202,7 @@ The hashes catch a file that changed between one review and the next. They don't
 
 Version 1 adds actions, which start long-running jobs, and three primitives that show a job: `decision`, `progress` and `thread`. Version 0 stays as it is, and the version 0 files keep their paths ([ADR-0055](../docs/flow/adr/0055-protocol-version-1-lives-in-protocol-beside-an-unc.md)).
 
-The version 1 schema set is every version 0 file, with each file in `schemas/v1/` taking the place of the version 0 file of the same name. So in version 1, `describe.schema.json` and `status.schema.json` are the files in `schemas/v1/`, the seven version 0 primitives are unchanged, and `manifest.schema.json` checks a manifest against the version 1 describe. The set also holds the version 0 describe under the name `v0/describe.schema.json`, and the version 1 describe takes every version 0 field from it by `$ref`. Fixture names follow the version 0 rule, under `fixtures/v1/`.
+The version 1 schema set is every version 0 file, with each file in `schemas/v1/` taking the place of the version 0 file of the same name. So in version 1, `describe.schema.json`, `status.schema.json` and `list.schema.json` are the files in `schemas/v1/`, the six other version 0 primitives are unchanged, and `manifest.schema.json` checks a manifest against the version 1 describe. The set also holds the version 0 describe and list under the names `v0/describe.schema.json` and `v0/list.schema.json`. The version 1 describe and list take every version 0 field from them by `$ref`, and the card status uses the version 0 list. Fixture names follow the version 0 rule, under `fixtures/v1/`.
 
 ### Which version applies
 
@@ -240,13 +240,13 @@ A target has exactly one of four shapes. Any other shape fails the schema ([ADR-
 | `{ "run": id }` | Starts the action. |
 | `{ "run": id, "input": {...} }` | Starts the action with [preset input](#preset-input-on-a-run-target) values. |
 
-So a target with both `page` and `run` fails, and so does one with neither, such as `{}` or `{ "input": {...} }`. A target with any other key fails too, such as `{ "url": "https://example.com" }` or `{ "page": "task", "input": {...}, "extra": "x" }`. These shapes apply wherever an action appears: a card status, a [page status](#page-actions) and a `done` event's [next steps](#next-steps-on-done). A card still shows at most two actions, and a page up to eight.
+So a target with both `page` and `run` fails, and so does one with neither, such as `{}` or `{ "input": {...} }`. A target with any other key fails too, such as `{ "url": "https://example.com" }` or `{ "page": "task", "input": {...}, "extra": "x" }`. These shapes apply wherever an action appears: a card status, a [page status](#page-actions) and a `done` event's [next steps](#next-steps-on-done). A [list item target](#list-item-targets) takes the same shapes. A card still shows at most two actions, and a page up to eight.
 
 The schema checks only the shape. A `run` id must also name an action in the same plugin's `describe` whose scope fits the place the target appears. A `repo.card` or `repo.page` target needs `repo` scope, and a `nav.page` target needs `none` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4). The [cross-describe checks](#cross-describe-checks) enforce this.
 
 ### Cross-describe checks
 
-A schema checks one output on its own. Some rules compare an output with the plugin's `describe`. `validate.mjs` exports three functions for these rules. Each function assumes that its arguments already passed the version 1 schemas. `actionTargetErrors` and `describeErrors` return a list of messages, and an empty list means the output passes. `checkPageInput` returns `{ ok: true }` or `{ ok: false, reason }`.
+A schema checks one output on its own. Some rules compare an output with the plugin's `describe`. `validate.mjs` exports four functions for these rules. Each function assumes that its arguments already passed the version 1 schemas. `actionTargetErrors`, `listTargetErrors` and `describeErrors` return a list of messages, and an empty list means the output passes. `checkPageInput` returns `{ ok: true }` or `{ ok: false, reason }`.
 
 The checks use two terms:
 
@@ -277,6 +277,8 @@ It returns one message for each target that the approved `describe` doesn't back
 
 Input with some, all or none of the declared keys passes. An optional fifth argument, `{ schema }`, takes a parsed `pageInput.schema.json` to read the limits from in place of the shipped file.
 
+`listTargetErrors(describe, primitives, place)` checks the `target` of each [list item](#list-item-targets) in `primitives` with the same rules and `place` values as `actionTargetErrors` ([ADR-0068](../docs/flow/adr/0068-a-version-1-list-item-may-carry-an-action-target-o.md) clause 2). Pass a page status's `primitives` array or a thread message's `body`. It skips primitives other than `list` and items without `target`. Each message starts with the target's JSON Pointer into `primitives`, such as `/1/groups/0/items/2/target`.
+
 `describeErrors(describe)` returns one message for each `select` action input whose `default` is not one of its `options` ([Select defaults](#select-defaults)). Each message starts with the default's JSON Pointer, such as `/actions/0/inputs/1/default`.
 
 When a check returns a message, the whole output is an error, as for output that fails the schema. The app draws an error card and none of the output. When the user presses the button, the app's main process checks the action id and preset input again, against the latest validated `describe`. If the action is gone or the input no longer fits its fields, main returns `STALE` and never calls `run` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 8).
@@ -285,7 +287,7 @@ Each `fixtures/v1/valid/targets.*.json` and `fixtures/v1/invalid/targets.*.json`
 
 ### Page actions
 
-A `repo.page` or `nav.page` view's `status` matches `page-status.schema.json`. It is the version 1 `status` with one change: `actions` holds up to 8 items, in place of 2. Each action has the same shape as a card action, with the same four [target shapes](#the-run-target). The app draws page actions as buttons above the page's primitives ([ADR-0062](../docs/flow/adr/0062-the-repo-card-slot-shows-waiting-then-recently-fai.md) clause 7).
+A `repo.page` or `nav.page` view's `status` matches `page-status.schema.json`. It is the version 1 `status` with two changes: `actions` holds up to 8 items, in place of 2, and a `list` item may carry a [target](#list-item-targets). Each action has the same shape as a card action, with the same four [target shapes](#the-run-target). The app draws page actions as buttons above the page's primitives ([ADR-0062](../docs/flow/adr/0062-the-repo-card-slot-shows-waiting-then-recently-fai.md) clause 7).
 
 A `repo.card` view's `status` still matches `status.schema.json`, which keeps the limit of 2. A card output with 3 actions fails, even if the same plugin's page may show more ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 2). `fixtures/v1/valid/page-status.eight-actions.json` shows a page with 8 actions.
 
@@ -330,6 +332,26 @@ A version 0 plugin may use only `{ "page": id }`. A version 0 page target with `
 In a version 1 `describe`, a `repo.page` or `nav.page` contribution may carry `inputs`, an array of the input keys a page target may give that page, such as `["task"]`. Each key matches the id pattern `^[a-z0-9][a-z0-9-]*$`, at most 64 characters. A page without `inputs` declares none. Any other kind with `inputs` fails the schema, and so does a version 0 contribution with `inputs` ([ADR-0066](../docs/flow/adr/0066-a-version-1-page-target-may-carry-input-of-at-most.md) clause 5).
 
 `fixtures/v1/valid/describe.page-inputs.json` shows `inputs` on a `repo.page` and a `nav.page`, and `fixtures/v1/invalid/describe.page-input-bad-key.json` shows a key outside the id pattern.
+
+### List item targets
+
+In version 1, a `list` item may carry `target`, so the user can open a page or start an action from that row. The target takes one of the four [target shapes](#the-run-target), such as `{ "title": "Fix the login bug", "target": { "page": "task", "input": { "task": "t-1" } } }` ([ADR-0068](../docs/flow/adr/0068-a-version-1-list-item-may-carry-an-action-target-o.md) clause 1). An item without `target` stays as it is.
+
+A list item target is allowed in these places:
+
+- **A page status.** A list in a `repo.page` or `nav.page` view's `status`, which matches `page-status.schema.json`.
+- **Job content.** A list in a thread message's `body`, which reaches the app in a `message` event.
+
+These places refuse it:
+
+- **The card slot.** A list in a `repo.card` view's `status`, which matches `status.schema.json` and keeps the version 0 list. A view that backs both a card and a page takes the card schema, so it can't use list item targets either.
+- **Version 0.** Any version 0 output, because the version 0 list allows no `target`.
+
+`schemas/v1/list.schema.json` holds the version 1 list. It takes every version 0 field from `v0/list.schema.json` by `$ref`, and its `$defs.target` takes the page branch from `pageInput.schema.json` and the run branches from the action target in `status.schema.json`.
+
+The schema checks only the shape. A list item target also gets every [cross-describe check](#cross-describe-checks) that an action target gets: a `run` id must name a declared action whose scope fits the place, a preset `input` must fit that action's fields, and a page `input` must pass `checkPageInput` ([ADR-0068](../docs/flow/adr/0068-a-version-1-list-item-may-carry-an-action-target-o.md) clause 2). The place is `"repo"` for a `repo.page` status or a repo job's thread, and `"none"` for a `nav.page` status or a no-repo job's thread. `listTargetErrors` runs these checks, and any message makes the whole output an error. When the app holds no `describe` for a job, for example one resumed at launch, it can't check a message's list item targets, so it drops them and keeps the rows.
+
+`fixtures/v1/valid/page-status.list-targets-repo.json`, `page-status.list-targets-nav.json` and `events.message-list-targets.json` each show the four shapes and a row without a target, backed by `describe.list-targets.json`. `fixtures/v1/invalid/status.list-target.json` shows the card refusal, `fixtures/v1/invalid/list.page-number.json` a malformed target, and `fixtures/invalid/status.list-target.json` the version 0 refusal.
 
 ### Next steps on done
 
@@ -397,7 +419,7 @@ Each message has four required fields, and no others:
 - **`id`**: a non-empty string.
 - **`from`**: `plugin` or `user`.
 - **`time`**: an ISO 8601 date and time with seconds and a zone, such as `2026-12-06T10:00:00Z` or `2026-12-06T10:00:00.250+01:00`. The schema refuses a month, day, hour, minute, second or zone offset out of range, and a day past the end of its month. It doesn't check leap years, so it accepts 29 February in any year.
-- **`body`**: a list of primitives. Each is one of the seven version 0 primitives, a `decision` or a `progress`. A body never holds another `thread` ([ADR-0058](../docs/flow/adr/0058-decision-progress-and-thread-render-as-fixed-app-c.md) clause 10).
+- **`body`**: a list of primitives. Each is one of the seven version 0 primitives, a `decision` or a `progress`. A `list` item in a body may carry a [target](#list-item-targets). A body never holds another `thread` ([ADR-0058](../docs/flow/adr/0058-decision-progress-and-thread-render-as-fixed-app-c.md) clause 10).
 
 ### Job verbs
 
@@ -506,6 +528,7 @@ These additions only accept more, so they stay in version 1 and `version.json` s
 - **Done next steps.** A `done` event may carry up to 3 `nextSteps` actions. Version 1 plugins whose `done` events have no `nextSteps` are unaffected. See [Next steps on done](#next-steps-on-done).
 - **Select defaults.** A `select` action input may carry a string `default`. Version 1 plugins whose inputs have no `default` are unaffected. See [Select defaults](#select-defaults).
 - **Page input.** A `page` target may carry an `input` object of at most 8 string values, and a `repo.page` or `nav.page` contribution may declare `inputs` ([ADR-0066](../docs/flow/adr/0066-a-version-1-page-target-may-carry-input-of-at-most.md)). Version 1 plugins whose page targets have no `input` and whose pages declare no `inputs` are unaffected. See [Page target with input](#page-target-with-input) and [Page inputs in describe](#page-inputs-in-describe).
+- **List item targets.** A `list` item on a `repo.page` or `nav.page` status, or in a thread message's body, may carry a `target` in one of the four target shapes, and `validate.mjs` adds `listTargetErrors` to check it against the approved `describe` ([ADR-0068](../docs/flow/adr/0068-a-version-1-list-item-may-carry-an-action-target-o.md)). A `repo.card` list and every version 0 list still refuse `target`. Version 1 plugins whose list items have no `target` are unaffected. See [List item targets](#list-item-targets).
 
 One more addition tightens a rule. `validate.mjs` now exports `actionTargetErrors` and `describeErrors`, which check run targets, preset input and select defaults against the approved `describe`. A `nav.page` run target now needs an action with `none` scope. This still ships as version 1 because a `repo` scope action needs a repo, and a `nav.page` has none to give it ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4). Version 1 plugins whose run targets name declared actions of the scope their place needs are unaffected. The checks on preset input and select defaults touch only the new fields above. See [Cross-describe checks](#cross-describe-checks).
 

@@ -44,7 +44,7 @@ import {
   type JobStore,
 } from '../persistence/jobStore';
 import type { SettingsStore } from '../persistence/settingsStore';
-import { actionTargetError, type ActionPlace } from './actionTargets';
+import { actionTargetError, listTargetError, type ActionPlace } from './actionTargets';
 import type { JobPool } from './jobPool';
 import type { PluginRegistry } from './registry';
 
@@ -126,13 +126,20 @@ const isFinishedState = (value: unknown): value is FinishedJobState => (FINISHED
 
 /**
  * The first problem with the next steps of any `done` event in `events`, or
- * `null` when there is none. Each target must be backed by `describe` at
- * `place`, the job's place (ADR-0061 clause 4).
+ * with a list item target in any `message` event's body, or `null` when there
+ * is none. Each target must be backed by `describe` at `place`, the job's
+ * place (ADR-0061 clause 4, ADR-0068 clause 2).
  */
-function nextStepsError(events: readonly PluginJobEvent[], describe: PluginDescribe, place: ActionPlace): string | null {
+function targetsError(events: readonly PluginJobEvent[], describe: PluginDescribe, place: ActionPlace): string | null {
   for (const [index, event] of events.entries()) {
-    if (event.kind !== 'done' || event.nextSteps === undefined) continue;
-    const problem = actionTargetError(describe, event.nextSteps, place, `Event ${index + 1}: /nextSteps`);
+    let problem: string | null = null;
+    if (event.kind === 'done' && event.nextSteps !== undefined) {
+      problem = actionTargetError(describe, event.nextSteps, place, `Event ${index + 1}: /nextSteps`);
+    } else if (event.kind === 'message') {
+      // The events schema has already checked that the message holds a body array.
+      const body = asObject(event.message).body as unknown[];
+      problem = listTargetError(describe, body, place, `Event ${index + 1}: /message/body`);
+    }
     if (problem !== null) return problem;
   }
   return null;
@@ -247,9 +254,38 @@ export function withoutStoredEntries(
   return [...entries];
 }
 
-/** `events` with the next steps taken off every `done` event. */
-function withoutNextSteps(events: PluginJobEvent[]): PluginJobEvent[] {
+/** `primitives` with `target` taken off every list item. */
+function withoutListTargets(primitives: readonly unknown[]): unknown[] {
+  return primitives.map((primitive) => {
+    const list = asObject(primitive);
+    if (list.type !== 'list' || !Array.isArray(list.groups)) return primitive;
+    const groups = list.groups.map((group) => {
+      const items = asObject(group).items;
+      if (!Array.isArray(items)) return group;
+      return {
+        ...asObject(group),
+        items: items.map((item) => {
+          const copy = { ...asObject(item) };
+          delete copy.target;
+          return copy;
+        }),
+      };
+    });
+    return { ...list, groups };
+  });
+}
+
+/**
+ * `events` with the next steps taken off every `done` event and the target
+ * taken off every list item in a `message` event's body.
+ */
+function withoutTargets(events: PluginJobEvent[]): PluginJobEvent[] {
   return events.map((event) => {
+    if (event.kind === 'message') {
+      const message = asObject(event.message);
+      if (!Array.isArray(message.body)) return event;
+      return { ...event, message: { ...message, body: withoutListTargets(message.body) } };
+    }
     if (event.kind !== 'done' || event.nextSteps === undefined) return event;
     const copy = { ...event };
     delete copy.nextSteps;
@@ -531,15 +567,16 @@ export class JobPoller {
     // advanced, so a later poll asks for these events again.
     if (!this.current(entry)) return false;
 
-    // Next steps that fail the check make the whole output invalid, as a
-    // schema failure would, so no event of it is applied. With no describe,
-    // for example for a job resumed at launch, the poller can't check them
-    // and must not run describe itself (ADR-0057 clause 7). It drops them, so
-    // the job can still end and no unchecked target reaches the renderer.
+    // Next steps or message list targets that fail the check make the whole
+    // output invalid, as a schema failure would, so no event of it is
+    // applied. With no describe, for example for a job resumed at launch, the
+    // poller can't check them and must not run describe itself (ADR-0057
+    // clause 7). It drops them, so the job can still end and no unchecked
+    // target reaches the renderer.
     if (result.ok && !resolved.ok) {
-      result = { ok: true, value: withoutNextSteps(result.value) };
+      result = { ok: true, value: withoutTargets(result.value) };
     } else if (result.ok && resolved.ok) {
-      const badStep = nextStepsError(result.value, resolved.describe, record.repo === null ? 'none' : 'repo');
+      const badStep = targetsError(result.value, resolved.describe, record.repo === null ? 'none' : 'repo');
       if (badStep !== null) result = { ok: false, kind: 'SCHEMA', message: badStep, stderr: '' };
     }
     if (!result.ok) {

@@ -73,6 +73,19 @@ export function actionTargetErrors(
   place: ActionPlace,
 ): string[];
 
+/** A primitive as a page status or a thread message body holds it. Only `type` and a list's `groups` are read. */
+export interface PrimitiveWithTargets {
+  type: string;
+  groups?: readonly { items: readonly { title: string; target?: ActionWithTarget['target'] }[] }[];
+  [field: string]: unknown;
+}
+
+export function listTargetErrors(
+  describe: DescribeForChecks,
+  primitives: readonly PrimitiveWithTargets[],
+  place: ActionPlace,
+): string[];
+
 export function describeErrors(describe: DescribeForChecks): string[];
 
 export function createValidator(schemas: Schemas): Validate;

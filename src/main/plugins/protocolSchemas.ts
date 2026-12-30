@@ -27,6 +27,7 @@ import cancelV1 from '../../../protocol/schemas/v1/cancel.schema.json';
 import decisionV1 from '../../../protocol/schemas/v1/decision.schema.json';
 import describeV1 from '../../../protocol/schemas/v1/describe.schema.json';
 import eventsV1 from '../../../protocol/schemas/v1/events.schema.json';
+import listV1 from '../../../protocol/schemas/v1/list.schema.json';
 import messageV1 from '../../../protocol/schemas/v1/message.schema.json';
 import pageInputV1 from '../../../protocol/schemas/v1/pageInput.schema.json';
 import pageStatusV1 from '../../../protocol/schemas/v1/page-status.schema.json';
@@ -51,12 +52,16 @@ export const PROTOCOL_SCHEMAS: Schemas = {
 // Protocol version 1 (ADR-0055): the version 0 files, with each file in
 // `protocol/schemas/v1/` taking the place of the version 0 file of the same
 // name. The version 0 manifest schema stays and `$ref`s the version 1 describe.
-// `v0/describe.schema.json` keeps the version 0 describe reachable under a name
-// that v1 doesn't take, so the version 1 describe `$ref`s its fields there.
+// `v0/describe.schema.json` and `v0/list.schema.json` keep the version 0
+// describe and list reachable under names that v1 doesn't take. The version 1
+// describe and list `$ref` their fields there, and the card status keeps the
+// version 0 list, whose items take no `target` (ADR-0068 clause 1).
 export const PROTOCOL_SCHEMAS_V1: Schemas = {
   ...PROTOCOL_SCHEMAS,
   'v0/describe.schema.json': describe,
+  'v0/list.schema.json': list,
   'describe.schema.json': describeV1,
+  'list.schema.json': listV1,
   'status.schema.json': statusV1,
   'page-status.schema.json': pageStatusV1,
   'pageInput.schema.json': pageInputV1,

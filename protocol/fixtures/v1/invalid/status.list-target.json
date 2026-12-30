@@ -1,0 +1,9 @@
+{
+  "protocolVersion": 1,
+  "primitives": [
+    {
+      "type": "list",
+      "groups": [{ "items": [{ "title": "Fix the login bug", "target": { "page": "task", "input": { "task": "t-1" } } }] }]
+    }
+  ]
+}

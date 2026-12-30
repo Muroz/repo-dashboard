@@ -1,0 +1,20 @@
+{
+  "protocolVersion": 1,
+  "primitives": [
+    { "type": "badge", "label": "3 open", "tone": "accent" },
+    {
+      "type": "list",
+      "groups": [
+        {
+          "items": [
+            { "title": "Every task", "target": { "page": "all-tasks" } },
+            { "title": "Fix the login bug", "detail": "t-1", "target": { "page": "all-tasks", "input": { "task": "t-1" } } },
+            { "title": "Sync all", "target": { "run": "sync-all" } },
+            { "title": "Sync all, dry run", "target": { "run": "sync-all", "input": { "dry-run": true } } },
+            { "title": "Written down, not linked", "meta": "today" }
+          ]
+        }
+      ]
+    }
+  ]
+}
