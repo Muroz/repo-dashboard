@@ -1,5 +1,6 @@
 export { CheckIcon } from './CheckIcon';
 export { ChevronDownIcon } from './ChevronDownIcon';
+export { ChevronRightIcon } from './ChevronRightIcon';
 export { CopyIcon } from './CopyIcon';
 export { FolderOpenIcon } from './FolderOpenIcon';
 export { GearIcon } from './GearIcon';

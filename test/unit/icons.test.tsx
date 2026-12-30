@@ -59,11 +59,12 @@ function assertIconSvg(Icon: ComponentType): void {
 }
 
 describe('vendored icons', () => {
-  it('finds the icons the header, cards and dropdowns use', () => {
+  it('finds the icons the header, cards, dropdowns and list rows use', () => {
     expect(iconFiles).toEqual(
       expect.arrayContaining([
         'CheckIcon.tsx',
         'ChevronDownIcon.tsx',
+        'ChevronRightIcon.tsx',
         'FolderOpenIcon.tsx',
         'GearIcon.tsx',
         'InfoCircleIcon.tsx',

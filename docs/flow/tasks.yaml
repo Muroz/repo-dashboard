@@ -10775,7 +10775,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-194
-    status: todo
+    status: done
     title: Vendored ChevronRightIcon in src/renderer/components/icons/
     description: Add `ChevronRightIcon`, a vendored Lucide inline SVG drawn in
       `currentColor`, beside `ChevronDownIcon.tsx`, and export it from
