@@ -2,14 +2,47 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "describe.schema.json",
   "title": "describe output, protocol version 1",
-  "description": "Version 0 describe with `protocolVersion: 1` and optional `actions`. The version 1 set loads this file under the version 0 name and the version 0 describe under `v0/describe.schema.json`, so every version 0 field `$ref`s that alias. Top-level keys outside this list pass, as in version 0, so that manifest.schema.json can add `command` through `$ref`.",
+  "description": "Version 0 describe with `protocolVersion: 1`, optional `actions` and optional `inputs` on a page contribution. The version 1 set loads this file under the version 0 name and the version 0 describe under `v0/describe.schema.json`, so every version 0 field `$ref`s that alias. Top-level keys outside this list pass, as in version 0, so that manifest.schema.json can add `command` through `$ref`.",
   "type": "object",
   "properties": {
     "id": { "$ref": "v0/describe.schema.json#/properties/id" },
     "name": { "$ref": "v0/describe.schema.json#/properties/name" },
     "version": { "$ref": "v0/describe.schema.json#/properties/version" },
     "protocolVersion": { "const": 1 },
-    "contributions": { "$ref": "v0/describe.schema.json#/properties/contributions" },
+    "contributions": {
+      "type": "array",
+      "uniqueBy": "id",
+      "items": {
+        "description": "A version 0 contribution, plus optional `inputs` on a `repo.page` or `nav.page` entry: the input keys that a page target may give that page (ADR-0066 clause 5). A page without `inputs` declares none. The first branch takes a page that has `inputs`, and the second any entry without them. Each branch checks only whether `inputs` is present and, for the first, the kind, so every other fault fails only on the version 0 rules above, with the same errors as version 0.",
+        "type": "object",
+        "properties": {
+          "kind": { "$ref": "v0/describe.schema.json#/properties/contributions/items/properties/kind" },
+          "id": { "$ref": "v0/describe.schema.json#/properties/contributions/items/properties/id" },
+          "title": { "$ref": "v0/describe.schema.json#/properties/contributions/items/properties/title" },
+          "view": { "$ref": "v0/describe.schema.json#/properties/contributions/items/properties/view" },
+          "statusOnRefresh": { "$ref": "v0/describe.schema.json#/properties/contributions/items/properties/statusOnRefresh" },
+          "when": { "$ref": "v0/describe.schema.json#/properties/contributions/items/properties/when" },
+          "inputs": {
+            "type": "array",
+            "items": { "$ref": "pageInput.schema.json#/$defs/pageInput/propertyNames" }
+          }
+        },
+        "required": ["kind", "id", "title"],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "description": "A page that declares inputs. `type` keeps a non-object entry out of this branch, so it fails only on the outer `type`, as in version 0.",
+            "type": "object",
+            "properties": { "kind": { "enum": ["repo.page", "nav.page"] } },
+            "required": ["inputs"]
+          },
+          {
+            "description": "Any entry without inputs. The empty `enum` matches no value, so this branch fails whenever `inputs` is present.",
+            "properties": { "inputs": { "enum": [] } }
+          }
+        ]
+      }
+    },
     "settingsFields": { "$ref": "v0/describe.schema.json#/properties/settingsFields" },
     "capabilities": { "$ref": "v0/describe.schema.json#/properties/capabilities" },
     "actions": {

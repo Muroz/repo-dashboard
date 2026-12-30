@@ -1,0 +1,14 @@
+{
+  "id": "tasks",
+  "name": "Tasks",
+  "version": "1.0.0",
+  "protocolVersion": 1,
+  "contributions": [
+    { "kind": "repo.card", "id": "task-badge", "title": "Tasks", "view": "summary" },
+    { "kind": "repo.page", "id": "task", "title": "Task", "view": "task", "inputs": ["task"] },
+    { "kind": "nav.page", "id": "all-tasks", "title": "All tasks", "view": "all-tasks", "inputs": ["task"] },
+    { "kind": "repo.page", "id": "task-list", "title": "Task list", "view": "task-list" }
+  ],
+  "settingsFields": [],
+  "capabilities": { "writesFiles": false, "usesNetwork": false, "runsCommandsInRepos": false }
+}

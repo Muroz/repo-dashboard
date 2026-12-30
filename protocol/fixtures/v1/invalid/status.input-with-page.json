@@ -1,5 +1,5 @@
 {
   "protocolVersion": 1,
   "primitives": [],
-  "actions": [{ "label": "Open flow", "target": { "page": "flow-detail", "input": { "target": "release" } } }]
+  "actions": [{ "label": "Open flow", "target": { "page": "flow-detail", "input": { "jobs": 4 } } }]
 }

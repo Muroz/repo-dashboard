@@ -1,0 +1,9 @@
+{
+  "seq": 4,
+  "time": "2026-12-06T10:04:00Z",
+  "jobId": "job-2026.12.06_1",
+  "kind": "done",
+  "outcome": "done",
+  "summary": "Created task t-1.",
+  "nextSteps": [{ "label": "Open task", "target": { "page": "task", "input": { "task": "t-1" } } }]
+}

@@ -24,8 +24,13 @@ const KEYWORDS = new Set([
   'maxLength',
   'minimum',
   'maximum',
+  'maxProperties',
+  'propertyNames',
   'oneOf',
   '$ref',
+  // Named schemas that other schemas `$ref` by pointer. They check nothing
+  // about the value of the schema that holds them.
+  '$defs',
   // Not JSON Schema: `"uniqueBy": "id"` rejects an array in which two object
   // items hold the same `id` value.
   'uniqueBy',
@@ -191,7 +196,14 @@ function checkSchema(schema, file, at, schemas, fragments) {
         checkSchema(arg, file, here, schemas, fragments);
         break;
       case 'items':
+      case 'propertyNames':
         checkSchema(arg, file, here, schemas, fragments);
+        break;
+      case '$defs':
+        if (!isPlainObject(arg)) throw new Error(`${where}: "$defs" must be an object`);
+        for (const [name, sub] of Object.entries(arg)) {
+          checkSchema(sub, file, `${here}/${escapePointer(name)}`, schemas, fragments);
+        }
         break;
       case 'enum':
         if (!Array.isArray(arg)) throw new Error(`${where}: "enum" must be an array`);
@@ -210,6 +222,7 @@ function checkSchema(schema, file, at, schemas, fragments) {
       case 'maxItems':
       case 'minLength':
       case 'maxLength':
+      case 'maxProperties':
         if (!Number.isInteger(arg) || arg < 0) {
           throw new Error(`${where}: "${keyword}" must be a non-negative integer`);
         }
@@ -349,6 +362,16 @@ function validateSchema(schemas, schema, value, path, errors) {
   }
 
   if (isPlainObject(value)) {
+    if ('maxProperties' in schema && Object.keys(value).length > schema.maxProperties) {
+      fail(path, `must have at most ${schema.maxProperties} properties`);
+    }
+    if ('propertyNames' in schema) {
+      for (const key of Object.keys(value)) {
+        const nameErrors = [];
+        validateSchema(schemas, schema.propertyNames, key, '', nameErrors);
+        for (const error of nameErrors) fail(`${path}/${escapePointer(key)}`, `name ${error.message}`);
+      }
+    }
     const properties = schema.properties ?? {};
     for (const key of schema.required ?? []) {
       if (!Object.hasOwn(value, key)) fail(`${path}/${escapePointer(key)}`, 'is required');

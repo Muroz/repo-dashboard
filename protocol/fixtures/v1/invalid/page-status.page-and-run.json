@@ -1,0 +1,5 @@
+{
+  "protocolVersion": 1,
+  "primitives": [],
+  "actions": [{ "label": "Open task", "target": { "page": "task", "run": "build" } }]
+}

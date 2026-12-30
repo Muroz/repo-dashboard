@@ -21,7 +21,8 @@ const validate = createValidator(schemas);
 const SCHEMA_SUFFIX = '.schema.json';
 const schemaNames = Object.keys(schemas).map((file) => file.slice(0, -SCHEMA_SUFFIX.length));
 
-const FIXTURE_NAME = /^([a-z][a-z-]*)\.([a-z0-9-]+)\.json$/;
+// The schema part may be camelCase, as in `pageInput`.
+const FIXTURE_NAME = /^([a-z][A-Za-z-]*)\.([a-z0-9-]+)\.json$/;
 
 function fixtureFiles(kind: 'valid' | 'invalid'): string[] {
   return readdirSync(new URL(`fixtures/${kind}/`, protocolDir)).sort();
@@ -93,6 +94,7 @@ const expectedErrorPaths: Record<string, string[]> = {
   'status.job-message.json': ['/primitives', '/protocolVersion'],
   'status.job-run.json': ['/primitives', '/protocolVersion', '/jobId'],
   'status.no-primitives.json': ['/primitives'],
+  'status.page-input.json': ['/actions/0/target/input'],
   'status.protocol-version.json': ['/protocolVersion'],
   'status.run-target.json': ['/actions/0/target/page', '/actions/0/target/run'],
   'status.three-actions.json': ['/actions'],
@@ -561,6 +563,8 @@ const expectedV1ErrorPaths: Record<string, string[]> = {
   // A select input takes `default`, but no other key outside the field's list.
   'describe.input-extra-key.json': ['/actions/0/inputs/0/placeholder'],
   'describe.input-secret.json': ['/actions/0/inputs/0/type', '/actions/0/inputs/0'],
+  // The page branch checks only the kind, so only the key pattern fails.
+  'describe.page-input-bad-key.json': ['/contributions/0/inputs/0'],
   'describe.protocol-version.json': ['/protocolVersion'],
   // The schema takes any string default; only describeErrors checks the options.
   'describe.select-default-not-option.json': ['/actions/0/inputs/0/default'],
@@ -575,14 +579,24 @@ const expectedV1ErrorPaths: Record<string, string[]> = {
   'events.two-kinds.json': [''],
   'message.extra-key.json': ['/reply'],
   'page-status.nine-actions.json': ['/actions'],
+  'page-status.page-and-run.json': ['/actions/0/target'],
+  'pageInput.bad-key.json': ['/input/Task'],
+  'pageInput.long-value.json': ['/input/task'],
+  'pageInput.nine-keys.json': ['/input'],
+  'pageInput.number-value.json': ['/input/task'],
   'progress.fraction-above-one.json': ['/fraction'],
   'run.bad-job-id.json': ['/jobId'],
   'status.bad-job-id.json': ['/openDecisions/0/jobId'],
+  'status.empty-target.json': ['/actions/0/target'],
   'status.input-nested-value.json': ['/actions/0/target/input/env'],
   'status.input-not-object.json': ['/actions/0/target/input'],
-  // `page` and `input` are each known keys; no target shape holds both.
+  'status.input-only.json': ['/actions/0/target'],
+  // A number fits the outer `run` input rule, so only the page branch, which
+  // takes strings only, fails.
   'status.input-with-page.json': ['/actions/0/target'],
   'status.page-and-run.json': ['/actions/0/target'],
+  'status.page-input-extra-key.json': ['/actions/0/target/extra', '/actions/0/target'],
+  'status.run-page-input.json': ['/actions/0/target'],
   'status.target-extra-key.json': ['/actions/0/target/args', '/actions/0/target'],
   'status.target-url.json': ['/actions/0/target/url', '/actions/0/target'],
   'status.three-actions.json': ['/actions'],
@@ -590,7 +604,7 @@ const expectedV1ErrorPaths: Record<string, string[]> = {
 };
 
 describe('protocol version 1 schema files', () => {
-  it('holds the seven version 1 verbs, the page status, and the decision, progress and thread primitives', () => {
+  it('holds the seven version 1 verbs, the page status, the page target, and the decision, progress and thread primitives', () => {
     expect(v1SchemaNames).toEqual([
       'answer',
       'cancel',
@@ -599,6 +613,7 @@ describe('protocol version 1 schema files', () => {
       'events',
       'message',
       'page-status',
+      'pageInput',
       'progress',
       'run',
       'status',
@@ -841,10 +856,29 @@ describe('protocol version 1 schema rules', () => {
     type Schema = { properties: Record<string, unknown>; required: string[] };
     const v0 = schemas['describe.schema.json'] as Schema;
     const v1 = v1Schemas['describe.schema.json'] as Schema;
-    const shared = Object.keys(v0.properties).filter((key) => key !== 'protocolVersion');
-    expect(shared).toEqual(['id', 'name', 'version', 'contributions', 'settingsFields', 'capabilities']);
+    const shared = Object.keys(v0.properties).filter((key) => key !== 'protocolVersion' && key !== 'contributions');
+    expect(shared).toEqual(['id', 'name', 'version', 'settingsFields', 'capabilities']);
     for (const key of shared) {
       expect(v1.properties[key], key).toEqual({ $ref: `${V0_DESCRIBE_ALIAS}#/properties/${key}` });
+    }
+    // Contributions gain page `inputs`, so each version 0 contribution key is a $ref instead.
+    type ContributionItem = { properties: Record<string, unknown>; required: string[] };
+    const v0Contribution = (v0.properties.contributions as { items: ContributionItem }).items;
+    const v1Contribution = (v1.properties.contributions as { items: ContributionItem }).items;
+    for (const key of Object.keys(v0Contribution.properties)) {
+      expect(v1Contribution.properties[key], key).toEqual({
+        $ref: `${V0_DESCRIBE_ALIAS}#/properties/contributions/items/properties/${key}`,
+      });
+    }
+    expect(Object.keys(v1Contribution.properties)).toEqual([...Object.keys(v0Contribution.properties), 'inputs']);
+    // The array and item rules are copied, not $ref'd, so check every version 0 keyword is still there.
+    const v0Contributions = v0.properties.contributions as Record<string, unknown>;
+    const v1Contributions = v1.properties.contributions as Record<string, unknown>;
+    for (const key of Object.keys(v0Contributions).filter((name) => name !== 'items')) {
+      expect(v1Contributions[key], key).toEqual(v0Contributions[key]);
+    }
+    for (const key of Object.keys(v0Contribution).filter((name) => name !== 'properties')) {
+      expect((v1Contribution as Record<string, unknown>)[key], key).toEqual((v0Contribution as Record<string, unknown>)[key]);
     }
     type InputItem = { properties: Record<string, unknown>; required: string[]; oneOf: unknown[] };
     const actionItem = (v1.properties.actions as { items: { properties: Record<string, { items?: InputItem }> } }).items;
@@ -876,6 +910,35 @@ describe('protocol version 1 schema rules', () => {
     for (const file of files) {
       const value = { ...(readFixture('invalid', file) as Record<string, unknown>), protocolVersion: 1 };
       expect(validateV1('describe.schema.json', value)).toEqual(validate('describe.schema.json', readFixture('invalid', file)));
+    }
+  });
+
+  it('applies each version 0 contribution rule the same way under version 1', () => {
+    const page = { kind: 'repo.page', id: 'page', title: 'Page' };
+    const rows: [string, unknown, 'valid' | 'invalid'][] = [
+      ['ordinary entries', [page, { kind: 'repo.card', id: 'card', title: 'Card', view: 'card', statusOnRefresh: true }], 'valid'],
+      ['an entry with when', [{ ...page, when: { files: ['package.json'] } }], 'valid'],
+      ['not an array', { page }, 'invalid'],
+      ['an entry that is not an object', ['page'], 'invalid'],
+      ['two entries sharing an id', [page, { ...page, kind: 'nav.page' }], 'invalid'],
+      ['an entry missing kind', [{ id: 'page', title: 'Page' }], 'invalid'],
+      ['an entry missing id', [{ kind: 'repo.page', title: 'Page' }], 'invalid'],
+      ['an entry missing title', [{ kind: 'repo.page', id: 'page' }], 'invalid'],
+      ['an unknown kind', [{ ...page, kind: 'repo.side' }], 'invalid'],
+      ['a bad id', [{ ...page, id: 'Page' }], 'invalid'],
+      ['an empty title', [{ ...page, title: '' }], 'invalid'],
+      ['a bad view', [{ ...page, view: 'View' }], 'invalid'],
+      ['a non-boolean statusOnRefresh', [{ ...page, statusOnRefresh: 'yes' }], 'invalid'],
+      ['an empty when.files', [{ ...page, when: { files: [] } }], 'invalid'],
+      ['a when file with a slash', [{ ...page, when: { files: ['a/b'] } }], 'invalid'],
+      ['an extra when key', [{ ...page, when: { files: ['a'], dirs: ['b'] } }], 'invalid'],
+      ['an extra entry key', [{ ...page, extra: 1 }], 'invalid'],
+    ];
+    const v0Base = readFixture('valid', 'describe.minimal.json') as Record<string, unknown>;
+    for (const [name, contributions, expected] of rows) {
+      const v0Errors = validate('describe.schema.json', { ...v0Base, contributions });
+      expect(v0Errors.length === 0 ? 'valid' : 'invalid', name).toBe(expected);
+      expect(validateV1('describe.schema.json', { ...describeBase, contributions }), name).toEqual(v0Errors);
     }
   });
 
@@ -1057,9 +1120,12 @@ describe('protocol version 1 schema rules', () => {
   ];
 
   for (const place of actionPlaces) {
-    it(`accepts each of the three target shapes in ${place.name}`, () => {
+    it(`accepts each of the four target shapes in ${place.name}`, () => {
       for (const target of [
         { page: 'detail' },
+        { page: 'detail', input: {} },
+        { page: 'task', input: { task: 't-1' } },
+        { page: 'task', input: Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((key) => [key, 'x'.repeat(200)])) },
         { run: 'build' },
         { run: 'build', input: {} },
         { run: 'build', input: { target: 'release', jobs: 4, ratio: 0.5, clean: false, note: '' } },
@@ -1071,9 +1137,26 @@ describe('protocol version 1 schema rules', () => {
     it(`rejects every other target shape and any input value that is not a string, number or boolean in ${place.name}`, () => {
       const errors = (target: unknown) => validateV1(`${place.schema}${SCHEMA_SUFFIX}`, place.build(target));
       const target = `${place.at}/target`;
-      expect(errors({ page: 'detail', input: {} })).toEqual([oneOfNone(target)]);
       expect(errors({ page: 'detail', run: 'build' })).toEqual([oneOfNone(target)]);
+      expect(errors({ page: 'detail', run: 'build', input: { task: 't-1' } })).toEqual([oneOfNone(target)]);
+      expect(errors({ page: 'detail', input: { task: 't-1' }, extra: 'x' })).toEqual([
+        { path: `${target}/extra`, message: 'is not allowed' },
+        oneOfNone(target),
+      ]);
       expect(errors({ input: {} })).toEqual([oneOfNone(target)]);
+      expect(errors({})).toEqual([oneOfNone(target)]);
+      // Page input breaks a limit: the run rule on `input` passes, and no branch matches.
+      const nineKeys = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map((key) => [key, 'x']));
+      for (const input of [nineKeys, { Task: 't-1' }, { task: 1 }, { task: true }, { task: 'x'.repeat(201) }]) {
+        expect(errors({ page: 'task', input }), JSON.stringify(input)).toEqual([oneOfNone(target)]);
+      }
+      for (const [input, type] of [['task=t-1', 'string'], [['t-1'], 'array'], [null, 'null']] as const) {
+        expect(errors({ page: 'task', input })).toEqual([
+          { path: `${target}/input`, message: `expected object, got ${type}` },
+          oneOfNone(target),
+        ]);
+      }
+      expect(errors({ page: 'Task', input: { task: 't-1' } })).toEqual([{ path: `${target}/page`, message: idPattern }, oneOfNone(target)]);
       expect(errors({ run: 'build', label: 'x' })).toEqual([{ path: `${target}/label`, message: 'is not allowed' }, oneOfNone(target)]);
       for (const [input, type] of [['a=b', 'string'], [['a'], 'array'], [null, 'null']] as const) {
         expect(errors({ run: 'build', input })).toEqual([{ path: `${target}/input`, message: `expected object, got ${type}` }]);
@@ -1421,6 +1504,156 @@ describe('protocol version 1 job verb rules', () => {
   it('accepts each done outcome and requires a string summary', () => {
     for (const outcome of ['done', 'failed', 'cancelled']) expect(events({ ...done, outcome })).toEqual([]);
     expect(events({ ...done, summary: 3 })).toEqual([{ path: '/summary', message: 'expected string, got number' }]);
+  });
+});
+
+// ADR-0066: a version 1 page target may carry input, and a page entry in
+// describe may declare `inputs`.
+describe('page target with input', () => {
+  type PageInputSchema = {
+    $ref: string;
+    $defs: {
+      pageInput: { type: string; maxProperties: number; propertyNames: unknown; additionalProperties: unknown };
+      pageTarget: { type: string; properties: Record<string, unknown>; required: string[]; additionalProperties: unknown };
+    };
+  };
+  const pageInputSchema = v1Schemas['pageInput.schema.json'] as PageInputSchema;
+  const ID_REF = { $ref: `${V0_DESCRIBE_ALIAS}#/properties/id` };
+  const describeBase = { ...(readFixture('valid', 'describe.minimal.json') as Record<string, unknown>), protocolVersion: 1 };
+  const withContributions = (...contributions: unknown[]) => ({ ...describeBase, contributions });
+  const page = { kind: 'repo.page', id: 'task', title: 'Task' };
+
+  it('defines pageInput as at most 8 id-pattern keys holding strings of at most 200 characters', () => {
+    expect(pageInputSchema.$defs.pageInput).toMatchObject({
+      type: 'object',
+      maxProperties: 8,
+      propertyNames: ID_REF,
+      additionalProperties: { type: 'string', maxLength: 200 },
+    });
+    // The id the key rule names is the protocol id pattern every other id uses.
+    expect((schemas['describe.schema.json'] as { properties: { id: unknown } }).properties.id).toEqual({
+      type: 'string',
+      pattern: '^[a-z0-9][a-z0-9-]*$',
+      maxLength: 64,
+    });
+  });
+
+  it('defines pageTarget as page and optional input, with no other key, and validates one at the file root', () => {
+    expect(pageInputSchema.$defs.pageTarget).toEqual({
+      description: expect.any(String) as unknown,
+      type: 'object',
+      properties: { page: ID_REF, input: { $ref: 'pageInput.schema.json#/$defs/pageInput' } },
+      required: ['page'],
+      additionalProperties: false,
+    });
+    expect(pageInputSchema.$ref).toBe('pageInput.schema.json#/$defs/pageTarget');
+  });
+
+  it('gives the page branch of the action target as a $ref to pageTarget', () => {
+    type Target = { oneOf: unknown[] };
+    const status = v1Schemas['status.schema.json'] as { properties: { actions: { items: { properties: { target: Target } } } } };
+    expect(status.properties.actions.items.properties.target.oneOf[0]).toEqual({ $ref: 'pageInput.schema.json#/$defs/pageTarget' });
+  });
+
+  it('keeps the input limits in pageInput.schema.json and in no other schema file', () => {
+    const schemaDir = fileURLToPath(new URL('schemas/', protocolDir));
+    const files = readdirSync(schemaDir, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith(SCHEMA_SUFFIX));
+    for (const literal of ['"maxProperties"', '"propertyNames"', '"maxLength": 200']) {
+      const holders = files.filter((file) => readFileSync(`${schemaDir}${file}`, 'utf8').includes(literal));
+      expect(holders, literal).toEqual(['v1/pageInput.schema.json']);
+    }
+  });
+
+  it('holds the valid fixtures: a status, a page status and a done event with a page input, and a describe with inputs', () => {
+    const target = { page: 'task', input: { task: 't-1' } };
+    expect(readV1Fixture('valid', 'status.page-input.json')).toMatchObject({ actions: [{ target }] });
+    expect(readV1Fixture('valid', 'page-status.page-input.json')).toMatchObject({ actions: [{ target }, { target: { page: 'task' } }] });
+    expect(readV1Fixture('valid', 'events.done-page-input.json')).toMatchObject({ kind: 'done', nextSteps: [{ target }] });
+    expect(readV1Fixture('valid', 'pageInput.task.json')).toEqual(target);
+    expect(readV1Fixture('valid', 'describe.page-inputs.json')).toMatchObject({
+      contributions: expect.arrayContaining([
+        expect.objectContaining({ kind: 'repo.page', inputs: ['task'] }),
+        expect.objectContaining({ kind: 'nav.page', inputs: ['task'] }),
+      ]) as unknown,
+    });
+  });
+
+  it('holds one invalid fixture per input limit, one item past each', () => {
+    const input = (file: string) => (readV1Fixture('invalid', file) as { input: Record<string, unknown> }).input;
+    expect(Object.keys(input('pageInput.nine-keys.json'))).toHaveLength(9);
+    expect(Object.keys(input('pageInput.bad-key.json'))).toEqual(['Task']);
+    expect(input('pageInput.number-value.json')).toEqual({ task: 1 });
+    expect([...(input('pageInput.long-value.json').task as string)]).toHaveLength(201);
+    expect(validateV1('pageInput.schema.json', readV1Fixture('invalid', 'pageInput.bad-key.json'))).toEqual([
+      { path: '/input/Task', message: 'name must match ^[a-z0-9][a-z0-9-]*$' },
+    ]);
+  });
+
+  it('holds one invalid fixture per other target shape', () => {
+    const targetOf = (file: string) =>
+      (readV1Fixture('invalid', file) as { actions: { target: Record<string, unknown> }[] }).actions[0]?.target ?? {};
+    const shapes: [string, string[]][] = [
+      ['status.page-and-run.json', ['page', 'run']],
+      ['page-status.page-and-run.json', ['page', 'run']],
+      ['status.page-input-extra-key.json', ['extra', 'input', 'page']],
+      ['status.input-only.json', ['input']],
+      ['status.empty-target.json', []],
+      ['status.run-page-input.json', ['input', 'page', 'run']],
+    ];
+    for (const [file, keys] of shapes) expect(Object.keys(targetOf(file)).sort(), file).toEqual(keys);
+  });
+
+  it('refuses a page target with input in a version 0 status, only for the input', () => {
+    const output = readFixture('invalid', 'status.page-input.json');
+    expect(output).toEqual({
+      protocolVersion: 0,
+      primitives: [],
+      actions: [{ label: 'Open task', target: { page: 'task', input: { task: 't-1' } } }],
+    });
+    expect(validate('status.schema.json', output)).toEqual([{ path: '/actions/0/target/input', message: 'is not allowed' }]);
+    expect(validateV1('status.schema.json', { ...(output as object), protocolVersion: 1 })).toEqual([]);
+  });
+
+  it('accepts inputs on a repo.page or nav.page entry, and a page without them', () => {
+    for (const kind of ['repo.page', 'nav.page']) {
+      for (const inputs of [[], ['task'], ['task', 'step-2', '0']]) {
+        expect(validateV1('describe.schema.json', withContributions({ ...page, kind, inputs }))).toEqual([]);
+      }
+    }
+    expect(validateV1('describe.schema.json', withContributions(page))).toEqual([]);
+  });
+
+  it('rejects inputs on any other kind, and an inputs key outside the id pattern', () => {
+    for (const kind of ['repo.card', 'settings.section']) {
+      expect(validateV1('describe.schema.json', withContributions({ ...page, kind, inputs: ['task'] }))).toEqual([
+        { path: '/contributions/0', message: 'must match exactly one oneOf schema, matched 0' },
+      ]);
+    }
+    for (const key of ['Task', '', '-x', 'a/b', 'a'.repeat(65)]) {
+      expect(validateV1('describe.schema.json', withContributions({ ...page, inputs: [key] })).map((error) => error.path)).toEqual([
+        '/contributions/0/inputs/0',
+      ]);
+    }
+    expect(validateV1('describe.schema.json', withContributions({ ...page, inputs: 'task' }))).toEqual([
+      { path: '/contributions/0/inputs', message: 'expected array, got string' },
+    ]);
+    expect(validateV1('describe.schema.json', withContributions({ ...page, command: 'ls' }))).toEqual([
+      { path: '/contributions/0/command', message: 'is not allowed' },
+    ]);
+    expect(validateV1('describe.schema.json', withContributions({ ...page, inputs: ['task'], command: 'ls' }))).toEqual([
+      { path: '/contributions/0/command', message: 'is not allowed' },
+    ]);
+  });
+
+  it('refuses inputs on a version 0 page entry', () => {
+    const v0Describe = readFixture('valid', 'describe.minimal.json') as Record<string, unknown>;
+    expect(validate('describe.schema.json', { ...v0Describe, contributions: [{ ...page, inputs: ['task'] }] })).toEqual([
+      { path: '/contributions/0/inputs', message: 'is not allowed' },
+    ]);
+  });
+
+  it('still lists protocol versions 0 and 1 only', () => {
+    expect(JSON.parse(readFileSync(new URL('version.json', protocolDir), 'utf8'))).toMatchObject({ supported: [0, 1] });
   });
 });
 

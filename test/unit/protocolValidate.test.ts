@@ -74,7 +74,59 @@ const keywordRows: { keyword: string; schema: unknown; valid: unknown; invalid: 
   },
   { keyword: '$ref', schema: { $ref: 'badge.schema.json' }, valid: { tone: 'success' }, invalid: { tone: 'pink' } },
   { keyword: 'uniqueBy', schema: { uniqueBy: 'id' }, valid: [{ id: 'a' }, { id: 'b' }], invalid: [{ id: 'a' }, { id: 'a' }] },
+  { keyword: 'maxProperties', schema: { maxProperties: 2 }, valid: { a: 1, b: 2 }, invalid: { a: 1, b: 2, c: 3 } },
+  { keyword: 'propertyNames', schema: { propertyNames: { pattern: '^[a-z]+$' } }, valid: { ab: 1 }, invalid: { ab: 1, B: 2 } },
+  {
+    keyword: '$defs',
+    schema: { $defs: { s: { type: 'string' } }, $ref: 'test.schema.json#/$defs/s' },
+    valid: 'a',
+    invalid: 1,
+  },
 ];
+
+describe('maxProperties, propertyNames and $defs', () => {
+  it('reports too many properties at the object, and ignores maxProperties on other types', () => {
+    expect(errorsFor({ maxProperties: 1 }, { a: 1, b: 2 })).toEqual([{ path: '', message: 'must have at most 1 properties' }]);
+    expect(errorsFor({ maxProperties: 0 }, {})).toEqual([]);
+    expect(errorsFor({ maxProperties: 0 }, [1, 2])).toEqual([]);
+    expect(errorsFor({ maxProperties: 0 }, 'ab')).toEqual([]);
+  });
+
+  it('reports each bad property name at its own key, and ignores propertyNames on other types', () => {
+    const schema = { properties: { a: { propertyNames: { pattern: '^[a-z]+$', maxLength: 2 } } } };
+    expect(errorsFor(schema, { a: { ok: 1, Bad: 2, 'x/y': 3 } })).toEqual([
+      { path: '/a/Bad', message: 'name must have at most 2 characters' },
+      { path: '/a/Bad', message: 'name must match ^[a-z]+$' },
+      { path: '/a/x~1y', message: 'name must have at most 2 characters' },
+      { path: '/a/x~1y', message: 'name must match ^[a-z]+$' },
+    ]);
+    expect(errorsFor(schema, { a: ['Bad'] })).toEqual([]);
+  });
+
+  it('follows a $ref inside propertyNames', () => {
+    const extra = { 'id.schema.json': { pattern: '^[a-z]+$' } };
+    expect(errorsFor({ propertyNames: { $ref: 'id.schema.json' } }, { A: 1 }, extra)).toEqual([
+      { path: '/A', message: 'name must match ^[a-z]+$' },
+    ]);
+  });
+
+  it('checks nothing about the value with $defs alone', () => {
+    expect(errorsFor({ $defs: { s: { type: 'string' } } }, 1)).toEqual([]);
+  });
+
+  it('throws on a bad maxProperties, propertyNames or $defs', () => {
+    for (const [schema, message] of [
+      [{ maxProperties: -1 }, '"maxProperties" must be a non-negative integer'],
+      [{ maxProperties: 1.5 }, '"maxProperties" must be a non-negative integer'],
+      [{ propertyNames: 'x' }, 'n.schema.json#/propertyNames: a schema must be an object'],
+      [{ propertyNames: { format: 'uri' } }, 'n.schema.json#/propertyNames: unsupported keyword "format"'],
+      [{ $defs: [] }, '"$defs" must be an object'],
+      [{ $defs: { 'a/b': { format: 'uri' } } }, 'n.schema.json#/$defs/a~1b: unsupported keyword "format"'],
+    ] as const) {
+      expect(() => createValidator({ 'n.schema.json': schema }), JSON.stringify(schema)).toThrow(message);
+    }
+  });
+});
 
 describe('createValidator keywords', () => {
   for (const row of keywordRows) {

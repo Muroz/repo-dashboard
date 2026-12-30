@@ -1,0 +1,8 @@
+{
+  "protocolVersion": 1,
+  "primitives": [],
+  "actions": [
+    { "label": "Open task", "target": { "page": "task", "input": { "task": "t-1" } } },
+    { "label": "All tasks", "target": { "page": "task" } }
+  ]
+}

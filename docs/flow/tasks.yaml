@@ -10404,7 +10404,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-188
-    status: todo
+    status: done
     title: Add the v1 page target with input and the page `inputs` field to the
       protocol schemas, with fixtures and SPEC.md sections
     description: Create `protocol/schemas/v1/pageInput.schema.json` with the `$defs`

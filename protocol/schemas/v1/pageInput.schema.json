@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pageInput.schema.json",
+  "title": "page target with input, protocol version 1",
+  "description": "The page target that opens a `repo.page` or `nav.page` view, with optional input for the page's `status` call (ADR-0066). Other schemas `$ref` `#/$defs/pageTarget` and `#/$defs/pageInput`. The file as a whole validates one page target, so it can have fixtures of its own. The input limits live only here. The schema checks only the shape. ADR-0066 clause 6 also requires each key to be one the page declares in its describe `inputs`, which the schema can't check.",
+  "$ref": "pageInput.schema.json#/$defs/pageTarget",
+  "$defs": {
+    "pageInput": {
+      "description": "Input for a page's `status` call: at most 8 keys in the protocol id pattern, each holding a string of at most 200 characters. An empty object is allowed and means no input.",
+      "type": "object",
+      "maxProperties": 8,
+      "propertyNames": { "$ref": "v0/describe.schema.json#/properties/id" },
+      "additionalProperties": { "type": "string", "maxLength": 200 }
+    },
+    "pageTarget": {
+      "description": "Open a page, with or without input.",
+      "type": "object",
+      "properties": {
+        "page": { "$ref": "v0/describe.schema.json#/properties/id" },
+        "input": { "$ref": "pageInput.schema.json#/$defs/pageInput" }
+      },
+      "required": ["page"],
+      "additionalProperties": false
+    }
+  }
+}

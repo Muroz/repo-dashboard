@@ -1,0 +1,5 @@
+{
+  "protocolVersion": 1,
+  "primitives": [],
+  "actions": [{ "label": "Open task", "target": { "input": { "task": "t-1" } } }]
+}

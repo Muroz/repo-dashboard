@@ -231,15 +231,16 @@ A version 1 `describe` holds every version 0 field, with `protocolVersion` exact
 
 In version 1, a `status` action's `target` holds `page`, as in version 0, or `run`. `{ "run": "<action id>" }` starts the action with that id. Both ids match `^[a-z0-9][a-z0-9-]*$`.
 
-A target has exactly one of three shapes. Any other shape fails the schema ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 3):
+A target has exactly one of four shapes. Any other shape fails the schema ([ADR-0066](../docs/flow/adr/0066-a-version-1-page-target-may-carry-input-of-at-most.md) clause 2, which replaces the list in ADR-0061 clause 3):
 
 | Shape | What it does |
 | --- | --- |
 | `{ "page": id }` | Opens the page. |
+| `{ "page": id, "input": {...} }` | Opens the page with [page input](#page-target-with-input). |
 | `{ "run": id }` | Starts the action. |
 | `{ "run": id, "input": {...} }` | Starts the action with [preset input](#preset-input-on-a-run-target) values. |
 
-So a target with both `page` and `run` fails, and so does one with neither. A target with any other key fails too, such as `{ "url": "https://example.com" }`. These shapes apply wherever an action appears: a card status, a [page status](#page-actions) and a `done` event's [next steps](#next-steps-on-done). A card still shows at most two actions, and a page up to eight.
+So a target with both `page` and `run` fails, and so does one with neither, such as `{}` or `{ "input": {...} }`. A target with any other key fails too, such as `{ "url": "https://example.com" }` or `{ "page": "task", "input": {...}, "extra": "x" }`. These shapes apply wherever an action appears: a card status, a [page status](#page-actions) and a `done` event's [next steps](#next-steps-on-done). A card still shows at most two actions, and a page up to eight.
 
 The schema checks only the shape. A `run` id must also name an action in the same plugin's `describe` whose scope fits the place the target appears. A `repo.card` or `repo.page` target needs `repo` scope, and a `nav.page` target needs `none` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4). The [cross-describe checks](#cross-describe-checks) enforce this.
 
@@ -274,7 +275,7 @@ Each `fixtures/v1/valid/targets.*.json` and `fixtures/v1/invalid/targets.*.json`
 
 ### Page actions
 
-A `repo.page` or `nav.page` view's `status` matches `page-status.schema.json`. It is the version 1 `status` with one change: `actions` holds up to 8 items, in place of 2. Each action has the same shape as a card action, with the same three [target shapes](#the-run-target). The app draws page actions as buttons above the page's primitives ([ADR-0062](../docs/flow/adr/0062-the-repo-card-slot-shows-waiting-then-recently-fai.md) clause 7).
+A `repo.page` or `nav.page` view's `status` matches `page-status.schema.json`. It is the version 1 `status` with one change: `actions` holds up to 8 items, in place of 2. Each action has the same shape as a card action, with the same four [target shapes](#the-run-target). The app draws page actions as buttons above the page's primitives ([ADR-0062](../docs/flow/adr/0062-the-repo-card-slot-shows-waiting-then-recently-fai.md) clause 7).
 
 A `repo.card` view's `status` still matches `status.schema.json`, which keeps the limit of 2. A card output with 3 actions fails, even if the same plugin's page may show more ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 2). `fixtures/v1/valid/page-status.eight-actions.json` shows a page with 8 actions.
 
@@ -286,7 +287,7 @@ The schema checks the shape of `input`:
 
 - `input` is an object.
 - Each value is a string, number or boolean. An object or array as a value fails.
-- Only a `run` target takes `input`. A `page` target with `input` fails.
+- A `page` target's `input` follows the stricter [page input](#page-target-with-input) rules instead.
 
 `validate.mjs` checks the rest against the approved `describe`, as [Cross-describe checks](#cross-describe-checks) explains ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 5):
 
@@ -296,9 +297,33 @@ The schema checks the shape of `input`:
 
 `fixtures/v1/valid/status.run-preset-input.json` shows a preset input.
 
+### Page target with input
+
+A `page` target may carry `input`, an object of strings that tells the page what to show, such as `{ "page": "task", "input": { "task": "t-1" } }`. It works in every place an action appears: a card status, a page status and a `done` event's next steps ([ADR-0066](../docs/flow/adr/0066-a-version-1-page-target-may-carry-input-of-at-most.md)).
+
+The schema checks these limits ([ADR-0066](../docs/flow/adr/0066-a-version-1-page-target-may-carry-input-of-at-most.md) clause 4):
+
+- `input` is an object with at most 8 keys. An empty object is allowed and counts as no input.
+- Each key matches the id pattern `^[a-z0-9][a-z0-9-]*$`, at most 64 characters.
+- Each value is a string of at most 200 characters. A number, boolean, object or array fails.
+
+`schemas/v1/pageInput.schema.json` holds these limits, and no other file repeats them. Its `$defs.pageTarget` is the page target shape, and `$defs.pageInput` is the `input` object. The version 1 `status.schema.json` takes its page branch from `$defs.pageTarget` by `$ref`, so `page-status.schema.json` and `events.schema.json` get it too. The file as a whole also validates one page target, so `fixtures/v1/` holds `pageInput.*.json` fixtures of its own.
+
+The schema checks only the shape. ADR-0066 clause 6 also requires each key to be one of the [page inputs](#page-inputs-in-describe) that the named page declares.
+
+A version 0 plugin may use only `{ "page": id }`. A version 0 page target with `input` fails the version 0 schema ([ADR-0066](../docs/flow/adr/0066-a-version-1-page-target-may-carry-input-of-at-most.md) clause 3).
+
+`fixtures/v1/valid/status.page-input.json`, `page-status.page-input.json` and `events.done-page-input.json` each show a page target with input. The `fixtures/v1/invalid/pageInput.*.json` files each break one limit, and `fixtures/invalid/status.page-input.json` shows the version 0 refusal.
+
+### Page inputs in describe
+
+In a version 1 `describe`, a `repo.page` or `nav.page` contribution may carry `inputs`, an array of the input keys a page target may give that page, such as `["task"]`. Each key matches the id pattern `^[a-z0-9][a-z0-9-]*$`, at most 64 characters. A page without `inputs` declares none. Any other kind with `inputs` fails the schema, and so does a version 0 contribution with `inputs` ([ADR-0066](../docs/flow/adr/0066-a-version-1-page-target-may-carry-input-of-at-most.md) clause 5).
+
+`fixtures/v1/valid/describe.page-inputs.json` shows `inputs` on a `repo.page` and a `nav.page`, and `fixtures/v1/invalid/describe.page-input-bad-key.json` shows a key outside the id pattern.
+
 ### Next steps on done
 
-A `done` event may carry `nextSteps`, an array of up to 3 actions, each with a `label` and a `target` in one of the three [target shapes](#the-run-target). The app draws them as buttons under the job's result, so the user can start the next job from there ([ADR-0062](../docs/flow/adr/0062-the-repo-card-slot-shows-waiting-then-recently-fai.md) clause 7). A `run` id in a repo job's next steps needs `repo` scope, and one in a no-repo job's next steps needs `none` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4). `validate.mjs` checks this and any preset input against the approved `describe`, as [Cross-describe checks](#cross-describe-checks) explains.
+A `done` event may carry `nextSteps`, an array of up to 3 actions, each with a `label` and a `target` in one of the four [target shapes](#the-run-target). The app draws them as buttons under the job's result, so the user can start the next job from there ([ADR-0062](../docs/flow/adr/0062-the-repo-card-slot-shows-waiting-then-recently-fai.md) clause 7). A `run` id in a repo job's next steps needs `repo` scope, and one in a no-repo job's next steps needs `none` ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4). `validate.mjs` checks this and any preset input against the approved `describe`, as [Cross-describe checks](#cross-describe-checks) explains.
 
 Only a `done` event takes `nextSteps`. The field on any other kind fails the schema. `fixtures/v1/valid/events.done-next-steps.json` shows a `done` event with three next steps.
 
@@ -470,6 +495,7 @@ These additions only accept more, so they stay in version 1 and `version.json` s
 - **Preset input.** A `run` target may carry an `input` object of string, number and boolean values. Version 1 plugins whose targets have no `input` are unaffected. See [Preset input on a run target](#preset-input-on-a-run-target).
 - **Done next steps.** A `done` event may carry up to 3 `nextSteps` actions. Version 1 plugins whose `done` events have no `nextSteps` are unaffected. See [Next steps on done](#next-steps-on-done).
 - **Select defaults.** A `select` action input may carry a string `default`. Version 1 plugins whose inputs have no `default` are unaffected. See [Select defaults](#select-defaults).
+- **Page input.** A `page` target may carry an `input` object of at most 8 string values, and a `repo.page` or `nav.page` contribution may declare `inputs` ([ADR-0066](../docs/flow/adr/0066-a-version-1-page-target-may-carry-input-of-at-most.md)). Version 1 plugins whose page targets have no `input` and whose pages declare no `inputs` are unaffected. See [Page target with input](#page-target-with-input) and [Page inputs in describe](#page-inputs-in-describe).
 
 One more addition tightens a rule. `validate.mjs` now exports `actionTargetErrors` and `describeErrors`, which check run targets, preset input and select defaults against the approved `describe`. A `nav.page` run target now needs an action with `none` scope. This still ships as version 1 because a `repo` scope action needs a repo, and a `nav.page` has none to give it ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4). Version 1 plugins whose run targets name declared actions of the scope their place needs are unaffected. The checks on preset input and select defaults touch only the new fields above. See [Cross-describe checks](#cross-describe-checks).
 
