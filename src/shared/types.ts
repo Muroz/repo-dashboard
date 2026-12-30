@@ -974,6 +974,13 @@ export interface PluginsApi {
    */
   openPage(path: string, pageId: string, repoRealpath?: string, input?: PageInput): Promise<PluginRunResult<PluginStatus>>;
   /**
+   * The result main holds in memory for a page opened with this input, if
+   * any. Main runs the same checks as `openPage` and runs no plugin. It
+   * answers `{ entry: null }` when a check fails, when `input` is empty or
+   * when it holds no result (ADR-0069 clause 9).
+   */
+  cachedPage(request: PluginCachedPageRequest): Promise<PluginCachedPageResult>;
+  /**
    * The contributions of each enabled, approved plugin, in stored order, from
    * a `describe` main validated. Main runs no plugin for this call. If main
    * has no `describe` for a plugin while a scan runs, the answer waits for
@@ -986,6 +993,33 @@ export interface PluginsApi {
    * function that removes the listener.
    */
   onCardResult(listener: (result: PluginCardResult) => void): () => void;
+}
+
+/**
+ * One result of a page opened with input, as main holds it for the session in
+ * `src/main/plugins/pageInputCache.ts` (ADR-0069 clauses 5 to 10). `result`
+ * is validated plugin output; treat every value in it as hostile.
+ */
+export interface PageInputCacheEntry {
+  result: Extract<PluginRunResult<PluginStatus>, { ok: true }>;
+  /** `Date.now()` when main stored the result. */
+  cachedAt: number;
+  /** The plugin's stored approved hashes when main stored the result. */
+  hashes: PluginApprovedHashes;
+  /** The keys of the input the page was opened with. */
+  inputKeys: string[];
+}
+
+/** The request of `plugins:cachedPage`. Leave `repoRealpath` out for a `nav.page`. */
+export interface PluginCachedPageRequest {
+  pluginPath: string;
+  pageId: string;
+  repoRealpath?: string;
+  input: PageInput;
+}
+
+export interface PluginCachedPageResult {
+  entry: PageInputCacheEntry | null;
 }
 
 /** One enabled plugin's contributions, as `plugins:contributions` returns them. Treat every value as hostile text (ADR-0049 clause 16). */
@@ -1361,6 +1395,8 @@ export const IPC_CHANNELS = {
    * `PluginRunResult<PluginStatus>`.
    */
   pluginsOpenPage: 'plugins:openPage',
+  /** Renderer to main, invoke. Takes a `PluginCachedPageRequest`; resolves to a `PluginCachedPageResult`. */
+  pluginsCachedPage: 'plugins:cachedPage',
   /** Renderer to main, invoke. Takes nothing; resolves to a `PluginContributions[]`. */
   pluginsContributions: 'plugins:contributions',
   /** Main to renderer. Carries one `PluginCardResult`. */

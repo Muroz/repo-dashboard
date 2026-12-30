@@ -111,6 +111,7 @@ function settingsApi(): SettingsApi {
       remove: vi.fn(async () => ({ ok: true as const })),
       openLink: vi.fn(async () => ({ ok: true as const })),
       openPage: vi.fn(async () => ({ ok: false as const, kind: 'STALE' as const, message: '', stderr: '' })),
+      cachedPage: vi.fn(async () => ({ entry: null })),
       contributions: vi.fn(async () => []),
       onCardResult: vi.fn(() => () => {}),
     },

@@ -441,10 +441,11 @@ describe('preload plugins bridge', () => {
     expect(electron.removeListener.mock.calls[0]![1]).not.toBe(electron.on.mock.calls[1]![1]);
   });
 
-  it('exposes exactly the twelve plugin calls', () => {
+  it('exposes exactly the thirteen plugin calls', () => {
     expect(Object.keys(api.plugins).sort()).toEqual(
       [
         'approve',
+        'cachedPage',
         'confirmWarning',
         'contributions',
         'disable',

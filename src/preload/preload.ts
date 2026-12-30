@@ -220,6 +220,9 @@ const api: RepoDashboardApi = {
     openPage(path, pageId, repoRealpath, input) {
       return ipcRenderer.invoke(IPC_CHANNELS.pluginsOpenPage, path, pageId, repoRealpath, input);
     },
+    cachedPage({ pluginPath, pageId, repoRealpath, input }) {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginsCachedPage, { pluginPath, pageId, repoRealpath, input });
+    },
     contributions() {
       return ipcRenderer.invoke(IPC_CHANNELS.pluginsContributions);
     },

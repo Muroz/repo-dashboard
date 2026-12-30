@@ -10717,7 +10717,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-193
-    status: todo
+    status: done
     title: "pageInputCache.ts: in-memory results of pages opened with input, served
       before a fresh status call"
     description: Create `src/main/plugins/pageInputCache.ts` with

@@ -4,7 +4,9 @@
 // untrusted, act only when that path is a stored plugin (ADR-0047 clause 8).
 // `plugins:openLink` takes a URL instead, and `openPluginLink.ts` checks it
 // (ADR-0049 clause 6). `plugins:openPage` also checks the page id, the repo
-// (ADR-0049 clause 14) and any page input (ADR-0066 clause 8). A successful `plugins:approve` also runs the plugin's
+// (ADR-0049 clause 14) and any page input (ADR-0066 clause 8), and
+// `plugins:cachedPage` runs the same checks before it reads the in-memory
+// results of pages opened with input (ADR-0069). A successful `plugins:approve` also runs the plugin's
 // `repo.card` views once for the last finished scan (ADR-0059), and a job the
 // poller sees end runs its plugin's `repo.card` views once for the job's repo
 // (ADR-0060). This file takes its Electron objects as arguments so a
@@ -22,7 +24,9 @@ import {
   type JobCallReply,
   type JobHistoryEntry,
   type OpenJobResult,
+  type PageInputCacheEntry,
   type PluginAction,
+  type PluginCachedPageResult,
   type PluginApprovedHashes,
   type PluginChangeResult,
   type PluginContributions,
@@ -54,6 +58,7 @@ import type { JobPoller } from './jobPoller';
 import { applyOpenDecisions, type OpenDecisionTargets } from './jobDecisionRecovery';
 import type { JobCall, JobPool } from './jobPool';
 import { openPluginLink } from './openPluginLink';
+import * as pageInputCache from './pageInputCache';
 import type { PluginRegistry } from './registry';
 import { createPluginRunner, type PluginRunner, type PluginRunnerDeps } from './runner';
 import { ensureShellEnv } from './shellEnv';
@@ -133,18 +138,109 @@ export function acceptedPageInput(
   return copy as PageInput;
 }
 
+/** A page request that passed every `checkPageRequest` check, with what the checks read. */
+export interface CheckedPageRequest {
+  ok: true;
+  pluginPath: string;
+  record: PluginRecord & { approvedHashes: PluginApprovedHashes };
+  describe: PluginDescribe;
+  page: PluginDescribe['contributions'][number] & { view: string };
+  /** The repo realpath for a `repo.page`, or `null` for a `nav.page`. */
+  repo: string | null;
+  /** The checked copy of the input, or `null` for no input. */
+  input: PageInput | null;
+}
+
 /**
- * Runs the view of the page `pageId` from the plugin at `pluginPath`. The
- * arguments come from the renderer, which is untrusted, so it returns `STALE`
- * before any `runPlugin` call when an argument has the wrong type, when the
- * path is not a stored, enabled plugin, when this session has no `describe`
- * for it or its latest one declares no `repo.page` or `nav.page` with that id
- * and a view, or when the repo doesn't fit the page: a `repo.page` needs a
- * realpath from the latest scan and a `nav.page` takes none (ADR-0047 clause 8,
- * ADR-0049 clause 14). It also returns `STALE` when `acceptedPageInput` refuses
- * `input`, and otherwise passes only the copy that function returns to the
- * page's `status` call (ADR-0066 clause 8). `runPlugin` then checks the hashes
- * again.
+ * A refused page request and the `STALE` result to return. `notEnabled` holds
+ * the path when the plugin is not stored, enabled and approved. `inputRefused`
+ * is set when only the input failed, with the plugin, view and repo it named.
+ */
+export interface RefusedPageRequest {
+  ok: false;
+  result: PageResult;
+  notEnabled?: string;
+  inputRefused?: { record: PluginRecord & { approvedHashes: PluginApprovedHashes }; viewId: string; repo: string | null; declaredInputs: string[] };
+}
+
+/** The input keys a page entry of a validated `describe` declares. */
+export function declaredPageInputs(page: PluginDescribe['contributions'][number]): string[] {
+  const { inputs } = page as { inputs?: unknown };
+  return Array.isArray(inputs) ? inputs.filter((key): key is string => typeof key === 'string') : [];
+}
+
+/**
+ * The checks `openPage` and `plugins:cachedPage` run before they act. The
+ * arguments come from the renderer, which is untrusted, so this refuses with
+ * `STALE` when an argument has the wrong type, when the path is not a stored,
+ * enabled, approved plugin, when this session has no `describe` for it or its
+ * latest one declares no `repo.page` or `nav.page` with that id and a view, or
+ * when the repo doesn't fit the page: a `repo.page` needs a realpath from the
+ * latest scan and a `nav.page` takes none (ADR-0047 clause 8, ADR-0049 clause
+ * 14). It also refuses when `acceptedPageInput` refuses `input` (ADR-0066
+ * clause 8). It calls no `runPlugin`.
+ */
+export function checkPageRequest(
+  deps: Pick<OpenPageDeps, 'listPlugins' | 'runner' | 'scannedRepos'>,
+  pluginPath: unknown,
+  pageId: unknown,
+  repoRealpath?: unknown,
+  input?: unknown,
+): CheckedPageRequest | RefusedPageRequest {
+  const refused = (message: string, extra: Omit<RefusedPageRequest, 'ok' | 'result'> = {}): RefusedPageRequest => ({
+    ok: false,
+    result: stalePage(message),
+    ...extra,
+  });
+  if (typeof pluginPath !== 'string' || typeof pageId !== 'string') return refused('The request names no plugin page.');
+  if (repoRealpath !== undefined && typeof repoRealpath !== 'string') return refused('The request names no repo.');
+
+  const record = deps.listPlugins().find((plugin) => plugin.path === pluginPath);
+  if (record === undefined || !record.enabled || record.approvedHashes === null) {
+    return refused('The plugin is not stored or not enabled.', { notEnabled: pluginPath });
+  }
+  const approved = record as PluginRecord & { approvedHashes: PluginApprovedHashes };
+  const describe = deps.runner.latestDescribe(pluginPath);
+  const page = describe?.contributions.find(
+    (contribution) => (contribution.kind === 'repo.page' || contribution.kind === 'nav.page') && contribution.id === pageId,
+  );
+  if (describe === null || page === undefined || page.view === undefined) {
+    return refused("The plugin's latest describe declares no such page.");
+  }
+
+  let repo: string | null;
+  let place: ActionPlace;
+  if (page.kind === 'nav.page') {
+    if (repoRealpath !== undefined) return refused('A nav.page takes no repo.');
+    repo = null;
+    place = 'none';
+  } else {
+    if (repoRealpath === undefined || deps.scannedRepos.get(repoRealpath) === undefined) {
+      return refused('The repo is not in the latest scan.');
+    }
+    repo = repoRealpath;
+    place = 'repo';
+  }
+  const accepted = acceptedPageInput(describe, page.id, input, place, pluginProtocolVersion(record));
+  if (accepted === 'STALE') {
+    return refused("The page input no longer fits the page's declared inputs.", {
+      inputRefused: { record: approved, viewId: page.view, repo, declaredInputs: declaredPageInputs(page) },
+    });
+  }
+  return { ok: true, pluginPath, record: approved, describe, page: { ...page, view: page.view }, repo, input: accepted };
+}
+
+/**
+ * Runs the view of the page `pageId` from the plugin at `pluginPath`. It
+ * returns the `STALE` result of `checkPageRequest` before any `runPlugin` call
+ * when that refuses the request, and otherwise passes only the checked copy of
+ * the input to the page's `status` call (ADR-0066 clause 8). `runPlugin` then
+ * checks the hashes again.
+ *
+ * An `ok` page result for a page opened with non-empty input goes into
+ * `pageInputCache`, with the time, the plugin's stored hashes and the input
+ * keys, while the plugin is still stored and enabled at those hashes
+ * (ADR-0069 clause 5). Errors, `STALE` and `NEEDS_REVIEW` never do.
  *
  * Page calls skip the scan pool (ADR-0047 clause 14). Opening a `repo.page`
  * also runs each of the plugin's `repo.card` views marked `statusOnRefresh:
@@ -162,27 +258,39 @@ export async function openPage(
   repoRealpath?: unknown,
   input?: unknown,
 ): Promise<PageResult> {
-  if (typeof pluginPath !== 'string' || typeof pageId !== 'string') return stalePage('The request names no plugin page.');
-  if (repoRealpath !== undefined && typeof repoRealpath !== 'string') return stalePage('The request names no repo.');
+  const checked = checkPageRequest(deps, pluginPath, pageId, repoRealpath, input);
+  if (!checked.ok) return checked.result;
+  const { record, describe, page } = checked;
+  const pageInput = checked.input === null ? {} : { input: checked.input };
 
-  const record = deps.listPlugins().find((plugin) => plugin.path === pluginPath);
-  if (record === undefined || !record.enabled || record.approvedHashes === null) {
-    return stalePage('The plugin is not stored or not enabled.');
-  }
-  const describe = deps.runner.latestDescribe(pluginPath);
-  const page = describe?.contributions.find(
-    (contribution) => (contribution.kind === 'repo.page' || contribution.kind === 'nav.page') && contribution.id === pageId,
-  );
-  if (describe === null || page === undefined || page.view === undefined) {
-    return stalePage("The plugin's latest describe declares no such page.");
-  }
+  const cacheResult = (result: PageResult): PageResult => {
+    if (!result.ok || checked.input === null) return result;
+    // A disable, remove or new approval may land while the call runs.
+    const now = deps.listPlugins().find((plugin) => plugin.path === checked.pluginPath);
+    if (now === undefined || !now.enabled || now.approvedHashes === null || !sameHashes(now.approvedHashes, record.approvedHashes)) {
+      return result;
+    }
+    pageInputCache.putCachedPageResult(checked.pluginPath, page.view, checked.repo, checked.input, {
+      result: result as PageInputCacheEntry['result'],
+      cachedAt: Date.now(),
+      hashes: record.approvedHashes,
+      inputKeys: Object.keys(checked.input),
+    });
+    return result;
+  };
 
   // The version is the stored approved one, never the newest (ADR-0055 clause
   // 6). Only an `ok` result is read, so STALE, NEEDS_REVIEW and errors are not.
   const recoverDecisions = async (repo: string | null, result: PageResult): Promise<PageResult> => {
     if (deps.openDecisions === undefined) return result;
     try {
-      await applyOpenDecisions({ ...deps.openDecisions, pluginPath, protocolVersion: pluginProtocolVersion(record), repoRealpath: repo, result });
+      await applyOpenDecisions({
+        ...deps.openDecisions,
+        pluginPath: checked.pluginPath,
+        protocolVersion: pluginProtocolVersion(record),
+        repoRealpath: repo,
+        result,
+      });
     } catch (error) {
       // An unreadable `jobs.json` only leaves the decision unrecovered.
       console.error('Could not recover open job decisions from a page result', error);
@@ -190,33 +298,19 @@ export async function openPage(
     return result;
   };
 
-  const checkedInput = (place: ActionPlace): { input?: PageInput } | 'STALE' => {
-    const accepted = acceptedPageInput(describe, page.id, input, place, pluginProtocolVersion(record));
-    if (accepted === 'STALE') return 'STALE';
-    return accepted === null ? {} : { input: accepted };
-  };
-  const staleInput = stalePage("The page input no longer fits the page's declared inputs.");
-
-  if (page.kind === 'nav.page') {
-    if (repoRealpath !== undefined) return stalePage('A nav.page takes no repo.');
-    const pageInput = checkedInput('none');
-    if (pageInput === 'STALE') return staleInput;
+  const { pluginPath: path, repo } = checked;
+  if (repo === null) {
     return deps.runner
-      .runPlugin({ pluginPath, verb: 'status', viewId: page.view, ...pageInput })
+      .runPlugin({ pluginPath: path, verb: 'status', viewId: page.view, ...pageInput })
       .then((result) => result as PageResult, callFailed)
+      .then(cacheResult)
       .then((result) => recoverDecisions(null, result));
   }
 
-  if (repoRealpath === undefined || deps.scannedRepos.get(repoRealpath) === undefined) {
-    return stalePage('The repo is not in the latest scan.');
-  }
-  const pageInput = checkedInput('repo');
-  if (pageInput === 'STALE') return staleInput;
   const runView = (viewId: string, viewInput: { input?: PageInput } = {}): Promise<PageResult> =>
     deps.runner
-      .runPlugin({ pluginPath, verb: 'status', viewId, repoRealpath, ...viewInput })
-      .then((result) => result as PageResult, callFailed)
-      .then((result) => recoverDecisions(repoRealpath, result));
+      .runPlugin({ pluginPath: path, verb: 'status', viewId, repoRealpath: repo, ...viewInput })
+      .then((result) => result as PageResult, callFailed);
 
   const cardViews = new Set(
     describe.contributions
@@ -225,11 +319,52 @@ export async function openPage(
   );
   const cards = Promise.allSettled(
     [...cardViews].map(async (viewId) => {
-      deps.statusCache.set({ pluginPath, viewId, repoRealpath }, await runView(viewId));
+      const result = await runView(viewId).then((card) => recoverDecisions(repo, card));
+      deps.statusCache.set({ pluginPath: path, viewId, repoRealpath: repo }, result);
     }),
   );
-  const [result] = await Promise.all([runView(page.view, pageInput), cards]);
+  const pageCall = runView(page.view, pageInput)
+    .then(cacheResult)
+    .then((result) => recoverDecisions(repo, result));
+  const [result] = await Promise.all([pageCall, cards]);
   return result;
+}
+
+const isTextRecord = (value: unknown): value is PageInput =>
+  isPlainRecord(value) && Object.values(value).every((item) => typeof item === 'string');
+
+/**
+ * The answer to `plugins:cachedPage`: the result `pageInputCache` holds for a
+ * page opened with this input, after the same `checkPageRequest` checks as
+ * `openPage`. It runs no plugin. It answers `{ entry: null }` when the request
+ * is not an object, when a check fails, when the input is empty, or when the
+ * cache holds nothing that still fits. When the plugin is not stored, enabled
+ * and approved, it drops that path's entries. When only the input fails and
+ * every input value is text, it asks the cache anyway, so an entry with a key
+ * the page no longer declares is dropped (ADR-0069 clause 9).
+ */
+export function cachedPage(deps: Pick<OpenPageDeps, 'listPlugins' | 'runner' | 'scannedRepos'>, request: unknown): PluginCachedPageResult {
+  const none: PluginCachedPageResult = { entry: null };
+  if (!isPlainRecord(request)) return none;
+  const { pluginPath, pageId, repoRealpath, input } = request;
+  const checked = checkPageRequest(deps, pluginPath, pageId, repoRealpath, input);
+  if (!checked.ok) {
+    if (checked.notEnabled !== undefined) pageInputCache.clearPluginPageInputs(checked.notEnabled);
+    const refused = checked.inputRefused;
+    if (refused !== undefined && typeof pluginPath === 'string' && isTextRecord(input)) {
+      pageInputCache.getCachedPageResult(
+        { pluginPath, viewId: refused.viewId, repoRealpath: refused.repo, input },
+        { hashes: refused.record.approvedHashes, enabled: refused.record.enabled, declaredInputs: refused.declaredInputs },
+      );
+    }
+    return none;
+  }
+  if (checked.input === null) return none;
+  const entry = pageInputCache.getCachedPageResult(
+    { pluginPath: checked.pluginPath, viewId: checked.page.view, repoRealpath: checked.repo, input: checked.input },
+    { hashes: checked.record.approvedHashes, enabled: checked.record.enabled, declaredInputs: declaredPageInputs(checked.page) },
+  );
+  return { entry: entry ?? null };
 }
 
 export const PLUGIN_PICKER_OPTIONS: OpenDialogOptions = { properties: ['openFile', 'openDirectory'] };
@@ -526,7 +661,10 @@ export function registerPluginIpc(deps: PluginIpcDeps): PluginIpc {
     const pluginPath = storedPath(value);
     if (pluginPath === null) return staleChange;
     const result = await registry.disable(pluginPath);
-    if (result.ok) deps.jobPoller?.onPluginDisabled(pluginPath);
+    if (result.ok) {
+      pageInputCache.clearPluginPageInputs(pluginPath);
+      deps.jobPoller?.onPluginDisabled(pluginPath);
+    }
     return result;
   });
 
@@ -534,7 +672,10 @@ export function registerPluginIpc(deps: PluginIpcDeps): PluginIpc {
     const pluginPath = storedPath(value);
     if (pluginPath === null) return staleChange;
     const result = await registry.remove(pluginPath);
-    if (result.ok) deps.jobPoller?.onPluginDisabled(pluginPath);
+    if (result.ok) {
+      pageInputCache.clearPluginPageInputs(pluginPath);
+      deps.jobPoller?.onPluginDisabled(pluginPath);
+    }
     return result;
   });
 
@@ -556,6 +697,7 @@ export function registerPluginIpc(deps: PluginIpcDeps): PluginIpc {
     (_event, pluginPath, pageId, repoRealpath, input): Promise<PluginRunResult<PluginStatus>> =>
       openPage(pageDeps, pluginPath, pageId, repoRealpath, input),
   );
+  ipcMain.handle(IPC_CHANNELS.pluginsCachedPage, (_event, request): PluginCachedPageResult => cachedPage(pageDeps, request));
 
   const jobEndDeps: JobEndCardViewsDeps = {
     listPlugins: deps.listPlugins,

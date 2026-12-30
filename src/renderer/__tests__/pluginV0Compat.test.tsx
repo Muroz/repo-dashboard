@@ -77,6 +77,7 @@ function makeApi({ records = [], contributions = [], jobs: heldJobs = [] }: ApiO
     remove: pending,
     openLink: pending,
     openPage: pending,
+    cachedPage: pending,
     contributions: async () => contributions,
     onCardResult: (listener) => {
       sendCard = listener;

@@ -146,12 +146,13 @@ describe('the settings update channel and the theme', () => {
 });
 
 describe('the plugin channels', () => {
-  it('registers all ten channels', async () => {
+  it('registers every plugins: channel', async () => {
     const app = await launch();
     const channels = [...app.handlers.keys()].filter((channel) => channel.startsWith('plugins:')).sort();
     expect(channels).toEqual(
       [
         'plugins:approve',
+        'plugins:cachedPage',
         'plugins:confirmWarning',
         'plugins:contributions',
         'plugins:disable',

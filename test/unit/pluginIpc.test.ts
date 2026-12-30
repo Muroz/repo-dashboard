@@ -42,9 +42,11 @@ import {
 import type { PluginRegistry } from '../../src/main/plugins/registry';
 import type { ScannedRepo } from '../../src/main/scannedRepos';
 import { createPool } from '../../src/main/scan/pool';
+import * as pageInputCache from '../../src/main/plugins/pageInputCache';
 import * as statusCache from '../../src/main/plugins/statusCache';
 import {
   IPC_CHANNELS,
+  type PageInputCacheEntry,
   type PluginDescribe,
   type PluginJobRecord,
   type PluginRecord,
@@ -264,6 +266,278 @@ describe('plugins:openPage', () => {
     await invoke(IPC_CHANNELS.pluginsOpenPage, '/p/lint', 'detail', '/repos/a');
     expect(statusCache.get({ pluginPath: '/p/lint', viewId: 'slow-view', repoRealpath: '/repos/a' })?.result).toEqual(PAGE_STATUS);
     statusCache.clear();
+  });
+});
+
+describe('pages opened with input and the real pageInputCache (ADR-0069 clauses 5, 9 and 10)', () => {
+  const HASHES = { command: 'c1', manifest: 'm1' };
+  const TASKS: PluginRecord = { path: '/p/tasks', kind: 'folder', enabled: true, approvedHashes: HASHES, protocolVersion: 1 };
+  const TASKS_DESCRIBE: PluginDescribe = {
+    contributions: [
+      { kind: 'repo.page', id: 'task', view: 'task-view', inputs: ['task', 'mode'] },
+      { kind: 'nav.page', id: 'find', view: 'find-view', inputs: ['q'] },
+      { kind: 'repo.card', id: 'slow', view: 'slow-view', statusOnRefresh: false },
+    ],
+  } as PluginDescribe;
+  const OK = { ok: true as const, value: { protocolVersion: 1 as const, primitives: [{ type: 'badge', label: 'Task t-1' }] } } as PageResultFixture;
+  type PageResultFixture = Awaited<ReturnType<OpenPageDeps['runner']['runPlugin']>>;
+  const ctx = { hashes: HASHES, enabled: true, declaredInputs: ['task', 'mode', 'q'] };
+  const taskArgs = (input: Record<string, string>) => ({ pluginPath: TASKS.path, viewId: 'task-view', repoRealpath: '/repos/a', input });
+
+  function pageSetup() {
+    const t = setup([{ ...TASKS }]);
+    t.runner.latestDescribe.mockReturnValue(TASKS_DESCRIBE);
+    t.runner.runPlugin.mockImplementation(async () => OK);
+    return t;
+  }
+
+  beforeEach(() => {
+    pageInputCache.__resetPageInputCache();
+    statusCache.clear();
+  });
+
+  afterEach(() => {
+    pageInputCache.__resetPageInputCache();
+    statusCache.clear();
+  });
+
+  describe('disable and remove', () => {
+    it.each([IPC_CHANNELS.pluginsDisable, IPC_CHANNELS.pluginsRemove])('%s clears the cached inputs of that plugin only', async (channel) => {
+      const { invoke } = pageSetup();
+      const entry = { result: OK as PageInputCacheEntry['result'], cachedAt: 1, hashes: HASHES, inputKeys: ['task'] };
+      pageInputCache.putCachedPageResult(TASKS.path, 'task-view', '/repos/a', { task: 't-1' }, entry);
+      pageInputCache.putCachedPageResult('/p/other', 'task-view', '/repos/a', { task: 't-1' }, entry);
+      await expect(invoke(channel, TASKS.path)).resolves.toEqual({ ok: true });
+      expect(pageInputCache.getCachedPageResult(taskArgs({ task: 't-1' }), ctx)).toBeUndefined();
+      expect(pageInputCache.getCachedPageResult({ ...taskArgs({ task: 't-1' }), pluginPath: '/p/other' }, ctx)).toEqual(entry);
+    });
+
+    it.each([
+      [IPC_CHANNELS.pluginsDisable, 'disable'],
+      [IPC_CHANNELS.pluginsRemove, 'remove'],
+    ] as const)('%s keeps the cached inputs when the registry refuses', async (channel, call) => {
+      const { invoke, registry } = pageSetup();
+      registry[call].mockResolvedValueOnce({ ok: false, error: 'STALE', message: 'gone' } as never);
+      const entry = { result: OK as PageInputCacheEntry['result'], cachedAt: 1, hashes: HASHES, inputKeys: ['task'] };
+      pageInputCache.putCachedPageResult(TASKS.path, 'task-view', '/repos/a', { task: 't-1' }, entry);
+      await invoke(channel, TASKS.path);
+      expect(pageInputCache.getCachedPageResult(taskArgs({ task: 't-1' }), ctx)).toEqual(entry);
+    });
+  });
+
+  describe('plugins:openPage', () => {
+    it('puts an ok repo.page result with the time in ms, the stored hashes and the input keys', async () => {
+      const { invoke, runner } = pageSetup();
+      const before = Date.now();
+      await expect(invoke(IPC_CHANNELS.pluginsOpenPage, TASKS.path, 'task', '/repos/a', { task: 't-1', mode: 'x' })).resolves.toEqual(OK);
+      const after = Date.now();
+      const cached = pageInputCache.getCachedPageResult(taskArgs({ mode: 'x', task: 't-1' }), ctx);
+      expect(cached).toEqual({ result: OK, cachedAt: expect.any(Number), hashes: HASHES, inputKeys: ['task', 'mode'] });
+      expect(cached!.cachedAt).toBeGreaterThanOrEqual(before);
+      expect(cached!.cachedAt).toBeLessThanOrEqual(after);
+      // The card view ran with no input and went only to statusCache.
+      expect(runner.runPlugin).toHaveBeenCalledTimes(2);
+      expect(pageInputCache.getCachedPageResult({ ...taskArgs({ task: 't-1', mode: 'x' }), viewId: 'slow-view' }, ctx)).toBeUndefined();
+      expect(statusCache.get({ pluginPath: TASKS.path, viewId: 'slow-view', repoRealpath: '/repos/a' })?.result).toEqual(OK);
+    });
+
+    it('puts an ok nav.page result under no repo', async () => {
+      const { invoke } = pageSetup();
+      await invoke(IPC_CHANNELS.pluginsOpenPage, TASKS.path, 'find', undefined, { q: 'bug' });
+      expect(pageInputCache.getCachedPageResult({ pluginPath: TASKS.path, viewId: 'find-view', repoRealpath: null, input: { q: 'bug' } }, ctx)).toMatchObject({
+        result: OK,
+        inputKeys: ['q'],
+      });
+    });
+
+    it.each([
+      ['an error result', { ok: false, kind: 'TIMEOUT', message: 'slow', stderr: '' }],
+      ['a STALE result', { ok: false, kind: 'STALE', message: 'gone', stderr: '' }],
+      ['a NEEDS_REVIEW result', { ok: false, kind: 'NEEDS_REVIEW', message: 'hashes', stderr: '' }],
+    ] as const)('puts nothing for %s', async (_, failure) => {
+      const { invoke, runner } = pageSetup();
+      runner.runPlugin.mockImplementation(async () => failure);
+      await expect(invoke(IPC_CHANNELS.pluginsOpenPage, TASKS.path, 'task', '/repos/a', { task: 't-1' })).resolves.toEqual(failure);
+      expect(pageInputCache.getCachedPageResult(taskArgs({ task: 't-1' }), ctx)).toBeUndefined();
+    });
+
+    it('puts nothing when the runner rejects', async () => {
+      const { invoke, runner } = pageSetup();
+      runner.runPlugin.mockRejectedValue(new Error('bug'));
+      await expect(invoke(IPC_CHANNELS.pluginsOpenPage, TASKS.path, 'task', '/repos/a', { task: 't-1' })).resolves.toMatchObject({ ok: false, kind: 'SPAWN' });
+      expect(pageInputCache.getCachedPageResult(taskArgs({ task: 't-1' }), ctx)).toBeUndefined();
+    });
+
+    it.each([
+      ['empty input', {}],
+      ['no input', undefined],
+    ])('puts nothing for %s', async (_, input) => {
+      const { invoke } = pageSetup();
+      await expect(invoke(IPC_CHANNELS.pluginsOpenPage, TASKS.path, 'task', '/repos/a', input)).resolves.toEqual(OK);
+      expect(pageInputCache.getCachedPageResult(taskArgs({}), ctx)).toBeUndefined();
+    });
+
+    it.each([
+      ['disabled', (record: PluginRecord) => ({ ...record, enabled: false })],
+      ['approved at other hashes', (record: PluginRecord) => ({ ...record, approvedHashes: { command: 'c2', manifest: 'm1' } })],
+      ['left with no approved hashes', (record: PluginRecord) => ({ ...record, approvedHashes: null })],
+    ])('puts nothing when the plugin is %s while the call runs', async (_, change) => {
+      const t = pageSetup();
+      t.runner.runPlugin.mockImplementation(async (call) => {
+        if ('viewId' in call && call.viewId === 'task-view') t.plugins[0] = change(t.plugins[0]!);
+        return OK;
+      });
+      await expect(t.invoke(IPC_CHANNELS.pluginsOpenPage, TASKS.path, 'task', '/repos/a', { task: 't-1' })).resolves.toEqual(OK);
+      // Asked with the hashes of the open, so only a missing put explains `undefined`.
+      expect(pageInputCache.getCachedPageResult(taskArgs({ task: 't-1' }), ctx)).toBeUndefined();
+    });
+
+    it('puts nothing when the plugin is removed while the call runs', async () => {
+      const t = pageSetup();
+      t.runner.runPlugin.mockImplementation(async () => {
+        t.plugins.length = 0;
+        return OK;
+      });
+      await t.invoke(IPC_CHANNELS.pluginsOpenPage, TASKS.path, 'task', '/repos/a', { task: 't-1' });
+      expect(pageInputCache.getCachedPageResult(taskArgs({ task: 't-1' }), ctx)).toBeUndefined();
+    });
+  });
+
+  describe('plugins:cachedPage', () => {
+    async function cachedSetup() {
+      const t = pageSetup();
+      await t.invoke(IPC_CHANNELS.pluginsOpenPage, TASKS.path, 'task', '/repos/a', { task: 't-1', mode: 'x' });
+      t.runner.runPlugin.mockClear();
+      const ask = async (request: unknown) => t.invoke(IPC_CHANNELS.pluginsCachedPage, request);
+      const request = { pluginPath: TASKS.path, pageId: 'task', repoRealpath: '/repos/a', input: { mode: 'x', task: 't-1' } };
+      return { ...t, ask, request };
+    }
+
+    it('returns the cached entry when every check passes, and spawns nothing', async () => {
+      const { ask, request, runner } = await cachedSetup();
+      await expect(ask(request)).resolves.toEqual({
+        entry: { result: OK, cachedAt: expect.any(Number), hashes: HASHES, inputKeys: ['task', 'mode'] },
+      });
+      expect(runner.runPlugin).not.toHaveBeenCalled();
+    });
+
+    it('returns a nav.page entry for a request with no repo', async () => {
+      const t = pageSetup();
+      await t.invoke(IPC_CHANNELS.pluginsOpenPage, TASKS.path, 'find', undefined, { q: 'bug' });
+      t.runner.runPlugin.mockClear();
+      expect(t.invoke(IPC_CHANNELS.pluginsCachedPage, { pluginPath: TASKS.path, pageId: 'find', input: { q: 'bug' } })).toMatchObject({
+        entry: { result: OK, inputKeys: ['q'] },
+      });
+      expect(t.runner.runPlugin).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a request that is not an object', () => 'nope'],
+      ['a request with no plugin path', (r: Record<string, unknown>) => ({ ...r, pluginPath: 7 })],
+      ['a request with a non-string page id', (r: Record<string, unknown>) => ({ ...r, pageId: ['task'] })],
+      ['a request with a non-string repo', (r: Record<string, unknown>) => ({ ...r, repoRealpath: ['/repos/a'] })],
+      ['a plugin that is not stored', (r: Record<string, unknown>) => ({ ...r, pluginPath: '/p/ghost' })],
+      ['a page the describe does not declare', (r: Record<string, unknown>) => ({ ...r, pageId: 'gone' })],
+      ['a card id in place of a page id', (r: Record<string, unknown>) => ({ ...r, pageId: 'slow' })],
+      ['a repo not in the latest scan', (r: Record<string, unknown>) => ({ ...r, repoRealpath: '/repos/b' })],
+      ['a repo.page with no repo', (r: Record<string, unknown>) => ({ ...r, repoRealpath: undefined })],
+      ['a key the page does not declare', (r: Record<string, unknown>) => ({ ...r, input: { task: 't-1', mode: 'x', other: 'y' } })],
+      ['a non-string input value', (r: Record<string, unknown>) => ({ ...r, input: { task: 1, mode: 'x' } })],
+      ['an input that is an array', (r: Record<string, unknown>) => ({ ...r, input: ['t-1', 'x'] })],
+      ['an input that is a string', (r: Record<string, unknown>) => ({ ...r, input: 't-1' })],
+      ['a value past the length limit', (r: Record<string, unknown>) => ({ ...r, input: { task: 'x'.repeat(201), mode: 'x' } })],
+      ['an input of another value', (r: Record<string, unknown>) => ({ ...r, input: { task: 't-2', mode: 'x' } })],
+      ['empty input', (r: Record<string, unknown>) => ({ ...r, input: {} })],
+    ])('returns no entry for %s, and spawns nothing', async (_, change) => {
+      const { ask, request, runner } = await cachedSetup();
+      await expect(ask(change(request))).resolves.toEqual({ entry: null });
+      expect(runner.runPlugin).not.toHaveBeenCalled();
+      // A refused request leaves the entry of the real request alone.
+      await expect(ask(request)).resolves.toMatchObject({ entry: { result: OK } });
+    });
+
+    it('returns no entry for a nav.page asked with a repo, and spawns nothing', async () => {
+      const t = pageSetup();
+      await t.invoke(IPC_CHANNELS.pluginsOpenPage, TASKS.path, 'find', undefined, { q: 'bug' });
+      t.runner.runPlugin.mockClear();
+      const request = { pluginPath: TASKS.path, pageId: 'find', input: { q: 'bug' } };
+      const ask = async (r: unknown) => t.invoke(IPC_CHANNELS.pluginsCachedPage, r);
+      await expect(ask({ ...request, repoRealpath: '/repos/a' })).resolves.toEqual({ entry: null });
+      expect(t.runner.runPlugin).not.toHaveBeenCalled();
+      await expect(ask(request)).resolves.toMatchObject({ entry: { result: OK } });
+    });
+
+    it.each([
+      ['the plugin has no describe this session', (t: Awaited<ReturnType<typeof cachedSetup>>) => t.runner.latestDescribe.mockReturnValue(null)],
+      [
+        'the plugin is stored as version 0',
+        (t: Awaited<ReturnType<typeof cachedSetup>>) => {
+          t.plugins[0] = { ...t.plugins[0]!, protocolVersion: 0 };
+        },
+      ],
+    ])('returns no entry when %s, spawns nothing, and keeps the entry', async (_, change) => {
+      const t = await cachedSetup();
+      change(t);
+      await expect(t.ask(t.request)).resolves.toEqual({ entry: null });
+      expect(t.runner.runPlugin).not.toHaveBeenCalled();
+      t.plugins[0] = { ...TASKS };
+      t.runner.latestDescribe.mockReturnValue(TASKS_DESCRIBE);
+      await expect(t.ask(t.request)).resolves.toMatchObject({ entry: { result: OK } });
+    });
+
+    it('returns no entry, and drops it, when the plugin has no approved hashes', async () => {
+      const { ask, request, plugins, runner } = await cachedSetup();
+      plugins[0] = { ...plugins[0]!, approvedHashes: null };
+      await expect(ask(request)).resolves.toEqual({ entry: null });
+      plugins[0] = { ...plugins[0]!, approvedHashes: HASHES };
+      await expect(ask(request)).resolves.toEqual({ entry: null });
+      expect(runner.runPlugin).not.toHaveBeenCalled();
+    });
+
+    it('returns no entry, and drops it, when the plugin is no longer enabled', async () => {
+      const { ask, request, plugins, runner } = await cachedSetup();
+      plugins[0] = { ...plugins[0]!, enabled: false };
+      await expect(ask(request)).resolves.toEqual({ entry: null });
+      plugins[0] = { ...plugins[0]!, enabled: true };
+      await expect(ask(request)).resolves.toEqual({ entry: null });
+      expect(runner.runPlugin).not.toHaveBeenCalled();
+    });
+
+    it('returns no entry, and drops it, when the stored hashes changed', async () => {
+      const { ask, request, plugins, runner } = await cachedSetup();
+      plugins[0] = { ...plugins[0]!, approvedHashes: { command: 'c2', manifest: 'm1' } };
+      await expect(ask(request)).resolves.toEqual({ entry: null });
+      plugins[0] = { ...plugins[0]!, approvedHashes: HASHES };
+      await expect(ask(request)).resolves.toEqual({ entry: null });
+      expect(runner.runPlugin).not.toHaveBeenCalled();
+    });
+
+    it('returns no entry, and drops it, when the page no longer declares a key of the cached input', async () => {
+      const { ask, request, runner } = await cachedSetup();
+      const withoutMode = {
+        contributions: TASKS_DESCRIBE.contributions.map((page) => (page.id === 'task' ? { ...page, inputs: ['task'] } : page)),
+      } as PluginDescribe;
+      runner.latestDescribe.mockReturnValue(withoutMode);
+      await expect(ask(request)).resolves.toEqual({ entry: null });
+      runner.latestDescribe.mockReturnValue(TASKS_DESCRIBE);
+      await expect(ask(request)).resolves.toEqual({ entry: null });
+      expect(runner.runPlugin).not.toHaveBeenCalled();
+    });
+
+    it('the preload exposes cachedPage, which sends plugins:cachedPage with a copy of the request and returns the reply', async () => {
+      // A fresh import, so the preload calls exposeInMainWorld after the
+      // `beforeEach` cleared the mocks, and again for the next test that loads it.
+      vi.resetModules();
+      await import('../../src/preload/preload');
+      vi.resetModules();
+      const [, api] = electron.exposeInMainWorld.mock.calls.at(-1) as [string, RepoDashboardApi];
+      electron.invoke.mockResolvedValueOnce({ entry: null });
+      const request = { pluginPath: TASKS.path, pageId: 'task', repoRealpath: '/repos/a', input: { task: 't-1' }, extra: 'dropped' };
+      await expect(api.plugins.cachedPage(request)).resolves.toEqual({ entry: null });
+      expect(electron.invoke.mock.calls).toEqual([
+        ['plugins:cachedPage', { pluginPath: TASKS.path, pageId: 'task', repoRealpath: '/repos/a', input: { task: 't-1' } }],
+      ]);
+    });
   });
 });
 

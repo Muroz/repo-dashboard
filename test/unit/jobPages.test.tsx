@@ -762,6 +762,7 @@ describe('App job entry points', () => {
     remove: pending,
     openLink: pending,
     openPage: pending,
+    cachedPage: pending,
     contributions: pending,
     onCardResult: () => () => {},
   };

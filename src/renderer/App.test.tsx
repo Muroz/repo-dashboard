@@ -67,6 +67,7 @@ const basePlugins: PluginsApi = {
   remove: pending,
   openLink: pending,
   openPage: pending,
+  cachedPage: pending,
   contributions: pending,
   onCardResult: () => () => {},
 };
