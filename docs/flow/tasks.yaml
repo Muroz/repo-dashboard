@@ -9818,7 +9818,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-176
-    status: todo
+    status: done
     title: e2e case for select mode, Move to group, New group, the section menu and Undo
     description: Add `e2e/groups.spec.ts`, which drives the group features only with
       page clicks on the offline fixture repos. It checks select mode, a bulk
