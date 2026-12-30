@@ -10594,7 +10594,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-191
-    status: todo
+    status: done
     title: Check page input again in pluginIpc.ts before spawn and pass it to status
       as one --input argument
     description: Add `PageInput` and `PageTarget` to `src/shared/pluginViews.ts`.

@@ -28,6 +28,7 @@ import {
   type PluginStatus,
   type ProtocolVersion,
 } from '../../shared/types';
+import type { PageInput } from '../../shared/pluginViews';
 import { recordSpawn } from '../e2eLog';
 import { pluginProtocolVersion, type SettingsStore } from '../persistence/settingsStore';
 import type { ScannedRepos } from '../scannedRepos';
@@ -51,7 +52,19 @@ export type { PluginDescribe, PluginStatus };
 
 export type RunPluginRequest =
   | { pluginPath: string; verb: 'describe' }
-  | { pluginPath: string; verb: 'status'; viewId: string; repoRealpath?: string };
+  | {
+      pluginPath: string;
+      verb: 'status';
+      viewId: string;
+      repoRealpath?: string;
+      /**
+       * Page input that `openPage` in `pluginIpc.ts` has checked against the
+       * latest describe (ADR-0066 clause 8). No other caller sets it (ADR-0067
+       * clause 4). The runner passes it only to a version 1 plugin, and only
+       * when it has a key.
+       */
+      input?: PageInput;
+    };
 
 export interface PluginRunnerDeps {
   getStore(): Pick<SettingsStore, 'get' | 'updatePlugin'>;
@@ -187,7 +200,7 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
     if (request.verb === 'describe') return runDescribe(record, commandPath);
     if (request.verb !== 'status') return fail('STALE', 'Unknown verb.');
 
-    const { viewId, repoRealpath } = request;
+    const { viewId, repoRealpath, input } = request;
     // A request that arrives over IPC may break its type. A missing viewId
     // would otherwise match a contribution that declares no view.
     if (typeof viewId !== 'string') return fail('STALE', 'The request names no view.');
@@ -209,12 +222,21 @@ export function createPluginRunner(deps: PluginRunnerDeps): PluginRunner {
     }
 
     // `--repo` and the realpath stay two argv elements, so no part of the
-    // path can be read as another option.
-    const args = ['status', '--view', viewId, ...(repoRealpath === undefined ? [] : ['--repo', repoRealpath])];
+    // path can be read as another option. The input JSON is one element too,
+    // so its hostile values reach the plugin only as data (ADR-0067 clause 7).
+    // Version 0 has no `--input` (ADR-0067 clause 3).
+    const version = pluginProtocolVersion(record);
+    const withInput = version === 1 && input !== undefined && Object.keys(input).length > 0;
+    const args = [
+      'status',
+      '--view',
+      viewId,
+      ...(repoRealpath === undefined ? [] : ['--repo', repoRealpath]),
+      ...(withInput ? ['--input', JSON.stringify(input)] : []),
+    ];
     const env = pluginSettingsEnv(describe, record);
     const output = await spawnJson(commandPath, args, env);
     if (!output.ok) return output;
-    const version = pluginProtocolVersion(record);
     const kinds = new Set(describe.contributions.filter((contribution) => contribution.view === viewId).map((c) => c.kind));
     const result = validated<PluginStatus>(output, statusSchemaName(version, kinds), version);
     if (!result.ok) return result;

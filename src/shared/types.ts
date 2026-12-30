@@ -1,6 +1,7 @@
 // Types shared by the main process, the preload and the renderer.
 
 import type { ProtocolVersion } from '../../protocol/validate.mjs';
+import type { PageInput } from './pluginViews';
 
 export type { ProtocolVersion };
 
@@ -965,10 +966,13 @@ export interface PluginsApi {
    * Runs the view of a plugin page. Pass `repoRealpath` for a `repo.page` and
    * leave it out for a `nav.page`. Main returns `STALE` and runs nothing when
    * the plugin, the page id in its latest `describe` or the repo in the latest
-   * scan no longer matches (ADR-0049 clause 14). Treat an error's `message` and
-   * `stderr` as hostile plain text (ADR-0047 clause 18).
+   * scan no longer matches (ADR-0049 clause 14). `input` is a page target's
+   * input as plugin output gave it. Main checks it again against the page's
+   * declared `inputs` and returns `STALE` when it no longer fits (ADR-0066
+   * clause 8). Treat an error's `message` and `stderr` as hostile plain text
+   * (ADR-0047 clause 18).
    */
-  openPage(path: string, pageId: string, repoRealpath?: string): Promise<PluginRunResult<PluginStatus>>;
+  openPage(path: string, pageId: string, repoRealpath?: string, input?: PageInput): Promise<PluginRunResult<PluginStatus>>;
   /**
    * The contributions of each enabled, approved plugin, in stored order, from
    * a `describe` main validated. Main runs no plugin for this call. If main
@@ -1352,8 +1356,9 @@ export const IPC_CHANNELS = {
   /** Renderer to main, invoke. Takes a URL from a plugin document; resolves to a `PluginOpenLinkResult`. */
   pluginsOpenLink: 'plugins:openLink',
   /**
-   * Renderer to main, invoke. Takes a plugin path, a page id and, for a
-   * `repo.page`, a repo realpath; resolves to a `PluginRunResult<PluginStatus>`.
+   * Renderer to main, invoke. Takes a plugin path, a page id, for a
+   * `repo.page` a repo realpath, and an optional `PageInput`; resolves to a
+   * `PluginRunResult<PluginStatus>`.
    */
   pluginsOpenPage: 'plugins:openPage',
   /** Renderer to main, invoke. Takes nothing; resolves to a `PluginContributions[]`. */

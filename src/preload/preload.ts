@@ -217,8 +217,8 @@ const api: RepoDashboardApi = {
     openLink(url) {
       return ipcRenderer.invoke(IPC_CHANNELS.pluginsOpenLink, url);
     },
-    openPage(path, pageId, repoRealpath) {
-      return ipcRenderer.invoke(IPC_CHANNELS.pluginsOpenPage, path, pageId, repoRealpath);
+    openPage(path, pageId, repoRealpath, input) {
+      return ipcRenderer.invoke(IPC_CHANNELS.pluginsOpenPage, path, pageId, repoRealpath, input);
     },
     contributions() {
       return ipcRenderer.invoke(IPC_CHANNELS.pluginsContributions);

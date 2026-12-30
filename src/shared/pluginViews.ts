@@ -108,3 +108,13 @@ export interface ThreadPrimitive {
  * `PluginDecision` in `types.ts`), `progress` and `thread`.
  */
 export type JobPrimitive = PluginDecision | ProgressPrimitive | ThreadPrimitive;
+
+/**
+ * The `input` of a version 1 page target: string values keyed by the page's
+ * declared `inputs` (ADR-0066). The key and length limits live only in
+ * `protocol/schemas/v1/pageInput.schema.json`.
+ */
+export type PageInput = Record<string, string>;
+
+/** A page target as a version 1 action or list item gives it. */
+export type PageTarget = { page: string; input?: PageInput };

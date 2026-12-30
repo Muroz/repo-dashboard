@@ -326,6 +326,11 @@ process.stdout.write(args[0] === 'describe' ? ${JSON.stringify(JSON.stringify(de
       ['status', '--view', 'summary', '--repo', repo],
       ['status', '--view', 'detail-view', '--repo', repo],
     ]);
+
+    // The handler passes its fourth argument on as page input, which a
+    // version 0 plugin never takes.
+    await expect(openPage(plugin.file, 'detail', repo, { task: 't-1' })).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(plugin.calls()).toHaveLength(3);
   });
 
   it('answers plugins:contributions asked right after scan:start from the describe that scan runs, and starts none itself', async () => {

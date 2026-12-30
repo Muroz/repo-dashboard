@@ -394,12 +394,22 @@ describe('preload plugins bridge', () => {
     {
       method: 'openPage for a repo.page',
       call: () => api.plugins.openPage('/p/lint', 'detail', '/repos/a'),
-      args: ['plugins:openPage', '/p/lint', 'detail', '/repos/a'],
+      args: ['plugins:openPage', '/p/lint', 'detail', '/repos/a', undefined],
     },
     {
       method: 'openPage for a nav.page',
       call: () => api.plugins.openPage('/p/lint', 'home'),
-      args: ['plugins:openPage', '/p/lint', 'home', undefined],
+      args: ['plugins:openPage', '/p/lint', 'home', undefined, undefined],
+    },
+    {
+      method: 'openPage for a repo.page with input',
+      call: () => api.plugins.openPage('/p/lint', 'task', '/repos/a', { task: 't-1' }),
+      args: ['plugins:openPage', '/p/lint', 'task', '/repos/a', { task: 't-1' }],
+    },
+    {
+      method: 'openPage for a nav.page with input',
+      call: () => api.plugins.openPage('/p/lint', 'all-tasks', undefined, { task: 't-1' }),
+      args: ['plugins:openPage', '/p/lint', 'all-tasks', undefined, { task: 't-1' }],
     },
     { method: 'contributions', call: () => api.plugins.contributions(), args: ['plugins:contributions'] },
   ])('$method invokes $args.0 and returns what main resolves', async ({ call, args }) => {

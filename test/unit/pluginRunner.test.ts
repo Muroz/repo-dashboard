@@ -19,6 +19,8 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { createValidator, loadSchemas } from '../../protocol/validate.mjs';
 import { hashPluginFiles, MANIFEST_FILE, MANIFEST_MAX_BYTES } from '../../src/main/plugins/pluginHash';
 import { openPage, type OpenPageDeps } from '../../src/main/plugins/pluginIpc';
+import { runCardViewsForPlugin } from '../../src/main/scan/orchestrator';
+import { createPool } from '../../src/main/scan/pool';
 import * as statusCache from '../../src/main/plugins/statusCache';
 import { PROTOCOL_SCHEMAS, PROTOCOL_SCHEMAS_V1 } from '../../src/main/plugins/protocolSchemas';
 import {
@@ -1190,6 +1192,223 @@ describe('openPage', () => {
     const failed = { ok: false, kind: 'SPAWN', message: 'The plugin call failed: bug', stderr: '' };
     await expect(openPage(deps, stub.file, pageId, withRepo ? repo : undefined)).resolves.toEqual(failed);
     if (withRepo) expect(cached(stub.file, 'slow-a', repo)?.result).toEqual(failed);
+  });
+});
+
+describe('openPage with input (ADR-0066 clauses 7 and 8, ADR-0067)', () => {
+  const WIDE = Array.from({ length: 9 }, (_, index) => `k${index}`);
+  const INPUT_DESCRIBE = {
+    ...DESCRIBE,
+    protocolVersion: 1,
+    contributions: [
+      { kind: 'repo.card', id: 'card', title: 'Card', view: 'summary' },
+      { kind: 'repo.card', id: 'slow', title: 'Slow', view: 'slow', statusOnRefresh: false },
+      { kind: 'repo.page', id: 'task', title: 'Task', view: 'task-view', inputs: ['task', 'repo'] },
+      { kind: 'repo.page', id: 'wide', title: 'Wide', view: 'wide-view', inputs: WIDE },
+      { kind: 'repo.page', id: 'plain', title: 'Plain', view: 'plain-view' },
+      { kind: 'nav.page', id: 'all-tasks', title: 'All tasks', view: 'all-view', inputs: ['task'] },
+    ],
+  };
+  const STATUS_V1 = { ...STATUS, protocolVersion: 1 };
+  const V0_DESCRIBE = {
+    ...DESCRIBE,
+    contributions: [...DESCRIBE.contributions, { kind: 'nav.page', id: 'home', title: 'Home', view: 'home-view' }],
+  };
+
+  /** A stored, enabled plugin at `version` whose describe has run, and a scan that found one repo. */
+  async function inputSetup(version: 0 | 1 = 1) {
+    const stub = stubIn(version === 1 ? { describe: INPUT_DESCRIBE, status: STATUS_V1 } : { describe: V0_DESCRIBE });
+    const repo = tempDir();
+    const record = await approved(stub.file);
+    const { runner, store } = runnerFor([version === 1 ? { ...record, protocolVersion: 1 } : record], scanOf(repo));
+    await expect(runner.runPlugin({ pluginPath: stub.file, verb: 'describe' })).resolves.toMatchObject({ ok: true });
+    spawnSpy.mockClear();
+    const runPlugin = vi.spyOn(runner, 'runPlugin');
+    const deps: OpenPageDeps = { listPlugins: () => store.state.plugins, runner, scannedRepos: scanOf(repo), statusCache };
+    return { stub, repo, store, runner, runPlugin, deps };
+  }
+
+  const argvOf = (viewId: string): string[] | undefined =>
+    spawnSpy.mock.calls.map((call) => call[1] as string[]).find((argv) => argv[2] === viewId);
+
+  beforeEach(() => {
+    statusCache.clear();
+  });
+
+  afterEach(() => {
+    statusCache.clear();
+  });
+
+  it('passes accepted input to a repo.page as --input and its JSON after --repo, and none to the card views', async () => {
+    const { stub, repo, runPlugin, deps } = await inputSetup();
+    const input = { task: 't-1', repo: 'r' };
+    await expect(openPage(deps, stub.file, 'task', repo, input)).resolves.toEqual({ ok: true, value: STATUS_V1 });
+    expect(argvOf('task-view')).toEqual(['status', '--view', 'task-view', '--repo', repo, '--input', JSON.stringify(input)]);
+    expect(argvOf('slow')).toEqual(['status', '--view', 'slow', '--repo', repo]);
+    // The runner gets a copy that main checked, not the object the request held.
+    const pageCall = runPlugin.mock.calls.find(([request]) => request.verb === 'status' && request.viewId === 'task-view');
+    const sent = (pageCall?.[0] as { input?: unknown }).input;
+    expect(sent).toEqual(input);
+    expect(sent).not.toBe(input);
+  });
+
+  it('passes accepted input to a nav.page with no --repo pair', async () => {
+    const { stub, deps } = await inputSetup();
+    await expect(openPage(deps, stub.file, 'all-tasks', undefined, { task: 't-1' })).resolves.toEqual({ ok: true, value: STATUS_V1 });
+    expect(spawnSpy.mock.calls.map((call) => call[1])).toEqual([['status', '--view', 'all-view', '--input', '{"task":"t-1"}']]);
+  });
+
+  it('accepts an input object with a null prototype', async () => {
+    const { stub, repo, deps } = await inputSetup();
+    const input = Object.assign(Object.create(null) as Record<string, string>, { task: 't-1' });
+    await expect(openPage(deps, stub.file, 'task', repo, input)).resolves.toMatchObject({ ok: true });
+    expect(argvOf('task-view')).toEqual(['status', '--view', 'task-view', '--repo', repo, '--input', '{"task":"t-1"}']);
+  });
+
+  it.each([
+    ['no input', undefined],
+    ['an empty input object', {}],
+  ])('passes no --input element for %s', async (_case, input) => {
+    const { stub, repo, runPlugin, deps } = await inputSetup();
+    await expect(openPage(deps, stub.file, 'task', repo, input)).resolves.toEqual({ ok: true, value: STATUS_V1 });
+    await expect(openPage(deps, stub.file, 'all-tasks', undefined, input)).resolves.toEqual({ ok: true, value: STATUS_V1 });
+    expect(argvOf('task-view')).toEqual(['status', '--view', 'task-view', '--repo', repo]);
+    expect(argvOf('all-view')).toEqual(['status', '--view', 'all-view']);
+    expect(runPlugin.mock.calls.every(([request]) => !('input' in request))).toBe(true);
+  });
+
+  it('opens a page with only some of its declared keys, and returns the plugin output with nothing added', async () => {
+    const { stub, repo, deps } = await inputSetup();
+    await expect(openPage(deps, stub.file, 'task', repo, { task: 't-1' })).resolves.toEqual({ ok: true, value: STATUS_V1 });
+    expect(argvOf('task-view')).toEqual(['status', '--view', 'task-view', '--repo', repo, '--input', '{"task":"t-1"}']);
+  });
+
+  class Boxed {
+    task = 't-1';
+  }
+
+  it.each([
+    ['a string', 'task', 'task=t-1'],
+    ['null', 'task', null],
+    ['a number', 'task', 5],
+    ['an array', 'task', ['t-1']],
+    ['an object with a class prototype', 'task', new Boxed()],
+    ['a non-string value', 'task', { task: 1 }],
+    ['an undeclared key', 'task', { task: 't-1', env: 'prod' }],
+    ['a key outside the id pattern', 'task', { 'Bad key': 't-1' }],
+    ['a key on a page that declares no inputs', 'plain', { task: 't-1' }],
+    ['a 201-character value', 'task', { task: 'x'.repeat(201) }],
+    ['9 declared keys', 'wide', Object.fromEntries(WIDE.map((key) => [key, 'v']))],
+  ])('returns STALE and spawns nothing for input that is %s', async (_case, pageId, input) => {
+    const { stub, repo, runPlugin, deps } = await inputSetup();
+    await expect(openPage(deps, stub.file, pageId, repo, input)).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(runPlugin).not.toHaveBeenCalled();
+    expect(spawnSpy).not.toHaveBeenCalled();
+    expect(statusCache.get({ pluginPath: stub.file, viewId: 'slow', repoRealpath: repo })).toBeUndefined();
+  });
+
+  it.each([
+    ['a string', 1, 'all-tasks', 'task=t-1'],
+    ['null', 1, 'all-tasks', null],
+    ['an array', 1, 'all-tasks', ['t-1']],
+    ['a non-string value', 1, 'all-tasks', { task: 1 }],
+    ['an undeclared key', 1, 'all-tasks', { task: 't-1', env: 'prod' }],
+    ['a 201-character value', 1, 'all-tasks', { task: 'x'.repeat(201) }],
+    ['non-empty input to a version 0 plugin', 0, 'home', { task: 't-1' }],
+  ] as const)('returns STALE and spawns nothing for nav.page input that is %s', async (_case, version, pageId, input) => {
+    const { stub, runPlugin, deps } = await inputSetup(version);
+    await expect(openPage(deps, stub.file, pageId, undefined, input)).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(runPlugin).not.toHaveBeenCalled();
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a declared key on a version 1 plugin', 1, 'all-tasks', { task: 't-1' }, ['status', '--view', 'all-view', '--input', '{"task":"t-1"}']],
+    ['a 200-character value', 1, 'all-tasks', { task: 'x'.repeat(200) }, ['status', '--view', 'all-view', '--input', JSON.stringify({ task: 'x'.repeat(200) })]],
+    ['an empty input to a version 0 plugin', 0, 'home', {}, ['status', '--view', 'home-view']],
+  ] as const)('still opens a nav.page with %s', async (_case, version, pageId, input, argv) => {
+    const { stub, deps } = await inputSetup(version);
+    await expect(openPage(deps, stub.file, pageId, undefined, input)).resolves.toMatchObject({ ok: true });
+    expect(spawnSpy.mock.calls.map((call) => call[1])).toEqual([argv]);
+  });
+
+  it('accepts a 200-character value and 8 declared keys, the most the schema allows', async () => {
+    const { stub, repo, deps } = await inputSetup();
+    await expect(openPage(deps, stub.file, 'task', repo, { task: 'x'.repeat(200) })).resolves.toMatchObject({ ok: true });
+    const eight = Object.fromEntries(WIDE.slice(0, 8).map((key) => [key, 'v']));
+    await expect(openPage(deps, stub.file, 'wide', repo, eight)).resolves.toMatchObject({ ok: true });
+    expect(argvOf('wide-view')).toEqual(['status', '--view', 'wide-view', '--repo', repo, '--input', JSON.stringify(eight)]);
+  });
+
+  it('returns STALE and spawns nothing when the plugin, page or repo no longer matches', async () => {
+    const { stub, repo, store, runner, runPlugin, deps } = await inputSetup();
+    const input = { task: 't-1' };
+    // The page id is no longer declared.
+    await expect(openPage(deps, stub.file, 'gone', repo, input)).resolves.toMatchObject({ kind: 'STALE' });
+    // The repo left the latest scan.
+    const later = scanOf();
+    await expect(openPage({ ...deps, scannedRepos: later }, stub.file, 'task', repo, input)).resolves.toMatchObject({ kind: 'STALE' });
+    // A newer describe no longer declares the key.
+    const newer = {
+      ...INPUT_DESCRIBE,
+      contributions: INPUT_DESCRIBE.contributions.map((c) => (c.id === 'task' ? { ...c, inputs: ['repo'] } : c)),
+    };
+    const newerRunner: OpenPageDeps['runner'] = { runPlugin: (request) => runner.runPlugin(request), latestDescribe: () => newer };
+    await expect(openPage({ ...deps, runner: newerRunner }, stub.file, 'task', repo, input)).resolves.toMatchObject({ kind: 'STALE' });
+    // The plugin is no longer stored.
+    store.state.plugins = [];
+    await expect(openPage(deps, stub.file, 'task', repo, input)).resolves.toMatchObject({ kind: 'STALE' });
+    expect(runPlugin).not.toHaveBeenCalled();
+    expect(spawnSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns STALE for any non-empty input to a version 0 plugin, and still opens its page with none', async () => {
+    const { stub, repo, runPlugin, deps } = await inputSetup(0);
+    await expect(openPage(deps, stub.file, 'detail', repo, { task: 't-1' })).resolves.toMatchObject({ ok: false, kind: 'STALE' });
+    expect(runPlugin).not.toHaveBeenCalled();
+    await expect(openPage(deps, stub.file, 'detail', repo, {})).resolves.toEqual({ ok: true, value: STATUS });
+    expect(argvOf('detail-view')).toEqual(['status', '--view', 'detail-view', '--repo', repo]);
+  });
+
+  it('never passes --input to a version 0 plugin, even when a status call names input', async () => {
+    const { stub, repo, runner } = await inputSetup(0);
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'detail-view', repoRealpath: repo, input: { task: 't-1' } });
+    expect(spawnSpy.mock.calls.map((call) => call[1])).toEqual([['status', '--view', 'detail-view', '--repo', repo]]);
+  });
+
+  it('passes no --input to a version 1 plugin for a status call with an empty input', async () => {
+    const { stub, repo, runner } = await inputSetup();
+    await runner.runPlugin({ pluginPath: stub.file, verb: 'status', viewId: 'task-view', repoRealpath: repo, input: {} });
+    expect(spawnSpy.mock.calls.map((call) => call[1])).toEqual([['status', '--view', 'task-view', '--repo', repo]]);
+  });
+
+  it('passes a value with shell metacharacters unchanged inside the one JSON element, with no shell and no input variable', async () => {
+    const { stub, repo, deps } = await inputSetup();
+    const hostile = '; rm -rf ~ $(x)';
+    await expect(openPage(deps, stub.file, 'task', repo, { task: hostile })).resolves.toMatchObject({ ok: true });
+    const argv = argvOf('task-view');
+    expect(argv).toEqual(['status', '--view', 'task-view', '--repo', repo, '--input', JSON.stringify({ task: hostile })]);
+    // The plugin got the same argv, so no shell split or expanded the value.
+    const received = stub.calls().find((call) => call.args[2] === 'task-view')?.args;
+    expect(received).toEqual(argv);
+    expect(JSON.parse(received![6]!)).toEqual({ task: hostile });
+    const options = spawnSpy.mock.calls.find((call) => (call[1] as string[])[2] === 'task-view')?.[2];
+    expect(options).toMatchObject({ shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(options?.env).toEqual({ ...process.env, DASHBOARD_PLUGIN_SETTINGS: '{}' });
+    expect(Object.values(options?.env ?? {}).some((value) => value?.includes(hostile))).toBe(false);
+  });
+
+  it('passes no input from the card view calls that launch, Refresh, approval and job ends make', async () => {
+    const { stub, repo, runner, runPlugin } = await inputSetup();
+    const send = vi.fn();
+    await runCardViewsForPlugin(stub.file, INPUT_DESCRIBE, [{ realpath: repo, topLevelNames: [] }], createPool(1), 1, {
+      runner,
+      protocolVersion: 1,
+      send,
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(spawnSpy.mock.calls.map((call) => call[1])).toEqual([['status', '--view', 'summary', '--repo', repo]]);
+    expect(runPlugin.mock.calls.every(([request]) => !('input' in request))).toBe(true);
   });
 });
 

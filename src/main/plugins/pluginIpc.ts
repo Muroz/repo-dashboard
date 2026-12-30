@@ -3,8 +3,8 @@
 // clause 1). The channels that take a path from the renderer, which is
 // untrusted, act only when that path is a stored plugin (ADR-0047 clause 8).
 // `plugins:openLink` takes a URL instead, and `openPluginLink.ts` checks it
-// (ADR-0049 clause 6). `plugins:openPage` also checks the page id and the repo
-// (ADR-0049 clause 14). A successful `plugins:approve` also runs the plugin's
+// (ADR-0049 clause 6). `plugins:openPage` also checks the page id, the repo
+// (ADR-0049 clause 14) and any page input (ADR-0066 clause 8). A successful `plugins:approve` also runs the plugin's
 // `repo.card` views once for the last finished scan (ADR-0059), and a job the
 // poller sees end runs its plugin's `repo.card` views once for the job's repo
 // (ADR-0060). This file takes its Electron objects as arguments so a
@@ -14,8 +14,9 @@
 // jobs, and `jobs:markOpened`, which stores when the user opened a job page.
 
 import { readdir } from 'node:fs/promises';
-import { actionTargetErrors, type ActionPlace, type DescribeForChecks } from '../../../protocol/validate.mjs';
+import { actionTargetErrors, checkPageInput, type ActionPlace, type DescribeForChecks } from '../../../protocol/validate.mjs';
 import { fitsSettingField } from '../../shared/pluginSettings';
+import type { PageInput } from '../../shared/pluginViews';
 import {
   IPC_CHANNELS,
   type JobCallReply,
@@ -39,6 +40,7 @@ import {
   type PluginSettingValue,
   type PluginStatus,
   type PluginSummary,
+  type ProtocolVersion,
   type RunActionResult,
 } from '../../shared/types';
 import type { OpenDialogOptions, SettingsHandlersDeps, SettingsHandlersIpcMain } from '../ipc/settingsHandlers';
@@ -99,6 +101,38 @@ const callFailed = (error: unknown): PageResult => ({
   stderr: '',
 });
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+/**
+ * The page input to pass to the runner: a fresh copy of `input` when it passes
+ * `checkPageInput` for page `pageId` of `describe` at `place`, `null` for no
+ * input, or `'STALE'`. `undefined` and `{}` are no input. Anything other than
+ * a plain object is `STALE`, and so is any non-empty input for a version 0
+ * plugin. A declared key that `input` leaves out is never a refusal (ADR-0066
+ * clauses 7 and 8).
+ */
+export function acceptedPageInput(
+  describe: PluginDescribe,
+  pageId: string,
+  input: unknown,
+  place: ActionPlace,
+  version: ProtocolVersion,
+): PageInput | null | 'STALE' {
+  if (input === undefined) return null;
+  if (!isPlainRecord(input)) return 'STALE';
+  // Copied before the check, so the checked object is the one sent.
+  const copy: Record<string, unknown> = Object.fromEntries(Object.entries(input));
+  if (Object.keys(copy).length === 0) return null;
+  if (version !== 1) return 'STALE';
+  // The describe schema has already checked the page `inputs` this reads.
+  if (!checkPageInput(describe as DescribeForChecks, pageId, copy, place).ok) return 'STALE';
+  return copy as PageInput;
+}
+
 /**
  * Runs the view of the page `pageId` from the plugin at `pluginPath`. The
  * arguments come from the renderer, which is untrusted, so it returns `STALE`
@@ -107,11 +141,14 @@ const callFailed = (error: unknown): PageResult => ({
  * for it or its latest one declares no `repo.page` or `nav.page` with that id
  * and a view, or when the repo doesn't fit the page: a `repo.page` needs a
  * realpath from the latest scan and a `nav.page` takes none (ADR-0047 clause 8,
- * ADR-0049 clause 14). `runPlugin` then checks the hashes again.
+ * ADR-0049 clause 14). It also returns `STALE` when `acceptedPageInput` refuses
+ * `input`, and otherwise passes only the copy that function returns to the
+ * page's `status` call (ADR-0066 clause 8). `runPlugin` then checks the hashes
+ * again.
  *
  * Page calls skip the scan pool (ADR-0047 clause 14). Opening a `repo.page`
  * also runs each of the plugin's `repo.card` views marked `statusOnRefresh:
- * false` for that repo, and stores every result, errors too, in `statusCache`.
+ * false` for that repo, with no input, and stores every result, errors too, in `statusCache`.
  * It resolves after those card calls end, so the cache is fresh by then; a
  * card call that fails never changes the page result. With `openDecisions`
  * set, each result, page or card, also goes to `applyOpenDecisions` with the
@@ -123,6 +160,7 @@ export async function openPage(
   pluginPath: unknown,
   pageId: unknown,
   repoRealpath?: unknown,
+  input?: unknown,
 ): Promise<PageResult> {
   if (typeof pluginPath !== 'string' || typeof pageId !== 'string') return stalePage('The request names no plugin page.');
   if (repoRealpath !== undefined && typeof repoRealpath !== 'string') return stalePage('The request names no repo.');
@@ -152,10 +190,19 @@ export async function openPage(
     return result;
   };
 
+  const checkedInput = (place: ActionPlace): { input?: PageInput } | 'STALE' => {
+    const accepted = acceptedPageInput(describe, page.id, input, place, pluginProtocolVersion(record));
+    if (accepted === 'STALE') return 'STALE';
+    return accepted === null ? {} : { input: accepted };
+  };
+  const staleInput = stalePage("The page input no longer fits the page's declared inputs.");
+
   if (page.kind === 'nav.page') {
     if (repoRealpath !== undefined) return stalePage('A nav.page takes no repo.');
+    const pageInput = checkedInput('none');
+    if (pageInput === 'STALE') return staleInput;
     return deps.runner
-      .runPlugin({ pluginPath, verb: 'status', viewId: page.view })
+      .runPlugin({ pluginPath, verb: 'status', viewId: page.view, ...pageInput })
       .then((result) => result as PageResult, callFailed)
       .then((result) => recoverDecisions(null, result));
   }
@@ -163,9 +210,11 @@ export async function openPage(
   if (repoRealpath === undefined || deps.scannedRepos.get(repoRealpath) === undefined) {
     return stalePage('The repo is not in the latest scan.');
   }
-  const runView = (viewId: string): Promise<PageResult> =>
+  const pageInput = checkedInput('repo');
+  if (pageInput === 'STALE') return staleInput;
+  const runView = (viewId: string, viewInput: { input?: PageInput } = {}): Promise<PageResult> =>
     deps.runner
-      .runPlugin({ pluginPath, verb: 'status', viewId, repoRealpath })
+      .runPlugin({ pluginPath, verb: 'status', viewId, repoRealpath, ...viewInput })
       .then((result) => result as PageResult, callFailed)
       .then((result) => recoverDecisions(repoRealpath, result));
 
@@ -179,7 +228,7 @@ export async function openPage(
       deps.statusCache.set({ pluginPath, viewId, repoRealpath }, await runView(viewId));
     }),
   );
-  const [result] = await Promise.all([runView(page.view), cards]);
+  const [result] = await Promise.all([runView(page.view, pageInput), cards]);
   return result;
 }
 
@@ -504,8 +553,8 @@ export function registerPluginIpc(deps: PluginIpcDeps): PluginIpc {
   };
   ipcMain.handle(
     IPC_CHANNELS.pluginsOpenPage,
-    (_event, pluginPath, pageId, repoRealpath): Promise<PluginRunResult<PluginStatus>> =>
-      openPage(pageDeps, pluginPath, pageId, repoRealpath),
+    (_event, pluginPath, pageId, repoRealpath, input): Promise<PluginRunResult<PluginStatus>> =>
+      openPage(pageDeps, pluginPath, pageId, repoRealpath, input),
   );
 
   const jobEndDeps: JobEndCardViewsDeps = {
