@@ -10341,3 +10341,65 @@ tasks:
         stored.
     risk: low
     estimate: S
+  - id: T-187
+    status: ready
+    title: Show each plugin in Settings as a row that opens in place
+    description: "In Settings, Plugins replaces the whole list with a details
+      screen, a review screen, a warning screen or a failure screen, and each
+      has a Back button to return to the list. Make each plugin a row in the
+      list that opens in place, like a drawer, below its header. The open row
+      holds what those screens hold: the details, the review with Enable, the
+      full-rights warning and any error. The list stays on screen, and no
+      screen has a Back button."
+    requirementIds: []
+    adrRefs:
+      - ADR-0047
+      - ADR-0017
+      - ADR-0034
+    dependsOn: []
+    acceptanceCriteria:
+      - "`src/renderer/views/settings/PluginsSection.tsx` shall show every stored
+        plugin as one row with a header button that holds the plugin's name, its
+        version, its state (Enabled, Needs review or Disabled) and a chevron
+        icon. The header button shall have `aria-expanded`. (Test:
+        `src/renderer/views/Settings.test.tsx`.)"
+      - "When the user clicks a row's header, the row shall open in place below
+        its header and the other rows shall stay in the list. When the user
+        clicks it again, the row shall close. At most one row shall be open at a
+        time. (Test: the same file.)"
+      - "An open row shall show the plugin's details: status, path, where it
+        appears, its declared actions with their scope, its capabilities, the
+        full-rights warning, and its Disable and Remove buttons, as the details
+        screen shows them today. (Test: the same file.)"
+      - "When a plugin needs review, its open row shall show the review content
+        that ADR-0047 clause 6 requires (name, version, where it appears, every
+        capability, the full-rights warning and the hashes note) and an Enable
+        button. Enable shall exist only there. (Test: the same file.)"
+      - "When the user adds a bare-executable plugin, the new row shall open
+        with the full-rights warning and its path, and the app shall spawn
+        nothing until the user confirms (ADR-0047 clause 5). When the user adds
+        a folder plugin, the new row shall open on its review content. (Test:
+        the same file, with a mocked plugins API that records calls.)"
+      - "If a review, enable, disable or remove call fails, then the open row
+        shall show the error card inside the row, and the list shall stay on
+        screen. (Test: the same file.)"
+      - "The section shall have no Back button and no screen that replaces the
+        list. (Test: the same file asserts no button named Back or Back to
+        plugins.)"
+      - "Every plugin string shall render as React text children only (ADR-0047
+        clause 18). The row shall use the shared `Disclosure` component or the
+        same pattern, StyleX with semantic tokens only, a vendored chevron icon
+        (ADR-0034) and the focus ring from ADR-0017 clause 7. (Check:
+        `pnpm run lint:styles`, `pnpm run lint:vars` and `pnpm run
+        lint:renderer`.)"
+      - "`e2e/settingsDialogs.spec.ts` and `e2e/pluginEnableFillsCards.spec.ts`
+        shall drive the new rows with clicks only, and every e2e case shall
+        pass. (Check: `pnpm run test:e2e`.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change what main checks on add, review or enable, or
+        what it stores.
+      - The task shall not change the other Settings sections.
+    risk: medium
+    estimate: M
