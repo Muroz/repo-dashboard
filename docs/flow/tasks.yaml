@@ -10984,6 +10984,9 @@ tasks:
       - "The breadcrumb title shall render as a React text child on one line with
         an ellipsis from token-based styles. (Check: `pnpm run lint:renderer`,
         `pnpm run lint:styles`, `pnpm run lint:vars`.)"
+      - "In `test/unit/pluginIpc.test.ts`, the `plugins:cachedPage` test for a
+        `nav.page` (page `find`) shall await the reply before it matches it, so
+        that the test fails when the reply is wrong. (Test: the same file.)"
     outOfScope:
       - The task shall not add the e2e spec. RD-199 does that.
       - The task shall not change how pages opened without input are drawn or
