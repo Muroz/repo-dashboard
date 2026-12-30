@@ -45,6 +45,13 @@ export interface PluginState {
   /** The id of the newest scan that finished; `null` before the first. */
   finishedScanId: number | null;
   /**
+   * The views, as `scanViewKey` strings, that the newest finished scan sent a
+   * card result for before it finished. Results that main sends later with
+   * the same scan id, from an approval (ADR-0059 clause 7) or a finished job
+   * (ADR-0060 clause 7), never join this set.
+   */
+  finishedScanViews: ReadonlySet<string>;
+  /**
    * Plugins a `NEEDS_REVIEW` result disabled this session. The store lives in
    * memory only, so the set is empty again at the next launch (ADR-0049
    * clause 10).
@@ -66,6 +73,7 @@ export const initialPluginState: PluginState = {
   results: new Map(),
   latestScanId: null,
   finishedScanId: null,
+  finishedScanViews: new Set(),
   needsReview: new Set(),
 };
 
@@ -73,6 +81,10 @@ export const initialPluginState: PluginState = {
 // different keys join to the same string.
 export const resultKey = ({ pluginPath, viewId, repoRealpath }: PluginResultKey): string =>
   `${pluginPath}\0${viewId}\0${repoRealpath}`;
+
+/** Names one view of one plugin, as `finishedScanViews` holds it. */
+export const scanViewKey = ({ pluginPath, viewId }: Pick<PluginResultKey, 'pluginPath' | 'viewId'>): string =>
+  `${pluginPath}\0${viewId}`;
 
 function keepResults(
   results: ReadonlyMap<string, IncomingCardResult>,
@@ -155,14 +167,27 @@ export function applyResult(state: PluginState, incoming: IncomingCardResult): P
   };
 }
 
-/** Drops results for repos that the finished scan didn't find. An older scan's finish changes nothing. */
+/**
+ * Drops results for repos that the finished scan didn't find, and notes the
+ * views the scan sent results for. An older scan's finish changes nothing.
+ */
 export function scanFinished(state: PluginState, scanId: number, repoRealpaths: Iterable<string>): PluginState {
   if (state.latestScanId !== null && scanId < state.latestScanId) return state;
   const found = new Set(repoRealpaths);
+  const results = keepResults(state.results, (result) => found.has(result.repoRealpath));
+  // Main sends a scan's card results before its finish and tags approval and
+  // finished-job results with the last finished scan's id. So until this
+  // finish, a result with this id came from the scan itself. A repeated
+  // finish of the same scan keeps the views it noted the first time.
+  const finishedScanViews =
+    scanId === state.finishedScanId
+      ? state.finishedScanViews
+      : new Set([...results.values()].filter((result) => result.scanId === scanId).map(scanViewKey));
   return {
     ...state,
     finishedScanId: Math.max(state.finishedScanId ?? scanId, scanId),
-    results: keepResults(state.results, (result) => found.has(result.repoRealpath)),
+    finishedScanViews,
+    results,
   };
 }
 

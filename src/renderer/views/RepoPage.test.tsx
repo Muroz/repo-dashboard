@@ -269,7 +269,7 @@ describe('the repo page tabs', () => {
     expect(openPage).toHaveBeenCalledTimes(2);
   });
 
-  it('leaves out a plugin that a hash change disabled', async () => {
+  it('leaves out a plugin that main disabled because its approved file hashes changed (ADR-0047 clause 7)', async () => {
     const { store } = await renderApp({
       enabled: [pagePlugin(PLUGIN_A, [{ id: 'a1', title: 'Alpha' }]), pagePlugin(PLUGIN_B, [{ id: 'b1', title: 'Bravo' }])],
     });
@@ -487,6 +487,48 @@ describe('the shown tab', () => {
   });
 });
 
+describe('a when-gated tab, when another repo gets a card result for the same view', () => {
+  const OTHER = '/Users/me/code/other';
+  const enabled = [pagePlugin(PLUGIN_A, [{ id: 'a1', title: 'Alpha' }]), pagePlugin(PLUGIN_B, [{ id: 'b1', title: 'Bravo', when: { files: ['.bravo'] } }])];
+  const found = (realpath: string): ScanEvent => ({
+    type: 'repoFound',
+    id: realpath,
+    name: realpath === REPO ? 'app' : 'other',
+    path: realpath,
+    realpath,
+    displayPath: realpath,
+    maybeWorktree: false,
+  });
+  const otherCard = (scanId: number) => ({ scanId, ...cardFor(PLUGIN_B), repoRealpath: OTHER });
+
+  it('stays when the only newer result comes from an approval or finished job, tagged with the last finished scan', async () => {
+    const { send, store } = await renderApp({ enabled, cards: [cardFor(PLUGIN_B)] });
+    await openFromName();
+    // A scan in which main sent no card result.
+    await send({ type: 'scanStarted', roots: ['/code'], scanId: 2 });
+    await send(found(REPO));
+    await send(found(OTHER));
+    await send({ type: 'scanFinished' });
+    expect(tabLabels()).toEqual(['Alpha', 'Bravo', 'Jobs']);
+    await act(async () => store.applyResult(otherCard(2)));
+    expect(tabLabels()).toEqual(['Alpha', 'Bravo', 'Jobs']);
+  });
+
+  it("hides only once a running scan that sent the view to another repo finishes without sending it to this repo", async () => {
+    const { send, store } = await renderApp({ enabled, cards: [cardFor(PLUGIN_B)] });
+    await openFromName();
+    expect(tabLabels()).toEqual(['Alpha', 'Bravo', 'Jobs']);
+    await send({ type: 'scanStarted', roots: ['/code'], scanId: 2 });
+    await send(found(REPO));
+    await send(found(OTHER));
+    await act(async () => store.applyResult(otherCard(2)));
+    expect(tabLabels()).toEqual(['Alpha', 'Bravo', 'Jobs']);
+    await send({ type: 'scanFinished' });
+    expect(tabLabels()).toEqual(['Alpha', 'Jobs']);
+    expect(selectedTab()).toBe('Alpha');
+  });
+});
+
 describe('repoPageTabs', () => {
   const OTHER = '/Users/me/code/other';
   const GATED = { kind: 'repo.page' as const, id: 'gated', view: 'gated', when: { files: ['.flows.yaml'] } };
@@ -517,6 +559,43 @@ describe('repoPageTabs', () => {
       [],
     ],
     ['an older card result whose view the newest finished scan sent nowhere', [CARD, GATED], [start(1), cardIn(1), finish(1), finish(2)], ['gated']],
+    // Approval and finished-job results carry the last finished scan's id and cover one plugin or one repo.
+    [
+      'an older card result whose view only an approval or finished job sent to another repo since',
+      [CARD, GATED],
+      [start(1), cardIn(1), finish(1), finish(2), cardIn(2, toOther)],
+      ['gated'],
+    ],
+    [
+      'a card result whose view an approval or finished job then sent to another repo with the same scan id',
+      [CARD, GATED],
+      [start(1), cardIn(1), finish(1), cardIn(1, toOther)],
+      ['gated'],
+    ],
+    [
+      'an older card result whose view a running scan sent to another repo',
+      [CARD, GATED],
+      [start(1), cardIn(1), finish(1), start(2), cardIn(2, toOther)],
+      ['gated'],
+    ],
+    [
+      'a card result older than the newest finished scan, whose view a later running scan sent to another repo',
+      [CARD, GATED],
+      [start(1), cardIn(1), finish(1), finish(2), start(3), cardIn(3, toOther)],
+      ['gated'],
+    ],
+    [
+      'an older card result whose view a running scan sent to another repo, once that scan finishes',
+      [CARD, GATED],
+      [start(1), cardIn(1), finish(1), start(2), cardIn(2, toOther), finish(2)],
+      [],
+    ],
+    [
+      'an older card result once a scan finishes again, when only an approval or finished job sent its view elsewhere in between',
+      [CARD, GATED],
+      [start(1), cardIn(1), finish(1), finish(2), cardIn(2, toOther), finish(2)],
+      ['gated'],
+    ],
     [
       'an older card result whose view only an older scan sent to another repo',
       [CARD, GATED],

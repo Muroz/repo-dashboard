@@ -31,7 +31,7 @@ import type { PluginActionHandlers } from '../plugins/PluginActionRow';
 import { PluginErrorCard, type FailedPluginRunResult } from '../plugins/PluginErrorCard';
 import { PluginRepoPage } from '../plugins/PluginRepoPage';
 import { isPluginEnabled } from '../selectors/jobList';
-import type { PluginState } from '../store/pluginStore';
+import { scanViewKey, type IncomingCardResult, type PluginState } from '../store/pluginStore';
 
 type PageResult = PluginRunResult<PluginStatus>;
 
@@ -105,6 +105,26 @@ const isTab = (tab: Pick<PluginTab, 'pluginPath' | 'pageId'>, wanted: RepoPageTa
   wanted?.kind === 'plugin' && tab.pluginPath === wanted.pluginPath && tab.pageId === wanted.pageId;
 
 /**
+ * Whether the newest finished scan shows that main skipped `result`'s repo
+ * for its view: the result is older than that scan, and the scan sent the
+ * view to some repo. A scan sends a view to every repo whose names match its
+ * `when` rule, so it would have sent one to this repo too.
+ *
+ * Only a full scan's own results count. An approval or finished-job result
+ * covers one plugin or one repo and arrives after the scan whose id it
+ * reuses has finished, so `scanFinished` never adds its view to
+ * `finishedScanViews`. A scan still running changes nothing until it
+ * finishes, because only `scanFinished` moves `finishedScanId`.
+ */
+export function skippedByFinishedScan(
+  result: Pick<IncomingCardResult, 'scanId' | 'pluginPath' | 'viewId'>,
+  finishedScanId: number | null,
+  finishedScanViews: ReadonlySet<string>,
+): boolean {
+  return finishedScanId !== null && result.scanId < finishedScanId && finishedScanViews.has(scanViewKey(result));
+}
+
+/**
  * The enabled plugins' `repo.page` contributions that apply to `realpath`, in
  * plugin order. A page with no `when` rule applies to every repo. The renderer
  * holds no top-folder names, so it guesses a `when` rule's match:
@@ -114,10 +134,10 @@ const isTab = (tab: Pick<PluginTab, 'pluginPath' | 'pageId'>, wanted: RepoPageTa
  * - Otherwise the page shows when the store holds one of the plugin's card
  *   results for the repo. Main runs a card view only for a repo whose names
  *   match its `when` rule (ADR-0049 clause 13). So a result from before the
- *   newest finished scan no longer counts once a result of the same view
- *   from that scan or a later one reached another repo but not this one. A
- *   view that Refresh doesn't call (`statusOnRefresh: false`), or one main
- *   hasn't called since, keeps its older result.
+ *   newest finished scan no longer counts when that scan sent the same view
+ *   to another repo but not to this one (`skippedByFinishedScan`). A view
+ *   that Refresh doesn't call (`statusOnRefresh: false`) keeps its older
+ *   result.
  *
  * `keep`, the tab the page shows, stays in the list while its plugin is
  * enabled and declares the page, so a Refresh that has not yet sent the card
@@ -128,21 +148,14 @@ export function repoPageTabs(plugins: PluginState, realpath: string, keep: RepoP
   for (const [pluginPath, contributions] of plugins.contributions) {
     if (!isPluginEnabled(plugins, pluginPath)) continue;
     const hasCard = contributions.some((c) => c.kind === 'repo.card');
-    const finished = plugins.finishedScanId;
-    const results = [...plugins.results.values()].filter((result) => result.pluginPath === pluginPath);
     const refreshViews = new Set(
       contributions.filter((c) => c.kind === 'repo.card' && c.statusOnRefresh !== false).map((c) => c.view),
     );
-    // Main sends a scan's card results before its `scanFinished`, and tags
-    // later approval and finished-job results with the newest finished scan's
-    // id. So a result of the same view tagged with that id or a later one, for
-    // another repo, shows main called the view since then but not for this repo.
-    const skippedSince = (viewId: string, scanId: number) =>
-      refreshViews.has(viewId) && results.some((result) => result.viewId === viewId && result.scanId >= scanId);
-    const hasCardResult = results.some(
+    const hasCardResult = [...plugins.results.values()].some(
       (result) =>
+        result.pluginPath === pluginPath &&
         result.repoRealpath === realpath &&
-        (finished === null || result.scanId >= finished || !skippedSince(result.viewId, finished)),
+        !(refreshViews.has(result.viewId) && skippedByFinishedScan(result, plugins.finishedScanId, plugins.finishedScanViews)),
     );
     for (const c of contributions) {
       if (c.kind !== 'repo.page') continue;

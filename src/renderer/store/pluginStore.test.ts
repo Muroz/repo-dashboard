@@ -6,6 +6,7 @@ import {
   hasCardSlot,
   navPages,
   resultAge,
+  scanViewKey,
   settingsSections,
   type EnabledPlugin,
   type IncomingCardResult,
@@ -160,6 +161,74 @@ describe('plugin store', () => {
     store.applyResult(card({ scanId: 2 }));
     store.scanFinished(1, []);
     expect(cardResults(store.getState(), REPO)).toHaveLength(1);
+  });
+
+  type Store = ReturnType<typeof createPluginStore>;
+  const ALPHA_VIEW = scanViewKey({ pluginPath: ALPHA, viewId: 'status' });
+  const BETA_VIEW = scanViewKey({ pluginPath: BETA, viewId: 'status' });
+  it.each<[string, (store: Store) => void, number, string[]]>([
+    [
+      'a finish with a same-id result for a found repo',
+      (store) => {
+        store.scanStarted(1);
+        store.applyResult(card());
+        store.scanFinished(1, [REPO]);
+      },
+      1,
+      [ALPHA_VIEW],
+    ],
+    [
+      'a finish whose same-id result is for a repo the scan did not find',
+      (store) => {
+        store.scanStarted(1);
+        store.applyResult(card({ repoRealpath: OTHER_REPO }));
+        store.scanFinished(1, [REPO]);
+      },
+      1,
+      [],
+    ],
+    [
+      'an older scan finishing after a newer one started',
+      (store) => {
+        store.scanStarted(1);
+        store.applyResult(card());
+        store.scanFinished(1, [REPO]);
+        store.scanStarted(2);
+        store.applyResult(card({ scanId: 2, pluginPath: BETA }));
+        store.scanFinished(1, [REPO]);
+      },
+      1,
+      [ALPHA_VIEW],
+    ],
+    [
+      'a finish with only results from an older scan',
+      (store) => {
+        store.scanStarted(1);
+        store.applyResult(card());
+        store.scanStarted(2);
+        store.scanFinished(2, [REPO]);
+      },
+      2,
+      [],
+    ],
+    [
+      'a repeated finish after an approval result with the same id',
+      (store) => {
+        store.scanStarted(1);
+        store.applyResult(card());
+        store.scanFinished(1, [REPO]);
+        store.applyResult(card({ pluginPath: BETA }));
+        store.scanFinished(1, [REPO]);
+      },
+      1,
+      [ALPHA_VIEW],
+    ],
+  ])('after %s, notes finishedScanId %i and finishedScanViews %j', (_name, steps, finishedScanId, views) => {
+    const store = createPluginStore();
+    store.setContributions([alpha, beta]);
+    steps(store);
+    expect(store.getState().finishedScanId).toBe(finishedScanId);
+    expect([...store.getState().finishedScanViews]).toEqual(views);
   });
 
   it('removes results and contributions when the user disables a plugin in Settings', () => {

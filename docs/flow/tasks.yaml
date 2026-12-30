@@ -10254,7 +10254,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-184
-    status: ready
+    status: done
     title: Hide a when-gated repo page tab only after a full scan skipped the repo
     description: "T-162's repo page hides a when-gated plugin tab when a newer
       result shows that main skipped the repo. `skippedSince` in
