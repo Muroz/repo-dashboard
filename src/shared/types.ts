@@ -1621,6 +1621,7 @@ export type GroupsApi = Pick<
   | 'renameGroup'
   | 'deleteGroup'
   | 'moveRepoToGroup'
+  | 'moveGroup'
   | 'moveRepos'
   | 'createGroupWithMembers'
   | 'undoGroupChange'

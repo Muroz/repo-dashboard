@@ -131,6 +131,7 @@ function groupsState(): GroupsState {
     renameGroup: ok,
     deleteGroup: ok,
     moveRepoToGroup: ok,
+    moveGroup: vi.fn(async () => ({ ok: true as const })),
     moveRepos: ok,
     createGroupWithMembers: ok,
     undoGroupChange: vi.fn(async () => ({ ok: true as const })),

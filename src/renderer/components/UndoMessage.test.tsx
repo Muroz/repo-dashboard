@@ -64,6 +64,7 @@ function fakeApi(stored: GroupList = STORED) {
       return changed('t1');
     }),
     moveRepoToGroup: vi.fn(async (_realpath: string, _groupId: string | null) => changed('t1')),
+    moveGroup: vi.fn(async () => ({ ok: true as const })),
     moveRepos: vi.fn(async (_realpaths: string[], _groupId: string | null) => changed('t1')),
     createGroupWithMembers: vi.fn(async (_name: string, _realpaths: string[]) => changed('t1')),
     undoGroupChange: vi.fn(async (_token: string): Promise<UndoGroupChangeResult> => ({ ok: true })),

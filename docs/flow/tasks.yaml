@@ -9760,7 +9760,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-175
-    status: todo
+    status: done
     title: Group section header menu with Rename in place, Move up, Move down and Delete
     description: Add `src/renderer/components/GroupSectionMenu.tsx`, built on
       `@radix-ui/react-dropdown-menu`, and show it in the section header of each

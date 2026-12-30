@@ -168,6 +168,7 @@ function fakeApi(initial: ScanSettings = { roots: ['/code'], ignorePatterns: [],
       return CHANGED;
     }),
     moveRepoToGroup: vi.fn(async (): Promise<GroupChangeResult> => CHANGED),
+    moveGroup: vi.fn(async () => ({ ok: true as const })),
     moveRepos: vi.fn(async (): Promise<GroupChangeResult> => CHANGED),
     createGroupWithMembers: vi.fn(async (): Promise<GroupChangeResult> => CHANGED),
     undoGroupChange: vi.fn(async () => ({ ok: true as const })),

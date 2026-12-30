@@ -1,11 +1,11 @@
-// This provider gives each repo card's Group select, the Move to group dialog
-// and the Settings groups editor their group data and calls. It also holds the Undo message for the
+// This provider gives each repo card's Group select, the Move to group dialog,
+// the group section menus and the Settings groups editor their group data and calls. It also holds the Undo message for the
 // newest group change. A failed move's message and the Move to group dialog
 // live here, not in the card: the reload after a change can put the card in
 // another section, which remounts it.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { GroupChangeResult, GroupList, GroupResult } from '../../shared/types';
+import type { GroupChangeResult, GroupDirection, GroupList, GroupResult, MoveGroupResult } from '../../shared/types';
 import type { GroupsState } from '../hooks/useGroups';
 import { selectGroupIds, selectShownGroups } from '../selectors/repoList';
 import { MoveToGroupDialog, type RepoRef } from './MoveToGroupDialog';
@@ -39,6 +39,9 @@ interface RepoGroups {
   createGroup(name: string): Promise<GroupChangeResult>;
   createGroupWithMembers(name: string, realpaths: string[]): Promise<GroupChangeResult>;
   deleteGroup(id: string): Promise<GroupChangeResult>;
+  // Main can't undo a rename or a reorder (ADR-0065 clause 5), so these show no Undo message.
+  renameGroup(id: string, name: string): Promise<GroupResult>;
+  moveGroup(id: string, direction: GroupDirection): Promise<MoveGroupResult>;
   /**
    * Opens the one Move to group dialog for these repos. `onMoved` runs only
    * when main accepts the change, never when the user closes the dialog.
@@ -57,6 +60,8 @@ const GroupsContext = createContext<RepoGroups>({
   createGroup: missingProvider,
   createGroupWithMembers: missingProvider,
   deleteGroup: missingProvider,
+  renameGroup: missingProvider,
+  moveGroup: missingProvider,
   openMoveDialog: () => {},
 });
 
@@ -96,6 +101,8 @@ export interface GroupsProviderProps {
     | 'createGroup'
     | 'createGroupWithMembers'
     | 'deleteGroup'
+    | 'renameGroup'
+    | 'moveGroup'
     | 'undoGroupChange'
   >;
   children: ReactNode;
@@ -117,6 +124,8 @@ export function GroupsProvider({ value, children }: GroupsProviderProps) {
     createGroup: createGroupCall,
     createGroupWithMembers: createWithMembersCall,
     deleteGroup: deleteGroupCall,
+    renameGroup,
+    moveGroup,
     undoGroupChange,
   } = value;
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -292,6 +301,8 @@ export function GroupsProvider({ value, children }: GroupsProviderProps) {
       createGroup,
       createGroupWithMembers,
       deleteGroup,
+      renameGroup,
+      moveGroup,
       openMoveDialog,
     }),
     [
@@ -305,6 +316,8 @@ export function GroupsProvider({ value, children }: GroupsProviderProps) {
       createGroup,
       createGroupWithMembers,
       deleteGroup,
+      renameGroup,
+      moveGroup,
       openMoveDialog,
     ],
   );

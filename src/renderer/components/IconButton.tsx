@@ -4,7 +4,7 @@
 // can't give the button a second name or a native tooltip.
 
 import * as stylex from '@stylexjs/stylex';
-import { useId, type ComponentType, type Ref } from 'react';
+import { useId, type ButtonHTMLAttributes, type ComponentType, type Ref } from 'react';
 import { controlStyles } from './controlStyles';
 import { Tooltip } from './Tooltip';
 
@@ -65,13 +65,27 @@ const styles = stylex.create({
   },
 });
 
-export interface IconButtonProps {
+/**
+ * Button attributes a wrapper such as a Radix `asChild` trigger may add, for
+ * example `aria-expanded` and `onPointerDown`. The ones that would give the
+ * button a second name, a native tooltip or other content are left out.
+ */
+type ExtraButtonProps = Omit<
+  ButtonHTMLAttributes<HTMLButtonElement>,
+  'title' | 'aria-label' | 'aria-labelledby' | 'aria-describedby' | 'children' | 'className' | 'style' | 'type' | 'onClick' | 'disabled'
+>;
+
+// The rest of the left-out props are set after the spread, so they always win.
+const DROPPED_PROPS = ['title', 'children', 'aria-labelledby', 'className', 'style'] as const;
+
+export interface IconButtonProps extends ExtraButtonProps {
   /** Names the action. It is the button's accessible name and its tooltip text. */
   label: string;
   icon: ComponentType;
   /** `md` is 32px, for a repo card. `sm` is 28px, for a worktree row. */
   size: 'md' | 'sm';
-  onClick: () => void;
+  /** Optional only for a Radix trigger, which opens its menu from `onPointerDown` and `onKeyDown`. */
+  onClick?: () => void;
   disabled?: boolean;
   /**
    * Hidden text a screen reader reads after the name, such as the folder the
@@ -93,20 +107,50 @@ export function IconButton({
   description,
   current = false,
   ref,
+  onMouseEnter,
+  onMouseLeave,
+  onFocus,
+  onBlur,
+  onKeyDown,
+  ...extra
 }: IconButtonProps) {
   const descriptionId = useId();
+  // The types leave these out, but a spread from untyped code could still carry them.
+  const passed: Record<string, unknown> = { ...extra };
+  for (const key of DROPPED_PROPS) delete passed[key];
   return (
     <Tooltip text={label} disabled={disabled}>
       {(trigger) => (
         <>
           <button
+            {...passed}
             ref={ref}
             type="button"
             aria-label={label}
             aria-current={current ? 'page' : undefined}
             disabled={disabled}
             onClick={onClick}
-            {...trigger}
+            // The tooltip and a wrapper may both listen for these, so each handler runs both.
+            onMouseEnter={(event) => {
+              trigger.onMouseEnter(event);
+              onMouseEnter?.(event);
+            }}
+            onMouseLeave={(event) => {
+              trigger.onMouseLeave(event);
+              onMouseLeave?.(event);
+            }}
+            onFocus={(event) => {
+              trigger.onFocus(event);
+              onFocus?.(event);
+            }}
+            onBlur={(event) => {
+              trigger.onBlur(event);
+              onBlur?.(event);
+            }}
+            onKeyDown={(event) => {
+              trigger.onKeyDown(event);
+              onKeyDown?.(event);
+            }}
             // Never the tooltip: it repeats the accessible name, so linking it
             // would make a screen reader say the label twice.
             aria-describedby={description === undefined ? undefined : descriptionId}

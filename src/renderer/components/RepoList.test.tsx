@@ -1070,6 +1070,260 @@ describe('group sections', () => {
   });
 });
 
+describe('group section menu', () => {
+  const work = { id: 'g-work', name: 'Work' };
+  const side = { id: 'g-side', name: 'Side' };
+  const both: GroupList = { groups: [work, side], members: [{ realpath: '/code/beta', groupId: work.id }] };
+
+  async function renderApp(groups: GroupList = both) {
+    const fake = fakeApi();
+    fake.api.listGroups.mockResolvedValue(groups);
+    render(<App api={fake.api} store={createScanStore()} />);
+    await settle();
+    scanThreeRepos(fake.emit);
+    await settle();
+    return fake;
+  }
+
+  const sectionOf = (id: string) => screen.getAllByTestId('repo-section').find((section) => section.dataset.sectionId === id)!;
+  const sectionOrder = () => screen.getAllByTestId('repo-section').map((section) => section.dataset.sectionId);
+  const menuButton = (name: string) => screen.getByRole('button', { name: `Group actions for ${name}` });
+  const openMenu = (name: string) => fireEvent.keyDown(menuButton(name), { key: 'Enter' });
+  const item = (name: string) => screen.getByRole('menuitem', { name });
+  /** Opens the group's menu and chooses an item, then lets the call and its reload settle. */
+  const choose = async (group: string, name: string) => {
+    openMenu(group);
+    await act(async () => void fireEvent.click(item(name)));
+  };
+  const field = () => screen.queryByRole<HTMLInputElement>('textbox', { name: /^New name for / });
+  const headerError = (id: string) => within(sectionOf(id)).queryByRole('alert')?.textContent ?? null;
+
+  it('shows a menu button named after each stored group, and none on Ungrouped', async () => {
+    await renderApp();
+    expect(within(sectionOf(work.id)).getAllByRole('button')[1]).toBe(menuButton('Work'));
+    expect(within(sectionOf(side.id)).getAllByRole('button')[1]).toBe(menuButton('Side'));
+    expect(screen.getAllByRole('button', { name: /^Group actions for / })).toHaveLength(2);
+    expect(within(sectionOf('ungrouped')).queryAllByRole('button', { name: /^Group actions/ })).toEqual([]);
+    expect(within(sectionOf('ungrouped')).getAllByRole('button')[0]!.textContent).toBe('Ungrouped (2)');
+  });
+
+  it('lists Rename, Move up, Move down and Delete, with Move up off on the first group and Move down off on the last', async () => {
+    await renderApp();
+    const items = () => screen.getAllByRole('menuitem').map((element) => element.textContent);
+    const disabled = (name: string) => item(name).getAttribute('aria-disabled') === 'true';
+
+    openMenu('Work');
+    expect(items()).toEqual(['Rename', 'Move up', 'Move down', 'Delete']);
+    expect([disabled('Rename'), disabled('Move up'), disabled('Move down'), disabled('Delete')]).toEqual([false, true, false, false]);
+    fireEvent.keyDown(item('Rename'), { key: 'Escape' });
+    expect(screen.queryAllByRole('menuitem')).toEqual([]);
+
+    openMenu('Side');
+    expect(items()).toEqual(['Rename', 'Move up', 'Move down', 'Delete']);
+    expect([disabled('Rename'), disabled('Move up'), disabled('Move down'), disabled('Delete')]).toEqual([false, false, true, false]);
+  });
+
+  it('renames through a field in the header, and Enter calls renameGroup once', async () => {
+    const { api } = await renderApp();
+    await choose('Work', 'Rename');
+    expect(field()!.value).toBe('Work');
+    expect(field()!.getAttribute('aria-label')).toBe('New name for Work');
+    expect(within(sectionOf(work.id)).getByRole('textbox')).toBe(field());
+    expect(document.activeElement).toBe(field());
+    expect(screen.queryByRole('button', { name: 'Work (1)' })).toBeNull();
+
+    api.listGroups.mockResolvedValue({ ...both, groups: [{ id: work.id, name: 'Job' }, side] });
+    fireEvent.change(field()!, { target: { value: 'Job' } });
+    await act(async () => {
+      fireEvent.keyDown(field()!, { key: 'Enter' });
+      fireEvent.keyDown(field()!, { key: 'Enter' });
+    });
+    expect(api.renameGroup.mock.calls).toEqual([[work.id, 'Job']]);
+    expect(field()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Job (1)' })).toBeTruthy();
+    expect(headerError(work.id)).toBeNull();
+    expect(screen.queryByTestId('undo-message')).toBeNull();
+  });
+
+  it('restores the name on Escape and makes no call', async () => {
+    const { api } = await renderApp();
+    const loads = api.listGroups.mock.calls.length;
+    await choose('Work', 'Rename');
+    fireEvent.change(field()!, { target: { value: 'Job' } });
+    fireEvent.keyDown(field()!, { key: 'Escape' });
+    await settle();
+
+    expect(field()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Work (1)' })).toBeTruthy();
+    expect(api.renameGroup).not.toHaveBeenCalled();
+    expect(api.listGroups.mock.calls.length).toBe(loads);
+  });
+
+  it.each([
+    { error: 'duplicate-name' as const, message: 'A group with that name already exists.' },
+    { error: 'invalid-name' as const, message: 'Enter a name of 1 to 60 characters.' },
+  ])('keeps the field open and shows the $error error as text', async ({ error, message }) => {
+    const { api } = await renderApp();
+    api.renameGroup.mockResolvedValueOnce({ ok: false, error } as never);
+    await choose('Work', 'Rename');
+    fireEvent.change(field()!, { target: { value: 'Side' } });
+    await act(async () => void fireEvent.keyDown(field()!, { key: 'Enter' }));
+
+    expect(api.renameGroup).toHaveBeenCalledTimes(1);
+    expect(field()!.value).toBe('Side');
+    expect(headerError(work.id)).toBe(message);
+
+    // Escape after the error restores the name and clears the message.
+    fireEvent.keyDown(field()!, { key: 'Escape' });
+    expect(field()).toBeNull();
+    expect(headerError(work.id)).toBeNull();
+  });
+
+  it.each([
+    { direction: 'up' as const, group: side, name: 'Side' },
+    { direction: 'down' as const, group: work, name: 'Work' },
+  ])('calls moveGroup once on Move $direction and shows the sections in the new order', async ({ direction, group, name }) => {
+    const { api } = await renderApp();
+    expect(sectionOrder()).toEqual([work.id, side.id, 'ungrouped']);
+    api.listGroups.mockResolvedValue({ ...both, groups: [side, work] });
+    await choose(name, direction === 'up' ? 'Move up' : 'Move down');
+
+    expect(api.moveGroup.mock.calls).toEqual([[group.id, direction]]);
+    expect(sectionOrder()).toEqual([side.id, work.id, 'ungrouped']);
+    expect(screen.queryByTestId('undo-message')).toBeNull();
+  });
+
+  it('deletes at once, with no confirmation dialog, and shows the Undo message', async () => {
+    const { api } = await renderApp();
+    api.listGroups.mockResolvedValue({ groups: [side], members: [] });
+    await choose('Work', 'Delete');
+
+    expect(api.deleteGroup.mock.calls).toEqual([[work.id]]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(sectionOrder()).toEqual([side.id, 'ungrouped']);
+    const message = screen.getByTestId('undo-message');
+    expect(message.textContent).toContain('Deleted group Work');
+    expect(within(message).getByRole('button', { name: 'Undo' })).toBeTruthy();
+  });
+
+  it.each([
+    {
+      call: 'renameGroup' as const,
+      act: async () => {
+        await choose('Work', 'Rename');
+        await act(async () => void fireEvent.keyDown(field()!, { key: 'Enter' }));
+      },
+    },
+    { call: 'moveGroup' as const, act: () => choose('Work', 'Move down') },
+    { call: 'deleteGroup' as const, act: () => choose('Work', 'Delete') },
+  ])('loads the groups again and shows the error in the header when $call returns unknown-group', async ({ call, act: run }) => {
+    const { api } = await renderApp();
+    api[call].mockResolvedValueOnce({ ok: false, error: 'unknown-group' } as never);
+    const loads = api.listGroups.mock.calls.length;
+    await run();
+
+    expect(api[call]).toHaveBeenCalledTimes(1);
+    expect(api.listGroups.mock.calls.length).toBe(loads + 1);
+    expect(headerError(work.id)).toBe('That group no longer exists.');
+    expect(field()).toBeNull();
+    expect(screen.queryByTestId('undo-message')).toBeNull();
+  });
+
+  it('shows a failure message in the header when the call throws', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { api } = await renderApp();
+    api.moveGroup.mockRejectedValueOnce(new Error('ipc down'));
+    await choose('Work', 'Move down');
+
+    expect(headerError(work.id)).toBe('Could not change the group. Try again.');
+    expect(error).toHaveBeenCalledWith('Could not change the repo group', expect.any(Error));
+    expect(sectionOrder()).toEqual([work.id, side.id, 'ungrouped']);
+  });
+
+  it.each([
+    { case: 'Enter with isComposing', key: 'Enter', composing: { isComposing: true }, submits: false },
+    { case: 'Enter with keyCode 229', key: 'Enter', composing: { keyCode: 229 }, submits: false },
+    { case: 'Escape with isComposing', key: 'Escape', composing: { isComposing: true }, submits: false },
+    { case: 'Escape with keyCode 229', key: 'Escape', composing: { keyCode: 229 }, submits: false },
+    { case: 'a plain Enter', key: 'Enter', composing: {}, submits: true },
+  ])('leaves the rename to the input method on $case, and submits only a plain Enter', async ({ key, composing, submits }) => {
+    const { api } = await renderApp();
+    await choose('Work', 'Rename');
+    fireEvent.change(field()!, { target: { value: 'Job' } });
+    await act(async () => void fireEvent.keyDown(field()!, { key, ...composing }));
+
+    if (submits) {
+      expect(api.renameGroup.mock.calls).toEqual([[work.id, 'Job']]);
+    } else {
+      // The field stays open with the draft, and nothing reaches main.
+      expect(api.renameGroup).not.toHaveBeenCalled();
+      expect(field()!.value).toBe('Job');
+    }
+  });
+
+  it('keeps the draft and focuses the field when Rename is chosen again while editing', async () => {
+    await renderApp();
+    await choose('Work', 'Rename');
+    fireEvent.change(field()!, { target: { value: 'Job' } });
+    menuButton('Work').focus();
+    await choose('Work', 'Rename');
+
+    expect(field()!.value).toBe('Job');
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('ignores a second move or delete on a header while a change is out, and takes one once it ends', async () => {
+    const { api } = await renderApp();
+    let finish!: (result: { ok: true }) => void;
+    api.moveGroup.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)) as never);
+    await choose('Work', 'Move down');
+    await choose('Work', 'Move down');
+    await choose('Work', 'Delete');
+    expect(api.moveGroup).toHaveBeenCalledTimes(1);
+    expect(api.deleteGroup).not.toHaveBeenCalled();
+
+    await act(async () => finish({ ok: true }));
+    await choose('Side', 'Move up');
+    await choose('Work', 'Delete');
+    expect(api.moveGroup).toHaveBeenCalledTimes(2);
+    expect(api.deleteGroup.mock.calls).toEqual([[work.id]]);
+  });
+
+  it('keeps the field open with a failure message when renameGroup throws', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { api } = await renderApp();
+    api.renameGroup.mockRejectedValueOnce(new Error('ipc down'));
+    await choose('Work', 'Rename');
+    fireEvent.change(field()!, { target: { value: 'Job' } });
+    await act(async () => void fireEvent.keyDown(field()!, { key: 'Enter' }));
+
+    expect(field()!.value).toBe('Job');
+    expect(headerError(work.id)).toBe('Could not change the group. Try again.');
+  });
+
+  it('clears the header error when a later change succeeds', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { api } = await renderApp();
+    api.moveGroup.mockRejectedValueOnce(new Error('ipc down'));
+    await choose('Work', 'Move down');
+    expect(headerError(work.id)).toBe('Could not change the group. Try again.');
+
+    await choose('Work', 'Move down');
+    expect(api.moveGroup).toHaveBeenCalledTimes(2);
+    expect(headerError(work.id)).toBeNull();
+  });
+
+  it('renders a group name in the menu label and the field as text only', async () => {
+    const name = '<img src=x onerror=alert(1)>';
+    await renderApp({ groups: [{ id: 'g-x', name }], members: [] });
+    expect(menuButton(name)).toBeTruthy();
+    await choose(name, 'Rename');
+    expect(field()!.value).toBe(name);
+    expect(document.querySelector('img')).toBeNull();
+  });
+});
+
 describe('select mode', () => {
   const work = { id: 'g-work', name: 'Work' };
   const grouped: GroupList = { groups: [work], members: [{ realpath: '/code/beta', groupId: work.id }] };

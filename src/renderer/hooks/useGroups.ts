@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { GroupChangeResult, GroupList, GroupResult, GroupsApi, UndoGroupChangeResult } from '../../shared/types';
+import type {
+  GroupChangeResult,
+  GroupDirection,
+  GroupList,
+  GroupResult,
+  GroupsApi,
+  MoveGroupResult,
+  UndoGroupChangeResult,
+} from '../../shared/types';
 
 export interface GroupsState {
   /** False until the first load settles, whether it succeeds or fails. */
@@ -13,6 +21,7 @@ export interface GroupsState {
   renameGroup(id: string, name: string): Promise<GroupResult>;
   deleteGroup(id: string): Promise<GroupChangeResult>;
   moveRepoToGroup(realpath: string, groupId: string | null): Promise<GroupChangeResult>;
+  moveGroup(id: string, direction: GroupDirection): Promise<MoveGroupResult>;
   moveRepos(realpaths: string[], groupId: string | null): Promise<GroupChangeResult>;
   createGroupWithMembers(name: string, realpaths: string[]): Promise<GroupChangeResult>;
   undoGroupChange(changeToken: string): Promise<UndoGroupChangeResult>;
@@ -88,6 +97,7 @@ export function useGroups(api: GroupsApi, scansFinished = 0): GroupsState {
       renameGroup: (id, name) => reloadIfOk(api.renameGroup(id, name)),
       deleteGroup: (id) => reloadIfOk(api.deleteGroup(id)),
       moveRepoToGroup: (realpath, groupId) => reloadIfGroupGone(api.moveRepoToGroup(realpath, groupId)),
+      moveGroup: (id, direction) => reloadIfOk(api.moveGroup(id, direction)),
       moveRepos: (realpaths, groupId) => reloadIfGroupGone(api.moveRepos(realpaths, groupId)),
       createGroupWithMembers: (name, realpaths) => reloadIfOk(api.createGroupWithMembers(name, realpaths)),
       undoGroupChange: (changeToken) => reloadIfOk(api.undoGroupChange(changeToken)),

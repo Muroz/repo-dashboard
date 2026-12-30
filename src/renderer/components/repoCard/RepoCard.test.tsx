@@ -750,6 +750,7 @@ describe('RepoCard', () => {
         renameGroup: vi.fn(ok),
         deleteGroup: vi.fn(changed),
         moveRepoToGroup: vi.fn(async (_realpath: string, _groupId: string | null) => changed()),
+        moveGroup: vi.fn(async () => ({ ok: true as const })),
         moveRepos: vi.fn(changed),
         createGroupWithMembers: vi.fn(changed),
         undoGroupChange: vi.fn(async () => ({ ok: true as const })),

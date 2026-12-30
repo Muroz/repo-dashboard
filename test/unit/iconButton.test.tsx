@@ -224,4 +224,42 @@ describe('IconButton', () => {
     expect(button.hasAttribute('title')).toBe(false);
     expect(button.textContent).toBe('');
   });
+
+  it.each([
+    { prop: 'title', value: 'x', check: (button: HTMLElement) => button.hasAttribute('title') },
+    { prop: 'children', value: 'z', check: (button: HTMLElement) => button.textContent !== '' },
+    { prop: 'className', value: 'y', check: (button: HTMLElement) => button.classList.contains('y') },
+    { prop: 'style', value: { color: 'red' }, check: (button: HTMLElement) => button.hasAttribute('style') },
+    { prop: 'aria-labelledby', value: 'q', check: (button: HTMLElement) => button.hasAttribute('aria-labelledby') },
+    { prop: 'aria-describedby', value: 'q', check: (button: HTMLElement) => button.hasAttribute('aria-describedby') },
+    { prop: 'aria-label', value: 'Other', check: (button: HTMLElement) => button.getAttribute('aria-label') !== LABEL },
+  ])('drops $prop when an untyped spread carries it', ({ prop, value, check }) => {
+    render(<IconButton label={LABEL} icon={GearIcon} size="md" {...({ [prop]: value } as object)} />);
+    expect(check(screen.getByRole('button'))).toBe(false);
+  });
+
+  it('still passes an ordinary attribute next to the dropped ones', () => {
+    const spread = { title: 'x', className: 'y', children: 'z', style: { color: 'red' }, 'aria-labelledby': 'q', 'data-state': 'open' };
+    render(<IconButton label={LABEL} icon={GearIcon} size="md" {...(spread as object)} />);
+    expect(screen.getByRole('button').getAttribute('data-state')).toBe('open');
+  });
+
+  it("passes a wrapper's attributes to the button and runs its handlers beside the tooltip's", () => {
+    const wrapper = { onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn(), onMouseEnter: vi.fn(), onMouseLeave: vi.fn(), onPointerDown: vi.fn() };
+    render(<IconButton label={LABEL} icon={GearIcon} size="md" aria-haspopup="menu" aria-expanded={false} {...wrapper} />);
+    const button = screen.getByRole('button');
+    expect(button.getAttribute('aria-haspopup')).toBe('menu');
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.mouseEnter(button);
+    expect(screen.getByRole('tooltip').textContent).toBe(LABEL);
+    fireEvent.mouseLeave(button);
+    fireEvent.focus(button);
+    expect(screen.getByRole('tooltip').textContent).toBe(LABEL);
+    fireEvent.keyDown(button, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.blur(button);
+    fireEvent.pointerDown(button);
+    for (const handler of Object.values(wrapper)) expect(handler).toHaveBeenCalledTimes(1);
+  });
 });

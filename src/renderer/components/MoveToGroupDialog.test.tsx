@@ -36,6 +36,8 @@ function fakeGroups(groups: GroupList['groups']) {
     createGroup: vi.fn(async (): Promise<GroupChangeResult> => changed),
     createGroupWithMembers: vi.fn(async (_name: string, _realpaths: string[]): Promise<GroupChangeResult> => changed),
     deleteGroup: vi.fn(async (): Promise<GroupChangeResult> => changed),
+    renameGroup: vi.fn(async () => ({ ok: true as const })),
+    moveGroup: vi.fn(async () => ({ ok: true as const })),
     undoGroupChange: vi.fn(async () => ({ ok: true as const })),
   };
   return { stored, calls };

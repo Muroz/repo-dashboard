@@ -38,6 +38,8 @@ function renderCards(entries: RepoEntry[], groups: GroupsProviderProps['value'][
     createGroup: refuse,
     createGroupWithMembers: refuse,
     deleteGroup: refuse,
+    renameGroup: refuse,
+    moveGroup: async () => ({ ok: false, error: 'unknown-group' }),
     undoGroupChange: async () => ({ ok: false, error: 'STALE' }),
   };
   render(

@@ -86,6 +86,12 @@ export interface DisclosureProps {
   triggerStyle?: stylex.StyleXStyles | undefined;
   /** Extra region styles from the parent, such as `rowStyles.below`. */
   regionStyle?: stylex.StyleXStyles | undefined;
+  /**
+   * Places the trigger, for example in a row beside other controls. It gets
+   * the trigger button and returns what goes where the trigger would be. It
+   * may leave the button out, as a header does while it shows a text field.
+   */
+  renderTrigger?: ((trigger: ReactNode) => ReactNode) | undefined;
 }
 
 /**
@@ -107,6 +113,7 @@ export function Disclosure({
   regionTestId,
   triggerStyle,
   regionStyle,
+  renderTrigger = (trigger) => trigger,
 }: DisclosureProps) {
   const [ownOpen, setOwnOpen] = useState(defaultOpen);
   const open = controlledOpen ?? ownOpen;
@@ -120,19 +127,21 @@ export function Disclosure({
 
   return (
     <>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={regionId}
-        aria-label={ariaLabel}
-        title={title}
-        disabled={disabled}
-        data-testid={triggerTestId}
-        onClick={toggle}
-        {...stylex.props(styles.trigger, triggerStyle)}
-      >
-        {label}
-      </button>
+      {renderTrigger(
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={regionId}
+          aria-label={ariaLabel}
+          title={title}
+          disabled={disabled}
+          data-testid={triggerTestId}
+          onClick={toggle}
+          {...stylex.props(styles.trigger, triggerStyle)}
+        >
+          {label}
+        </button>,
+      )}
       <div
         id={regionId}
         data-testid={regionTestId}

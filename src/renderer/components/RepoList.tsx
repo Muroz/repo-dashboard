@@ -1,12 +1,22 @@
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useMemo, useState } from 'react';
-import type { GroupList, ListPrefs, RepoEntry } from '../../shared/types';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  MAX_GROUP_NAME_LENGTH,
+  MAX_GROUPS,
+  type GroupChangeResult,
+  type GroupList,
+  type GroupResult,
+  type ListPrefs,
+  type MoveGroupResult,
+  type RepoEntry,
+} from '../../shared/types';
 import { selectListView } from '../selectors/listView';
 import { selectSections, UNGROUPED_ID, type RepoSection } from '../selectors/repoList';
 import { controlStyles } from './controlStyles';
 import { Disclosure } from './Disclosure';
 import type { FolderError, FolderErrorGroup, RootError } from '../store/scanStore';
 import { FolderErrorList } from './FolderErrors';
+import { GroupSectionMenu } from './GroupSectionMenu';
 import { ListToolbar } from './ListToolbar';
 import { RepoListEmptyState, type RepoListEmptyStateProps } from './RepoListEmptyState';
 import { RepoCard } from './repoCard/RepoCard';
@@ -78,15 +88,34 @@ const styles = stylex.create({
     fontFamily: 'inherit',
     fontSize: 'var(--font-size-lg)',
     fontWeight: 'var(--font-weight-semibold)',
+    flexGrow: 1,
     lineHeight: 'var(--line-height-tight)',
-    marginBottom: 'var(--space-4)',
+    minWidth: 0,
     overflow: 'hidden',
     paddingBlock: 'var(--space-2)',
     paddingInline: 'var(--space-3)',
     textAlign: 'start',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
-    width: '100%',
+  },
+  sectionHeaderBlock: {
+    marginBottom: 'var(--space-4)',
+  },
+  // The header button, or the rename field, then the group menu.
+  sectionHeaderRow: {
+    alignItems: 'center',
+    display: 'flex',
+    gap: 'var(--space-2)',
+  },
+  renameField: {
+    flexGrow: 1,
+    minWidth: 0,
+  },
+  headerError: {
+    color: 'var(--color-status-error-fg)',
+    fontSize: 'var(--font-size-md)',
+    margin: 0,
+    paddingInline: 'var(--space-3)',
   },
   noRepos: {
     color: 'var(--color-text-muted)',
@@ -174,9 +203,26 @@ function Cards({
   );
 }
 
+const HEADER_FAILED = 'Could not change the group. Try again.';
+
+type HeaderResult = GroupResult | GroupChangeResult | MoveGroupResult;
+
+const HEADER_MESSAGES: Record<Extract<HeaderResult, { ok: false }>['error'], string> = {
+  'invalid-name': `Enter a name of 1 to ${MAX_GROUP_NAME_LENGTH} characters.`,
+  'duplicate-name': 'A group with that name already exists.',
+  limit: `You can have at most ${MAX_GROUPS} groups.`,
+  'unknown-group': 'That group no longer exists.',
+  // The menu moves no repos and offers no move past either end, so these mean a bug.
+  'unknown-repo': HEADER_FAILED,
+  'at-edge': HEADER_FAILED,
+  'invalid-direction': HEADER_FAILED,
+};
+
 /**
- * One group's header and, inline below it, its cards. The header text is the
- * user's group name as a JSX string, so React escapes it (ADR-0040 clause 10).
+ * One group's header and, inline below it, its cards. The header text, the
+ * rename field's value and the error are React text, so React escapes the
+ * user's group name (ADR-0040 clause 10). A stored group's header also has the
+ * group menu; Ungrouped's has none (ADR-0065 clause 2).
  */
 function GroupSection({
   section,
@@ -189,7 +235,109 @@ function GroupSection({
   onToggle(open: boolean): void;
   selection: Selection | null;
 }) {
+  const { renameGroup, moveGroup, deleteGroup, reload } = useRepoGroups();
+  // The rename field's text while the header shows the field, otherwise `null`.
+  const [draft, setDraft] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  // A second Enter or menu choice while a call is out would reach main after
+  // the first and could report an error for a change that worked.
+  const busy = useRef(false);
+  const field = useRef<HTMLInputElement>(null);
+  const editing = draft !== null;
+  useEffect(() => {
+    if (!editing) return;
+    field.current?.focus();
+    field.current?.select();
+  }, [editing]);
+
+  /** Runs one change at a time. Resolves to `null` if another change is out or the call throws. */
+  const run = async (change: () => Promise<HeaderResult>): Promise<HeaderResult | null> => {
+    if (busy.current) return null;
+    busy.current = true;
+    setError(null);
+    try {
+      const result = await change();
+      if (!result.ok) {
+        setError(HEADER_MESSAGES[result.error]);
+        // Another change deleted the group, so the shown list is out of date (ADR-0040 clause 7).
+        if (result.error === 'unknown-group') await reload();
+      }
+      return result;
+    } catch (thrown) {
+      console.error('Could not change the repo group', thrown);
+      setError(HEADER_FAILED);
+      return null;
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  const submitRename = async (name: string) => {
+    const result = await run(() => renameGroup(section.id, name));
+    // Any other refusal, such as a name error, keeps the field open to fix.
+    if (result !== null && (result.ok || result.error === 'unknown-group')) setDraft(null);
+  };
+  const cancelRename = () => {
+    setDraft(null);
+    setError(null);
+  };
+
   const label = `${section.name} (${section.entries.length})`;
+  const header = (trigger: ReactNode) => (
+    <div {...stylex.props(styles.sectionHeaderBlock)}>
+      <div {...stylex.props(styles.sectionHeaderRow)}>
+        {editing ? (
+          <input
+            ref={field}
+            type="text"
+            aria-label={`New name for ${section.name}`}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              // While an input method composes text, Enter and Escape confirm or
+              // drop the composition and must not submit or cancel the rename.
+              // Some browsers report that key as keyCode 229 with no isComposing.
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void submitRename(draft);
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                cancelRename();
+              }
+            }}
+            {...stylex.props(controlStyles.field, controlStyles.focusRing, styles.renameField)}
+          />
+        ) : (
+          trigger
+        )}
+        {section.hasMenu && (
+          <GroupSectionMenu
+            groupName={section.name}
+            isFirst={!section.canMoveUp}
+            isLast={!section.canMoveDown}
+            onRename={() => {
+              // Already editing: keep the user's draft and only bring the field back into focus.
+              if (editing) {
+                field.current?.focus();
+                field.current?.select();
+                return;
+              }
+              setError(null);
+              setDraft(section.name);
+            }}
+            onMove={(direction) => void run(() => moveGroup(section.id, direction))}
+            onDelete={() => void run(() => deleteGroup(section.id))}
+          />
+        )}
+      </div>
+      {error !== null && (
+        <p role="alert" {...stylex.props(styles.headerError)}>
+          {error}
+        </p>
+      )}
+    </div>
+  );
   return (
     <li data-testid="repo-section" data-section-id={section.id}>
       <Disclosure
@@ -198,6 +346,7 @@ function GroupSection({
         open={open}
         onToggle={onToggle}
         triggerStyle={styles.sectionHeader}
+        renderTrigger={header}
       >
         {section.entries.length === 0 ? (
           <p {...stylex.props(styles.noRepos)}>No repos</p>
