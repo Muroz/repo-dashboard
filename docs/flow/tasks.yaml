@@ -10030,7 +10030,7 @@ tasks:
     risk: medium
     estimate: M
   - id: T-180
-    status: todo
+    status: done
     title: Add an e2e safety check that refuses wall-time waits, process spawns and
       busy loops in e2e files
     description: Add `scripts/check-e2e-safety.mts`. It parses every `.ts` file

@@ -86,6 +86,10 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'scripts/check-plugin-boundaries.mts',
   // Runs scripts/check-plugin-boundaries.mts with node, never git.
   'test/plugin-boundaries.test.ts',
+  // Names child_process only as a module e2e files may not import.
+  'scripts/check-e2e-safety.mts',
+  // Runs scripts/check-e2e-safety.mts with node, never git.
+  'test/e2e-safety.test.ts',
   // Runs the example plugin under protocol/examples/, never git.
   'test/unit/examplePlugin.test.ts',
   // Runs protocol/plugin-check, the example plugin and stub plugins, never git.
