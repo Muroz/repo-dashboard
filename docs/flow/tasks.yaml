@@ -11102,3 +11102,39 @@ tasks:
       - The task shall not add a Mermaid diagram to the walkthrough.
     risk: low
     estimate: S
+  - id: RD-201
+    status: ready
+    title: Show no tab and no nav entry for a page that declares inputs
+    description: "A page that declares `inputs`, such as a plugin's page for one
+      task, opens only from a row or button that gives its input. Today the repo
+      page draws every `repo.page` as a tab, and the header draws every
+      `nav.page` as a nav entry, so such a page also shows as a tab or entry that
+      opens with no input. Leave out every page that declares `inputs` from the
+      repo page's tabs and from the header's nav entries. The page still opens
+      from a target."
+    requirementIds: []
+    adrRefs:
+      - ADR-0066
+      - ADR-0069
+    dependsOn:
+      - RD-198
+      - RD-199
+    acceptanceCriteria:
+      - "When a `repo.page` contribution declares `inputs`, `src/renderer/views/RepoPage.tsx`
+        shall draw no tab for it. (Test: `src/renderer/views/RepoPage.test.tsx`.)"
+      - "When a `nav.page` contribution declares `inputs`, `src/renderer/store/pluginStore.ts`
+        shall give the header no nav entry for it. (Test: the store's existing
+        test file.)"
+      - "When the user clicks a list row or button whose target names a page that
+        declares `inputs`, the app shall open that page with the input, as RD-198
+        does. (Test: `src/renderer/views/RepoPage.test.tsx`.)"
+      - "A page without `inputs` shall keep its tab or nav entry. (Test: the same
+        files.)"
+      - "`e2e/pluginPageInput.spec.ts` shall assert that the example plugin's `task`
+        page has no nav entry. (Check: `pnpm run test:e2e`.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change what main checks before it spawns a plugin.
+    risk: low
+    estimate: S
