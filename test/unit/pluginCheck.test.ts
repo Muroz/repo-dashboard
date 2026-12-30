@@ -81,9 +81,18 @@ describe('plugin-check file', () => {
 });
 
 describe('plugin-check on the example plugin', () => {
-  it('exits 0 after following its sample job through a decision to done', () => {
+  it('exits 0 after following its sample job through a decision to done, and reports a page with inputs and a list item target', () => {
     const result = exampleCheck();
-    expect(result).toEqual({ status: 0, stdout: 'plugin-check: describe, 4 status run(s) and the sample job pass.\n', stderr: '' });
+    expect(result).toEqual({
+      status: 0,
+      stdout: [
+        // 5 views, plus the task page's run with --input.
+        'plugin-check: describe, 6 status run(s) and the sample job pass.',
+        'plugin-check: the status runs cover a list item target and a page with inputs.',
+        '',
+      ].join('\n'),
+      stderr: '',
+    });
   });
 
   it('exits 0 with --repo set to a path that does not exist', () => {
@@ -445,6 +454,8 @@ describe('plugin-check sample job', () => {
     protocolVersion?: number;
     /** What `status` prints, for every view. */
     status?: string;
+    /** What `status` prints when its argv holds `--input`. Defaults to `status`. */
+    statusWithInput?: string;
     /** What `run` prints. */
     run?: string;
     /** The lines `events` prints, every call, before and after `answer` runs. */
@@ -475,6 +486,7 @@ describe('plugin-check sample job', () => {
         actions: stub.actions ?? [SAMPLE],
       }),
       status: stub.status ?? '',
+      statusWithInput: stub.statusWithInput ?? stub.status ?? '',
       run: stub.run ?? JSON.stringify({ protocolVersion: 1, jobId: JOB_ID }),
       before: stub.before ?? [LOG, DECISION],
       after: stub.after ?? [LOG, DECISION, DONE],
@@ -490,7 +502,7 @@ describe('plugin-check sample job', () => {
         'const [verb] = process.argv.slice(2);',
         "appendFileSync(c.log, JSON.stringify({ at: Date.now(), argv: process.argv.slice(2) }) + '\\n');",
         "if (verb === 'describe') process.stdout.write(c.describe);",
-        "else if (verb === 'status') process.stdout.write(c.status);",
+        "else if (verb === 'status') process.stdout.write(process.argv.includes('--input') ? c.statusWithInput : c.status);",
         "else if (verb === 'run') { process.stdout.write(c.run); process.exitCode = c.runExit; }",
         "else if (verb === 'answer') { writeFileSync(c.answered, ''); process.stdout.write(c.answer); process.exitCode = c.answerExit; }",
         "else if (verb === 'events') {",
@@ -772,7 +784,59 @@ describe('plugin-check sample job', () => {
         status: statusWithRows(...targets),
         after: [LOG, DECISION, messageWith(...targets), event(4, { kind: 'done', outcome: 'done', summary: 'x' })],
       });
-      expect(pluginCheck([command])).toEqual({ status: 0, stdout: 'plugin-check: describe, 1 status run(s) and the sample job pass.\n', stderr: '' });
+      expect(pluginCheck([command])).toEqual({
+        status: 0,
+        stdout: 'plugin-check: describe, 1 status run(s) and the sample job pass.\nplugin-check: the status runs cover a list item target.\n',
+        stderr: '',
+      });
+    });
+
+    // ADR-0067 clause 6: a page that declares inputs runs without and with them.
+    describe('on pages that declare inputs', () => {
+      const REPO = '/no/such/repo';
+      const PAGE_IN = { ...PAGE, inputs: ['task', 'filter'] };
+      const NAV_IN = { ...NAV, inputs: ['task'] };
+      const NONE_DECLARED = { kind: 'nav.page', id: 'other', title: 'Other', view: 'other-view', inputs: [] };
+      const EMPTY = JSON.stringify({ protocolVersion: 1, primitives: [] });
+
+      it('runs each status once without --input and once with every declared key after --view and --repo', () => {
+        const { command, log } = jobStub({ actions: [], contributions: [PAGE_IN, NAV_IN, NONE_DECLARED, { ...NAV, id: 'plain', view: 'plain-view' }], status: EMPTY });
+        expect(pluginCheck([command, '--repo', REPO])).toEqual({
+          status: 0,
+          stdout: 'plugin-check: describe and 6 status run(s) pass.\nplugin-check: the status runs cover a page with inputs.\n',
+          stderr: '',
+        });
+        expect(readCalls(log).map((call) => call.argv)).toEqual([
+          ['describe'],
+          ['status', '--view', 'page-view', '--repo', REPO],
+          ['status', '--view', 'page-view', '--repo', REPO, '--input', '{"task":"sample","filter":"sample"}'],
+          ['status', '--view', 'nav-view'],
+          ['status', '--view', 'nav-view', '--input', '{"task":"sample"}'],
+          ['status', '--view', 'other-view'],
+          ['status', '--view', 'plain-view'],
+        ]);
+      });
+
+      it.each([
+        ['the run with --input', EMPTY, '{}', 'status page-view --input /protocolVersion is required'],
+        ['the run without --input', '{}', EMPTY, 'status page-view /protocolVersion is required'],
+      ])('exits 1 when only %s fails the schema', (_case, status, statusWithInput, line) => {
+        const { command, log } = jobStub({ actions: [], contributions: [PAGE_IN], status, statusWithInput });
+        const result = pluginCheck([command]);
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe('');
+        expect(result.stderr.split('\n')).toContain(line);
+        expect(readCalls(log).filter((call) => call.argv[0] === 'status')).toHaveLength(2);
+      });
+
+      it('checks the targets of the run with --input against the describe', () => {
+        const { command } = jobStub({ actions: [], contributions: [PAGE_IN], status: EMPTY, statusWithInput: statusWithRows({ run: 'nope' }) });
+        expect(pluginCheck([command])).toEqual({
+          status: 1,
+          stdout: '',
+          stderr: 'status page-view --input /primitives/0/groups/0/items/1/target run "nope" names no declared action\n',
+        });
+      });
     });
 
     it.each([

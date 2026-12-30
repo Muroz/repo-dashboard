@@ -21,7 +21,8 @@
       "title": "Example jobs",
       "view": "jobs",
       "when": { "files": ["example-jobs.marker"] }
-    }
+    },
+    { "kind": "nav.page", "id": "task", "title": "Example task", "view": "task", "inputs": ["task"] }
   ],
   "settingsFields": [
     { "id": "label", "label": "Label", "type": "text", "description": "Any text. The example plugin never reads it." },

@@ -43,6 +43,21 @@ Prints what the plugin is and where it appears: its id, name, version, protocol 
 
 Prints the primitives and actions for one view. `<view-id>` is the `view` of one of the plugin's own contributions. The app adds `--repo` for a view shown for one repo, with the repo's real path from the latest scan as a single argument. The output must match `status.schema.json`. See [Status output](#status-output).
 
+A version 1 page that declares [`inputs`](#page-inputs-in-describe) may also get `--input`:
+
+```
+<command> status --view <view-id> [--repo <realpath>] --input <json>
+```
+
+`<json>` is one argv element holding `JSON.stringify` of an object of strings, such as `{"task":"t-1"}`. It comes after `--view` and any `--repo` ([ADR-0067](../docs/flow/adr/0067-accepted-page-input-reaches-a-version-1-plugin-s-s.md) clause 1). The app sends it when the user opens the page from a [page target with input](#page-target-with-input), and only after main has checked every key and value against your latest `describe` ([ADR-0066](../docs/flow/adr/0066-a-version-1-page-target-may-carry-input-of-at-most.md) clause 8). These rules apply:
+
+- **Only declared pages.** A page without `inputs`, a version 0 plugin and every other view never get `--input` ([ADR-0067](../docs/flow/adr/0067-accepted-page-input-reaches-a-version-1-plugin-s-s.md) clause 3).
+- **No empty input.** A page opened with no input, or with an empty object, gets no `--input` at all (ADR-0067 clause 2).
+- **Some keys may be missing.** The object holds some, all or none of the declared keys. The app draws nothing in place of a missing key, so your `status` decides what to show, such as a note that nothing is selected (ADR-0066 clause 7).
+- **Data only.** Parse the value with a JSON parser and treat each string as text. The app passes it only as one argv element, never through a shell, an environment variable or a file (ADR-0067 clause 7).
+
+`plugin-check` runs each page that declares `inputs` twice: once without `--input`, and once with an object that maps every declared key to `"sample"`. It validates both outputs (ADR-0067 clause 6).
+
 ## Exit code and output
 
 - **Success.** The plugin exits with code 0 and prints exactly one JSON value on stdout, which matches the verb's schema.
@@ -529,6 +544,7 @@ These additions only accept more, so they stay in version 1 and `version.json` s
 - **Select defaults.** A `select` action input may carry a string `default`. Version 1 plugins whose inputs have no `default` are unaffected. See [Select defaults](#select-defaults).
 - **Page input.** A `page` target may carry an `input` object of at most 8 string values, and a `repo.page` or `nav.page` contribution may declare `inputs` ([ADR-0066](../docs/flow/adr/0066-a-version-1-page-target-may-carry-input-of-at-most.md)). Version 1 plugins whose page targets have no `input` and whose pages declare no `inputs` are unaffected. See [Page target with input](#page-target-with-input) and [Page inputs in describe](#page-inputs-in-describe).
 - **List item targets.** A `list` item on a `repo.page` or `nav.page` status, or in a thread message's body, may carry a `target` in one of the four target shapes, and `validate.mjs` adds `listTargetErrors` to check it against the approved `describe` ([ADR-0068](../docs/flow/adr/0068-a-version-1-list-item-may-carry-an-action-target-o.md)). A `repo.card` list and every version 0 list still refuse `target`. Version 1 plugins whose list items have no `target` are unaffected. See [List item targets](#list-item-targets).
+- **`--input` on `status`.** The app passes accepted page input to `status` as `--input <json>`, one argv element after `--view` and any `--repo` ([ADR-0067](../docs/flow/adr/0067-accepted-page-input-reaches-a-version-1-plugin-s-s.md)). Plugins that declare no page `inputs` never get it, and neither do version 0 plugins. `plugin-check` runs each page with `inputs` once without `--input` and once with every declared key. See [`status`](#status).
 
 One more addition tightens a rule. `validate.mjs` now exports `actionTargetErrors` and `describeErrors`, which check run targets, preset input and select defaults against the approved `describe`. A `nav.page` run target now needs an action with `none` scope. This still ships as version 1 because a `repo` scope action needs a repo, and a `nav.page` has none to give it ([ADR-0061](../docs/flow/adr/0061-protocol-version-1-gains-page-actions-preset-input.md) clause 4). Version 1 plugins whose run targets name declared actions of the scope their place needs are unaffected. The checks on preset input and select defaults touch only the new fields above. See [Cross-describe checks](#cross-describe-checks).
 

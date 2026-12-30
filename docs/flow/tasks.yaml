@@ -10665,7 +10665,7 @@ tasks:
     risk: high
     estimate: M
   - id: RD-192
-    status: todo
+    status: done
     title: Example plugin `task` page with inputs, a list with row targets, and
       plugin-check runs with and without --input
     description: "Add a page with id `task` that declares `inputs: [\"task\"]` to

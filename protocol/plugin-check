@@ -16,6 +16,13 @@
 // on as given and never reads it. The plugin's stderr goes to plugin-check's
 // stderr.
 //
+// In version 1, a page contribution that declares `inputs` gets a second
+// status run with `--input <json>` after `--view` and any `--repo`, where
+// <json> maps every declared key to SAMPLE_INPUT_VALUE (ADR-0067 clause 6).
+// plugin-check validates both runs the same way. Failure lines name the second
+// run `status <view> --input`. On success, a second stdout line names what the
+// passing status runs covered: a page with inputs, a list item target or both.
+//
 // Beyond the schemas, it runs the cross-describe checks from ./validate.mjs,
 // which compare an output with the describe, as the app does (ADR-0061
 // clauses 4 to 6, ADR-0068 clause 2): `describeErrors` on the describe,
@@ -80,6 +87,16 @@ const REPO_KINDS = new Set(['repo.card', 'repo.page']);
 // match (ADR-0061 clause 4). Other kinds show no actions.
 const PLACES = { 'repo.card': 'repo', 'repo.page': 'repo', 'nav.page': 'none' };
 const USAGE = 'usage: plugin-check <command> [--repo <dir>]';
+
+// The value plugin-check gives each declared page input key.
+const SAMPLE_INPUT_VALUE = 'sample';
+
+/** Whether any item of a top-level `list` primitive carries a `target`. */
+function hasListTarget(primitives) {
+  return primitives.some(
+    (primitive) => primitive.type === 'list' && primitive.groups.some((group) => group.items.some((item) => item.target !== undefined)),
+  );
+}
 
 /** Escapes control characters, so a key the plugin chose can't split a line or carry a terminal escape. */
 function oneLine(text) {
@@ -208,6 +225,8 @@ async function main(args) {
    * backs contributions in both places must fit each. A version 1 view with no
    * place may hold no actions, and only a page view's schema lets a list item
    * carry a target. Version 0 allows only page targets, which fit either place.
+   * `view` is the view id as the failure lines name it. Returns whether every
+   * target fits.
    */
   const checkStatusTargets = (description, view, kinds, status, version) => {
     const actions = status.actions ?? [];
@@ -217,12 +236,13 @@ async function main(args) {
     if (places.size === 0 && actions.length > 0) {
       print(`${label} /actions the view backs no repo.card, repo.page or nav.page, so it can have no actions`);
       failed = true;
-      return;
+      return false;
     }
     for (const place of places) {
-      if (!noCrossErrors(label, '/actions', actionTargetErrors(description, actions, place))) return;
-      if (!noCrossErrors(label, '/primitives', listTargetErrors(description, status.primitives, place))) return;
+      if (!noCrossErrors(label, '/actions', actionTargetErrors(description, actions, place))) return false;
+      if (!noCrossErrors(label, '/primitives', listTargetErrors(description, status.primitives, place))) return false;
     }
+    return true;
   };
 
   /**
@@ -305,6 +325,22 @@ async function main(args) {
     }
   };
 
+  // What the plugin's passing outputs showed, for the coverage line.
+  const covered = new Set();
+  let statusRuns = 0;
+
+  /**
+   * Runs one `status`, validates it and checks its targets. `label` names the
+   * run in failure lines. Returns whether it passed.
+   */
+  const checkStatus = (description, label, kinds, runArgs, version) => {
+    statusRuns += 1;
+    const status = check('status', label, runArgs, statusSchemaName(version, kinds), version);
+    if (status === undefined || !checkStatusTargets(description, label, kinds, status, version)) return false;
+    if (hasListTarget(status.primitives)) covered.add('a list item target');
+    return true;
+  };
+
   // A plugin is checked against the schemas of the version its describe
   // declares, as the app does (ADR-0055 clause 6).
   const description = check('describe', '-', ['describe'], 'describe.schema.json');
@@ -312,11 +348,17 @@ async function main(args) {
   if (!noCrossErrors('describe -', '', describeErrors(description))) return 1;
   const version = description.protocolVersion;
   const viewContributions = description.contributions.filter((contribution) => contribution.view !== undefined);
-  for (const { kind, view } of viewContributions) {
-    const repoArgs = REPO_KINDS.has(kind) ? ['--repo', options.repo] : [];
+  for (const { kind, view, inputs } of viewContributions) {
+    const runArgs = ['status', '--view', view, ...(REPO_KINDS.has(kind) ? ['--repo', options.repo] : [])];
     const kinds = new Set(viewContributions.filter((contribution) => contribution.view === view).map((contribution) => contribution.kind));
-    const status = check('status', view, ['status', '--view', view, ...repoArgs], statusSchemaName(version, kinds), version);
-    if (status !== undefined) checkStatusTargets(description, view, kinds, status, version);
+    checkStatus(description, view, kinds, runArgs, version);
+    // A page that declares inputs runs again with every declared key, as one
+    // argv element after `--view` and any `--repo` (ADR-0067 clauses 1 and 6).
+    // Only the version 1 describe schema allows `inputs`, and only as an array.
+    if (inputs !== undefined && inputs.length > 0) {
+      const input = JSON.stringify(Object.fromEntries(inputs.map((key) => [key, SAMPLE_INPUT_VALUE])));
+      if (checkStatus(description, `${view} --input`, kinds, [...runArgs, '--input', input], version)) covered.add('a page with inputs');
+    }
   }
   const actions = version === 1 ? (description.actions ?? []) : [];
   if (actions.length > 0) {
@@ -328,8 +370,9 @@ async function main(args) {
     await checkSampleJob(description, samples[0], version);
   }
   if (failed) return 1;
-  const runs = `${viewContributions.length} status run(s)`;
+  const runs = `${statusRuns} status run(s)`;
   process.stdout.write(`plugin-check: ${actions.length > 0 ? `describe, ${runs} and the sample job` : `describe and ${runs}`} pass.\n`);
+  if (covered.size > 0) process.stdout.write(`plugin-check: the status runs cover ${[...covered].sort().join(' and ')}.\n`);
   return 0;
 }
 

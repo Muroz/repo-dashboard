@@ -41,6 +41,7 @@ interface Contribution {
   kind: string;
   id: string;
   view?: string;
+  inputs?: string[];
   statusOnRefresh?: boolean;
   when?: { files: string[] };
 }
@@ -57,7 +58,7 @@ interface Action {
 }
 
 interface StatusOutput {
-  primitives: { type: string; groups?: { items: { title: string }[] }[] }[];
+  primitives: { type: string; markdown?: string; groups?: { items: { title: string; detail?: string; target?: unknown }[] }[] }[];
   actions?: { label: string; target: { page?: string; run?: string } }[];
 }
 
@@ -120,8 +121,9 @@ describe('example plugin manifest', () => {
     expect(manifest.command).toBe('plugin.mjs');
   });
 
-  it('declares every contribution kind, with two repo cards', () => {
+  it('declares every contribution kind, with two repo cards and two nav pages', () => {
     expect(manifest.contributions.map((contribution) => contribution.kind).sort()).toEqual([
+      'nav.page',
       'nav.page',
       'repo.card',
       'repo.card',
@@ -266,6 +268,70 @@ describe('example plugin status', () => {
   it('exits 2 with one stderr line for an unknown or missing verb', () => {
     expectUsageError(['launch'], 'usage:');
     expectUsageError([], 'usage:');
+  });
+});
+
+describe('example plugin task page', () => {
+  const TASK = { kind: 'nav.page', id: 'task', title: 'Example task', view: 'task', inputs: ['task'] };
+  const taskView = () => contributionOf('nav.page', 'task').view ?? '';
+  const firstMarkdown = (output: StatusOutput) => {
+    expect(output.primitives[0]?.type).toBe('document');
+    return output.primitives[0]?.markdown ?? '';
+  };
+
+  it('declares the task nav page with inputs ["task"] in the manifest and in describe', () => {
+    expect(contributionOf('nav.page', 'task')).toEqual(TASK);
+    const described = JSON.parse(run('describe').stdout) as { contributions: Contribution[] };
+    expect(described.contributions.find((contribution) => contribution.id === 'task')).toEqual(TASK);
+  });
+
+  it('prints a page status whose first primitive is a document headed with the task id', () => {
+    expect(firstMarkdown(status(taskView(), '--input', '{"task":"t-1"}')).split('\n')[0]).toBe('# Task t-1');
+  });
+
+  it('heads an unknown task id too, and turns a line break in it into a space', () => {
+    expect(firstMarkdown(status(taskView(), '--input', JSON.stringify({ task: 'nope' })))).toBe('# Task nope\n\nThe example plugin has no task with this id.\n');
+    expect(firstMarkdown(status(taskView(), '--input', JSON.stringify({ task: 'a\n# b' }))).split('\n')[0]).toBe('# Task a # b');
+  });
+
+  it.each([[[]], [['--input', '{}']]])('prints a valid page status saying no task is selected for %j', (extra) => {
+    expect(firstMarkdown(status(taskView(), ...extra)).split('\n')[0]).toBe('# No task selected');
+  });
+
+  it('lists tasks on the nav page whose rows open the task page with their id as input', () => {
+    const nav = status(contributionOf('nav.page', 'example-nav').view ?? '');
+    const items = nav.primitives.filter((primitive) => primitive.type === 'list').flatMap((list) => list.groups ?? []).flatMap((group) => group.items);
+    expect(items.length).toBeGreaterThan(0);
+    for (const item of items) expect(item.target).toEqual({ page: 'task', input: { task: item.detail } });
+    // Each row's id opens a task the task page knows.
+    for (const item of items) {
+      const markdown = firstMarkdown(status(taskView(), '--input', JSON.stringify({ task: item.detail })));
+      expect(markdown).toBe(`# Task ${item.detail ?? ''}\n\n${item.title}\n`);
+    }
+  });
+
+  it('gives no list item a target on any repo.card view', () => {
+    for (const card of manifest.contributions.filter((contribution) => contribution.kind === 'repo.card')) {
+      const items = status(card.view ?? '').primitives.flatMap((primitive) => primitive.groups ?? []).flatMap((group) => group.items);
+      expect(items.filter((item) => item.target !== undefined)).toEqual([]);
+    }
+  });
+
+  it.each([
+    [['--input', 'not json'], '--input is not JSON'],
+    [['--input', '[]'], '--input must be a JSON object'],
+    [['--input', 'null'], '--input must be a JSON object'],
+    [['--input', '"t-1"'], '--input must be a JSON object'],
+    [['--input', '{"colour":"red"}'], 'view task takes no input "colour"'],
+    [['--input', '{"__proto__":"x"}'], 'view task takes no input "__proto__"'],
+    [['--input', '{"task":1}'], 'input "task" must be a string'],
+    [['--input', '{}', '--input', '{}'], '--input given twice'],
+  ])('exits 2 with one stderr line for task status %j', (extra, message) => {
+    expectUsageError(['status', '--view', 'task', ...extra], message);
+  });
+
+  it('exits 2 for an input key on a view whose pages declare no inputs', () => {
+    expectUsageError(['status', '--view', 'nav', '--input', '{"task":"t-1"}'], 'view nav takes no input "task"');
   });
 });
 

@@ -14,6 +14,11 @@
 // sample action's `pace` input is a `select` with a `default`. An answered
 // job's `done` event carries next steps.
 //
+// The `task` nav page declares the input key `task` (ADR-0066), and the `nav`
+// view lists tasks whose rows open it with that key (ADR-0068). `status` reads
+// `--input` as JSON data only, and refuses a key that no page of the view
+// declares. Without a `task` key, the task page says that no task is selected.
+//
 // `jobState.mjs` keeps each job in files between calls.
 //
 // `describe` never touches the file system. `status` reads only the job state
@@ -48,6 +53,7 @@ const DESCRIBE = {
     { kind: 'nav.page', id: 'example-nav', title: 'Example overview', view: 'nav', statusOnRefresh: false },
     { kind: 'settings.section', id: 'example-settings', title: 'Example' },
     { kind: 'repo.card', id: 'example-jobs-card', title: 'Example jobs', view: 'jobs', when: { files: ['example-jobs.marker'] } },
+    { kind: 'nav.page', id: 'task', title: 'Example task', view: 'task', inputs: ['task'] },
   ],
   settingsFields: [
     { id: 'label', label: 'Label', type: 'text', description: 'Any text. The example plugin never reads it.' },
@@ -83,6 +89,13 @@ const ACTION_INPUTS = { sample: SAMPLE_INPUTS, 'sample-global': [] };
 function baseName(path) {
   return path.split('/').filter((part) => part !== '').pop() ?? path;
 }
+
+/** The fixed tasks that the `nav` view lists and the `task` view shows. */
+const TASKS = [
+  { id: 't-1', title: 'Fix the login bug' },
+  { id: 't-2', title: 'Write the release notes' },
+  { id: 't-3', title: 'Tidy the build script' },
+];
 
 const VIEWS = {
   card: () => ({
@@ -121,8 +134,25 @@ const VIEWS = {
     primitives: [
       { type: 'diff', title: 'Change', text: '--- a/example\n+++ b/example\n@@ -1 +1 @@\n-old\n+new\n' },
       { type: 'document', title: 'About', markdown: '# Example\n\nA plugin that returns **fixed** data.\n' },
+      // Each row opens the `task` page with its id as input (ADR-0068).
+      {
+        type: 'list',
+        title: 'Tasks',
+        groups: [{ items: TASKS.map(({ id, title }) => ({ title, detail: id, target: { page: 'task', input: { task: id } } })) }],
+      },
     ],
   }),
+  task: (_repo, input) => {
+    if (input.task === undefined) {
+      return { protocolVersion: 1, primitives: [{ type: 'document', markdown: '# No task selected\n\nOpen a task from the Tasks list on the Example overview page.\n' }] };
+    }
+    // The id came from another call's output, so it is only text here. Line
+    // breaks would end the heading early, so they become spaces.
+    const id = oneLine(input.task);
+    const known = TASKS.find((task) => task.id === input.task);
+    const body = known === undefined ? 'The example plugin has no task with this id.' : known.title;
+    return { protocolVersion: 1, primitives: [{ type: 'document', markdown: `# Task ${id}\n\n${body}\n` }] };
+  },
   jobs: (repo) => {
     const open = repo === undefined ? [] : openDecisions(repo);
     return {
@@ -496,8 +526,40 @@ function messageVerb(args) {
 
 const JOB_VERBS = { run: runVerb, events: eventsVerb, cancel: cancelVerb, answer: answerVerb, message: messageVerb };
 
+/**
+ * Parses the `status` verb's `--input` for `view`. Returns an object of
+ * strings, or undefined after reporting why not. No `--input` is the same as
+ * `{}`. A key must be in the `inputs` of a page backed by `view`.
+ */
+function readPageInput(view, inputText) {
+  if (inputText === undefined) return {};
+  let input;
+  try {
+    input = JSON.parse(inputText);
+  } catch {
+    fail('--input is not JSON');
+    return undefined;
+  }
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    fail('--input must be a JSON object');
+    return undefined;
+  }
+  const declared = DESCRIBE.contributions.filter((contribution) => contribution.view === view).flatMap((contribution) => contribution.inputs ?? []);
+  const extra = Object.keys(input).find((key) => !declared.includes(key));
+  if (extra !== undefined) {
+    fail(`view ${view} takes no input ${JSON.stringify(extra)}`);
+    return undefined;
+  }
+  const notText = Object.keys(input).find((key) => typeof input[key] !== 'string');
+  if (notText !== undefined) {
+    fail(`input ${JSON.stringify(notText)} must be a string`);
+    return undefined;
+  }
+  return input;
+}
+
 function statusVerb(args) {
-  const options = readOptions(args, ['--view', '--repo']);
+  const options = readOptions(args, ['--view', '--repo', '--input']);
   if (options === undefined) return;
   if (options.view === undefined) {
     fail('status needs --view');
@@ -507,7 +569,9 @@ function statusVerb(args) {
     fail(`unknown view ${JSON.stringify(options.view)}`);
     return;
   }
-  print(VIEWS[options.view](options.repo));
+  const input = readPageInput(options.view, options.input);
+  if (input === undefined) return;
+  print(VIEWS[options.view](options.repo, input));
 }
 
 function main(argv) {
@@ -531,7 +595,7 @@ function main(argv) {
     }
     return;
   }
-  fail('usage: plugin.mjs describe | status --view <id> [--repo <path>] | run | events | cancel | answer | message');
+  fail('usage: plugin.mjs describe | status --view <id> [--repo <path>] [--input <json>] | run | events | cancel | answer | message');
 }
 
 main(process.argv.slice(2));
