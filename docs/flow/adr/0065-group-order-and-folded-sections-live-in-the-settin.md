@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-25
 applies-to: [src/main/persistence/settingsStore.ts, src/main/ipc/**, src/renderer/selectors/repoList.ts, src/renderer/components/**]
 relations:

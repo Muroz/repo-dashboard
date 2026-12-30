@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-25
 applies-to: [protocol/**, src/main/plugins/**, test/unit/protocolSchemas.test.ts, test/unit/pluginCheck.test.ts]
 relations:
@@ -14,6 +14,12 @@ relations:
     clauses: [4, 5]
   - kind: related-to
     adr: ADR-0062
+  - kind: amended-by
+    adr: ADR-0066
+    clauses: [3, 4, 8]
+  - kind: related-to
+    adr: ADR-0067
+    clauses: [9]
 ---
 
 # Protocol version 1 gains page actions, preset-input run targets, done next steps and select defaults as additive changes, with preset input checked against the approved describe

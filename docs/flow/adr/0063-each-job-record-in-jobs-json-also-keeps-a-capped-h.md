@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-25
 applies-to: [src/main/persistence/jobStore.ts, src/main/plugins/jobPoller.ts, src/main/plugins/pluginIpc.ts, test/unit/jobStore.test.ts]
 relations:

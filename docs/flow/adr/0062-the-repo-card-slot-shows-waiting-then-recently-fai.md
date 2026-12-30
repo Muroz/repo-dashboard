@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-25
 applies-to: [src/renderer/components/repoCard/**, src/renderer/plugins/**, src/renderer/selectors/jobList.ts, src/renderer/store/jobsStore.ts]
 relations:
@@ -13,6 +13,9 @@ relations:
     adr: ADR-0061
   - kind: related-to
     adr: ADR-0063
+  - kind: related-to
+    adr: ADR-0068
+    clauses: [8]
 ---
 
 # The repo.card slot shows waiting, then recently failed, then running jobs, then a plugin badge with up to two buttons, and every action opens one combined dialog and then the job page

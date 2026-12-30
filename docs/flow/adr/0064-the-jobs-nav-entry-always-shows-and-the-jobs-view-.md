@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-25
 applies-to: [src/renderer/views/**, src/renderer/selectors/jobList.ts, src/renderer/App.tsx, e2e/readonly-offline.spec.ts]
 relations:
@@ -14,6 +14,9 @@ relations:
     clauses: [13]
   - kind: related-to
     adr: ADR-0063
+  - kind: related-to
+    adr: ADR-0069
+    clauses: [6, 7]
 ---
 
 # The Jobs nav entry always shows, and the Jobs view, the job page and the repo page are app-owned views navigated by breadcrumb

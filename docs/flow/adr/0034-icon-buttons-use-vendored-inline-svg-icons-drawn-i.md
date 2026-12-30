@@ -9,6 +9,8 @@ relations:
     adr: ADR-0017
   - kind: related-to
     adr: ADR-0018
+  - kind: related-to
+    adr: ADR-0068
 ---
 
 # Icon buttons use vendored inline SVG icons drawn in currentColor, with a required accessible label and the shared R-41 tooltip

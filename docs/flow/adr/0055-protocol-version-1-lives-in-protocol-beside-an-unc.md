@@ -13,6 +13,9 @@ relations:
   - kind: amended-by
     adr: ADR-0061
     clauses: [4, 5]
+  - kind: amended-by
+    adr: ADR-0067
+    clauses: [5, 7]
 ---
 
 # Protocol version 1 lives in protocol/ beside an unchanged version 0, and each plugin is validated only against the schemas of the version it declares

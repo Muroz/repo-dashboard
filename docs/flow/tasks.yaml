@@ -10403,3 +10403,702 @@ tasks:
       - The task shall not change the other Settings sections.
     risk: medium
     estimate: M
+  - id: RD-188
+    status: todo
+    title: Add the v1 page target with input and the page `inputs` field to the
+      protocol schemas, with fixtures and SPEC.md sections
+    description: Create `protocol/schemas/v1/pageInput.schema.json` with the `$defs`
+      `pageInput` and `pageTarget`. Make the v1 action target in
+      `protocol/schemas/v1/status.schema.json` and
+      `protocol/schemas/v1/page-status.schema.json` and the page entry in
+      `protocol/schemas/v1/describe.schema.json` use it. Then protocol version 1
+      accepts `{ page, input }` targets and page `inputs`, and the limits live
+      only in the new schema file. The task assumes that every existing v0 and v1
+      fixture stays valid.
+    requirementIds:
+      - R-168
+      - R-170
+      - R-103
+    adrRefs:
+      - ADR-0066
+      - ADR-0055
+      - ADR-0061
+    dependsOn: []
+    acceptanceCriteria:
+      - "The file `protocol/schemas/v1/pageInput.schema.json`, which this task
+        creates, shall define `$defs.pageInput` as an object of string values with
+        `maxProperties: 8`, `propertyNames` set to the protocol id pattern and
+        `maxLength: 200` on each value, and `$defs.pageTarget` as `{ page, input?
+        }` with no other keys. (Test: `test/unit/protocolSchemas.test.ts`.)"
+      - 'When a version 1 status, page status or `done` event holds an action with
+        target `{ "page": "<id>", "input": { "task": "t-1" } }`, the v1 schemas
+        shall accept it, and a new valid fixture under
+        `protocol/fixtures/v1/valid/` shall show it. (Test:
+        `test/unit/protocolSchemas.test.ts`.)'
+      - "If an action target has any shape other than `{ page }`, `{ page, input
+        }`, `{ run }` or `{ run, input }`, then the v1 schemas shall refuse it,
+        with one new invalid fixture under `protocol/fixtures/v1/invalid/` for
+        each other shape, including `{ page, run }` and `{ page, input, extra }`.
+        (Test: `test/unit/protocolSchemas.test.ts`.)"
+      - "If a page target's `input` has 9 keys, a key outside the id pattern, a
+        non-string value or a 201-character value, then the v1 schemas shall
+        refuse it, with one new invalid fixture under
+        `protocol/fixtures/v1/invalid/` for each case. (Test:
+        `test/unit/protocolSchemas.test.ts`.)"
+      - "If a version 0 status holds a page target with `input`, then the v0
+        schemas shall refuse it, with a new invalid fixture under
+        `protocol/fixtures/invalid/`. (Test:
+        `test/unit/protocolSchemas.test.ts`.)"
+      - 'Where a version 1 describe page entry (`repo.page` or `nav.page`) carries
+        `inputs: ["task"]`, the v1 describe schema shall accept it, and a new
+        valid fixture under `protocol/fixtures/v1/valid/` shall show it. (Test:
+        `test/unit/protocolSchemas.test.ts`.)'
+      - "If a version 1 describe page entry carries `inputs` with a key outside
+        the id pattern, then the v1 describe schema shall refuse it, with a new
+        invalid fixture under `protocol/fixtures/v1/invalid/`. (Test:
+        `test/unit/protocolSchemas.test.ts`.)"
+      - "The file `protocol/version.json` shall still list versions 0 and 1 only,
+        and every fixture that was under `protocol/fixtures/v1/valid/` and
+        `protocol/fixtures/valid/` before this task shall still pass. (Test:
+        `test/unit/protocolSchemas.test.ts`.)"
+      - "The file `protocol/SPEC.md` shall have a section for the page target with
+        input and the page `inputs` field, and a changelog entry that says version
+        1 plugins without them are unaffected. (Check: reviewer reads
+        `protocol/SPEC.md`.)"
+    outOfScope:
+      - The task shall not add describe checks of page input against the declared
+        `inputs` in `protocol/validate.mjs`. RD-189 does that.
+      - The task shall not add a `target` to list items. RD-190 does that.
+      - The task shall not change the `status` verb, the runner or main. RD-191
+        does that.
+      - The task shall not change any existing ADR file.
+    risk: medium
+    estimate: M
+  - id: RD-189
+    status: todo
+    title: Add `checkPageInput` to protocol/validate.mjs and check every page target
+      with input against the approved describe
+    description: Add `checkPageInput` to `protocol/validate.mjs` and type it in
+      `protocol/validate.d.mts`. Make validation call it for every page target
+      with `input`. An undeclared page, an undeclared key or a page kind that does
+      not fit the place then makes the whole output an error result. It trusts the
+      RD-188 schemas for the shape and reads the limits from
+      `protocol/schemas/v1/pageInput.schema.json`.
+    requirementIds:
+      - R-168
+      - R-170
+    adrRefs:
+      - ADR-0066
+      - ADR-0061
+      - ADR-0047
+    dependsOn:
+      - RD-188
+    acceptanceCriteria:
+      - "The module `protocol/validate.mjs` shall export `checkPageInput(describe,
+        pageId, input, place)`, which returns `{ ok: true }` or `{ ok: false,
+        reason: string }`, and `protocol/validate.d.mts` shall declare its types.
+        (Check: `pnpm run typecheck`; Test:
+        `test/unit/protocolValidate.test.ts`.)"
+      - "If `pageId` names no page in the describe, then `checkPageInput` shall
+        return `{ ok: false }` with a reason. (Test:
+        `test/unit/protocolValidate.test.ts`.)"
+      - "If `input` holds a key that the page's `inputs` does not list, or the
+        page has no `inputs` and `input` has a key, then `checkPageInput` shall
+        return `{ ok: false }` with a reason. (Test:
+        `test/unit/protocolValidate.test.ts`.)"
+      - "If `input` has more keys or longer values than
+        `protocol/schemas/v1/pageInput.schema.json` allows, then `checkPageInput`
+        shall return `{ ok: false }`, with the limits read from that schema file
+        and not from number literals in `protocol/validate.mjs`. (Test:
+        `test/unit/protocolValidate.test.ts`, with a test that loads the schema
+        with changed limits and checks that `checkPageInput` follows them.)"
+      - "If the page's kind does not fit `place` by the same rule
+        `protocol/validate.mjs` applies to `{ page }` targets, then
+        `checkPageInput` shall return `{ ok: false }`. (Test:
+        `test/unit/protocolValidate.test.ts`.)"
+      - "When `input` holds some, all or none of the page's declared keys,
+        `checkPageInput` shall return `{ ok: true }`. (Test:
+        `test/unit/protocolValidate.test.ts`.)"
+      - "When a v1 status, page status or `done` event holds a page target with an
+        undeclared key, validation in `protocol/validate.mjs` shall return an
+        error for the whole output. (Test: `test/unit/protocolSchemas.test.ts`.)"
+    outOfScope:
+      - The task shall not check list item targets. RD-190 does that.
+      - The task shall not check input again in main before spawn. RD-191 does
+        that.
+      - The task shall not change `protocol/plugin-check`. RD-192 does that.
+    risk: medium
+    estimate: M
+  - id: RD-190
+    status: todo
+    title: Add an optional `target` to v1 list items outside the repo.card slot,
+      with fixtures, SPEC.md section and describe checks
+    description: Create `protocol/schemas/v1/list.schema.json`, a list primitive
+      whose items may carry `target` with one of the four action target shapes.
+      Use it in `protocol/schemas/v1/page-status.schema.json` and
+      `protocol/schemas/v1/thread.schema.json`, and keep
+      `protocol/schemas/v1/status.schema.json` for `repo.card` on the list without
+      `target`. Apply the same describe checks to list item targets as to action
+      targets. It trusts `checkPageInput` from RD-189 and the existing `run`
+      target checks.
+    requirementIds:
+      - R-169
+      - R-107
+    adrRefs:
+      - ADR-0068
+      - ADR-0049
+      - ADR-0061
+      - ADR-0066
+    dependsOn:
+      - RD-188
+      - RD-189
+    acceptanceCriteria:
+      - "The file `protocol/schemas/v1/list.schema.json`, which this task creates,
+        shall define list items with an optional `target` that references the run
+        target shapes and
+        `protocol/schemas/v1/pageInput.schema.json#/$defs/pageTarget`. (Test:
+        `test/unit/protocolSchemas.test.ts`.)"
+      - "When a v1 `repo.page` or `nav.page` status or a thread message's content
+        holds a list item with a `{ page }`, `{ page, input }`, `{ run }` or `{
+        run, input }` target, the v1 schemas shall accept it, with a new valid
+        fixture for each place under `protocol/fixtures/v1/valid/`. (Test:
+        `test/unit/protocolSchemas.test.ts`.)"
+      - "If a v1 `repo.card` status holds a list item with `target`, then the v1
+        schemas shall refuse it, with a new invalid fixture under
+        `protocol/fixtures/v1/invalid/`. (Test:
+        `test/unit/protocolSchemas.test.ts`.)"
+      - "If a version 0 status holds a list item with `target`, then the v0
+        schemas shall refuse it, with a new invalid fixture under
+        `protocol/fixtures/invalid/`. (Test:
+        `test/unit/protocolSchemas.test.ts`.)"
+      - 'If a v1 list item has a malformed `target`, such as `{ "page": 3 }`, then
+        the v1 schemas shall refuse it, with a new invalid fixture under
+        `protocol/fixtures/v1/invalid/`. (Test:
+        `test/unit/protocolSchemas.test.ts`.)'
+      - "If a list item `run` target names an undeclared action, or a list item
+        page target fails `checkPageInput`, then validation in
+        `protocol/validate.mjs` shall return an error for the whole output. (Test:
+        `test/unit/protocolSchemas.test.ts`.)"
+      - "When a v1 list item has no `target`, the v1 schemas shall accept it as
+        before, and every fixture that passed before this task shall still pass.
+        (Test: `test/unit/protocolSchemas.test.ts`.)"
+      - "The file `protocol/SPEC.md` shall have a section for list item targets
+        and a changelog entry that says version 1 plugins without them are
+        unaffected. (Check: reviewer reads `protocol/SPEC.md`.)"
+    outOfScope:
+      - The task shall not draw list item targets in the renderer. RD-195 does
+        that.
+      - The task shall not change the example plugin. RD-192 does that.
+      - The task shall not allow `target` in a `repo.card` list. The owner chose
+        to keep the card slot without row targets.
+    risk: medium
+    estimate: M
+  - id: RD-191
+    status: todo
+    title: Check page input again in pluginIpc.ts before spawn and pass it to status
+      as one --input argument
+    description: Add `PageInput` and `PageTarget` to `src/shared/pluginViews.ts`.
+      Add an optional `input` to the open-page request in
+      `src/main/plugins/pluginIpc.ts` and `src/preload/preload.ts`, and check it
+      again with `checkPageInput` against the stored plugins, latest describe and
+      latest scan. Give only accepted input to `src/main/plugins/runner.ts`, which
+      adds `--input` and the JSON after `--view` and any `--repo`. Page input is
+      hostile plugin output, so it reaches the plugin only as data in one argv
+      element.
+    requirementIds:
+      - R-170
+      - R-171
+      - R-89
+    adrRefs:
+      - ADR-0066
+      - ADR-0067
+      - ADR-0068
+      - ADR-0047
+      - ADR-0055
+    dependsOn:
+      - RD-189
+    acceptanceCriteria:
+      - "The file `src/shared/pluginViews.ts` shall export `PageInput` as
+        `Record<string, string>` and `PageTarget` as `{ page: string; input?:
+        PageInput }`. (Check: `pnpm run typecheck`.)"
+      - "When the renderer calls `openPage(path, pageId, repoRealpath, input)`
+        from `src/preload/preload.ts`, the preload shall send `input` as a fourth
+        argument on `IPC_CHANNELS.pluginsOpenPage`. (Test:
+        `test/preload.test.ts`.)"
+      - "When `openPage` in `src/main/plugins/pluginIpc.ts` gets input that passes
+        `checkPageInput` for a v1 plugin, `src/main/plugins/runner.ts` shall spawn
+        `status` with argv `['status', '--view', <view>, '--repo', <realpath>,
+        '--input', JSON.stringify(input)]`, and without the `--repo` pair for a
+        `nav.page`. (Test: `test/unit/pluginRunner.test.ts`.)"
+      - "When a page is opened with no input or with `{}`, the runner shall pass
+        no `--input` element. (Test: `test/unit/pluginRunner.test.ts`.)"
+      - 'When a page declares `inputs: ["task", "repo"]` and is opened with only
+        `{ task }` or with no input, `openPage` shall spawn `status` and the app
+        shall draw no placeholder for the missing key. (Test:
+        `test/unit/pluginRunner.test.ts`.)'
+      - "If the open-page input is not a plain object of strings, has a key the
+        page no longer declares, has a value past the limits, or names a page,
+        plugin or repo that no longer matches the stored plugins, latest describe
+        or latest scan, then `openPage` shall return `STALE` and spawn nothing.
+        (Test: `test/unit/pluginRunner.test.ts`.)"
+      - "If the plugin is version 0, then `openPage` shall return `STALE` for any
+        non-empty input and the runner shall never pass `--input` to it. (Test:
+        `test/unit/pluginRunner.test.ts`.)"
+      - "When an input value holds shell metacharacters such as `; rm -rf ~ $(x)`,
+        the runner shall pass it unchanged inside the one JSON argv element, with
+        no shell, environment variable or file. (Test:
+        `test/unit/pluginRunner.test.ts`, with a stubbed spawn that records argv
+        and options.)"
+      - "The runner shall take `input` only from the status call options that
+        `openPage` gives after the check, and no other caller in
+        `src/main/plugins/` shall set it. (Test:
+        `test/unit/pluginRunner.test.ts`.)"
+    outOfScope:
+      - The task shall not cache results of pages opened with input. RD-193 does
+        that.
+      - The task shall not change the renderer page views or the breadcrumb.
+        RD-198 does that.
+      - The task shall not change `protocol/plugin-check` or `protocol/SPEC.md`.
+        RD-192 does that.
+      - The task shall not change how `run` input is checked or passed. ADR-0061
+        already covers it.
+    risk: high
+    estimate: M
+  - id: RD-192
+    status: todo
+    title: Example plugin `task` page with inputs, a list with row targets, and
+      plugin-check runs with and without --input
+    description: "Add a page with id `task` that declares `inputs: [\"task\"]` to
+      the example plugin under `protocol/examples/example-plugin/`. Add a list on
+      an existing page whose rows target `{ page: 'task', input: { task: '<id>' }
+      }`. Make `protocol/plugin-check` run each page that declares `inputs` once
+      without and once with every declared key, and document `--input` in
+      `protocol/SPEC.md`. The example plugin stays offline and imports no
+      file-system or process module."
+    requirementIds:
+      - R-171
+      - R-176
+      - R-89
+    adrRefs:
+      - ADR-0067
+      - ADR-0068
+      - ADR-0046
+    dependsOn:
+      - RD-190
+    acceptanceCriteria:
+      - 'The file `protocol/examples/example-plugin/dashboard-plugin.json` and the
+        describe output of `protocol/examples/example-plugin/plugin.mjs` shall
+        declare a page with id `task` and `inputs: ["task"]`. (Test:
+        `test/unit/examplePlugin.test.ts`.)'
+      - "When `protocol/examples/example-plugin/plugin.mjs` gets `status --view
+        <task view> --input '{\"task\":\"t-1\"}'`, it shall print a valid v1 page
+        status whose first primitive is a document with a heading that names
+        `t-1`. (Test: `test/unit/examplePlugin.test.ts`.)"
+      - "When the example plugin's `task` view runs without `--input`, it shall
+        print a valid v1 page status. (Test: `test/unit/examplePlugin.test.ts`.)"
+      - "The example plugin shall print a list on an existing `repo.page` or
+        `nav.page` whose rows carry targets `{ page: 'task', input: { task: '<id>'
+        } }`. (Test: `test/unit/examplePlugin.test.ts`.)"
+      - "Where a v1 page declares `inputs`, `protocol/plugin-check` shall run that
+        page's `status` once without `--input` and once with an input that holds
+        every declared key, and validate both outputs. (Test:
+        `test/unit/pluginCheck.test.ts`.)"
+      - "When `protocol/plugin-check` runs on the example plugin, it shall pass
+        and report coverage of a page with `inputs` and of a list item target.
+        (Test: `test/unit/pluginCheck.test.ts`.)"
+      - "The example plugin shall import no file-system or process module other
+        than those it imports now. (Check: `pnpm run lint:plugins`.)"
+      - "The file `protocol/SPEC.md` shall document `--input` in the `status` verb
+        section and add a changelog entry that says plugins that declare no page
+        `inputs` never get it. (Check: reviewer reads `protocol/SPEC.md`.)"
+    outOfScope:
+      - The task shall not add the e2e spec. RD-199 does that.
+      - The task shall not change the runner or main. RD-191 does that.
+    risk: medium
+    estimate: M
+  - id: RD-193
+    status: todo
+    title: "pageInputCache.ts: in-memory results of pages opened with input, served
+      before a fresh status call"
+    description: Create `src/main/plugins/pageInputCache.ts` with
+      `pageInputCacheKey`, `getCachedPageResult`, `putCachedPageResult`,
+      `clearPluginPageInputs`, `PageInputCacheEntry` and `PAGE_INPUT_CACHE_LIMIT`,
+      and its new test file `test/unit/pageInputCache.test.ts`. Store each
+      validated `openPage` result with input in it, and add a request
+      `pluginsCachedPage` in `src/main/plugins/pluginIpc.ts` and
+      `src/preload/preload.ts` that returns the cached entry. Cached results are
+      hostile plugin output, so they are kept only as validated data and never
+      written to a file.
+    requirementIds:
+      - R-174
+    adrRefs:
+      - ADR-0069
+      - ADR-0066
+    dependsOn:
+      - RD-191
+    acceptanceCriteria:
+      - "The function `pageInputCacheKey` shall return the same key for `{ a: '1',
+        b: '2' }` and `{ b: '2', a: '1' }` and a different key for a different
+        plugin path, view id, repo realpath or value. (Test:
+        `test/unit/pageInputCache.test.ts`, a new file this task creates.)"
+      - "When a 21st input is put for one plugin, view and repo,
+        `putCachedPageResult` shall drop the oldest entry for that plugin, view
+        and repo and keep the entries of others, with `PAGE_INPUT_CACHE_LIMIT`
+        exported as `20`. (Test: `test/unit/pageInputCache.test.ts`, created by
+        this task.)"
+      - "If the plugin's hashes changed, the plugin is not enabled, or the page no
+        longer declares a key of the cached input, then `getCachedPageResult`
+        shall drop the entry and return `undefined`. (Test:
+        `test/unit/pageInputCache.test.ts`, created by this task.)"
+      - "When a plugin is disabled or removed through
+        `IPC_CHANNELS.pluginsDisable` or `IPC_CHANNELS.pluginsRemove`,
+        `src/main/plugins/pluginIpc.ts` shall call `clearPluginPageInputs` with
+        its path. (Test: `test/unit/pluginIpc.test.ts`.)"
+      - "When `openPage` returns an ok result for a page opened with non-empty
+        input, `src/main/plugins/pluginIpc.ts` shall put it with `cachedAt` in ms,
+        the plugin's stored hashes and the input keys, and it shall not put error
+        or `STALE` results. (Test: `test/unit/pluginIpc.test.ts`.)"
+      - "When the renderer asks `pluginsCachedPage` with a plugin path, page id,
+        repo realpath and input, main shall run the same check as `openPage`,
+        return the cached entry or none, and spawn nothing. (Test:
+        `test/unit/pluginIpc.test.ts`.)"
+      - "The module `src/main/plugins/pageInputCache.ts` shall import no
+        file-system or persistence module, and no cached result shall reach
+        `jobs.json`, the settings file or the notes file. (Test:
+        `test/unit/pageInputCache.test.ts`, created by this task, with stubbed
+        persistence writers that record their calls.)"
+    outOfScope:
+      - The task shall not show the cached result or its age in the renderer.
+        RD-198 does that.
+      - "The task shall not change `src/main/plugins/statusCache.ts` or the
+        `statusOnRefresh: false` card cache."
+    risk: medium
+    estimate: M
+  - id: RD-194
+    status: todo
+    title: Vendored ChevronRightIcon in src/renderer/components/icons/
+    description: Add `ChevronRightIcon`, a vendored Lucide inline SVG drawn in
+      `currentColor`, beside `ChevronDownIcon.tsx`, and export it from
+      `src/renderer/components/icons/index.ts`. The list row button of RD-195 uses
+      it. It follows the existing vendored icon rules of ADR-0034.
+    requirementIds:
+      - R-175
+    adrRefs:
+      - ADR-0068
+      - ADR-0034
+    dependsOn: []
+    acceptanceCriteria:
+      - 'The file `src/renderer/components/icons/ChevronRightIcon.tsx`, which this
+        task creates, shall export `ChevronRightIcon`, which renders one inline
+        `<svg>` with `stroke="currentColor"` and `aria-hidden="true"`. (Test:
+        `test/unit/icons.test.tsx`.)'
+      - "The file `src/renderer/components/icons/index.ts` shall export
+        `ChevronRightIcon`. (Check: `pnpm run typecheck`.)"
+      - "The new icon shall pass the existing vendored icon boundary checks.
+        (Check: `pnpm test`.)"
+    outOfScope:
+      - The task shall not use the icon in any component. RD-195 does that.
+    risk: low
+    estimate: S
+  - id: RD-195
+    status: todo
+    title: Render a v1 list row with a target as one row-sized button with a
+      chevron, and send its target through the action path
+    description: "Change `src/renderer/plugins/List.tsx` so that a row with a
+      `target` renders as one `<button>` with the title, detail and meta as text
+      children, the token focus ring and `ChevronRightIcon` at the end. A page
+      target calls an `onOpenPage(target: PageTarget)` callback that
+      `src/renderer/plugins/PluginView.tsx` gives down. A `run` target uses the
+      same path as `src/renderer/plugins/PluginActionButton.tsx`. Create
+      `test/unit/pluginList.test.tsx` as a new test file beside the other plugin
+      component tests in `test/unit/`."
+    requirementIds:
+      - R-169
+      - R-175
+      - R-107
+    adrRefs:
+      - ADR-0068
+      - ADR-0017
+      - ADR-0049
+      - ADR-0062
+      - ADR-0061
+    dependsOn:
+      - RD-190
+      - RD-191
+      - RD-194
+    acceptanceCriteria:
+      - "When a list row has a `target`, `src/renderer/plugins/List.tsx` shall
+        render exactly one `<button>` that fills the row, with the title, detail
+        and meta as React text children and no other interactive element inside
+        it. (Test: new file `test/unit/pluginList.test.tsx`, which this task
+        creates.)"
+      - "When a list row has a `target`, its button shall end with
+        `ChevronRightIcon`. (Test: new file `test/unit/pluginList.test.tsx`, which
+        this task creates.)"
+      - "When the user presses Tab, the row button shall get focus, and Enter or
+        Space shall activate it, with no `tabIndex` and no key handler on it.
+        (Test: new file `test/unit/pluginList.test.tsx`, which this task
+        creates.)"
+      - "If a list row has no `target`, then `List.tsx` shall render the same
+        markup as before this task, with no button, chevron or focus stop. (Test:
+        new file `test/unit/pluginList.test.tsx`, which this task creates, with a
+        markup snapshot taken from the pre-task component.)"
+      - "When the user activates a row with a `{ page }` or `{ page, input }`
+        target, `List.tsx` shall call `onOpenPage` with that target object, not
+        with the row index. (Test: new file `test/unit/pluginList.test.tsx`, which
+        this task creates.)"
+      - "When the user activates a row with a `{ run }` or `{ run, input }`
+        target, the app shall open the same combined dialog that an action button
+        opens and send the run request through the existing run IPC. (Test: new
+        file `test/unit/pluginList.test.tsx`, which this task creates, and
+        existing `test/unit/pluginJobs.test.ts`.)"
+      - "The row button styles shall use the `:focus-visible` ring of ADR-0017
+        clause 7 and take every value from tokens. (Check: `pnpm run lint:styles`,
+        `pnpm run lint:vars`.)"
+      - "If a row's `run` target gets `STALE` from main, then the app shall show
+        `PluginErrorCard` in place of the dialog and send no run call. (Test: new
+        file `test/unit/pluginList.test.tsx`, which this task creates.)"
+    outOfScope:
+      - The task shall not open the input page, push history or draw the
+        breadcrumb. RD-198 does that; this task only calls `onOpenPage`.
+      - The task shall not draw row targets in the `repo.card` slot, because the
+        schema refuses them there.
+    risk: medium
+    estimate: M
+  - id: RD-196
+    status: todo
+    title: "pageTitle.ts: compute the title of a page opened with input"
+    description: Create `src/renderer/plugins/pageTitle.ts` with
+      `pageTitle(primitives, input)` and its new test file
+      `test/unit/pageTitle.test.ts`. It is the only place that computes the
+      breadcrumb title of a page opened with input. The input is hostile plugin
+      output, and the function returns plain text only.
+    requirementIds:
+      - R-172
+    adrRefs:
+      - ADR-0069
+    dependsOn:
+      - RD-191
+    acceptanceCriteria:
+      - "When the first primitive is a document with a heading, `pageTitle` shall
+        return that heading's text. (Test: `test/unit/pageTitle.test.ts`, a new
+        file this task creates.)"
+      - "When the first primitive is a badge, `pageTitle` shall return its label.
+        (Test: `test/unit/pageTitle.test.ts`, created by this task.)"
+      - "If the first primitive is a document without a heading, any other
+        primitive kind, or no primitive, then `pageTitle` shall return the input
+        values joined with ' · ' in the input's key order. (Test:
+        `test/unit/pageTitle.test.ts`, created by this task.)"
+      - "If the heading text holds Markdown or HTML characters such as `<b>` or
+        `**`, then `pageTitle` shall return them as plain text. (Test:
+        `test/unit/pageTitle.test.ts`, created by this task.)"
+    outOfScope:
+      - The task shall not render the title or the breadcrumb. RD-198 does that.
+    risk: low
+    estimate: S
+  - id: RD-197
+    status: todo
+    title: "Back navigation signal: Cmd+[, mouse back and the macOS swipe go to one
+      renderer back handler"
+    description: Forward the BrowserWindow `swipe` back gesture and the
+      `app-command` `browser-backward` event in `src/main/main.ts` to the renderer
+      through a new preload listener `onNavigateBack` in `src/preload/preload.ts`.
+      Add a renderer hook `src/renderer/hooks/useBackNavigation.ts` that calls one
+      handler on that signal, on Cmd+[ and on mouse button 3. RD-198 uses it to
+      leave a page opened with input. No visible Back control is added.
+    requirementIds:
+      - R-173
+    adrRefs:
+      - ADR-0069
+      - ADR-0064
+    dependsOn: []
+    acceptanceCriteria:
+      - "When the main window gets a `swipe` event in the back direction or an
+        `app-command` event `browser-backward`, `src/main/main.ts` shall send one
+        navigate-back message to that window's renderer. (Test:
+        `test/mainEntry.test.ts`.)"
+      - "The preload shall expose `onNavigateBack(callback)` that returns an
+        unsubscribe function. (Test: `test/preload.test.ts`.)"
+      - "When the window gets keydown Meta+`[`, a `mouseup` with `button === 3`,
+        or a navigate-back message, `useBackNavigation(handler)` shall call
+        `handler` once. (Test: `src/renderer/hooks/useBackNavigation.test.ts`, a
+        new file this task creates beside the other hook tests.)"
+      - "When the component that uses `useBackNavigation` unmounts, the hook shall
+        remove its listeners. (Test:
+        `src/renderer/hooks/useBackNavigation.test.ts`, created by this task.)"
+    outOfScope:
+      - The task shall not keep any history stack. RD-198 does that.
+      - The task shall not add a visible Back button, because R-159 keeps the
+        breadcrumb as the only on-screen navigation.
+    risk: low
+    estimate: S
+  - id: RD-198
+    status: todo
+    title: Open a page with input as its own history entry with a breadcrumb title,
+      cached result first, then a fresh status call
+    description: Keep a stack of `PageInputRoute` entries in the renderer and push
+      one when `onOpenPage` gets a target with input. Draw the page with the
+      breadcrumb Repos, the repo, the plugin page it came from, then `pageTitle`.
+      Show the `pluginsCachedPage` entry with its age at once, then call
+      `openPage` with the input and replace the shown result. Use
+      `useBackNavigation` to remove the top entry, and show `PluginErrorCard` on
+      `STALE`.
+    requirementIds:
+      - R-172
+      - R-173
+      - R-174
+    adrRefs:
+      - ADR-0069
+      - ADR-0068
+      - ADR-0064
+      - ADR-0049
+    dependsOn:
+      - RD-193
+      - RD-195
+      - RD-196
+      - RD-197
+    acceptanceCriteria:
+      - "When a list row or action with `{ page, input }` is activated, the app
+        shall push one `PageInputRoute` `{ pluginPath, viewId, repoRealpath,
+        input, fromViewId }` and show that page. (Test:
+        `test/unit/pluginPage.test.tsx`.)"
+      - "While a page opened with input shows, the breadcrumb shall read Repos,
+        the repo name, the plugin page it was opened from, then the `pageTitle`
+        result, and a click on an earlier crumb shall show that view. (Test:
+        `test/unit/pluginPage.test.tsx`.)"
+      - "When `useBackNavigation` fires on a page opened with input, the app shall
+        remove the top entry and show the view it was opened from. (Test:
+        `test/unit/pluginPage.test.tsx`.)"
+      - "While a page opened with input shows, no component shall render a button
+        or link named Back. (Test: `test/unit/pluginPage.test.tsx`.)"
+      - "When the page opens and `pluginsCachedPage` returns an entry, the app
+        shall show its result with its age at once, then call `openPage` with the
+        input and replace the result when it returns, with no change to the crumbs
+        before the title. (Test: `test/unit/pluginPage.test.tsx`, with deferred
+        promises for both calls.)"
+      - "When the page opens and `pluginsCachedPage` returns no entry, the app
+        shall show the size-reserving placeholder until `openPage` returns. (Test:
+        `test/unit/pluginPage.test.tsx`.)"
+      - "If `openPage` returns `STALE`, then the app shall show `PluginErrorCard`
+        in place of the page. (Test: `test/unit/pluginPage.test.tsx`.)"
+      - "The breadcrumb title shall render as a React text child on one line with
+        an ellipsis from token-based styles. (Check: `pnpm run lint:renderer`,
+        `pnpm run lint:styles`, `pnpm run lint:vars`.)"
+    outOfScope:
+      - The task shall not add the e2e spec. RD-199 does that.
+      - The task shall not change how pages opened without input are drawn or
+        cached.
+    risk: medium
+    estimate: M
+  - id: RD-199
+    status: todo
+    title: "Offline e2e spec e2e/pluginPageInput.spec.ts: open a row, check the
+      input page, go back, open it again"
+    description: Create `e2e/pluginPageInput.spec.ts` with the existing example
+      plugin seed of the e2e harness and `e2e/blockNetwork.ts`. It opens a row of
+      the example plugin's list, checks the `task` page and its breadcrumb, goes
+      back by a click on the earlier breadcrumb crumb, and opens the row again. It
+      uses page clicks only and makes no real CPU, disk or network load.
+    requirementIds:
+      - R-176
+    adrRefs:
+      - ADR-0068
+      - ADR-0069
+      - ADR-0021
+    dependsOn:
+      - RD-192
+      - RD-198
+    acceptanceCriteria:
+      - "When the spec clicks a row of the example plugin's list, the app shall
+        show the `task` page with a breadcrumb whose last crumb is the page title.
+        (Check: `pnpm run test:e2e`.)"
+      - "When the spec clicks the breadcrumb crumb of the plugin page the row was
+        on, the app shall show that page with the list. (Check: `pnpm run
+        test:e2e`.)"
+      - "When the spec clicks the same row again, the app shall show the `task`
+        page with the same title. (Check: `pnpm run test:e2e`.)"
+      - "The spec shall drive the app with page clicks only, with no keyboard
+        press, block networking with `e2e/blockNetwork.ts`, use no flow-engine or
+        dev-env, and use no wall-time wait, process spawn or busy loop. (Check:
+        `pnpm run lint:e2e`, and a reviewer reads `e2e/pluginPageInput.spec.ts`.)"
+    outOfScope:
+      - The task shall not test Cmd+[, the swipe gesture or the mouse back button
+        in e2e, because the spec uses page clicks only.
+        `src/renderer/hooks/useBackNavigation.test.ts` (RD-197) and
+        `test/unit/pluginPage.test.tsx` (RD-198) cover them with emulated events.
+      - The task shall not change the example plugin. RD-192 does that.
+    risk: low
+    estimate: S
+  - id: RD-200
+    status: todo
+    title: Show a task walkthrough as a document primitive on the example plugin's
+      task page
+    description: Make the `task` page of the example plugin return a `document`
+      primitive first, with a walkthrough of the task that the `task` input names.
+      This task shows that `src/renderer/plugins/DocumentView.tsx` draws Markdown
+      on a page opened with input as it does today, and that `pageTitle` gets the
+      heading. It trusts the `task` page and list from RD-192, `pageTitle` from
+      RD-196, the e2e spec from RD-199 and the restricted Markdown parser from
+      T-109. It does not change that parser.
+    requirementIds:
+      - R-107
+      - R-172
+      - R-176
+    adrRefs:
+      - ADR-0049
+      - ADR-0068
+      - ADR-0069
+    dependsOn:
+      - RD-192
+      - RD-196
+      - RD-199
+    acceptanceCriteria:
+      - "When `protocol/examples/example-plugin/plugin.mjs` gets `status` for the
+        `task` page's view with `--input '{\"task\":\"<id>\"}'` and an id from its
+        fixed sample task list, the plugin shall print a valid v1 page status
+        whose first primitive is a `document` whose Markdown text starts with the
+        heading `# Task <id>` and holds at least one paragraph and one list of
+        walkthrough steps. (Test: `test/unit/examplePlugin.test.ts`.)"
+      - "If the `task` input names an id that is not in the fixed sample task
+        list, then `protocol/examples/example-plugin/plugin.mjs` shall print a
+        valid v1 page status whose first primitive is a `document` with the
+        heading `# Unknown task` and no list of walkthrough steps. (Test:
+        `test/unit/examplePlugin.test.ts`.)"
+      - "When `protocol/examples/example-plugin/plugin.mjs` gets `status` for the
+        `task` page's view with no `--input`, the plugin shall print a valid v1
+        page status whose first primitive is a `document` with the heading `#
+        Choose a task`. (Test: `test/unit/examplePlugin.test.ts`.)"
+      - "When `protocol/plugin-check` runs on the example plugin, it shall pass
+        and validate the `task` page output both with and without `--input`.
+        (Test: `test/unit/pluginCheck.test.ts`.)"
+      - "The example plugin shall build the walkthrough text from fixed string
+        data in `protocol/examples/example-plugin/plugin.mjs`, and it shall import
+        no file-system, process or network module to build it. (Check: `pnpm run
+        lint:plugins`.)"
+      - "When `src/renderer/plugins/DocumentView.tsx` draws the same `document`
+        primitive on a page opened with input and on a page opened without input,
+        it shall render the same markup in both cases. (Test:
+        `test/unit/documentView.test.tsx`.)"
+      - "When `pageTitle` gets the primitives that the `task` page prints for a
+        known task id, it shall return `Task <id>`. (Test:
+        `test/unit/pageTitle.test.ts`.)"
+      - "When `e2e/pluginPageInput.spec.ts` clicks a row of the example list, the
+        spec shall assert that the last breadcrumb crumb reads `Task <id>` and
+        that the page shows the walkthrough heading and its first step as text.
+        The spec shall use page clicks only for this step. (Check: `pnpm run
+        test:e2e`, `pnpm run lint:e2e`.)"
+    outOfScope:
+      - The task shall not change `src/renderer/plugins/DocumentView.tsx`,
+        `src/renderer/plugins/documentBlocks.ts` or
+        `src/renderer/plugins/MermaidBlock.tsx`, because R-107 keeps the document
+        primitive as it is today.
+      - The task shall not add the `task` page, its `inputs` or the list with row
+        targets. RD-192 does that.
+      - The task shall not create `e2e/pluginPageInput.spec.ts` or change its back
+        and reopen steps. RD-199 does that; this task only adds assertions after
+        the row click.
+      - The task shall not change `src/renderer/plugins/pageTitle.ts`. RD-196 does
+        that.
+      - The task shall not add a Mermaid diagram to the walkthrough.
+    risk: low
+    estimate: S
