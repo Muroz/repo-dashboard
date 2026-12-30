@@ -10475,7 +10475,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-189
-    status: todo
+    status: done
     title: Add `checkPageInput` to protocol/validate.mjs and check every page target
       with input against the approved describe
     description: Add `checkPageInput` to `protocol/validate.mjs` and type it in

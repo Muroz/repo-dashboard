@@ -22,9 +22,15 @@ export type ValidateProtocol = (schemaName: string, value: unknown, version: Pro
 /** Where an action appears: on a repo (`repo.card`, `repo.page`, a repo job) or not (`nav.page`, a no-repo job). */
 export type ActionPlace = 'repo' | 'none';
 
+/**
+ * Where a page target appears, which decides the page kind it may open with
+ * input: `repo` needs a `repo.page` and `none` a `nav.page`.
+ */
+export type PagePlace = ActionPlace;
+
 /** The parts of a `describe` that the cross-describe checks read. */
 export interface DescribeForChecks {
-  contributions: readonly { kind: string; id: string }[];
+  contributions: readonly { kind: string; id: string; inputs?: readonly string[] }[];
   actions?: readonly {
     id: string;
     scope: string;
@@ -34,8 +40,32 @@ export interface DescribeForChecks {
 
 /** An action as a status output or a `done` event's next steps hold it. */
 export interface ActionWithTarget {
-  target: { page: string } | { run: string; input?: Readonly<Record<string, string | number | boolean>> };
+  target:
+    | { page: string; input?: Readonly<Record<string, string>> }
+    | { run: string; input?: Readonly<Record<string, string | number | boolean>> };
 }
+
+export type PageInputCheck = { ok: true } | { ok: false; reason: string };
+
+/** The parts of a parsed `pageInput.schema.json` that hold the input limits. */
+export interface PageInputSchema {
+  $defs: { pageInput: { maxProperties: number; additionalProperties: { maxLength: number } } };
+}
+
+export interface PageInputLimits {
+  maxKeys: number;
+  maxValueLength: number;
+}
+
+export function pageInputLimits(schema: PageInputSchema): PageInputLimits;
+
+export function checkPageInput(
+  describe: DescribeForChecks,
+  pageId: string,
+  input: Readonly<Record<string, unknown>>,
+  place: PagePlace,
+  options?: { schema?: PageInputSchema },
+): PageInputCheck;
 
 export function actionTargetErrors(
   describe: DescribeForChecks,

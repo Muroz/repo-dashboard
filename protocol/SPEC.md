@@ -246,7 +246,7 @@ The schema checks only the shape. A `run` id must also name an action in the sam
 
 ### Cross-describe checks
 
-A schema checks one output on its own. Some rules compare an output with the plugin's `describe`. `validate.mjs` exports two functions for these rules. Each function assumes that its arguments already passed the version 1 schemas. Each returns a list of messages. An empty list means the output passes.
+A schema checks one output on its own. Some rules compare an output with the plugin's `describe`. `validate.mjs` exports three functions for these rules. Each function assumes that its arguments already passed the version 1 schemas. `actionTargetErrors` and `describeErrors` return a list of messages, and an empty list means the output passes. `checkPageInput` returns `{ ok: true }` or `{ ok: false, reason }`.
 
 The checks use two terms:
 
@@ -266,6 +266,16 @@ It returns one message for each target that the approved `describe` doesn't back
 - A `run` target names no declared action.
 - A `run` target names an action whose `scope` differs from `place`.
 - A preset `input` breaks a [preset input](#preset-input-on-a-run-target) rule.
+- A `page` target with `input` fails `checkPageInput`.
+
+`checkPageInput(describe, pageId, input, place)` checks one page target's `input` ([ADR-0066](../docs/flow/adr/0066-a-version-1-page-target-may-carry-input-of-at-most.md) clause 6). It fails when any of these holds:
+
+- `pageId` names no `repo.page` or `nav.page` contribution.
+- The page's kind doesn't fit `place`. A `"repo"` place needs a `repo.page`, and a `"none"` place needs a `nav.page`. A page target without `input` may open a page of either kind.
+- `input` has more keys, or a value with more characters, than `schemas/v1/pageInput.schema.json` allows. The function reads both limits from that file.
+- A key is not in the page's [`inputs`](#page-inputs-in-describe), or a value is not a string. A page without `inputs` takes no key.
+
+Input with some, all or none of the declared keys passes. An optional fifth argument, `{ schema }`, takes a parsed `pageInput.schema.json` to read the limits from in place of the shipped file.
 
 `describeErrors(describe)` returns one message for each `select` action input whose `default` is not one of its `options` ([Select defaults](#select-defaults)). Each message starts with the default's JSON Pointer, such as `/actions/0/inputs/1/default`.
 
@@ -309,7 +319,7 @@ The schema checks these limits ([ADR-0066](../docs/flow/adr/0066-a-version-1-pag
 
 `schemas/v1/pageInput.schema.json` holds these limits, and no other file repeats them. Its `$defs.pageTarget` is the page target shape, and `$defs.pageInput` is the `input` object. The version 1 `status.schema.json` takes its page branch from `$defs.pageTarget` by `$ref`, so `page-status.schema.json` and `events.schema.json` get it too. The file as a whole also validates one page target, so `fixtures/v1/` holds `pageInput.*.json` fixtures of its own.
 
-The schema checks only the shape. ADR-0066 clause 6 also requires each key to be one of the [page inputs](#page-inputs-in-describe) that the named page declares.
+The schema checks only the shape. ADR-0066 clause 6 also requires each key to be one of the [page inputs](#page-inputs-in-describe) that the named page declares, and the page's kind to fit the place the target appears. The [cross-describe checks](#cross-describe-checks) enforce this, and the `fixtures/v1/invalid/targets.page-input-*.json` files show an undeclared key and a page kind that doesn't fit its place.
 
 A version 0 plugin may use only `{ "page": id }`. A version 0 page target with `input` fails the version 0 schema ([ADR-0066](../docs/flow/adr/0066-a-version-1-page-target-may-carry-input-of-at-most.md) clause 3).
 

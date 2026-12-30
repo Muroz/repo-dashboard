@@ -1,0 +1,13 @@
+{
+  "describe": {
+    "id": "tasks",
+    "name": "Tasks",
+    "version": "1.0.0",
+    "protocolVersion": 1,
+    "contributions": [{ "kind": "repo.page", "id": "task", "title": "Task", "view": "task", "inputs": ["task"] }],
+    "settingsFields": [],
+    "capabilities": { "writesFiles": false, "usesNetwork": false, "runsCommandsInRepos": false }
+  },
+  "place": "repo",
+  "actions": [{ "label": "Open task", "target": { "page": "task", "input": { "task": "t-1", "env": "prod" } } }]
+}

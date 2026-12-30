@@ -716,6 +716,8 @@ describe('protocol version 1 fixtures', () => {
 type TargetsFixture = { describe: DescribeForChecks; place: ActionPlace; actions: ActionWithTarget[] };
 
 const expectedTargetPointers: Record<string, string[]> = {
+  'targets.page-input-undeclared-key.json': ['/0/target'],
+  'targets.page-input-wrong-place.json': ['/1/target'],
   'targets.preset-select-outside-options.json': ['/0/target'],
   'targets.preset-undeclared-field.json': ['/0/target'],
   'targets.preset-wrong-type.json': ['/0/target'],
@@ -726,7 +728,7 @@ describe('targets fixtures', () => {
   const readTargets = (kind: 'valid' | 'invalid', file: string) => readV1Fixture(kind, file) as TargetsFixture;
 
   it('finds the valid and invalid targets fixtures', () => {
-    expect(targetsFixtureFiles('valid')).toEqual(['targets.preset-partial.json']);
+    expect(targetsFixtureFiles('valid')).toEqual(['targets.page-input.json', 'targets.preset-partial.json']);
     expect(targetsFixtureFiles('invalid')).toEqual(Object.keys(expectedTargetPointers).sort());
   });
 
@@ -785,7 +787,50 @@ describe('targets fixtures', () => {
     expect(messages('targets.repo-action-on-nav-page.json')).toEqual([
       '/1/target: run "build" has scope "repo", but this place needs "none"',
     ]);
+    expect(messages('targets.page-input-undeclared-key.json')).toEqual(['/0/target: input "env" is not an input of page "task"']);
+    expect(messages('targets.page-input-wrong-place.json')).toEqual([
+      '/1/target: input for page "task" needs a nav.page here, but page "task" is a repo.page',
+    ]);
   });
+
+  it('holds a valid fixture whose page targets give some, all and none of the declared inputs', () => {
+    const { describe: plugin, actions } = readTargets('valid', 'targets.page-input.json');
+    const declared = plugin.contributions.find((contribution) => contribution.id === 'task')?.inputs ?? [];
+    const given = actions.flatMap((action) =>
+      'page' in action.target && action.target.page === 'task' && action.target.input ? [Object.keys(action.target.input).length] : [],
+    );
+    expect(given).toEqual(expect.arrayContaining([0, declared.length]));
+    expect(given.some((count) => count > 0 && count < declared.length)).toBe(true);
+  });
+});
+
+// ADR-0066 clause 6: a status, page status or done event that passes its
+// schema is still an error when a page target gives a key its page doesn't
+// declare. One message is enough for the app to drop the whole output.
+describe('page targets with input in whole outputs', () => {
+  const declaring = (inputs: string[]): DescribeForChecks => {
+    const base = readV1Fixture('valid', 'describe.page-inputs.json') as DescribeForChecks;
+    return {
+      ...base,
+      contributions: base.contributions.map((contribution) => (contribution.id === 'task' ? { ...contribution, inputs } : contribution)),
+    };
+  };
+  const outputs = [
+    { file: 'status.page-input.json', key: 'actions' },
+    { file: 'page-status.page-input.json', key: 'actions' },
+    { file: 'events.done-page-input.json', key: 'nextSteps' },
+  ] as const;
+
+  for (const { file, key } of outputs) {
+    it(`v1/valid/${file} passes against a describe that declares its keys and fails against one that does not`, () => {
+      const output = readV1Fixture('valid', file) as Record<string, ActionWithTarget[]>;
+      expect(validateV1(`${schemaOf(file)}${SCHEMA_SUFFIX}`, output)).toEqual([]);
+      const actions = output[key] ?? [];
+      expect(actionTargetErrors(declaring(['task']), actions, 'repo')).toEqual([]);
+      expect(actionTargetErrors(declaring(['tab']), actions, 'repo')).toEqual(['/0/target: input "task" is not an input of page "task"']);
+      expect(actionTargetErrors(declaring([]), actions, 'repo')).toEqual(['/0/target: input "task" is not an input of page "task"']);
+    });
+  }
 });
 
 // ADR-0057 clause 13: the app runs no setup check, so a plugin reports what

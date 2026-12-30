@@ -5,13 +5,16 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   actionTargetErrors,
+  checkPageInput,
   createProtocolValidator,
   createValidator,
   describeErrors,
   loadProtocolSchemas,
   loadSchemas,
+  pageInputLimits,
   type ActionWithTarget,
   type DescribeForChecks,
+  type PageInputSchema,
   type Schemas,
 } from '../../protocol/validate.mjs';
 import {
@@ -753,6 +756,156 @@ describe('actionTargetErrors', () => {
     expect(actionTargetErrors(plugin, [run('build', { target: 'release' })], 'none')).toEqual([
       '/0/target: run "build" has scope "repo", but this place needs "none"',
     ]);
+  });
+});
+
+describe('checkPageInput', () => {
+  const pages: DescribeForChecks = {
+    contributions: [
+      { kind: 'repo.card', id: 'task-badge', inputs: ['task'] },
+      { kind: 'repo.page', id: 'task', inputs: ['task', 'tab'] },
+      { kind: 'repo.page', id: 'task-list' },
+      { kind: 'nav.page', id: 'all-tasks', inputs: ['task'] },
+      { kind: 'settings.section', id: 'task-settings', inputs: ['task'] },
+    ],
+  };
+  const shippedSchema = JSON.parse(
+    readFileSync(new URL('protocol/schemas/v1/pageInput.schema.json', root), 'utf8'),
+  ) as PageInputSchema;
+  const manyKeys = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`k${index}`, 'x']));
+  const declaringAll = (keys: string[]): DescribeForChecks => ({ contributions: [{ kind: 'repo.page', id: 'wide', inputs: keys }] });
+
+  it('passes input with some, all or none of the declared keys', () => {
+    for (const input of [{}, { task: 't-1' }, { tab: 'log' }, { task: 't-1', tab: 'log' }]) {
+      expect(checkPageInput(pages, 'task', input, 'repo'), JSON.stringify(input)).toEqual({ ok: true });
+    }
+    expect(checkPageInput(pages, 'all-tasks', { task: '' }, 'none')).toEqual({ ok: true });
+    expect(checkPageInput(pages, 'task-list', {}, 'repo')).toEqual({ ok: true });
+  });
+
+  it('refuses a page id that names no repo.page or nav.page', () => {
+    for (const id of ['missing', 'task-badge', 'task-settings']) {
+      expect(checkPageInput(pages, id, { task: 't-1' }, 'repo'), id).toEqual({
+        ok: false,
+        reason: `page "${id}" names no repo.page or nav.page contribution`,
+      });
+    }
+  });
+
+  it('refuses a key the page does not declare', () => {
+    expect(checkPageInput(pages, 'task', { task: 't-1', env: 'prod' }, 'repo')).toEqual({
+      ok: false,
+      reason: 'input "env" is not an input of page "task"',
+    });
+  });
+
+  it('refuses any key for a page without inputs', () => {
+    expect(checkPageInput(pages, 'task-list', { task: 't-1' }, 'repo')).toEqual({
+      ok: false,
+      reason: 'input "task" is not an input of page "task-list"',
+    });
+  });
+
+  it('refuses an inherited property name as an undeclared key', () => {
+    for (const text of ['{"__proto__":"x"}', '{"constructor":"x"}', '{"toString":"x"}']) {
+      const input = JSON.parse(text) as Record<string, string>;
+      expect(checkPageInput(pages, 'task', input, 'repo'), text).toMatchObject({ ok: false });
+    }
+  });
+
+  it('refuses a value that is not a string', () => {
+    expect(checkPageInput(pages, 'task', { task: 1 }, 'repo')).toEqual({ ok: false, reason: 'input "task" must be a string, got number' });
+  });
+
+  it('refuses a page whose kind does not fit the place', () => {
+    expect(checkPageInput(pages, 'all-tasks', { task: 't-1' }, 'repo')).toEqual({
+      ok: false,
+      reason: 'input for page "all-tasks" needs a repo.page here, but page "all-tasks" is a nav.page',
+    });
+    expect(checkPageInput(pages, 'task', {}, 'none')).toEqual({
+      ok: false,
+      reason: 'input for page "task" needs a nav.page here, but page "task" is a repo.page',
+    });
+  });
+
+  it('holds the shipped limits of the schema file', () => {
+    const limits = pageInputLimits(shippedSchema);
+    const keys = Object.keys(manyKeys(limits.maxKeys + 1));
+    expect(checkPageInput(declaringAll(keys), 'wide', manyKeys(limits.maxKeys), 'repo')).toEqual({ ok: true });
+    expect(checkPageInput(declaringAll(keys), 'wide', manyKeys(limits.maxKeys + 1), 'repo')).toEqual({
+      ok: false,
+      reason: `input for page "wide" has ${limits.maxKeys + 1} keys, but at most ${limits.maxKeys} are allowed`,
+    });
+    expect(checkPageInput(pages, 'task', { task: 'x'.repeat(limits.maxValueLength) }, 'repo')).toEqual({ ok: true });
+    expect(checkPageInput(pages, 'task', { task: 'x'.repeat(limits.maxValueLength + 1) }, 'repo')).toEqual({
+      ok: false,
+      reason: `input "task" must have at most ${limits.maxValueLength} characters`,
+    });
+  });
+
+  it('counts characters, not UTF-16 units, as the schema validator does', () => {
+    const { maxValueLength } = pageInputLimits(shippedSchema);
+    expect(checkPageInput(pages, 'task', { task: '😀'.repeat(maxValueLength) }, 'repo')).toEqual({ ok: true });
+  });
+
+  it('follows the limits of a schema with changed limits', () => {
+    const lowered = structuredClone(shippedSchema);
+    lowered.$defs.pageInput.maxProperties = 2;
+    lowered.$defs.pageInput.additionalProperties.maxLength = 5;
+    const keys = ['a', 'b', 'c'];
+    expect(checkPageInput(declaringAll(keys), 'wide', { a: '12345', b: 'x' }, 'repo', { schema: lowered })).toEqual({ ok: true });
+    expect(checkPageInput(declaringAll(keys), 'wide', { a: 'x', b: 'x', c: 'x' }, 'repo', { schema: lowered })).toEqual({
+      ok: false,
+      reason: 'input for page "wide" has 3 keys, but at most 2 are allowed',
+    });
+    expect(checkPageInput(declaringAll(keys), 'wide', { a: '123456' }, 'repo', { schema: lowered })).toEqual({
+      ok: false,
+      reason: 'input "a" must have at most 5 characters',
+    });
+    // The same input passes at the shipped limits.
+    expect(checkPageInput(declaringAll(keys), 'wide', { a: '123456', b: 'x', c: 'x' }, 'repo')).toEqual({ ok: true });
+  });
+
+  it('refuses a schema whose limits are missing or not non-negative integers', () => {
+    const broken = (change: (schema: PageInputSchema) => void) => {
+      const schema = structuredClone(shippedSchema);
+      change(schema);
+      return schema;
+    };
+    const schemas = [
+      broken((schema) => delete (schema.$defs.pageInput as Partial<PageInputSchema['$defs']['pageInput']>).maxProperties),
+      broken((schema) => (schema.$defs.pageInput.additionalProperties.maxLength = -1)),
+      broken((schema) => (schema.$defs.pageInput.maxProperties = 1.5)),
+      {} as PageInputSchema,
+    ];
+    for (const schema of schemas) {
+      expect(() => checkPageInput(pages, 'task', {}, 'repo', { schema })).toThrow(/pageInput schema gives no (maxKeys|maxValueLength) limit/);
+    }
+  });
+});
+
+describe('actionTargetErrors on page targets with input', () => {
+  const pages: DescribeForChecks = {
+    contributions: [
+      { kind: 'repo.page', id: 'task', inputs: ['task'] },
+      { kind: 'nav.page', id: 'all-tasks' },
+    ],
+  };
+  const pageWith = (id: string, input: Record<string, string>): ActionWithTarget => ({ target: { page: id, input } });
+
+  it('passes declared keys and checks each target with input as checkPageInput does', () => {
+    expect(actionTargetErrors(pages, [pageWith('task', { task: 't-1' }), pageWith('task', {})], 'repo')).toEqual([]);
+    expect(
+      actionTargetErrors(pages, [pageWith('task', { env: 'x' }), pageWith('all-tasks', {}), pageWith('gone', {})], 'repo'),
+    ).toEqual([
+      '/0/target: input "env" is not an input of page "task"',
+      '/1/target: input for page "all-tasks" needs a repo.page here, but page "all-tasks" is a nav.page',
+      '/2/target: page "gone" names no repo.page or nav.page contribution',
+    ]);
+  });
+
+  it('leaves a page target without input free to open a page of either kind', () => {
+    expect(actionTargetErrors(pages, [page('task'), page('all-tasks')], 'none')).toEqual([]);
   });
 });
 

@@ -1,0 +1,23 @@
+{
+  "describe": {
+    "id": "tasks",
+    "name": "Tasks",
+    "version": "1.0.0",
+    "protocolVersion": 1,
+    "contributions": [
+      { "kind": "repo.page", "id": "task", "title": "Task", "view": "task", "inputs": ["task", "tab"] },
+      { "kind": "repo.page", "id": "task-list", "title": "Task list", "view": "task-list" },
+      { "kind": "nav.page", "id": "all-tasks", "title": "All tasks", "view": "all-tasks" }
+    ],
+    "settingsFields": [],
+    "capabilities": { "writesFiles": false, "usesNetwork": false, "runsCommandsInRepos": false }
+  },
+  "place": "repo",
+  "actions": [
+    { "label": "Open task", "target": { "page": "task", "input": { "task": "t-1" } } },
+    { "label": "Open task log", "target": { "page": "task", "input": { "task": "t-1", "tab": "log" } } },
+    { "label": "Task", "target": { "page": "task", "input": {} } },
+    { "label": "Task list", "target": { "page": "task-list", "input": {} } },
+    { "label": "All tasks", "target": { "page": "all-tasks" } }
+  ]
+}

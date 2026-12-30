@@ -13,7 +13,7 @@
       "type": "array",
       "uniqueBy": "id",
       "items": {
-        "description": "A version 0 contribution, plus optional `inputs` on a `repo.page` or `nav.page` entry: the input keys that a page target may give that page (ADR-0066 clause 5). A page without `inputs` declares none. The first branch takes a page that has `inputs`, and the second any entry without them. Each branch checks only whether `inputs` is present and, for the first, the kind, so every other fault fails only on the version 0 rules above, with the same errors as version 0.",
+        "description": "A version 0 contribution, plus optional `inputs` on a `repo.page` or `nav.page` entry: the input keys that a page target may give that page (ADR-0066 clause 5). A page without `inputs` declares none. The first branch takes a page that has `inputs`, and the second any entry without them. Each branch checks only whether `inputs` is present and, for the first, the kind and that the entry is an object, so every other fault fails only on the version 0 rules above, with the same errors as version 0.",
         "type": "object",
         "properties": {
           "kind": { "$ref": "v0/describe.schema.json#/properties/contributions/items/properties/kind" },

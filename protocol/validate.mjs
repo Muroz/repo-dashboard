@@ -8,6 +8,9 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+// An import, not a file read, so that esbuild bundles the schema into the app's
+// main process, where no `protocol/` folder sits beside the bundle.
+import pageInputSchema from './schemas/v1/pageInput.schema.json' with { type: 'json' };
 
 const KEYWORDS = new Set([
   'type',
@@ -405,12 +408,84 @@ function validateSchema(schemas, schema, value, path, errors) {
 }
 
 // The cross-describe checks below compare an output with the plugin's approved
-// `describe`, which no schema can do (ADR-0061 clauses 4 to 6). Both values
-// must already have passed the schemas of one protocol version. Every id and
-// key quoted in a message comes from the plugin, so each goes through
-// JSON.stringify and never reaches a message raw.
+// `describe`, which no schema can do (ADR-0061 clauses 4 to 6, ADR-0066 clause
+// 6). Both values must already have passed the schemas of one protocol
+// version. Every id and key quoted in a message comes from the plugin, so each
+// goes through JSON.stringify and never reaches a message raw.
 
 const PAGE_KINDS = new Set(['repo.page', 'nav.page']);
+
+// The page kind that a page target with input may open from each place. It
+// mirrors the scope rule for `run` targets (ADR-0061 clause 4): a repo place
+// opens a page for that repo, and a no-repo place opens a page with no repo.
+const PAGE_KIND_AT = { repo: 'repo.page', none: 'nav.page' };
+
+/**
+ * The input limits in `schema`, a parsed `pageInput.schema.json`: the most keys
+ * (`maxProperties`) and the most characters per value
+ * (`additionalProperties.maxLength`) of its `$defs.pageInput`. Throws when
+ * either is missing or not a non-negative integer, so a renamed keyword can't
+ * lift a limit without notice.
+ */
+export function pageInputLimits(schema) {
+  const input = schema?.$defs?.pageInput;
+  const limits = { maxKeys: input?.maxProperties, maxValueLength: input?.additionalProperties?.maxLength };
+  for (const [name, value] of Object.entries(limits)) {
+    if (!Number.isInteger(value) || value < 0) {
+      throw new Error(`pageInput schema gives no ${name} limit as a non-negative integer`);
+    }
+  }
+  return limits;
+}
+
+const SHIPPED_PAGE_INPUT_LIMITS = pageInputLimits(pageInputSchema);
+
+/**
+ * Checks a page target's `input` against `describe` (ADR-0066 clause 6).
+ * `place` is as for `actionTargetErrors`. Returns `{ ok: false, reason }` when
+ * `pageId` names no `repo.page` or `nav.page`, when the page's kind doesn't fit
+ * `place` (`repo` needs a `repo.page` and `none` a `nav.page`), when `input`
+ * has more keys or a longer value than the schema allows, or when a key is not
+ * in the page's `inputs` or its value is not a string. A page without `inputs`
+ * declares none. Input with some, all or none of the declared keys passes, and
+ * gives `{ ok: true }`. `options.schema`, a parsed `pageInput.schema.json`,
+ * replaces the shipped schema as the source of the limits.
+ */
+export function checkPageInput(describe, pageId, input, place, options = {}) {
+  const limits = options.schema === undefined ? SHIPPED_PAGE_INPUT_LIMITS : pageInputLimits(options.schema);
+  const reason = pageInputProblem(pageContributions(describe).get(pageId), pageId, input, place, limits);
+  return reason === null ? { ok: true } : { ok: false, reason };
+}
+
+function pageContributions(describe) {
+  return new Map(
+    describe.contributions.filter((contribution) => PAGE_KINDS.has(contribution.kind)).map((contribution) => [contribution.id, contribution]),
+  );
+}
+
+const undeclaredPage = (pageId) => `page ${JSON.stringify(pageId)} names no repo.page or nav.page contribution`;
+
+// Each problem other than an undeclared page starts with `input`, because
+// `src/main/plugins/actionTargets.ts` rewords any problem that starts with
+// `page` as an undeclared page.
+function pageInputProblem(page, pageId, input, place, limits) {
+  if (page === undefined) return undeclaredPage(pageId);
+  const id = JSON.stringify(pageId);
+  const needed = PAGE_KIND_AT[place];
+  if (page.kind !== needed) return `input for page ${id} needs a ${needed} here, but page ${id} is a ${page.kind}`;
+  const keys = Object.keys(input);
+  if (keys.length > limits.maxKeys) return `input for page ${id} has ${keys.length} keys, but at most ${limits.maxKeys} are allowed`;
+  const declared = new Set(page.inputs ?? []);
+  for (const key of keys) {
+    const value = input[key];
+    if (!declared.has(key)) return `input ${JSON.stringify(key)} is not an input of page ${id}`;
+    if (typeof value !== 'string') return `input ${JSON.stringify(key)} must be a string, got ${jsonType(value)}`;
+    if ([...value].length > limits.maxValueLength) {
+      return `input ${JSON.stringify(key)} must have at most ${limits.maxValueLength} characters`;
+    }
+  }
+  return null;
+}
 
 // The JSON type a preset value must have for each field kind.
 const VALUE_TYPE = { text: 'string', select: 'string', boolean: 'boolean', number: 'number' };
@@ -424,9 +499,7 @@ const VALUE_TYPE = { text: 'string', select: 'string', boolean: 'boolean', numbe
  * means every target is backed.
  */
 export function actionTargetErrors(describe, actions, place) {
-  const pages = new Set(
-    describe.contributions.filter((contribution) => PAGE_KINDS.has(contribution.kind)).map((contribution) => contribution.id),
-  );
+  const pages = pageContributions(describe);
   const declared = new Map((describe.actions ?? []).map((action) => [action.id, action]));
   const errors = [];
   actions.forEach((action, index) => {
@@ -438,7 +511,11 @@ export function actionTargetErrors(describe, actions, place) {
 
 function targetProblem(target, pages, declared, place) {
   if (!Object.hasOwn(target, 'run')) {
-    return pages.has(target.page) ? null : `page ${JSON.stringify(target.page)} names no repo.page or nav.page contribution`;
+    // A page target without input may open any declared page from any place.
+    if (Object.hasOwn(target, 'input')) {
+      return pageInputProblem(pages.get(target.page), target.page, target.input, place, SHIPPED_PAGE_INPUT_LIMITS);
+    }
+    return pages.has(target.page) ? null : undeclaredPage(target.page);
   }
   const action = declared.get(target.run);
   const run = JSON.stringify(target.run);
