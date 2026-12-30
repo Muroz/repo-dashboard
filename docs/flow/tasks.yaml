@@ -10288,7 +10288,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-185
-    status: ready
+    status: done
     title: Keep the Move to group refusal message when the reload after it fails
     description: "In the Move to group dialog from T-173, an out-of-date refusal
       makes the dialog reload the groups. If that reload also fails, the refusal

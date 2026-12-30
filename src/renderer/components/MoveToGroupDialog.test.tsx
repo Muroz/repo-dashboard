@@ -197,6 +197,25 @@ describe('MoveToGroupDialog', () => {
       expect(fake.onOpenChange).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['unknown-repo', 'A repo is no longer in the scan.'],
+      ['unknown-group', 'That group no longer exists.'],
+    ] as const)('keeps the %s refusal and stays open when the reload after it fails', async (refusal, message) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const fake = renderDialog();
+      fake.calls[call].mockResolvedValueOnce(refused(refusal));
+      fake.calls.reload.mockRejectedValueOnce(new Error('ipc down'));
+      await start();
+      expect(fake.calls.reload).toHaveBeenCalledTimes(1);
+      expect(moveError()).toBe(message);
+      expect(nameError()).toBeNull();
+      expect(dialog()).not.toBeNull();
+      expect(fake.onOpenChange).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith('Could not load the repo groups', expect.any(Error));
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: button }).disabled).toBe(false);
+      error.mockRestore();
+    });
+
     it('sends nothing from either button until the reload settles', async () => {
       const fake = renderDialog();
       const reloaded = deferred<void>();

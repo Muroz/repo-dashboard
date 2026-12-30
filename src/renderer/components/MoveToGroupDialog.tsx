@@ -203,7 +203,13 @@ function MoveToGroupForm({
         onDone();
       } else if (result.error === 'unknown-group' || result.error === 'unknown-repo') {
         setError(MESSAGES[result.error]);
-        await reload();
+        // The refusal says why nothing moved, so a failed reload must not
+        // replace it with the generic failure message.
+        try {
+          await reload();
+        } catch (failure) {
+          console.error('Could not load the repo groups', failure);
+        }
       } else if (nameField) {
         setNameError(MESSAGES[result.error]);
       } else {
