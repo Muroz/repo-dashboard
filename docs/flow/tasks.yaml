@@ -10866,7 +10866,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-196
-    status: todo
+    status: done
     title: "pageTitle.ts: compute the title of a page opened with input"
     description: Create `src/renderer/plugins/pageTitle.ts` with
       `pageTitle(primitives, input)` and its new test file
