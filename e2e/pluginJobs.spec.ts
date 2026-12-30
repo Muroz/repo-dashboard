@@ -5,7 +5,10 @@
 // Two cases follow a job to its end: one checks that the repo card shows the
 // plugin's fresh result with no Refresh, and one answers the job after the app
 // restarts. One more case approves the plugin on the Settings review screen and
-// runs its no-repo sample job from the Jobs page in the same session.
+// runs its no-repo sample job from the Jobs page in the same session. A last
+// case opens the plugin's repo page and runs its preset-input action to done,
+// through ADR-0061's four additions: page actions, select defaults, preset
+// input and next steps.
 // Main polls a job's events once a second while the job is on screen
 // (ADR-0057 clause 9), so each step waits on what the page shows, never on a
 // fixed sleep.
@@ -17,8 +20,11 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   JOB_STEP_TIMEOUT,
   SAMPLE_LABEL,
+  JOBS_REPO,
+  SAMPLE_CONFIRM,
   WAITING_TEXT,
   buildPluginJobsFixture,
+  jobsCard,
   jobsControl,
   jobsSlot,
   launchPluginJobsApp,
@@ -307,6 +313,74 @@ test.describe('plugin jobs', () => {
       await decision.getByRole('button', { name: 'Merge', exact: true }).click({ timeout: TIMEOUT });
       const outcome = job.getByRole('region', { name: 'Result', exact: true });
       await expect(outcome.locator(':scope > p')).toHaveText(['Done', 'Merged "untitled".'], { timeout: TIMEOUT });
+
+      expect(networkUrls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+    expect(readNetLog(fixture)).toEqual([]);
+  });
+
+  test('the repo page shows its actions above its primitives, and its preset-input action runs to done with next steps', async () => {
+    // The names below are the ones `protocol/examples/example-plugin/plugin.mjs`
+    // declares: its `page` view's actions, the named check's preset input, the
+    // `pace` select's default and an answered repo job's next steps.
+    const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home'));
+    try {
+      await waitForJobsCard(page);
+      await jobsCard(page).getByRole('button', { name: JOBS_REPO, exact: true }).click();
+      const repoPage = page.getByRole('region', { name: `Repo ${JOBS_REPO}`, exact: true });
+      await repoPage.getByRole('tablist', { name: 'Repo pages' }).getByRole('tab', { name: 'Example detail', exact: true }).click();
+
+      // Primitives are the fixed blocks a plugin's view returns, such as the
+      // Runs table, that the app draws with its own components (ADR-0049).
+      // ADR-0061 clause 2 and ADR-0062 clause 7: a page shows more than a
+      // card's 2 actions, in a row above its primitives.
+      const pluginPage = repoPage.getByRole('region', { name: 'Example detail', exact: true });
+      const actions = pluginPage.getByRole('group', { name: 'Page actions', exact: true });
+      const buttons = actions.getByRole('button');
+      await expect(buttons).toHaveText(['Run sample', 'Run a named check', 'Overview'], { timeout: TIMEOUT });
+      expect(await buttons.count()).toBeGreaterThan(2);
+      const primitives = actions.locator('xpath=following-sibling::*[1]');
+      await expect(primitives).toContainText('Runs');
+      const actionsBox = await actions.boundingBox();
+      const primitivesBox = await primitives.boundingBox();
+      expect(actionsBox).not.toBeNull();
+      expect(primitivesBox).not.toBeNull();
+      expect(actionsBox!.y + actionsBox!.height).toBeLessThanOrEqual(primitivesBox!.y);
+
+      // ADR-0061 clause 9: the preset label shows as text, with no textbox to
+      // edit it. ADR-0061 clause 6: the Pace select it leaves unset starts at
+      // its declared default.
+      await buttons.filter({ hasText: /^Run a named check$/ }).click();
+      const dialog = page.getByRole('dialog', { name: 'Run sample job' });
+      await expect(dialog.getByText(SAMPLE_CONFIRM, { exact: true })).toBeVisible();
+      const preset = dialog.getByLabel('Preset input', { exact: true });
+      await expect(preset.getByText('named check', { exact: true })).toBeVisible();
+      await expect(dialog.getByRole('textbox')).toHaveCount(0);
+      await expect(dialog.getByRole('combobox')).toHaveCount(1);
+      await expect(dialog.getByRole('combobox', { name: 'Pace', exact: true })).toHaveText('steady');
+      await dialog.getByRole('button', { name: 'Run', exact: true }).click();
+      await expect(dialog).toHaveCount(0, { timeout: TIMEOUT });
+
+      // The run opens the job's page (ADR-0062 clause 10). The job ends only
+      // after its decision is answered.
+      const job = jobPage(page);
+      const decision = job.getByRole('region', { name: 'Finish the sample job', exact: true });
+      await decision.getByRole('button', { name: 'Merge', exact: true }).click({ timeout: TIMEOUT });
+      const outcome = job.getByRole('region', { name: 'Result', exact: true });
+      const summary = outcome.locator(':scope > p');
+      await expect(summary).toHaveText(['Done', 'Merged "named check".'], { timeout: TIMEOUT });
+
+      // ADR-0061 clause 2: the done event's next steps, at most 3, sit under
+      // the result's text.
+      const nextSteps = outcome.getByRole('group', { name: 'Next steps', exact: true }).getByRole('button');
+      await expect(nextSteps).toHaveText(['Open detail', 'Run again']);
+      const summaryBox = await summary.last().boundingBox();
+      const nextStepsBox = await nextSteps.first().boundingBox();
+      expect(summaryBox).not.toBeNull();
+      expect(nextStepsBox).not.toBeNull();
+      expect(nextStepsBox!.y).toBeGreaterThanOrEqual(summaryBox!.y + summaryBox!.height);
 
       expect(networkUrls).toEqual([]);
     } finally {

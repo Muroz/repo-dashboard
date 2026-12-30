@@ -9911,7 +9911,7 @@ tasks:
     risk: low
     estimate: M
   - id: T-178
-    status: todo
+    status: done
     title: Offline e2e case for page actions, preset input, select default and done
       next steps
     description: Add an e2e case to `e2e/pluginJobs.spec.ts` that drives the example

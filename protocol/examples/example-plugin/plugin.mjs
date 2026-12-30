@@ -110,7 +110,9 @@ const VIEWS = {
     // A page may show up to 8 actions, where a card shows at most 2.
     actions: [
       { label: 'Run sample', target: { run: 'sample' } },
-      { label: 'Run a brisk check', target: { run: 'sample', input: { label: 'brisk check', pace: 'brisk' } } },
+      // Presets only the label, so the run dialog still shows the Pace select
+      // at its default beside the preset text.
+      { label: 'Run a named check', target: { run: 'sample', input: { label: 'named check' } } },
       { label: 'Overview', target: { page: 'example-nav' } },
     ],
   }),
