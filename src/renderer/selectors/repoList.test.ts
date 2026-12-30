@@ -4,7 +4,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ALL_PROJECT_TYPES, UNGROUPED_FOLD_KEY, type ListEditResult, type ListPrefs, type ProjectType, type RepoDetails, type RepoEntry } from '../../shared/types';
-import { useListPrefs } from '../hooks/useListPrefs';
+import { FOLD_READ_RETRY_MAX_MS, FOLD_READ_RETRY_MS, useListPrefs } from '../hooks/useListPrefs';
 import {
   compareByLastCommit,
   compareByName,
@@ -400,14 +400,263 @@ describe('folded sections saved through useListPrefs', () => {
     ]);
   });
 
-  it('keeps a fold made before the stored set arrives', async () => {
+  it('merges folds made before the stored set arrives into it, and writes the merged set once', async () => {
     const api = fakePrefsApi();
     let resolve!: (keys: string[]) => void;
     api.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
     const { result } = renderHook(() => useListPrefs(api));
-    act(() => result.current.setFoldedSections(['g-new']));
-    await act(async () => resolve(['g-old']));
+    act(() => result.current.setFoldedSections(['g-x']));
+    expect(result.current.foldedSections).toEqual(['g-x']);
+    await act(async () => {});
+    expect(api.setFoldedSections).not.toHaveBeenCalled();
+
+    await act(async () => resolve(['g-a', UNGROUPED_FOLD_KEY]));
+    expect(result.current.foldedSections).toEqual(['g-a', UNGROUPED_FOLD_KEY, 'g-x']);
+    expect(api.setFoldedSections.mock.calls).toEqual([[['g-a', UNGROUPED_FOLD_KEY, 'g-x']]]);
+    expect(api.getFoldedSections).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes a stored key the user unfolded before the stored set arrived', async () => {
+    const api = fakePrefsApi();
+    let resolve!: (keys: string[]) => void;
+    api.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    const { result } = renderHook(() => useListPrefs(api));
+    // Fold then unfold Ungrouped, and fold g-x then unfold it: the last change per key wins.
+    act(() => result.current.setFoldedSections([UNGROUPED_FOLD_KEY, 'g-x']));
+    act(() => result.current.setFoldedSections([]));
+    act(() => result.current.setFoldedSections(['g-y']));
+
+    await act(async () => resolve(['g-a', UNGROUPED_FOLD_KEY, 'g-x']));
+    expect(result.current.foldedSections).toEqual(['g-a', 'g-y']);
+    expect(api.setFoldedSections.mock.calls).toEqual([[['g-a', 'g-y']]]);
+  });
+
+  it('shows the stored set and writes nothing when the user made no fold before it arrived', async () => {
+    const api = fakePrefsApi();
+    let resolve!: (keys: string[]) => void;
+    api.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    const { result } = renderHook(() => useListPrefs(api));
+    expect(result.current.foldedSections).toBeNull();
+    await act(async () => resolve(['g-a']));
+    expect(result.current.foldedSections).toEqual(['g-a']);
+    expect(api.setFoldedSections).not.toHaveBeenCalled();
+  });
+
+  it('reads again before the next fold write after the first read fails, then saves every fold', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const api = fakePrefsApi();
+    await api.setFoldedSections(['g-a', UNGROUPED_FOLD_KEY]);
+    api.setFoldedSections.mockClear();
+    api.getFoldedSections.mockRejectedValueOnce(new Error('ipc down'));
+    const { result } = renderHook(() => useListPrefs(api));
+    await act(async () => {});
+    expect(result.current.foldedSections).toEqual([]);
+
+    let resolve!: (keys: string[]) => void;
+    api.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    act(() => result.current.setFoldedSections(['g-x']));
+    expect(api.getFoldedSections).toHaveBeenCalledTimes(2);
+    await act(async () => {});
+    expect(api.setFoldedSections).not.toHaveBeenCalled();
+
+    await act(async () => resolve(['g-a', UNGROUPED_FOLD_KEY]));
+    expect(result.current.foldedSections).toEqual(['g-a', UNGROUPED_FOLD_KEY, 'g-x']);
+    expect(api.setFoldedSections.mock.calls).toEqual([[['g-a', UNGROUPED_FOLD_KEY, 'g-x']]]);
+
+    act(() => result.current.setFoldedSections(['g-a', 'g-x']));
+    await act(async () => {});
+    expect(api.setFoldedSections.mock.calls.at(-1)).toEqual([['g-a', 'g-x']]);
+    expect(api.getFoldedSections).toHaveBeenCalledTimes(2);
+    error.mockRestore();
+  });
+
+  it('keeps the pending folds when the retried read fails too, and saves them after a later read succeeds', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const api = fakePrefsApi();
+    await api.setFoldedSections(['g-a']);
+    api.setFoldedSections.mockClear();
+    api.getFoldedSections.mockRejectedValueOnce(new Error('ipc down')).mockRejectedValueOnce(new Error('ipc down'));
+    const { result } = renderHook(() => useListPrefs(api));
+    await act(async () => {});
+
+    act(() => result.current.setFoldedSections(['g-x']));
+    await act(async () => {});
+    expect(api.getFoldedSections).toHaveBeenCalledTimes(2);
+    expect(api.setFoldedSections).not.toHaveBeenCalled();
+    expect(result.current.foldedSections).toEqual(['g-x']);
+
+    act(() => result.current.setFoldedSections(['g-x', 'g-y']));
+    await act(async () => {});
+    expect(api.getFoldedSections).toHaveBeenCalledTimes(3);
+    expect(result.current.foldedSections).toEqual(['g-a', 'g-x', 'g-y']);
+    expect(api.setFoldedSections.mock.calls).toEqual([[['g-a', 'g-x', 'g-y']]]);
+    error.mockRestore();
+  });
+
+  describe('retry timer after a failed read', () => {
+    afterEach(() => vi.useRealTimers());
+
+    /** A mount read the test fails by hand, after a fold, then `more` failing reads. */
+    async function failWithFoldPending(more: number) {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const api = fakePrefsApi();
+      await api.setFoldedSections(['g-a']);
+      api.setFoldedSections.mockClear();
+      let reject!: (error: Error) => void;
+      api.getFoldedSections.mockImplementationOnce(() => new Promise((_, r) => (reject = r)));
+      for (let i = 0; i < more; i += 1) api.getFoldedSections.mockRejectedValueOnce(new Error('ipc down'));
+      const hook = renderHook(({ api }) => useListPrefs(api), { initialProps: { api } });
+      act(() => hook.result.current.setFoldedSections(['g-x']));
+      await act(async () => reject(new Error('ipc down')));
+      return { api, hook };
+    }
+
+    // Each row: the delay before each retry; every read but the last retry fails.
+    it.each([
+      { delays: [FOLD_READ_RETRY_MS] },
+      { delays: [FOLD_READ_RETRY_MS, FOLD_READ_RETRY_MS * 2, FOLD_READ_RETRY_MS * 4] },
+      {
+        delays: [
+          ...[1, 2, 4, 8, 16].map((n) => FOLD_READ_RETRY_MS * n),
+          FOLD_READ_RETRY_MAX_MS,
+          FOLD_READ_RETRY_MAX_MS,
+        ],
+      },
+    ])('reads again after $delays ms while a fold waits, and saves it once a read succeeds', async ({ delays }) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { api, hook } = await failWithFoldPending(delays.length - 1);
+      for (const [i, delay] of delays.entries()) {
+        await act(async () => vi.advanceTimersByTime(delay - 1));
+        expect(api.getFoldedSections).toHaveBeenCalledTimes(i + 1);
+        expect(api.setFoldedSections).not.toHaveBeenCalled();
+        await act(async () => vi.advanceTimersByTime(1));
+        expect(api.getFoldedSections).toHaveBeenCalledTimes(i + 2);
+      }
+      expect(api.setFoldedSections.mock.calls).toEqual([[['g-a', 'g-x']]]);
+      expect(hook.result.current.foldedSections).toEqual(['g-a', 'g-x']);
+      await act(async () => vi.advanceTimersByTime(FOLD_READ_RETRY_MAX_MS * 4));
+      expect(api.getFoldedSections).toHaveBeenCalledTimes(delays.length + 1);
+      error.mockRestore();
+    });
+
+    it('reads at once on the next fold instead of waiting for the timer, and starts no extra read', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { api, hook } = await failWithFoldPending(0);
+      act(() => hook.result.current.setFoldedSections(['g-x', 'g-y']));
+      expect(api.getFoldedSections).toHaveBeenCalledTimes(2);
+      await act(async () => {});
+      expect(api.setFoldedSections.mock.calls).toEqual([[['g-a', 'g-x', 'g-y']]]);
+      await act(async () => vi.advanceTimersByTime(FOLD_READ_RETRY_MAX_MS * 4));
+      expect(api.getFoldedSections).toHaveBeenCalledTimes(2);
+      error.mockRestore();
+    });
+
+    it('stops the retry when the hook unmounts or gets a new api', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const unmounted = await failWithFoldPending(0);
+      unmounted.hook.unmount();
+      await act(async () => vi.advanceTimersByTime(FOLD_READ_RETRY_MAX_MS * 4));
+      expect(unmounted.api.getFoldedSections).toHaveBeenCalledTimes(1);
+
+      const swapped = await failWithFoldPending(0);
+      const newApi = fakePrefsApi();
+      swapped.hook.rerender({ api: newApi });
+      await act(async () => vi.advanceTimersByTime(FOLD_READ_RETRY_MAX_MS * 4));
+      expect(swapped.api.getFoldedSections).toHaveBeenCalledTimes(1);
+      expect(newApi.getFoldedSections).toHaveBeenCalledTimes(1);
+      expect(swapped.api.setFoldedSections).not.toHaveBeenCalled();
+      expect(newApi.setFoldedSections).not.toHaveBeenCalled();
+      error.mockRestore();
+    });
+
+    it('does not start a retry when no fold is pending', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const api = fakePrefsApi();
+      api.getFoldedSections.mockRejectedValueOnce(new Error('ipc down'));
+      renderHook(() => useListPrefs(api));
+      await act(async () => {});
+      await act(async () => vi.advanceTimersByTime(FOLD_READ_RETRY_MAX_MS * 4));
+      expect(api.getFoldedSections).toHaveBeenCalledTimes(1);
+      error.mockRestore();
+    });
+  });
+
+  it('starts one read for several folds made while a read runs', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const api = fakePrefsApi();
+    api.getFoldedSections.mockRejectedValueOnce(new Error('ipc down'));
+    const { result } = renderHook(() => useListPrefs(api));
+    await act(async () => {});
+
+    let resolve!: (keys: string[]) => void;
+    api.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    act(() => result.current.setFoldedSections(['g-x']));
+    act(() => result.current.setFoldedSections(['g-x', 'g-y']));
+    expect(api.getFoldedSections).toHaveBeenCalledTimes(2);
+    await act(async () => resolve([]));
+    expect(api.setFoldedSections.mock.calls).toEqual([[['g-x', 'g-y']]]);
+    error.mockRestore();
+  });
+
+  it('builds a fold written while the merged write is still running on the merged set', async () => {
+    const api = fakePrefsApi();
+    let resolve!: (keys: string[]) => void;
+    api.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    api.setFoldedSections.mockImplementationOnce(() => new Promise(() => {}));
+    const { result } = renderHook(() => useListPrefs(api));
+    act(() => result.current.setFoldedSections(['g-x']));
+    await act(async () => resolve(['g-a']));
+    act(() => result.current.setFoldedSections(['g-a', 'g-x', 'g-y']));
+    expect(api.setFoldedSections.mock.calls).toEqual([[['g-a', 'g-x']], [['g-a', 'g-x', 'g-y']]]);
+  });
+
+  it('reads the folded set again from a new bridge and ignores a late read from the old one', async () => {
+    const oldApi = fakePrefsApi();
+    let resolveOld!: (keys: string[]) => void;
+    oldApi.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolveOld = r)));
+    const newApi = fakePrefsApi();
+    await newApi.setFoldedSections(['g-new']);
+    newApi.setFoldedSections.mockClear();
+    const { result, rerender } = renderHook(({ api }) => useListPrefs(api), { initialProps: { api: oldApi } });
+    rerender({ api: newApi });
+    await act(async () => {});
     expect(result.current.foldedSections).toEqual(['g-new']);
+
+    await act(async () => resolveOld(['g-old']));
+    expect(result.current.foldedSections).toEqual(['g-new']);
+    act(() => result.current.setFoldedSections(['g-new', 'g-b']));
+    await act(async () => {});
+    expect(newApi.setFoldedSections.mock.calls).toEqual([[['g-new', 'g-b']]]);
+    expect(oldApi.setFoldedSections).not.toHaveBeenCalled();
+  });
+
+  it('saves a fold made before the stored set arrives when the hook unmounts before the read ends', async () => {
+    const api = fakePrefsApi();
+    let resolve!: (keys: string[]) => void;
+    api.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    const { result, unmount } = renderHook(() => useListPrefs(api));
+    act(() => result.current.setFoldedSections(['g-x']));
+    unmount();
+    await act(async () => resolve(['g-a', UNGROUPED_FOLD_KEY]));
+    expect(api.setFoldedSections.mock.calls).toEqual([[['g-a', UNGROUPED_FOLD_KEY, 'g-x']]]);
+  });
+
+  it('writes a fold made on the old api during its read to neither api after a new api arrives', async () => {
+    const oldApi = fakePrefsApi();
+    let resolveOld!: (keys: string[]) => void;
+    oldApi.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolveOld = r)));
+    const newApi = fakePrefsApi();
+    let resolveNew!: (keys: string[]) => void;
+    newApi.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolveNew = r)));
+    const { result, rerender } = renderHook(({ api }) => useListPrefs(api), { initialProps: { api: oldApi } });
+    act(() => result.current.setFoldedSections(['g-stale']));
+    rerender({ api: newApi });
+    await act(async () => resolveOld(['g-old']));
+    await act(async () => resolveNew(['g-new']));
+    expect(result.current.foldedSections).toEqual(['g-new']);
+    expect(oldApi.setFoldedSections).not.toHaveBeenCalled();
+    expect(newApi.setFoldedSections).not.toHaveBeenCalled();
   });
 
   it('opens every section and logs when the stored set cannot be read', async () => {
@@ -418,33 +667,6 @@ describe('folded sections saved through useListPrefs', () => {
     await act(async () => {});
     expect(result.current.foldedSections).toEqual([]);
     expect(error).toHaveBeenCalledWith('Could not read the folded sections', expect.any(Error));
-    error.mockRestore();
-  });
-
-  it.each([
-    { read: 'resolved', writes: [[['g-a']]] },
-    { read: 'rejected', writes: [] },
-    { read: 'pending', writes: [] },
-  ] as const)('saves a fold only after the stored set was read ($read)', async ({ read, writes }) => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const api = fakePrefsApi();
-    let resolve!: (keys: string[]) => void;
-    if (read === 'rejected') api.getFoldedSections.mockRejectedValueOnce(new Error('ipc down'));
-    if (read === 'pending') api.getFoldedSections.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
-    const { result } = renderHook(() => useListPrefs(api));
-    await act(async () => {});
-
-    act(() => result.current.setFoldedSections(['g-a']));
-    await act(async () => {});
-    expect(result.current.foldedSections).toEqual(['g-a']);
-    expect(api.setFoldedSections.mock.calls).toEqual(writes);
-
-    if (read === 'pending') {
-      await act(async () => resolve(['g-old']));
-      act(() => result.current.setFoldedSections(['g-a', 'g-b']));
-      await act(async () => {});
-      expect(api.setFoldedSections.mock.calls).toEqual([[['g-a', 'g-b']]]);
-    }
     error.mockRestore();
   });
 

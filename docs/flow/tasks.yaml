@@ -10312,7 +10312,7 @@ tasks:
     risk: low
     estimate: S
   - id: T-186
-    status: ready
+    status: done
     title: Retry a failed fold read, and merge a late read with folds made before it
     description: "T-181 keeps folded sections in the list preferences. Two edges
       remain in `src/renderer/hooks/useListPrefs.ts`. After one failed read of
