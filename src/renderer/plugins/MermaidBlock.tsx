@@ -16,6 +16,12 @@
 // `src/renderer/index.html`) blocks both, so the block removes them and sets
 // the token colours as `fill` and `stroke` presentation attributes instead,
 // which the policy allows.
+//
+// The removed styles also held each label's font and the SVG's size. Mermaid
+// sizes boxes by measuring text in the font it is given, so the block passes
+// the token font to Mermaid and sets the same font on every `text` element as
+// attributes. It sets the SVG's `width` and `height` from its `viewBox`, so the
+// frame around the diagram fits its height.
 
 import * as stylex from '@stylexjs/stylex';
 import mermaid from 'mermaid';
@@ -142,6 +148,44 @@ function removeStyles(svg: SVGSVGElement): void {
   for (const element of svg.querySelectorAll('[style]')) element.removeAttribute('style');
 }
 
+/**
+ * The width and height in a `viewBox` value, or null unless it holds exactly
+ * four finite numbers, split by whitespace or commas, with a positive width
+ * and height.
+ */
+export function parseViewBox(viewBox: string | null): { width: number; height: number } | null {
+  if (viewBox === null) return null;
+  const parts = viewBox.trim().split(/[\s,]+/);
+  if (parts.length !== 4) return null;
+  const numbers = parts.map(Number);
+  if (!numbers.every(Number.isFinite)) return null;
+  const [, , width, height] = numbers as [number, number, number, number];
+  if (width <= 0 || height <= 0) return null;
+  return { width, height };
+}
+
+/**
+ * Sets the SVG's `width` and `height` attributes from its `viewBox`. Mermaid
+ * often gives `width="100%"` and no height, which leaves the SVG as wide as its
+ * container and, without Mermaid's `max-width` style, as tall as that width
+ * implies. When the `viewBox` doesn't parse, the block keeps Mermaid's
+ * attributes.
+ */
+function sizeFromViewBox(svg: SVGSVGElement): void {
+  const size = parseViewBox(svg.getAttribute('viewBox'));
+  if (size === null) return;
+  svg.setAttribute('width', String(size.width));
+  svg.setAttribute('height', String(size.height));
+}
+
+/** Sets the font Mermaid measured the labels with on every `text` element, as attributes. */
+function applyTokenFont(svg: SVGSVGElement, tokens: Pick<MermaidThemeVariables, 'fontFamily' | 'fontSize'>): void {
+  for (const text of svg.querySelectorAll('text')) {
+    text.setAttribute('font-family', tokens.fontFamily);
+    text.setAttribute('font-size', tokens.fontSize);
+  }
+}
+
 // Mermaid uses the id as an element id and inside the SVG's CSS selectors, so
 // the block makes a plain ASCII name rather than use React's `useId`.
 let drawCount = 0;
@@ -149,7 +193,7 @@ let drawCount = 0;
 // Mermaid merges config from the source itself: an `%%{init: ...}%%` directive
 // or a front-matter `config:` block. It drops every key named here, at any
 // depth, so hostile source can't turn HTML labels back on, add its own CSS or
-// replace the token colours.
+// replace the token colours and font.
 export const LOCKED_CONFIG_KEYS = [
   'secure',
   'securityLevel',
@@ -164,6 +208,7 @@ export const LOCKED_CONFIG_KEYS = [
   'themeCSS',
   'themeCss',
   'fontFamily',
+  'fontSize',
   'altFontFamily',
   'darkMode',
   'dompurifyConfig',
@@ -183,6 +228,11 @@ async function draw(source: string): Promise<Drawing> {
     securityLevel: 'strict',
     htmlLabels: false,
     flowchart: { htmlLabels: false },
+    // Mermaid measures labels in this font; `applyTokenFont` draws them in it.
+    fontFamily: tokens.fontFamily,
+    // Mermaid types this as a number, but its text measurement reads the size
+    // through `parseFontSize`, which also takes a CSS size such as `13px`.
+    fontSize: tokens.fontSize as unknown as number,
     // Without this, a failed render leaves Mermaid's own error diagram in the page.
     suppressErrorRendering: true,
     theme: 'base',
@@ -199,6 +249,19 @@ const styles = stylex.create({
   diagram: {
     color: 'var(--color-text)',
     maxWidth: '100%',
+    overflowX: 'auto',
+  },
+  // Only a drawn diagram gets the frame. The SVG is the one flex item, so it
+  // sits centred with no line box below it. `safe` starts a diagram wider than
+  // the frame at its left edge, so the scroll reaches all of it.
+  frame: {
+    display: 'flex',
+    justifyContent: 'safe center',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'var(--color-border)',
+    borderRadius: 'var(--radius-sm)',
+    padding: 'var(--space-panel)',
     overflowX: 'auto',
   },
 });
@@ -244,6 +307,8 @@ export function MermaidBlock({ source }: MermaidBlockProps) {
     if (drawing === null || !svg) return;
     removeStyles(svg);
     applyTokenColours(svg, drawing.tokens);
+    applyTokenFont(svg, drawing.tokens);
+    sizeFromViewBox(svg);
   }, [drawing]);
 
   // Until the draw for this source finishes, show an empty box rather than an
@@ -257,7 +322,7 @@ export function MermaidBlock({ source }: MermaidBlockProps) {
   return (
     <div
       ref={diagramRef}
-      {...stylex.props(styles.diagram)}
+      {...stylex.props(styles.diagram, styles.frame)}
       // Mermaid built this SVG in strict mode with SVG text labels (ADR-0049 clause 2).
       dangerouslySetInnerHTML={{ __html: drawing.svg }}
     />

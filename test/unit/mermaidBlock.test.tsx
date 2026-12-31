@@ -5,12 +5,18 @@
 // and 8). Mermaid itself is mocked: jsdom can't lay out SVG text.
 
 import { readFileSync } from 'node:fs';
+import * as stylex from '@stylexjs/stylex';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PluginsApi } from '../../src/shared/types';
 import { DocumentView } from '../../src/renderer/plugins/DocumentView';
-import { LOCKED_CONFIG_KEYS, MERMAID_THEME_TOKENS, MermaidBlock } from '../../src/renderer/plugins/MermaidBlock';
+import {
+  LOCKED_CONFIG_KEYS,
+  MERMAID_THEME_TOKENS,
+  MermaidBlock,
+  readMermaidThemeVariables,
+} from '../../src/renderer/plugins/MermaidBlock';
 
 const mermaid = vi.hoisted(() => ({
   initialize: vi.fn(),
@@ -270,6 +276,7 @@ describe('config from the diagram source', () => {
     themeCSS: '{"themeCSS": ".node rect { fill: red; }"}',
     themeCss: '{"themeCss": ".node rect { fill: red; }"}',
     fontFamily: '{"fontFamily": "Comic Sans MS"}',
+    fontSize: '{"fontSize": 40}',
     altFontFamily: '{"altFontFamily": "Comic Sans MS"}',
     darkMode: '{"darkMode": true}',
     dompurifyConfig: '{"dompurifyConfig": {"ADD_TAGS": ["script"]}}',
@@ -327,6 +334,222 @@ describe('config from the diagram source', () => {
     const wrapped = await mergedConfig(init('{"wrap": true}'));
     expect(wrapped.wrap).toBe(true);
     expect(wrapped.htmlLabels).toBe(false);
+  });
+
+  it('keeps the token font against a serif, size 40 init directive', async () => {
+    const config = await mergedConfig(init('{"fontFamily": "serif", "fontSize": 40}'));
+
+    expect(tokenValue(MERMAID_THEME_TOKENS.fontFamily)).not.toBe('');
+    expect(config.fontFamily).toBe(tokenValue(MERMAID_THEME_TOKENS.fontFamily));
+    expect(config.fontSize).toBe(tokenValue(MERMAID_THEME_TOKENS.fontSize));
+  });
+});
+
+describe('the size, font and frame of a drawn diagram', () => {
+  const TEXT_SVG = '<text>A</text><g><text><tspan>B</tspan></text></g>';
+  const svgWith = (attributes: string, body = TEXT_SVG) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>${body}</svg>`;
+
+  /** Draws `svg` as Mermaid's result for any source and returns the inserted SVG. */
+  async function drawnSvg(svg: string, source = 'graph TD; A-->B') {
+    mermaid.render.mockResolvedValue({ svg });
+    const { container } = await renderSettled(<MermaidBlock source={source} />);
+    return diagram(container)!;
+  }
+
+  it.each([
+    ['spaces', '-50 -10 500 320', '500', '320'],
+    ['commas', '0,0,200,100', '200', '100'],
+    ['commas, spaces and padding', ' 0, 0 ,12.5  7.25 ', '12.5', '7.25'],
+  ])('sets width and height from a viewBox split by %s', async (_kind, viewBox, width, height) => {
+    const svg = await drawnSvg(svgWith(`viewBox="${viewBox}" width="100%"`));
+
+    expect(svg.getAttribute('width')).toBe(width);
+    expect(svg.getAttribute('height')).toBe(height);
+  });
+
+  it.each([
+    ['no viewBox', ''],
+    ['too few numbers', 'viewBox="0 0 100"'],
+    ['too many numbers', 'viewBox="0 0 100 50 5"'],
+    ['a value that is not a number', 'viewBox="0 0 abc 50"'],
+    ['a non-finite width', 'viewBox="0 0 Infinity 50"'],
+    ['a non-finite height', 'viewBox="0 0 100 NaN"'],
+    ['a non-finite origin', 'viewBox="Infinity 0 100 50"'],
+    ['a zero width', 'viewBox="0 0 0 50"'],
+    ['a negative width', 'viewBox="0 0 -100 50"'],
+    ['a zero height', 'viewBox="0 0 100 0"'],
+    ['a negative height', 'viewBox="0 0 100 -50"'],
+    ['an empty viewBox', 'viewBox=""'],
+  ])('keeps the width and height Mermaid gave and shows the diagram for %s', async (_kind, viewBox) => {
+    const svg = await drawnSvg(svgWith(`${viewBox} width="100%" height="77"`));
+
+    expect(svg.getAttribute('width')).toBe('100%');
+    expect(svg.getAttribute('height')).toBe('77');
+    expect(svg.textContent).toBe('AB');
+  });
+
+  it('sizes the new SVG from its own viewBox when the source changes', async () => {
+    mermaid.render.mockImplementation(async (_id, source) => ({
+      svg: {
+        small: svgWith('viewBox="0 0 120 80" width="100%"'),
+        large: svgWith('viewBox="0 0 640 480" width="100%"'),
+        unsized: svgWith('viewBox="0 0 0 0" width="100%"'),
+      }[source]!,
+    }));
+    const { container, rerender } = await renderSettled(<MermaidBlock source="small" />);
+    expect(diagram(container)!.getAttribute('width')).toBe('120');
+    expect(diagram(container)!.getAttribute('height')).toBe('80');
+
+    rerender(<MermaidBlock source="large" />);
+    await act(async () => {});
+    expect(diagram(container)!.getAttribute('width')).toBe('640');
+    expect(diagram(container)!.getAttribute('height')).toBe('480');
+
+    // An SVG whose viewBox doesn't parse gets no size left over from the last one.
+    rerender(<MermaidBlock source="unsized" />);
+    await act(async () => {});
+    expect(diagram(container)!.getAttribute('width')).toBe('100%');
+    expect(diagram(container)!.hasAttribute('height')).toBe(false);
+  });
+
+  it('passes the token font family and size to Mermaid as top-level config', async () => {
+    root.style.setProperty('--font-family-sans', 'Token Sans, sans-serif');
+    root.style.setProperty('--font-size-md', '13px');
+    await renderSettled(<MermaidBlock source="graph TD; A-->B" />);
+
+    const { fontFamily, fontSize } = readMermaidThemeVariables();
+    expect(fontFamily).toBe('Token Sans, sans-serif');
+    expect(fontSize).toBe('13px');
+    const config = mermaid.initialize.mock.calls[0]![0];
+    expect(config.fontFamily).toBe(fontFamily);
+    expect(config.fontSize).toBe(fontSize);
+    expect(config).toMatchObject({ securityLevel: 'strict', htmlLabels: false });
+  });
+
+  it('sets the font it passed to Mermaid on every text element as attributes', async () => {
+    root.style.setProperty('--font-family-sans', 'Token Sans, sans-serif');
+    root.style.setProperty('--font-size-md', '13px');
+    const svg = await drawnSvg(
+      svgWith('viewBox="0 0 10 10"', '<text font-family="serif" font-size="40">A</text><g><text>B</text></g>'),
+    );
+
+    const { fontFamily, fontSize } = mermaid.initialize.mock.calls[0]![0];
+    const texts = [...svg.querySelectorAll('text')];
+    expect(texts).toHaveLength(2);
+    for (const text of texts) {
+      expect(text.getAttribute('font-family')).toBe(fontFamily);
+      expect(text.getAttribute('font-size')).toBe(fontSize);
+    }
+  });
+
+  it('draws the token font when the source asks for serif at size 40', async () => {
+    root.style.setProperty('--font-family-sans', 'Token Sans, sans-serif');
+    root.style.setProperty('--font-size-md', '13px');
+    const source = '%%{init: {"fontFamily": "serif", "fontSize": 40}}%%\nsequenceDiagram\n  A->>B: hi';
+    // The mock writes the directive's font into the SVG, as if Mermaid had obeyed it.
+    const svg = await drawnSvg(
+      svgWith('viewBox="0 0 10 10"', '<text font-family="serif" font-size="40" style="font-size: 40px">A</text>'),
+      source,
+    );
+
+    expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), source);
+    const text = svg.querySelector('text')!;
+    expect(text.getAttribute('font-family')).toBe('Token Sans, sans-serif');
+    expect(text.getAttribute('font-size')).toBe('13px');
+  });
+
+  it('locks fontSize besides every key it locked before', () => {
+    expect([...LOCKED_CONFIG_KEYS]).toEqual(
+      expect.arrayContaining([
+        'secure',
+        'securityLevel',
+        'startOnLoad',
+        'maxTextSize',
+        'suppressErrorRendering',
+        'maxEdges',
+        'htmlLabels',
+        'flowchart',
+        'theme',
+        'themeVariables',
+        'themeCSS',
+        'themeCss',
+        'fontFamily',
+        'fontSize',
+        'altFontFamily',
+        'darkMode',
+        'dompurifyConfig',
+      ]),
+    );
+  });
+
+  it('leaves no style attribute or <style> element after it sizes and sets the font', async () => {
+    const svg = await drawnSvg(
+      svgWith(
+        'viewBox="0 0 10 10" style="max-width: 10px;"',
+        '<style>text{font-size:40px}</style><g style="fill:red"><text style="font-size: 16px">A</text><rect style=""/></g>',
+      ),
+    );
+
+    expect(svg.getAttribute('width')).toBe('10');
+    expect(svg.querySelector('text')!.getAttribute('font-size')).not.toBeNull();
+    expect(svg.querySelectorAll('style')).toHaveLength(0);
+    expect(svg.hasAttribute('style')).toBe(false);
+    expect(svg.querySelectorAll('[style]')).toHaveLength(0);
+  });
+
+  // StyleX names an atomic class after its property and value, so these copies
+  // give the classes the block's own styles must produce.
+  const expected = stylex.create({
+    diagram: {
+      color: 'var(--color-text)',
+      maxWidth: '100%',
+      overflowX: 'auto',
+    },
+    frame: {
+      display: 'flex',
+      justifyContent: 'safe center',
+      borderWidth: '1px',
+      borderStyle: 'solid',
+      borderColor: 'var(--color-border)',
+      borderRadius: 'var(--radius-sm)',
+      padding: 'var(--space-panel)',
+      overflowX: 'auto',
+    },
+  });
+  const classesOf = (props: { className?: string | undefined }) => (props.className ?? '').split(' ').filter(Boolean);
+  const DIAGRAM = classesOf(stylex.props(expected.diagram));
+  // The frame's own classes; `overflowX` is in both styles, so it doesn't tell them apart.
+  const FRAME_ONLY = classesOf(stylex.props(expected.frame)).filter((name) => !DIAGRAM.includes(name));
+  // Other components share single classes such as `display: flex`, so an
+  // element counts as framed only when it carries every frame class.
+  const framed = (container: HTMLElement) =>
+    [...container.querySelectorAll('*')].filter((element) => FRAME_ONLY.every((name) => element.classList.contains(name)));
+
+  it('frames the container of a drawn diagram', async () => {
+    const svg = await drawnSvg(svgWith('viewBox="0 0 10 10"'));
+    const box = svg.parentElement!;
+
+    expect(FRAME_ONLY.length).toBeGreaterThanOrEqual(6);
+    expect([...box.classList]).toEqual(expect.arrayContaining([...DIAGRAM, ...FRAME_ONLY]));
+    expect(framed(box.parentElement!)).toEqual([box]);
+  });
+
+  it('shows the busy box with the diagram style and no frame until the draw finishes', () => {
+    mermaid.parse.mockReturnValue(new Promise(() => {}));
+    const { container } = render(<MermaidBlock source="graph TD; A-->B" />);
+
+    const busy = container.querySelector('[aria-busy="true"]')!;
+    expect(busy.className).toBe(stylex.props(expected.diagram).className);
+    expect(framed(container)).toEqual([]);
+  });
+
+  it('shows a source that fails to draw as code with no frame', async () => {
+    mermaid.render.mockRejectedValue(new Error('draw failed'));
+    const { container } = await renderSettled(<MermaidBlock source="graph TD; A-->B" />);
+
+    expect(container.querySelector('pre code')).not.toBeNull();
+    expect(framed(container)).toEqual([]);
   });
 });
 

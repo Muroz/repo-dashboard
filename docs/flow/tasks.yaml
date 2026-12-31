@@ -11923,7 +11923,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-213
-    status: todo
+    status: done
     title: Draw each Mermaid diagram in a framed, centred box that fits its height,
       with actor labels inside their boxes
     description: Put each drawn Mermaid SVG in a framed, centred container with a

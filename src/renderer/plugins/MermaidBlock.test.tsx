@@ -65,8 +65,9 @@ const SEQUENCE = `<svg aria-roledescription="sequence" role="graphics-document d
 <g><line x1="20" y1="150" x2="430" y2="150" class="loopLine" style="stroke-dasharray: 3, 3;"></line><text x="225" y="95" class="loopText"><tspan x="225">[each change]</tspan></text><text x="225" y="155" class="sectionTitle">[otherwise]</text></g>
 </svg>`;
 
-// A class diagram, which no `COLOUR_RULES` entry targets, so only the generic
-// shape, line and text rules colour its boxes and lines. Its line-end markers
+// A class diagram. No `COLOUR_RULES` entry targets its boxes and lines, so only
+// the generic shape, line and text rules colour them, while the marker rules
+// colour its line ends. Its line-end markers
 // are Mermaid's, ids included: the `-margin` and colour-suffixed ids are
 // variants Mermaid also draws.
 const CLASS = `<svg id="mermaid-block-3" width="100%" xmlns="http://www.w3.org/2000/svg" style="max-width: 200px;" viewBox="0 0 200 200" aria-roledescription="class">
@@ -261,9 +262,12 @@ describe('MermaidBlock token colours', () => {
         return element;
       };
       expect(classes(svg)).toEqual(classes(withoutStyle(fixture.documentElement)));
-      // Sizing still comes from the attributes Mermaid set.
-      expect(svg.getAttribute('width')).toBe(fixture.documentElement.getAttribute('width'));
-      expect(svg.getAttribute('viewBox')).toBe(fixture.documentElement.getAttribute('viewBox'));
+      // The viewBox stays as Mermaid set it, and the size comes from it.
+      const viewBox = fixture.documentElement.getAttribute('viewBox')!;
+      const [, , width, height] = viewBox.split(' ');
+      expect(svg.getAttribute('viewBox')).toBe(viewBox);
+      expect(svg.getAttribute('width')).toBe(width);
+      expect(svg.getAttribute('height')).toBe(height);
     },
   );
 

@@ -1,13 +1,14 @@
-// Opens the example plugin's t-2 task page in dark mode and checks the colour
-// Chromium computes for every label of the walkthrough's sequence diagram. The
-// app's CSP blocks Mermaid's own `<style>`, so these colours come only from
-// the `fill` attributes MermaidBlock sets. The test reaches the page only by
-// clicking, with networking blocked (ADR-0061 clause 11).
+// Opens the example plugin's t-2 task page and checks the walkthrough's
+// sequence diagram: the colour Chromium computes for every label in dark mode,
+// the frame around the diagram, and that each actor label fits its box. The
+// app's CSP blocks Mermaid's own `<style>`, so colours, fonts and the SVG's
+// size come only from the attributes MermaidBlock sets. The tests reach the
+// page only by clicking, with networking blocked (ADR-0061 clause 11).
 
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { buildPluginJobsFixture, launchPluginJobsApp, readNetLog, type PluginJobsFixture } from './fixtures/pluginJobsFixture';
 
 const TIMEOUT = 30_000;
@@ -19,7 +20,7 @@ const TASK_TITLE = 'Task t-2';
 // Message, note and actor labels of the t-2 diagram.
 const LABELS = ['Author', 'Teammate', 'Send the draft', 'Reads each change', 'Comments', 'Final notes', 'Approved'];
 
-test.describe('a Mermaid diagram in dark mode', () => {
+test.describe("the t-2 task page's Mermaid diagram", () => {
   let base: string;
   let fixture: PluginJobsFixture;
 
@@ -75,4 +76,80 @@ test.describe('a Mermaid diagram in dark mode', () => {
     }
     expect(readNetLog(fixture)).toEqual([]);
   });
+
+  test('frames the diagram to its height and centres it', async () => {
+    const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home'));
+    try {
+      const diagram = await openTaskDiagram(page);
+      const box = await diagram.evaluate((svg) => {
+        // A probe resolves the token to pixels, the same way the frame's padding does.
+        const probe = document.createElement('div');
+        probe.style.paddingTop = 'var(--space-panel)';
+        document.body.append(probe);
+        const panel = parseFloat(getComputedStyle(probe).paddingTop);
+        probe.remove();
+        const frame = svg.parentElement!.getBoundingClientRect();
+        const drawn = svg.getBoundingClientRect();
+        return {
+          panel,
+          frameHeight: frame.height,
+          svgHeight: drawn.height,
+          left: drawn.left - frame.left,
+          right: frame.right - drawn.right,
+        };
+      });
+
+      expect(box.panel).toBeGreaterThan(0);
+      expect(box.svgHeight).toBeGreaterThan(0);
+      expect(box.frameHeight).toBeLessThanOrEqual(box.svgHeight + 2 * box.panel + 2);
+      expect(Math.abs(box.left - box.right)).toBeLessThanOrEqual(1);
+      expect(networkUrls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+    expect(readNetLog(fixture)).toEqual([]);
+  });
+
+  test('draws each actor label inside its own actor box', async () => {
+    const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home'));
+    try {
+      const diagram = await openTaskDiagram(page);
+      const pairs = await diagram.evaluate((svg) =>
+        [...svg.querySelectorAll('text.actor')].map((text) => {
+          // Mermaid draws each actor box and its label in one group.
+          const rect = text.parentElement!.querySelector('rect.actor');
+          const box = (element: Element) => {
+            const { left, top, right, bottom } = element.getBoundingClientRect();
+            return { left, top, right, bottom };
+          };
+          return { label: text.textContent, text: box(text), rect: rect && box(rect) };
+        }),
+      );
+
+      // Two actors, each drawn at the top and the bottom.
+      expect(pairs.map((pair) => pair.label).sort()).toEqual(['Author', 'Author', 'Teammate', 'Teammate']);
+      for (const { label, text, rect } of pairs) {
+        expect(rect, label!).not.toBeNull();
+        expect(text.left, label!).toBeGreaterThanOrEqual(rect!.left);
+        expect(text.top, label!).toBeGreaterThanOrEqual(rect!.top);
+        expect(text.right, label!).toBeLessThanOrEqual(rect!.right);
+        expect(text.bottom, label!).toBeLessThanOrEqual(rect!.bottom);
+      }
+      expect(networkUrls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+    expect(readNetLog(fixture)).toEqual([]);
+  });
 });
+
+/** Opens the t-2 task page by clicks and returns its drawn sequence diagram. */
+async function openTaskDiagram(page: Page) {
+  await page.getByRole('navigation', { name: 'Plugin pages' }).getByRole('button', { name: OVERVIEW, exact: true }).click({ timeout: TIMEOUT });
+  const overview = page.getByRole('region', { name: OVERVIEW, exact: true });
+  await overview.getByRole('button', { name: new RegExp(`^${ROW_TITLE}`) }).click({ timeout: TIMEOUT });
+
+  const diagram = page.getByRole('region', { name: TASK_TITLE, exact: true }).locator('svg[aria-roledescription="sequence"]');
+  await expect(diagram).toBeVisible({ timeout: TIMEOUT });
+  return diagram;
+}
