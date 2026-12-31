@@ -1,0 +1,83 @@
+// Opens a row of the example plugin's Tasks list, checks the `task` page it
+// opens with input, goes back through the breadcrumb and opens the row again
+// (ADR-0068 clause 11, ADR-0069 clauses 1 and 2). The Tasks list sits on
+// the plugin's `Example overview` nav page, which takes no repo, so the
+// breadcrumb reads that page, then the task page's title. Every step is a page
+// click with networking blocked. Cmd+[, the mouse back button and the back
+// swipe have emulated-event unit tests instead.
+
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { expect, test } from '@playwright/test';
+import { buildPluginJobsFixture, launchPluginJobsApp, readNetLog, type PluginJobsFixture } from './fixtures/pluginJobsFixture';
+
+const TIMEOUT = 30_000;
+
+/** The names below are the ones `protocol/examples/example-plugin/plugin.mjs` declares and returns. */
+const OVERVIEW = 'Example overview';
+const ROW_TITLE = 'Fix the login bug';
+const ROW_ID = 't-1';
+// `pageTitle` takes the heading of the `task` view's document.
+const TASK_TITLE = `Task ${ROW_ID}`;
+
+test.describe('a plugin page opened with input', () => {
+  let base: string;
+  let fixture: PluginJobsFixture;
+
+  test.beforeEach(async () => {
+    // realpath, because macOS temp folders sit behind a /var symlink.
+    base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-page-input-')));
+    fixture = await buildPluginJobsFixture(base);
+  });
+
+  test.afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  test('opens from a list row, returns through the breadcrumb and opens again with the same title', async () => {
+    const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home'));
+    try {
+      await page.getByRole('navigation', { name: 'Plugin pages' }).getByRole('button', { name: OVERVIEW, exact: true }).click({ timeout: TIMEOUT });
+      const overview = page.getByRole('region', { name: OVERVIEW, exact: true });
+      // A row with a target is one button holding its title and detail (ADR-0068 clause 3).
+      const row = overview.getByRole('button', { name: new RegExp(`^${ROW_TITLE}`) });
+      await row.click({ timeout: TIMEOUT });
+
+      const taskPage = page.getByRole('region', { name: TASK_TITLE, exact: true });
+      const breadcrumb = taskPage.getByRole('navigation', { name: 'Breadcrumb' });
+      const crumbs = breadcrumb.getByRole('button');
+      const items = breadcrumb.getByRole('listitem');
+      // The overview crumb comes first and the page title is the last crumb.
+      const expectTaskBreadcrumb = async () => {
+        await expect(items).toHaveCount(2);
+        await expect(items.first().getByRole('button')).toHaveText(OVERVIEW);
+        await expect(items.last().locator('[aria-current="page"]')).toHaveText(TASK_TITLE);
+        await expect(crumbs).toHaveText([OVERVIEW]);
+      };
+      await expect(taskPage).toBeVisible({ timeout: TIMEOUT });
+      await expectTaskBreadcrumb();
+      await expect(overview).toBeHidden();
+      // The page has no in-page Back button. You go back with system back
+      // navigation or the breadcrumb (ADR-0069 clause 1).
+      await expect(page.getByRole('button', { name: /^Back\b/ })).toHaveCount(0);
+
+      // An earlier crumb returns to the page the row was on, as it was (ADR-0069 clause 2).
+      await crumbs.filter({ hasText: OVERVIEW }).click();
+      await expect(overview).toBeVisible();
+      await expect(row).toBeVisible();
+      await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toHaveCount(0);
+      await expect(taskPage).toHaveCount(0);
+
+      // Opening the same row again shows the same title as the last crumb.
+      await row.click();
+      await expect(taskPage).toBeVisible({ timeout: TIMEOUT });
+      await expectTaskBreadcrumb();
+
+      expect(networkUrls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+    expect(readNetLog(fixture)).toEqual([]);
+  });
+});

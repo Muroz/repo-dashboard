@@ -10994,7 +10994,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-199
-    status: todo
+    status: done
     title: "Offline e2e spec e2e/pluginPageInput.spec.ts: open a row, check the
       input page, go back, open it again"
     description: Create `e2e/pluginPageInput.spec.ts` with the existing example
