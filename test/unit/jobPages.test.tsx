@@ -1155,7 +1155,7 @@ describe('App job entry points', () => {
     await act(async () => void fireEvent.click(within(screen.getAllByTestId('job-row').at(-1)!).getByRole('button')));
     await act(async () => void fireEvent.click(within(steps()).getByRole('button', { name: 'See detail' })));
     expect(screen.getByRole('tab', { name: 'Detail' }).getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByRole('heading', { level: 3, name: 'Detail' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Detail' })).toBeTruthy();
     expect(screen.getByText('Detail body')).toBeTruthy();
     // The page shows the reply its button asked for, without asking again.
     expect(openPage.mock.calls).toEqual([[PLUGIN, 'detail', REPO]]);

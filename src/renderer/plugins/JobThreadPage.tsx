@@ -456,7 +456,7 @@ function MainBlock({ entry, view, finished, cancellable, needsReview, jobs, open
         {summary !== undefined && <p {...stylex.props(styles.summary)}>{summary}</p>}
         {/* A plugin that needs review gets no calls, so its next steps stay hidden. */}
         {!needsReview && (
-          <PluginActionRow label="Next steps" pluginPath={pluginPath} actions={view.nextSteps} repo={repo} handlers={handlers} />
+          <PluginActionRow label="Next steps" variant="nextSteps" pluginPath={pluginPath} actions={view.nextSteps} repo={repo} handlers={handlers} />
         )}
       </section>
     );

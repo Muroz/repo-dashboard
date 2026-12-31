@@ -181,6 +181,7 @@ export function PluginInputPage({
         <>
           <PluginActionRow
             label="Page actions"
+            variant="page"
             pluginPath={pluginPath}
             actions={result.value.actions}
             repo={repoRealpath}

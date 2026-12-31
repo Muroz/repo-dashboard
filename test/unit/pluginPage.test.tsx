@@ -8,6 +8,7 @@
 // that order, with no Back button (ADR-0064 clauses 5 and 6).
 
 import '../../src/renderer/notes/testDom';
+import * as stylex from '@stylexjs/stylex';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type {
@@ -25,6 +26,7 @@ import type {
 } from '../../src/shared/types';
 import type { PageInput } from '../../src/shared/pluginViews';
 import { App } from '../../src/renderer/App';
+import { controlStyles } from '../../src/renderer/components/controlStyles';
 import { PAGE_REQUEST_FAILED } from '../../src/renderer/plugins/PluginActionButton';
 import { ACTION_NOT_DECLARED, type PluginActionHandlers } from '../../src/renderer/plugins/PluginActionRow';
 import { PLUGIN_ERROR_TITLES } from '../../src/renderer/plugins/PluginErrorCard';
@@ -97,7 +99,6 @@ function renderRepoPage(result: PageResult, actionHandlers = handlers()) {
         pageId="overview"
         repoRealpath={REPO}
         title="Overview"
-        repoName="app"
         actionHandlers={actionHandlers}
       />
     </JobsStoreProvider>,
@@ -109,6 +110,23 @@ function renderNavPage(result: PageResult, actionHandlers = handlers()) {
   const openPage = vi.fn().mockResolvedValue(result);
   render(
     <PluginNavPage openPage={openPage} pluginPath={PLUGIN} pageId="board" title="Board" actionHandlers={actionHandlers} />,
+  );
+  return { openPage, actionHandlers };
+}
+
+function renderInputPage(result: PageResult, actionHandlers = handlers()) {
+  const openPage = vi.fn().mockResolvedValue(result);
+  render(
+    <PluginInputPage
+      openPage={openPage}
+      cachedPage={async () => ({ entry: null })}
+      pluginPath={PLUGIN}
+      pageId="find"
+      repoRealpath={null}
+      input={{ q: 'bug' }}
+      crumbs={[{ label: 'Board', onSelect: () => {} }]}
+      actionHandlers={actionHandlers}
+    />,
   );
   return { openPage, actionHandlers };
 }
@@ -127,14 +145,26 @@ const rowLabels = () =>
 const isBefore = (first: Element, second: Element) => (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 const click = (element: Element) => act(async () => void fireEvent.click(element));
 
+/**
+ * Which existing button look a button carries: every class of
+ * `controlStyles.primary` makes it primary, and every class of
+ * `controlStyles.button` without those makes it secondary.
+ */
+function lookOf(button: HTMLElement): 'primary' | 'secondary' | 'other' {
+  const has = (style: stylex.StyleXStyles) =>
+    (stylex.props(style).className ?? '').split(' ').every((name) => name !== '' && button.classList.contains(name));
+  if (has(controlStyles.primary)) return 'primary';
+  return has(controlStyles.button) ? 'secondary' : 'other';
+}
+
 describe('a plugin page with no primitives', () => {
-  it('the repo page shows only its title and repo name, with no Back button', async () => {
+  it('the repo page tab shows nothing at all, with no Back button', async () => {
     const { openPage } = renderRepoPage(EMPTY);
     await settle();
     expect(openPage).toHaveBeenCalledOnce();
     expect(screen.queryByRole('status')).toBeNull();
-    expect(pageTexts()).toEqual(['Overview', 'app']);
-    expect(screen.getByRole('region').textContent).toBe('Overviewapp');
+    expect(pageTexts()).toEqual([]);
+    expect(screen.getByRole('region').textContent).toBe('');
     expect(screen.queryByRole('button')).toBeNull();
   });
 
@@ -348,6 +378,150 @@ describe('page status actions', () => {
   });
 });
 
+describe('the repo page tab panel', () => {
+  // No primitive below holds the page title or the repo's name or path.
+  const PRIMITIVES = [
+    { type: 'badge', label: 'Primitive badge', tone: 'neutral' },
+    { type: 'list', title: 'Tasks', groups: [{ title: 'Open', items: [{ title: 'Row' }] }] },
+    { type: 'document', title: 'Guide', markdown: '# One\n\n### Three' },
+  ];
+  const withPrimitives = (actions?: PluginStatusAction[]): PageResult =>
+    ({ ok: true, value: { protocolVersion: 1, primitives: PRIMITIVES, ...(actions === undefined ? {} : { actions }) } }) as PageResult;
+
+  it('names its section by the page title', async () => {
+    renderRepoPage(withPrimitives());
+    await settle();
+    const region = screen.getByRole('region');
+    expect(region.tagName).toBe('SECTION');
+    expect(region.getAttribute('aria-label')).toBe('Overview');
+    expect(region.hasAttribute('aria-labelledby')).toBe(false);
+  });
+
+  it('draws no heading of its own and no page title or repo name text, while the primitives keep theirs', async () => {
+    renderRepoPage(withPrimitives([{ label: 'Details', target: { page: 'detail' } }]));
+    await settle();
+    const region = screen.getByRole('region');
+    // Each heading belongs to a SectionHeading or to the document content.
+    const headings = [...region.querySelectorAll('h1, h2, h3, h4, h5, h6')];
+    expect(headings.map((heading) => heading.textContent)).toEqual(['Tasks', 'Guide', 'One', 'Three']);
+    const sectionHeadings = screen.getAllByTestId('section-heading');
+    const documentContent = sectionHeadings[1]!.nextElementSibling!;
+    for (const heading of headings) {
+      expect(sectionHeadings.includes(heading as HTMLElement) || documentContent.contains(heading)).toBe(true);
+    }
+    expect(pageTexts().filter((text) => ['Overview', 'app', REPO].includes(text))).toEqual([]);
+    expect(region.textContent).not.toContain('Overview');
+    expect(region.querySelector(`[title="${REPO}"]`)).toBeNull();
+  });
+});
+
+describe('page action button looks', () => {
+  const THREE: PluginStatusAction[] = [
+    { label: 'Details', target: { page: 'detail' } },
+    { label: 'Ship', target: { run: 'ship' } },
+    { label: 'Lint', target: { page: 'lint' } },
+  ];
+  const primaries = () => document.querySelectorAll('[data-variant="primary"]');
+
+  it.each([
+    ['repo', renderRepoPage],
+    ['nav', renderNavPage],
+    ['input', renderInputPage],
+  ] as const)('draws the first of three actions on a %s page as primary and the others as secondary', async (_kind, renderPage) => {
+    renderPage(status(THREE));
+    await settle();
+    const buttons = within(actionRow()).getAllByRole('button');
+    expect(buttons.map((button) => button.dataset.variant)).toEqual(['primary', 'secondary', 'secondary']);
+    expect(buttons.map(lookOf)).toEqual(['primary', 'secondary', 'secondary']);
+    expect(primaries()).toHaveLength(1);
+  });
+
+  // Every way the first action's place can end up holding an error card.
+  it.each<[string, Partial<MockHandlers>, string]>([
+    ['its page request returns STALE', { openPage: vi.fn(async () => ({ ok: false, kind: 'STALE', message: 'Gone.', stderr: '' }) as PageResult) }, 'press'],
+    ['its page request rejects', { openPage: vi.fn(async () => Promise.reject(new Error('ipc'))) }, 'press'],
+    ['its run request returns STALE', { runAction: vi.fn(async (): Promise<RunActionResult> => ({ ok: false, kind: 'STALE', message: 'Gone.' })) }, 'press'],
+    ['its run target is no longer declared', { declared: [DECLARED[0]!] }, 'none'],
+  ])('draws no primary button once an error card replaces the first action because %s', async (_case, over, press) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const first: PluginStatusAction = 'runAction' in over || 'declared' in over ? { label: 'Lint now', target: { run: 'lint' } } : THREE[0]!;
+    renderRepoPage(status([first, ...THREE.slice(1)]), handlers(over));
+    await settle();
+    if (press === 'press') {
+      expect(primaries()).toHaveLength(1);
+      await click(within(actionRow()).getAllByRole('button')[0]!);
+    }
+    expect(rowLabels()[0]).toMatch(/^card:/);
+    expect(primaries()).toHaveLength(0);
+    expect(within(actionRow()).getAllByRole('button').map((button) => button.dataset.variant)).toEqual(['secondary', 'secondary']);
+  });
+
+  it('draws a run target first in the row as primary, and its Open control too while its job runs', async () => {
+    const reply = started();
+    if (!reply.ok) throw new Error('started() always succeeds');
+    const store = createJobsStore(null, jobsLoaded(initialJobsState, [reply.job]));
+    render(
+      <JobsStoreProvider value={store}>
+        <PluginRepoPage
+          openPage={vi.fn().mockResolvedValue(status([{ label: 'Ship', target: { run: 'ship' } }, ...THREE]))}
+          pluginPath={PLUGIN}
+          pageId="overview"
+          repoRealpath={REPO}
+          title="Overview"
+          actionHandlers={handlers()}
+        />
+      </JobsStoreProvider>,
+    );
+    await settle();
+    const buttons = within(actionRow()).getAllByRole('button');
+    expect(buttons.map((button) => [button.textContent, button.dataset.variant, lookOf(button)])).toEqual([
+      ['Open', 'primary', 'primary'],
+      ['Details', 'secondary', 'secondary'],
+      ['Open', 'secondary', 'secondary'],
+      ['Lint', 'secondary', 'secondary'],
+    ]);
+    expect(primaries()).toHaveLength(1);
+  });
+
+  it.each<[string, PluginStatusAction[] | undefined, number]>([
+    ['one action', [THREE[0]!], 1],
+    ['eight actions', Array.from({ length: 8 }, (_, index) => ({ label: `Action ${index}`, target: { page: `p${index}` } })), 1],
+    ['no actions key', undefined, 0],
+    ['an empty actions list', [], 0],
+  ])('draws the right number of primary buttons for a page status with %s', async (_case, actions, count) => {
+    renderRepoPage(status(actions));
+    await settle();
+    expect(primaries()).toHaveLength(count);
+  });
+
+  it('draws an action label and a stat value of <b>x</b> as literal text with no b element', async () => {
+    const reply = {
+      ok: true,
+      value: {
+        protocolVersion: 0,
+        actions: [{ label: '<b>x</b>', target: { page: 'p1' } }],
+        primitives: [{ type: 'stats', items: [{ label: 'Label', value: '<b>x</b>' }] }],
+      },
+    } as PageResult;
+    renderRepoPage(reply);
+    await settle();
+    expect(within(actionRow()).getByRole('button').textContent).toBe('<b>x</b>');
+    expect(screen.getByRole('definition').textContent).toBe('<b>x</b>');
+    expect(screen.getByRole('definition').getAttribute('title')).toBe('<b>x</b>');
+    expect(screen.getByRole('region').querySelector('b')).toBeNull();
+  });
+
+  it.each<[string | number, string]>([
+    ['a value that runs well past its column', 'a value that runs well past its column'],
+    [42, '42'],
+    [0, '0'],
+  ])('gives the stat value %j a title tooltip of %j', (value, title) => {
+    render(<PluginView primitives={[{ type: 'stats', items: [{ label: 'Label', value }] }]} />);
+    expect(screen.getByRole('definition').getAttribute('title')).toBe(title);
+    expect(screen.getByRole('definition').textContent).toBe(title);
+  });
+});
+
 describe("a finished job's page", () => {
   const NEXT_STEPS: PluginStatusAction[] = [
     { label: 'See detail', target: { page: 'detail' } },
@@ -395,6 +569,9 @@ describe("a finished job's page", () => {
     const summaryText = within(result).getByText(`The job ${outcome}.`);
     const steps = within(result).getByRole('group', { name: 'Next steps' });
     expect(within(steps).getAllByRole('button').map((button) => button.textContent)).toEqual(['See detail', 'Ship again']);
+    // Next steps have no main action, so every one draws as secondary.
+    expect(within(steps).getAllByRole('button').map((button) => button.dataset.variant)).toEqual(['secondary', 'secondary']);
+    expect(within(steps).getAllByRole('button').map(lookOf)).toEqual(['secondary', 'secondary']);
     expect(isBefore(outcomeText, summaryText)).toBe(true);
     expect(isBefore(summaryText, steps)).toBe(true);
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
@@ -502,6 +679,8 @@ describe('App page action wiring', () => {
   }
 
   const pageNav = () => within(screen.getByRole('navigation', { name: 'Plugin pages' }));
+  // The shown repo page tab for the Detail page, named by its `aria-label`. A hidden one doesn't count.
+  const detailTab = () => screen.getByRole('region', { name: 'Detail' });
   // The shown nav page's PageHeader title. The app header has an h1 of its own.
   const heading = () =>
     screen.getAllByRole('heading', { level: 1 }).find((element) => element.getAttribute('data-testid') === 'page-header-title')
@@ -640,7 +819,7 @@ describe('App page action wiring', () => {
       }),
     );
     await click(within(screen.getByTestId('plugin-card-slot')).getByRole('button', { name: 'Open detail' }));
-    expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Detail');
+    expect(detailTab()).toBeTruthy();
 
     // A page that opens itself mounts again and shows the new reply.
     await click(within(actionRow()).getByRole('button', { name: 'Self' }));
@@ -835,7 +1014,7 @@ describe('App page action wiring', () => {
       noBack();
 
       await click(crumb('Detail'));
-      expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Detail');
+      expect(detailTab()).toBeTruthy();
       expect(screen.getByText('Detail badge')).toBeTruthy();
       expect(crumbs()).toEqual(['Repos', 'app']);
 
@@ -857,10 +1036,21 @@ describe('App page action wiring', () => {
       const panel = screen.getByRole('tabpanel');
       expect(within(panel).queryByTestId('empty-state')).toBeNull();
       expect(within(panel).queryByRole('group', { name: 'Page actions' })).toBeNull();
-      // Only the repo page tab's own title and repo name remain.
-      const tab = within(panel).getByRole('region');
-      expect(tab.querySelector('header')!.textContent).toBe('Detailapp');
-      expect(panel.textContent).toBe('Detailapp');
+      // Only the empty PluginView wrapper is left.
+      const tab = within(panel).getByRole('region', { name: 'Detail' });
+      expect([...tab.querySelectorAll('*')].map((element) => [element.tagName, element.childNodes.length])).toEqual([['DIV', 0]]);
+      expect(panel.textContent).toBe('');
+    });
+
+    it("draws no heading, title or repo name of the tab panel's own, beside the repo page PageHeader that shows them", async () => {
+      await openDetail({ [`detail@${REPO}`]: [result([badge('Badge text'), { type: 'list', title: 'Tasks', groups: [{ items: [{ title: 'Row' }] }] }])] });
+      const panel = screen.getByRole('tabpanel');
+      const tab = within(panel).getByRole('region', { name: 'Detail' });
+      // The list's SectionHeading is a primitive's own, so it is the only heading.
+      expect([...tab.querySelectorAll('h1, h2, h3, h4, h5, h6')].map((element) => element.textContent)).toEqual(['Tasks']);
+      expect(within(tab).queryByText('Detail')).toBeNull();
+      expect(within(tab).queryByText('app')).toBeNull();
+      expect(screen.getByRole('region', { name: 'Repo app' }).querySelector('[data-testid="page-header-title"]')?.textContent).toBe('app');
     });
 
     it('goes back from a repo page input page to the repo page on Cmd+[, and does nothing more on a second press', async () => {
@@ -871,10 +1061,10 @@ describe('App page action wiring', () => {
 
       const cmdBracket = () => act(async () => void fireEvent.keyDown(window, { key: '[', metaKey: true }));
       await cmdBracket();
-      expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Detail');
+      expect(detailTab()).toBeTruthy();
       expect(crumbs()).toEqual(['Repos', 'app']);
       await cmdBracket();
-      expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Detail');
+      expect(detailTab()).toBeTruthy();
     });
 
     it('shows the cached result with its age at once, asks main only after the cache answers, then swaps in the reply without touching the earlier crumbs', async () => {
@@ -1209,7 +1399,7 @@ describe('App page action wiring', () => {
           return app;
         },
         landed: () => {
-          expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Detail');
+          expect(detailTab()).toBeTruthy();
           expect(screen.getByText('Detail again')).toBeTruthy();
           expect(crumbs()).toEqual(['Repos', 'app']);
         },

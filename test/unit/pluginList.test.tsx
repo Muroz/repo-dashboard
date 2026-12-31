@@ -85,15 +85,15 @@ function fill(name: string, value: string) {
 }
 
 describe('a list row without a target', () => {
-  // ADR-0068 clause 8: this snapshot of the group and its rows came from the
-  // list component before rows could carry targets. Never regenerate it. The
-  // list title above the group is a SectionHeading (ADR-0071 clause 4), so the
-  // snapshot starts at the group.
+  // ADR-0068 clause 8: this snapshot of the rows came from the list component
+  // before rows could carry targets. Never regenerate it. The list title is a
+  // SectionHeading (ADR-0071 clause 4) and the group label is the list's
+  // heading element (clause 5), so the snapshot starts at the rows' `ul`.
   it('renders the same markup as before rows could carry a target', () => {
     const { container } = render(<List primitive={PLAIN} />);
     expect(screen.getByTestId('section-heading').textContent).toBe('Branches');
-    const group = container.querySelector('ul')!.parentElement!;
-    expect(group.outerHTML).toMatchInlineSnapshot(`"<div class="x78zum5 xdt5ytf xmgkybt"><p class="x1nwqfl6 x1eqnyfr x1e4wzip x1ifaezc x1ghz6dp xj0a0fe">Open</p><ul class="x78zum5 xdt5ytf xmgkybt xe8uvvx x1ghz6dp x1717udv"><li class="x1sci0ru x1t7ytsu x1im9wmf x78zum5 xdt5ytf xm15xud xeuugli x1ea1lah"><span class="xiuzu7u x1gujx4r x1ifaezc xj0a0fe">main</span></li><li class="x1sci0ru x1t7ytsu x1im9wmf x78zum5 xdt5ytf xm15xud xeuugli x1ea1lah"><span class="xiuzu7u x1gujx4r x1ifaezc xj0a0fe">feature</span><span class="x1nwqfl6 x1eqnyfr xrcjqr0 xj0a0fe">two commits ahead</span></li><li data-tone="warning" class="x1t7ytsu x1im9wmf x78zum5 xdt5ytf xm15xud xeuugli x1ea1lah xzw78ux" style="--x-borderInlineStartColor: var(--color-status-warning-fg);"><span class="xiuzu7u x1gujx4r x1ifaezc xj0a0fe">fix</span><span class="x1nwqfl6 x1eqnyfr xrcjqr0 xj0a0fe">one commit behind</span><span class="x1nwqfl6 x1eqnyfr xrcjqr0 xj0a0fe">yesterday</span></li></ul></div>"`);
+    const rows = container.querySelector('ul')!;
+    expect(rows.outerHTML).toMatchInlineSnapshot(`"<ul class="x78zum5 xdt5ytf xmgkybt xe8uvvx x1ghz6dp x1717udv"><li class="x1sci0ru x1t7ytsu x1im9wmf x78zum5 xdt5ytf xm15xud xeuugli x1ea1lah"><span class="xiuzu7u x1gujx4r x1ifaezc xj0a0fe">main</span></li><li class="x1sci0ru x1t7ytsu x1im9wmf x78zum5 xdt5ytf xm15xud xeuugli x1ea1lah"><span class="xiuzu7u x1gujx4r x1ifaezc xj0a0fe">feature</span><span class="x1nwqfl6 x1eqnyfr xrcjqr0 xj0a0fe">two commits ahead</span></li><li data-tone="warning" class="x1t7ytsu x1im9wmf x78zum5 xdt5ytf xm15xud xeuugli x1ea1lah xzw78ux" style="--x-borderInlineStartColor: var(--color-status-warning-fg);"><span class="xiuzu7u x1gujx4r x1ifaezc xj0a0fe">fix</span><span class="x1nwqfl6 x1eqnyfr xrcjqr0 xj0a0fe">one commit behind</span><span class="x1nwqfl6 x1eqnyfr xrcjqr0 xj0a0fe">yesterday</span></li></ul>"`);
   });
 
   it('renders the same markup when the caller gives target handlers, with no button, chevron or focus stop', () => {
@@ -392,7 +392,6 @@ describe('the pages that draw lists', () => {
         pageId="overview"
         repoRealpath={REPO}
         title="Overview"
-        repoName="app"
         actionHandlers={actionHandlers}
       />,
     );
@@ -425,7 +424,6 @@ describe('the pages that draw lists', () => {
             pageId="overview"
             repoRealpath={REPO}
             title="Overview"
-            repoName="app"
             actionHandlers={actionHandlers}
           />,
         )
@@ -511,6 +509,81 @@ describe('the pages that draw lists', () => {
     expect(runAction.mock.calls).toEqual([
       [{ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: { note: 'v2' }, presetInput: { env: 'staging' } }],
     ]);
+  });
+
+  describe('group labels', () => {
+    const LABELLED: ListPrimitive = {
+      type: 'list',
+      title: 'Branches',
+      groups: [
+        { title: 'Open', items: [{ title: 'main' }] },
+        { items: [{ title: 'loose' }] },
+        { title: 'Merged', items: [{ title: 'old' }] },
+      ],
+    };
+    const levelThree = (root: ParentNode) => [...root.querySelectorAll('[role="heading"][aria-level="3"]')];
+
+    /** One label element per labelled group, each a `div` heading at level 3 that holds only its text and sits above the group's rows. */
+    function expectGroupLabels(root: ParentNode, labels: string[]) {
+      const found = levelThree(root);
+      expect(found.map((element) => element.textContent)).toEqual(labels);
+      for (const element of found) {
+        expect(element.tagName).toBe('DIV');
+        expect([...element.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+        expect(element.nextElementSibling?.tagName).toBe('UL');
+      }
+    }
+
+    it('draws one heading element per labelled group, and none for an unlabelled group, when List renders alone', () => {
+      const { container } = render(<List primitive={LABELLED} />);
+      expectGroupLabels(container, ['Open', 'Merged']);
+      // The list title's SectionHeading is the only `h1` to `h6` element.
+      expect([...container.querySelectorAll('h1, h2, h3, h4, h5, h6')]).toEqual([screen.getByTestId('section-heading')]);
+      expect(screen.getAllByRole('heading', { level: 3 }).map((element) => element.textContent)).toEqual(['Open', 'Merged']);
+    });
+
+    it('draws the same group labels inside PluginView', () => {
+      const { container } = render(<PluginView primitives={[LABELLED]} />);
+      expectGroupLabels(container, ['Open', 'Merged']);
+    });
+
+    it('shows a group label of <b>x</b> as literal text', () => {
+      const { container } = render(<List primitive={{ type: 'list', groups: [{ title: '<b>x</b>', items: [{ title: 'row' }] }] }} />);
+      expectGroupLabels(container, ['<b>x</b>']);
+      expect(container.querySelector('b')).toBeNull();
+    });
+
+    // Every primitive a page or a job can draw, with lists in the page content
+    // and in a thread message body. Only the list groups' labels may be level 3.
+    const EVERY_PRIMITIVE: unknown[] = [
+      { type: 'badge', label: 'Badge', tone: 'neutral' },
+      { type: 'stats', title: 'Stats', items: [{ label: 'Open', value: 3 }] },
+      LABELLED,
+      { type: 'table', title: 'Table', columns: ['Name'], rows: [['main']] },
+      { type: 'code', title: 'Code', text: 'echo hi' },
+      { type: 'diff', title: 'Diff', text: '--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b' },
+      { type: 'document', title: 'Document', markdown: '# One\n\n## Two\n\n### Three\n\n#### Four' },
+      { type: 'decision', id: 'd1', title: 'Decide', summary: '### Summary heading', options: [{ id: 'go', label: 'Go' }] },
+      { type: 'progress', phase: 'Building', fraction: 0.5, lines: ['line'] },
+      {
+        type: 'thread',
+        id: 't1',
+        acceptsText: false,
+        messages: [{ id: 'm1', from: 'plugin', time: '2026-12-01T00:00:00.000Z', body: [{ type: 'list', groups: [{ title: 'In thread', items: [{ title: 'row' }] }] }] }],
+      },
+    ];
+
+    it('finds level 3 heading elements only on list group labels when every primitive draws', () => {
+      const store = createJobsStore(null);
+      const { container } = render(
+        <JobsStoreProvider value={store}>
+          <PluginView primitives={EVERY_PRIMITIVE} job={{ ...jobWith(), state: 'waiting' }} />
+        </JobsStoreProvider>,
+      );
+      // Each primitive drew, rather than an error card in its place.
+      expect(container.querySelector('[data-kind]')).toBeNull();
+      expectGroupLabels(container, ['Open', 'Merged', 'In thread']);
+    });
   });
 
   it('PluginView hands onOpenPage to the lists it draws', async () => {

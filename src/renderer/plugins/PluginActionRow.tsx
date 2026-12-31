@@ -11,13 +11,18 @@
 // button's place and the other buttons stay. Labels and error text come from
 // the plugin and render as React text children; each button's label also goes
 // in its `title`, as `PluginActionButton` says (ADR-0049 clauses 2, 3 and 16).
+//
+// On a page, the first action draws with the primary button look and every
+// later one with the secondary look (ADR-0071 clause 10). Next steps all draw
+// as secondary. Each button's `data-variant` names the look it got. When an
+// error card replaces the first button, the page has no primary button.
 
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import type { PageInput } from '../../shared/pluginViews';
 import type { PluginAction, PluginJobsApi, PluginRunResult, PluginStatus, PluginStatusAction } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
-import { PluginActionButton } from './PluginActionButton';
+import { PluginActionButton, type PluginActionVariant } from './PluginActionButton';
 import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
 
 /** What the row needs from the page or job that holds it. */
@@ -41,6 +46,8 @@ export interface PluginActionHandlers {
 export interface PluginActionRowProps {
   /** The row's accessible name, such as "Page actions". */
   label: string;
+  /** `page` for a page status's actions, `nextSteps` for a `done` event's next steps. */
+  variant: 'page' | 'nextSteps';
   pluginPath: string;
   /** The output's actions. With none, the row renders nothing. */
   actions: readonly PluginStatusAction[] | undefined;
@@ -71,9 +78,12 @@ const styles = stylex.create({
   },
 });
 
-const buttonStyle = [controlStyles.button, styles.button];
+export const ACTION_BUTTON_STYLES: Record<PluginActionVariant, stylex.StyleXStyles> = {
+  primary: [controlStyles.button, controlStyles.primary, styles.button],
+  secondary: [controlStyles.button, styles.button],
+};
 
-export function PluginActionRow({ label, pluginPath, actions, repo, handlers }: PluginActionRowProps) {
+export function PluginActionRow({ label, variant: rowVariant, pluginPath, actions, repo, handlers }: PluginActionRowProps) {
   // Errors by action index. The list never reorders while shown, and its
   // labels may repeat, so the index is the only stable key.
   const [failures, setFailures] = useState<ReadonlyMap<number, FailedPluginRunResult>>(new Map());
@@ -86,6 +96,8 @@ export function PluginActionRow({ label, pluginPath, actions, repo, handlers }: 
       {actions.map(({ label: actionLabel, target }, index) => {
         const failure = failures.get(index);
         if (failure !== undefined) return <PluginErrorCard key={index} result={failure} />;
+        const variant: PluginActionVariant = rowVariant === 'page' && index === 0 ? 'primary' : 'secondary';
+        const buttonStyle = ACTION_BUTTON_STYLES[variant];
         if ('page' in target) {
           return (
             <PluginActionButton
@@ -94,6 +106,7 @@ export function PluginActionRow({ label, pluginPath, actions, repo, handlers }: 
               openPage={() => (target.input === undefined ? handlers.openPage(target.page) : handlers.openPage(target.page, target.input))}
               onStale={fail(index)}
               buttonStyle={buttonStyle}
+              variant={variant}
             />
           );
         }
@@ -110,6 +123,7 @@ export function PluginActionRow({ label, pluginPath, actions, repo, handlers }: 
             runAction={handlers.runAction}
             onOpenJob={handlers.onOpenJob}
             buttonStyle={buttonStyle}
+            variant={variant}
             presetInput={target.input}
             onStale={fail(index)}
           />

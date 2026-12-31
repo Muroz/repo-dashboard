@@ -1301,10 +1301,11 @@ describe('App plugin repo pages', () => {
     await openFromAction();
     expect(openPage.mock.calls).toEqual([[PLUGIN, 'detail', REPO]]);
     const region = within(pageRegion()!);
-    // The title came from the plugin, so it shows as text.
-    expect(region.getByRole('heading').textContent).toBe('<b>Lint detail</b>');
+    // The title came from the plugin, so it names the region as text. The
+    // repo page's PageHeader shows the repo, so the tab draws no title of its own.
+    expect(region.queryByRole('heading')).toBeNull();
     expect(pageRegion()!.querySelector('b')).toBeNull();
-    expect(region.getByText('app').getAttribute('title')).toBe(REPO);
+    expect(region.queryByText('app')).toBeNull();
     expect(region.getByText('no lint errors')).toBeTruthy();
     expect(listHidden()).toBe(true);
   });
@@ -1445,7 +1446,7 @@ describe('App plugin repo pages', () => {
     await scan();
     await act(async () => void fireEvent.click(slot().getByRole('button', { name: 'Raw' })));
     const region = screen.getByRole('region', { name: 'raw' });
-    expect(within(region).getByRole('heading').textContent).toBe('raw');
+    expect(screen.getByRole('tab', { name: 'raw' }).getAttribute('aria-selected')).toBe('true');
     expect(within(region).getByText('raw output')).toBeTruthy();
   });
 
@@ -1453,7 +1454,8 @@ describe('App plugin repo pages', () => {
     const { scan, send } = renderApp(vi.fn(async () => page('ok')));
     await scan();
     await openFromAction();
-    expect(within(pageRegion()!).getByTitle(REPO).textContent).toBe('app');
+    expect(pageRegion()).not.toBeNull();
+    expect(screen.getByRole('region', { name: 'Repo app' }).querySelector('[data-testid="page-header-title"]')?.textContent).toBe('app');
     // A later scan finds no repo, so the entry goes while the page stays open.
     await send({ type: 'scanStarted', roots: ['/code'], scanId: 2 });
     await send({ type: 'scanFinished' });
@@ -1504,9 +1506,8 @@ describe('App plugin repo pages', () => {
     const region = pageRegion()!;
     const card = within(region).getByRole('group', { name: title });
     expect(card.textContent).toContain(result.ok ? '' : result.message);
-    // The page holds its header and the card, and nothing else.
-    expect(region.children).toHaveLength(2);
-    expect(region.lastElementChild).toBe(card);
+    // The page holds the card and nothing else.
+    expect([...region.children]).toEqual([card]);
     expect(region.querySelector('pre code, img, table, ul')).toBeNull();
   });
 

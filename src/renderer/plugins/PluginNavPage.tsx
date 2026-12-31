@@ -98,6 +98,7 @@ export function PluginNavPage({ openPage, pluginPath, pageId, title, actionHandl
           actions={
             <PluginActionRow
               label="Page actions"
+              variant="page"
               pluginPath={pluginPath}
               actions={result.value.actions}
               repo={null}

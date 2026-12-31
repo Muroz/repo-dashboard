@@ -1,6 +1,13 @@
 // A plugin's label and value pairs, as a description list. Every string is
 // hostile plugin output (ADR-0049 clause 16), so each renders only as a text
-// child.
+// child. A value also goes in its `dd`'s `title` attribute, which the browser
+// shows as plain text.
+//
+// Each stat sits in a grid column `--plugin-stat-column-width` wide, so stats
+// line up whatever their values' length. A container narrower than one column
+// shrinks the column to fit. A value wider than its column stays on one line
+// and ends in an ellipsis, and the `title` tooltip shows it in full (ADR-0019
+// clause 2).
 
 import * as stylex from '@stylexjs/stylex';
 import type { StatsPrimitive } from '../../shared/pluginViews';
@@ -21,10 +28,12 @@ const styles = stylex.create({
     overflowWrap: 'anywhere',
   },
   list: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: 'var(--space-6)',
+    columnGap: 'var(--space-section)',
+    display: 'grid',
+    gridTemplateColumns:
+      'repeat(auto-fill, minmax(min(100%, var(--plugin-stat-column-width)), var(--plugin-stat-column-width)))',
     margin: 0,
+    rowGap: 'var(--space-group)',
   },
   item: {
     display: 'flex',
@@ -44,7 +53,9 @@ const styles = stylex.create({
     fontWeight: 'var(--font-weight-semibold)',
     lineHeight: 'var(--line-height-tight)',
     margin: 0,
-    overflowWrap: 'anywhere',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
   },
 });
 
@@ -56,7 +67,9 @@ export function Stats({ primitive }: { primitive: StatsPrimitive }) {
         {primitive.items.map((item, index) => (
           <div key={index} {...stylex.props(styles.item)}>
             <dt {...stylex.props(styles.label)}>{item.label}</dt>
-            <dd {...stylex.props(styles.value)}>{item.value}</dd>
+            <dd title={String(item.value)}{...stylex.props(styles.value)}>
+              {item.value}
+            </dd>
           </div>
         ))}
       </dl>

@@ -12019,7 +12019,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-214
-    status: todo
+    status: done
     title: Remove the tab panel title, draw the first page action as primary, and
       give stats and list group labels their own levels
     description: Make four plugin page changes for R-189 and R-190. Remove the title

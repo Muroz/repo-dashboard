@@ -1,7 +1,6 @@
 // The nav page and the repo page, measured in Chromium at the 960px viewport
 // the layout project sets: the action row and the primitives sit exactly
-// `--space-section` apart (except the repo page's action row, noted below),
-// a primitive's SectionHeading outranks every document heading, and a list
+// `--space-section` apart, a primitive's SectionHeading outranks every document heading, and a list
 // row with a target stops at `--size-target-row-max-width` with its chevron
 // inside it (ADR-0070 clause 4, ADR-0071 clause 4, ADR-0068 clause 4).
 
@@ -64,7 +63,6 @@ async function mountRepoPage() {
       pageId="board"
       repoRealpath="/repos/one"
       title="Board"
-      repoName="one"
       actionHandlers={handlers}
     />,
   );
@@ -90,14 +88,12 @@ function sectionSpace(): number {
   return space;
 }
 
-// `PluginRepoPage` draws its action row outside `PluginView`, in its own
-// column with a `--space-6` gap, so that one gap is wrong there. That file is
-// outside this change, so the case is marked as failing: it turns red, and
-// needs its marker removed, once the repo page puts the row inside the view.
+// `PluginRepoPage` draws its action row outside `PluginView`, in a column of
+// its own whose gap is `--space-section`, so both pages give the same result.
 describe.each([
-  { page: 'the nav page', mount: mountNavPage, actionGap: it },
-  { page: 'the repo page', mount: mountRepoPage, actionGap: it.fails },
-])('plugin page spacing on $page', ({ mount, actionGap }) => {
+  { page: 'the nav page', mount: mountNavPage },
+  { page: 'the repo page', mount: mountRepoPage },
+])('plugin page spacing on $page', ({ mount }) => {
   beforeEach(async () => {
     await mount();
   });
@@ -110,7 +106,7 @@ describe.each([
     }
   });
 
-  actionGap('puts --space-section between the action row and the first primitive', () => {
+  it('puts --space-section between the action row and the first primitive', () => {
     const row = actionRow().getBoundingClientRect();
     const first = primitiveBlocks()[0]!.getBoundingClientRect();
     expect(first.top - row.bottom).toBeCloseTo(sectionSpace(), 1);

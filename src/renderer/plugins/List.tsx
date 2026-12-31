@@ -1,5 +1,7 @@
 // A plugin's grouped list, under its title drawn by `SectionHeading` (ADR-0071
-// clause 4). Each item shows its title, detail and meta text,
+// clause 4). A group's label is one `div` with `role="heading"` and
+// `aria-level="3"`, and no other component draws that element (clause 5).
+// Each item shows its title, detail and meta text,
 // and a tone, when it has one, colours the item's leading edge. Every string
 // is hostile plugin output (ADR-0049 clause 16). The titles, detail and meta
 // render only as text children. The tone also goes in `data-tone`, but only
@@ -37,10 +39,11 @@ const styles = stylex.create({
     flexDirection: 'column',
     gap: 'var(--space-2)',
   },
-  groupTitle: {
-    color: 'var(--color-text-muted)',
-    fontSize: 'var(--font-size-sm)',
-    fontWeight: 'var(--font-weight-medium)',
+  // The ramp's third level, below the list title's SectionHeading (ADR-0070 clause 2).
+  groupLabel: {
+    color: 'var(--color-text)',
+    fontSize: 'var(--font-size-group-label)',
+    fontWeight: 'var(--font-weight-group-label)',
     lineHeight: 'var(--line-height-tight)',
     margin: 0,
     overflowWrap: 'anywhere',
@@ -242,7 +245,11 @@ export function List({ primitive, onOpenPage, runTargets }: ListProps) {
       {primitive.title !== undefined && <SectionHeading>{primitive.title}</SectionHeading>}
       {primitive.groups.map((group, groupIndex) => (
         <div key={groupIndex} {...stylex.props(styles.group)}>
-          {group.title !== undefined && <p {...stylex.props(styles.groupTitle)}>{group.title}</p>}
+          {group.title !== undefined && (
+            <div role="heading" aria-level={3} {...stylex.props(styles.groupLabel)}>
+              {group.title}
+            </div>
+          )}
           <ul {...stylex.props(styles.items)}>
             {group.items.map((item, index) => (
               <Item key={itemKey(item, index)} item={item} handlers={handlers} />

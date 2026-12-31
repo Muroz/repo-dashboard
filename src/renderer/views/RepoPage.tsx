@@ -324,7 +324,6 @@ function ScannedRepo({
         pageId={shown.pageId}
         repoRealpath={realpath}
         title={shown.label}
-        repoName={entry.name}
         actionHandlers={actionHandlers(shown.pluginPath, shown.pageId)}
         openLink={openLink}
       />

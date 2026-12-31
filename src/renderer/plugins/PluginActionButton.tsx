@@ -22,9 +22,13 @@ export { activeJobFor, type PluginActionDescriptor } from './runTarget';
 /** A button for a `{ run }` or `{ run, input }` target, or one for a `{ page }` target. */
 export type PluginActionButtonProps = RunTargetProps | PageTargetProps;
 
+/** The look a caller picked for the button, written to its `data-variant`. Left out, the button has no `data-variant`. */
+export type PluginActionVariant = 'primary' | 'secondary';
+
 /** A `{ page }` target's button. Showing the page is the caller's job. */
 export interface PageTargetProps {
   buttonLabel: string;
+  variant?: PluginActionVariant | undefined;
   /** Asks main for the page and resolves to its reply, or to `null` when the page it showed asks main itself. */
   openPage(): Promise<PluginRunResult<PluginStatus> | null>;
   /** Called with the `STALE` reply, or with `PAGE_REQUEST_FAILED` when `openPage` rejects. Other replies and `null` call nothing. */
@@ -48,6 +52,8 @@ export interface RunTargetProps extends RunTargetOptions {
   onOpenJob(jobId: string): void;
   /** Extra styles for the trigger and the Open control, such as the card slot's link look. */
   buttonStyle?: stylex.StyleXStyles;
+  /** Goes on the trigger and on the Open control. */
+  variant?: PluginActionVariant | undefined;
 }
 
 // Fixed text, so it never repeats what the rejection held.
@@ -62,7 +68,7 @@ export function PluginActionButton(props: PluginActionButtonProps) {
   return 'openPage' in props ? <PageTargetButton {...props} /> : <RunTargetButton {...props} />;
 }
 
-function PageTargetButton({ buttonLabel, openPage, onStale, buttonStyle }: PageTargetProps) {
+function PageTargetButton({ buttonLabel, openPage, onStale, buttonStyle, variant }: PageTargetProps) {
   const [opening, setOpening] = useState(false);
   // Set on the press that asks for the page, so a second press can't ask again before the reply.
   const sending = useRef(false);
@@ -85,6 +91,7 @@ function PageTargetButton({ buttonLabel, openPage, onStale, buttonStyle }: PageT
     <button
       type="button"
       title={buttonLabel}
+      data-variant={variant}
       disabled={opening}
       onClick={() => void press()}
       {...stylex.props(controlStyles.quiet, controlStyles.focusRing, buttonStyle)}
@@ -94,7 +101,7 @@ function PageTargetButton({ buttonLabel, openPage, onStale, buttonStyle }: PageT
   );
 }
 
-function RunTargetButton({ buttonLabel, buttonStyle, ...options }: RunTargetProps) {
+function RunTargetButton({ buttonLabel, buttonStyle, variant, ...options }: RunTargetProps) {
   const { action, onOpenJob } = options;
   const label = buttonLabel ?? action.label;
   const { press, submitting, openJobId, dialog } = useRunTarget(options);
@@ -106,6 +113,7 @@ function RunTargetButton({ buttonLabel, buttonStyle, ...options }: RunTargetProp
           type="button"
           aria-label={`Open ${action.label}`}
           title={action.label}
+          data-variant={variant}
           onClick={() => onOpenJob(openJobId)}
           {...stylex.props(controlStyles.quiet, controlStyles.focusRing, buttonStyle)}
         >
@@ -115,6 +123,7 @@ function RunTargetButton({ buttonLabel, buttonStyle, ...options }: RunTargetProp
         <button
           type="button"
           title={label}
+          data-variant={variant}
           disabled={submitting}
           onClick={press}
           {...stylex.props(controlStyles.quiet, controlStyles.focusRing, buttonStyle)}

@@ -146,7 +146,7 @@ describe('List', () => {
     const { container } = render(<List primitive={list} />);
     expect(container.querySelectorAll('ul')).toHaveLength(2);
     expect(screen.getByTestId('section-heading').textContent).toBe('Tasks');
-    expect([...container.querySelectorAll('p')].map((p) => p.textContent)).toEqual(['Running']);
+    expect([...container.querySelectorAll('[role="heading"][aria-level="3"]')].map((label) => label.textContent)).toEqual(['Running']);
   });
 });
 
