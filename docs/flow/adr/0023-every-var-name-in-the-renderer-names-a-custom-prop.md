@@ -8,6 +8,8 @@ relations:
     clauses: [1]
   - kind: related-to
     adr: ADR-0027
+  - kind: related-to
+    adr: ADR-0070
 ---
 
 # Every var(--name) in the renderer names a custom property that some stylesheet declares

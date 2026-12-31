@@ -20,6 +20,10 @@ relations:
   - kind: related-to
     adr: ADR-0067
     clauses: [9]
+  - kind: related-to
+    adr: ADR-0072
+  - kind: related-to
+    adr: ADR-0073
 ---
 
 # Protocol version 1 gains page actions, preset-input run targets, done next steps and select defaults as additive changes, with preset input checked against the approved describe

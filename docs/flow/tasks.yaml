@@ -11189,3 +11189,1409 @@ tasks:
       - The task shall not loosen the Content-Security-Policy.
     risk: medium
     estimate: S
+  - id: RD-203
+    status: todo
+    title: Add the layout tokens, the heading ramp, the document heading tokens and
+      the document text tokens to tokens.css
+    description: Add four semantic layout tokens, three heading ramp size and weight
+      pairs, four document heading size tokens, `--measure-document` and
+      `--line-height-document` to `src/renderer/styles/tokens.css`. Each layout,
+      ramp and document heading token refers to an existing spacing or R-51
+      type-scale step and is never a new literal. The type scale has six steps, so
+      the ramp uses the top three steps and the document headings use the four
+      steps from the group label down. Create `test/unit/tokens.layout.test.ts` to
+      keep these values in place.
+    requirementIds:
+      - R-177
+      - R-178
+      - R-184
+      - R-185
+    adrRefs:
+      - ADR-0070
+      - ADR-0017
+      - ADR-0023
+    dependsOn: []
+    acceptanceCriteria:
+      - "The file `src/renderer/styles/tokens.css` shall declare `--space-section:
+        var(--space-7)`, `--space-group: var(--space-5)`, `--space-item:
+        var(--space-4)` and `--space-panel: var(--space-6)` in the `:root` block.
+        (Test: new `test/unit/tokens.layout.test.ts` parses `tokens.css` and
+        asserts that each value is a `var()` of a `--space-1` to `--space-8` step
+        that resolves to 24px, 12px, 8px and 16px.)"
+      - "If a sample token text sets a layout token to a literal such as
+        `--space-section: 24px`, then the layout token case in
+        `test/unit/tokens.layout.test.ts` shall report a failure. (Test: a
+        sample-violation case in `test/unit/tokens.layout.test.ts`.)"
+      - "The file `src/renderer/styles/tokens.css` shall declare
+        `--font-size-page-title: var(--font-size-2xl)`,
+        `--font-size-section-heading: var(--font-size-xl)` and
+        `--font-size-group-label: var(--font-size-lg)`, and
+        `--font-weight-page-title`, `--font-weight-section-heading` and
+        `--font-weight-group-label`, each as `var(--font-weight-semibold)`. (Test:
+        `test/unit/tokens.layout.test.ts` asserts that each size is a `var()` of a
+        `--font-size-xs` to `--font-size-2xl` step, that each weight is a `var()`
+        of a `--font-weight-*` step, and that the resolved sizes strictly decrease
+        from page title to section heading to group label.)"
+      - "If a sample token text makes `--font-size-section-heading` resolve to the
+        same size as `--font-size-page-title`, then the ramp case in
+        `test/unit/tokens.layout.test.ts` shall report a failure. (Test: a
+        sample-violation case in `test/unit/tokens.layout.test.ts`.)"
+      - "The file `src/renderer/styles/tokens.css` shall declare
+        `--font-size-doc-h1: var(--font-size-lg)`, `--font-size-doc-h2:
+        var(--font-size-md)`, `--font-size-doc-h3: var(--font-size-sm)` and
+        `--font-size-doc-h4: var(--font-size-xs)`, and shall declare no
+        `--font-size-doc-h5` or `--font-size-doc-h6` token. (Test:
+        `test/unit/tokens.layout.test.ts` asserts that each is a `var()` of a
+        type-scale step, that the resolved `--font-size-doc-h1` is no larger than
+        the resolved `--font-size-group-label`, that each later level resolves
+        strictly smaller than the level before it, and that no
+        `--font-size-doc-h5` or `--font-size-doc-h6` declaration exists.)"
+      - "If a sample token text sets `--font-size-doc-h1` larger than
+        `--font-size-group-label`, makes `--font-size-doc-h3` equal to
+        `--font-size-doc-h2`, or declares `--font-size-doc-h5`, then the document
+        heading case in `test/unit/tokens.layout.test.ts` shall report a failure
+        for each. (Test: three sample-violation cases in
+        `test/unit/tokens.layout.test.ts`.)"
+      - "The file `src/renderer/styles/tokens.css` shall declare
+        `--measure-document: 72ch` and `--line-height-document:
+        var(--line-height-relaxed)`. (Test: `test/unit/tokens.layout.test.ts`
+        asserts that `--measure-document` is `72ch`, that `--line-height-document`
+        is a `var()` of a `--line-height-*` step, and that the resolved
+        `--line-height-document` is greater than the resolved
+        `--line-height-normal`.)"
+      - "If a sample token text sets `--line-height-document: 1.6` as a literal,
+        then the document text case in `test/unit/tokens.layout.test.ts` shall
+        report a failure. (Test: a sample-violation case in
+        `test/unit/tokens.layout.test.ts`.)"
+      - "The `pnpm test` script shall pass, including `pnpm run lint:vars` and
+        `pnpm run lint:styles`. (Check: `pnpm test`.)"
+    outOfScope:
+      - The task shall not use the new tokens in any view or component. The
+        pattern and fix tasks RD-204 to RD-211 do that.
+      - The task shall not add a lint rule that refuses raw spacing steps or font
+        sizes, because R-179 is deferred (ADR-0070 clause 6).
+      - The task shall not add a type-scale step or change the value of any
+        existing token.
+    risk: low
+    estimate: S
+  - id: RD-204
+    status: todo
+    title: Add the PageHeader, SectionHeading and EmptyState pattern components and
+      refuse EmptyState imports in plugins/
+    description: Create `src/renderer/components/patterns/` with `PageHeader`,
+      `SectionHeading` and `EmptyState`. Each is a `.tsx` file that imports a
+      same-named `.css` stylesheet, and the stylesheets use only the RD-203 layout
+      tokens and heading ramp. Titles and context can come from a plugin, so every
+      text reaches the DOM only as a React text child. Add a parsed-code case to
+      `scripts/check-renderer-boundaries.mts` that refuses `EmptyState` imports
+      under `src/renderer/plugins/`, so that plugin pages keep drawing only what
+      the plugin returns.
+    requirementIds:
+      - R-180
+      - R-177
+      - R-178
+    adrRefs:
+      - ADR-0071
+      - ADR-0070
+      - ADR-0058
+      - ADR-0049
+      - ADR-0017
+    dependsOn:
+      - RD-203
+    acceptanceCriteria:
+      - "The file `src/renderer/components/patterns/PageHeader.tsx` shall export
+        `PageHeader({ title: string, context?: string, actions?: ReactNode })`. It
+        shall render one `header` element that holds one `h1` with the title, one
+        `p` with the context only when `context` is given, and the actions only
+        when `actions` is given. (Test: new `test/unit/patterns.test.tsx`.)"
+      - "The file `src/renderer/components/patterns/SectionHeading.tsx` shall
+        export `SectionHeading({ children: ReactNode })`, which shall render one
+        `h2` that holds the children. (Test: `test/unit/patterns.test.tsx`.)"
+      - "The file `src/renderer/components/patterns/EmptyState.tsx` shall export
+        `EmptyState({ message: string, action?: ReactNode })`, which shall render
+        one `p` with the message, then the action only when it is given. (Test:
+        `test/unit/patterns.test.tsx`.)"
+      - "When `title`, `context`, `message` or a `SectionHeading` text child holds
+        the text `<b>x</b>`, the components shall show that text as literal text
+        and add no `b` element. (Test: `test/unit/patterns.test.tsx`.)"
+      - "The folder `src/renderer/components/patterns/` shall hold
+        `PageHeader.css`, `SectionHeading.css` and `EmptyState.css`, and each
+        `.tsx` file shall import only its own stylesheet. (Test:
+        `test/unit/patterns.test.tsx` reads the import declarations of the three
+        files.)"
+      - "In Chromium, the `PageHeader` `h1` shall have the computed `font-size`
+        and `font-weight` of the resolved `--font-size-page-title` and
+        `--font-weight-page-title`. The `SectionHeading` `h2` shall have those of
+        `--font-size-section-heading` and `--font-weight-section-heading`, and the
+        `EmptyState` line shall have the computed `color` of `--color-text-muted`.
+        (Test: new `src/renderer/components/patterns.layout.test.tsx`.)"
+      - "In Chromium, the vertical space between the `PageHeader` title and its
+        context line shall equal the resolved `--space-item`. (Test:
+        `src/renderer/components/patterns.layout.test.tsx`.)"
+      - "In Chromium, a `PageHeader` whose context is wider than its box shall
+        show the context on one line, with a computed `white-space` of `nowrap`
+        and a `text-overflow` of `ellipsis`. (Test:
+        `src/renderer/components/patterns.layout.test.tsx`.)"
+      - "If a non-test file under `src/renderer/plugins/` has an import
+        declaration, an `export … from` or a dynamic `import()` whose specifier
+        resolves to `src/renderer/components/patterns/EmptyState`, aliased or not,
+        then `pnpm run lint:renderer` shall fail and name the file and line. The
+        same path in a comment, or in a string that is not an import specifier,
+        shall not make it fail. (Test: new cases in
+        `test/renderer-boundaries.test.ts`.)"
+      - "The `pnpm test` script shall pass on the tree after this task, including
+        `pnpm run lint:styles` and `pnpm run lint:vars` on the three new
+        stylesheets. (Check: `pnpm test`.)"
+    outOfScope:
+      - The task shall not use the components in any view. RD-207 to RD-211 do
+        that.
+      - The task shall not add `DataTable`. RD-206 adds it.
+      - The task shall not add an `ActionList` or a `Button` component (ADR-0071
+        clause 1), because R-199 and R-201 are deferred.
+      - The task shall not add the lint rule for raw spacing steps, because R-179
+        is deferred.
+    risk: low
+    estimate: M
+  - id: RD-205
+    status: todo
+    title: Shift document headings down one level, size them with the document
+      heading tokens and set the document line length and line height
+    description: Add `DOC_HEADING_LEVELS` to
+      `src/renderer/plugins/DocumentView.tsx`, so Markdown H1 renders as `h2` and
+      each deeper level renders one element deeper, down to `h6`. Set the Markdown
+      H1 to H4 sizes from `--font-size-doc-h1` to `--font-size-doc-h4`, and H5 and
+      H6 from `--font-size-doc-h4`. Give document body text `--measure-document`
+      and `--line-height-document`. The Markdown comes from a plugin, so change
+      only the element mapping and styles, not the parser or the allowed subset
+      (ADR-0049).
+    requirementIds:
+      - R-184
+      - R-185
+      - R-178
+    adrRefs:
+      - ADR-0070
+      - ADR-0049
+    dependsOn:
+      - RD-203
+    acceptanceCriteria:
+      - "The file `src/renderer/plugins/DocumentView.tsx` shall export
+        `DOC_HEADING_LEVELS` as `{ 1: 'h2', 2: 'h3', 3: 'h4', 4: 'h5', 5: 'h6', 6:
+        'h6' }`, and the `HEADING_TAGS` list shall be removed. (Test: new
+        `test/unit/documentBlock.test.tsx`.)"
+      - "When a document holds `# a` to `###### f`, the document primitive shall
+        render them as `h2`, `h3`, `h4`, `h5`, `h6` and `h6`, and shall render no
+        `h1`. (Test: `test/unit/documentBlock.test.tsx`.)"
+      - "The `h1` to `h4` entries of the `stylex.create` object in
+        `src/renderer/plugins/DocumentView.tsx` shall set `fontSize` to
+        `var(--font-size-doc-h1)` to `var(--font-size-doc-h4)`, and every other
+        `fontSize` in that object, except in the `root`, `inlineCode` and `table`
+        entries, shall be one of those four values. (Test:
+        `test/unit/documentBlock.test.tsx` parses the file with the TypeScript
+        compiler API.)"
+      - "If a sample source text for that check holds `h2: { fontSize:
+        'var(--font-size-xl)' }`, then the check in
+        `test/unit/documentBlock.test.tsx` shall report a failure. (Test: a
+        sample-violation case in `test/unit/documentBlock.test.tsx`.)"
+      - "In Chromium, a rendered document heading for Markdown levels 1 to 4 shall
+        have a computed `font-size` equal to the resolved `--font-size-doc-h1` to
+        `--font-size-doc-h4`, and levels 5 and 6 shall equal the resolved
+        `--font-size-doc-h4`. Each shall be smaller than the resolved
+        `--font-size-section-heading`. (Test: new
+        `src/renderer/components/documentView.layout.test.tsx`.)"
+      - "In Chromium, document paragraphs, lists and blockquotes shall have a
+        computed `max-width` equal to the width of a `72ch` box at the document
+        font, and a computed `line-height` equal to the resolved
+        `--line-height-document` times the font size. (Test:
+        `src/renderer/components/documentView.layout.test.tsx`.)"
+      - "In Chromium, code blocks, Markdown tables and Mermaid blocks in a
+        document shall keep the full width of the document. (Test:
+        `src/renderer/components/documentView.layout.test.tsx`.)"
+      - "The files that refer to `--measure-document` or `--line-height-document`
+        shall be only `src/renderer/styles/tokens.css` and
+        `src/renderer/plugins/DocumentView.tsx`. (Check: `git grep -n -e
+        '--measure-document' -e '--line-height-document' -- src/renderer` and
+        `pnpm run lint:vars`.)"
+      - "When a document heading holds the text `<b>x</b>`, the document primitive
+        shall show it as literal text. (Test:
+        `test/unit/documentBlock.test.tsx`.)"
+      - "The `pnpm test` script shall pass, with
+        `test/unit/pluginDocumentBlocks.test.ts` unchanged and only the heading
+        element assertions in `test/unit/documentView.test.tsx` changed to the
+        shifted elements. (Check: `pnpm test`.)"
+    outOfScope:
+      - The task shall not change the Markdown parser in
+        `src/renderer/plugins/documentBlocks.ts`, intraword underscores or inline
+        code wrap. R-187 is planned in a separate task outside feedback items 1 to
+        4.
+      - The task shall not change Markdown tables. RD-206 moves them to
+        `DataTable`.
+      - The task shall not change the Mermaid container or its colours. RD-202 and
+        the R-188 task outside feedback items 1 to 4 do that.
+      - The task shall not change the document title that `PluginView.tsx` draws
+        above a document. RD-211 does that.
+    risk: medium
+    estimate: S
+  - id: RD-206
+    status: todo
+    title: Add DataTable and render the plugin table primitive and Markdown tables
+      through it
+    description: Add `DataTable` with `DataTable.css` to
+      `src/renderer/components/patterns/`. Columns size to their content, the
+      longest text column takes the remaining width, and numeric columns align
+      right with tabular figures. Change `src/renderer/plugins/Table.tsx` and the
+      Markdown tables in `src/renderer/plugins/DocumentView.tsx` to render through
+      it. Cell text is hostile plugin output and stays a React text child, and a
+      parsed-code case in `scripts/check-renderer-boundaries.mts` keeps table
+      elements out of `src/renderer/plugins/`.
+    requirementIds:
+      - R-186
+      - R-180
+    adrRefs:
+      - ADR-0071
+      - ADR-0070
+      - ADR-0049
+    dependsOn:
+      - RD-203
+      - RD-205
+    acceptanceCriteria:
+      - 'The file `src/renderer/components/patterns/DataTable.tsx` shall export
+        `DataTableColumn` as `{ id: string, header: string, numeric?: boolean }`
+        and `DataTable({ columns: DataTableColumn[], rows: ReactNode[][] })`. It
+        shall render one `table` with a `thead` row of one `th scope="col"` per
+        column, and a `tbody` with one `tr` per row and one `td` per column in
+        column order. (Test: new `test/unit/dataTable.test.tsx`.)'
+      - "If a row has fewer cells than there are columns, then `DataTable` shall
+        render an empty `td` for each missing cell. If a row has more cells than
+        there are columns, then it shall not render the extra cells. (Test:
+        `test/unit/dataTable.test.tsx`.)"
+      - 'The component `DataTable` shall mark the fill column with
+        `data-fill="true"` on its `th`. The fill column is the non-numeric column
+        with the longest cell text, counted from string and number cells and the
+        string children of React element cells, and the first such column on a
+        tie. (Test: `test/unit/dataTable.test.tsx`.)'
+      - 'The component `DataTable` shall set `data-numeric="true"` on every `th`
+        and `td` of a column with `numeric: true`, and on no other cell. (Test:
+        `test/unit/dataTable.test.tsx`.)'
+      - "In Chromium at a 960px wide container, a table with a date column of
+        `2026-01-01` values and a long description column shall make the date
+        column no wider than its widest cell content plus its cell padding. The
+        description column shall take the rest of the container width. (Test: new
+        `src/renderer/components/DataTable.layout.test.tsx`.)"
+      - "In Chromium, every `th` and `td` of a column with `numeric: true` shall
+        have a computed `text-align` of `right` and a computed
+        `font-variant-numeric` of `tabular-nums`. (Test:
+        `src/renderer/components/DataTable.layout.test.tsx`.)"
+      - "The file `src/renderer/plugins/Table.tsx` shall export
+        `isNumericColumn(cells: string[]): boolean`. It shall return true only
+        when at least one cell is non-empty and every non-empty cell matches
+        `^-?\\d+(\\.\\d+)?%?$`, and `Table` shall pass that result as `numeric`
+        for each column. (Test: `test/unit/pluginPrimitives.test.tsx`.)"
+      - "When a new status result has fewer table rows than the result before, the
+        table primitive shall render only the rows of the new result. (Test:
+        `test/unit/pluginPrimitives.test.tsx`.)"
+      - "When a document holds a Markdown table, the document primitive shall
+        render it through `DataTable`, with each cell's inline content as the cell
+        node and `isNumericColumn` applied to the plain text of each column.
+        (Test: a new case in `test/unit/documentBlock.test.tsx`.)"
+      - "When a table cell or header from a plugin holds the text `<img src=x>`,
+        the table primitive and the document primitive shall show it as literal
+        text and add no `img` element. (Test: `test/unit/dataTable.test.tsx` and
+        `test/unit/pluginPrimitives.test.tsx`.)"
+      - "If a non-test `.tsx` file under `src/renderer/plugins/` has a JSX element
+        named `table`, `thead`, `tbody`, `tr`, `th` or `td`, or a `createElement`
+        call whose first argument is one of these names as a string literal, then
+        `pnpm run lint:renderer` shall fail and name the file and line. The same
+        names in a comment or in another string shall not make it fail. (Test: new
+        cases in `test/renderer-boundaries.test.ts`.)"
+      - "The StyleX objects in `src/renderer/plugins/Table.tsx` and
+        `src/renderer/plugins/DocumentView.tsx` shall hold no table, cell or
+        column width styles after the change. (Check: `git diff` of the two
+        files.)"
+      - "The `pnpm test` and `pnpm run test:e2e` scripts shall pass. (Check: `pnpm
+        test`, `pnpm run test:e2e`.)"
+    outOfScope:
+      - The task shall not add a column type to the protocol schemas. The app
+        decides numeric columns from the cell text.
+      - The task shall not add sorting, paging or column resizing.
+      - The task shall not change the title that `PluginView.tsx` draws above a
+        table. RD-211 does that.
+      - The task shall not change the stats primitive. The fixed-width stats task
+        outside feedback items 1 to 4 does that.
+    risk: medium
+    estimate: M
+  - id: RD-207
+    status: todo
+    title: Show a PageHeader and empty states on the Jobs view and the repo page
+    description: Give `src/renderer/views/JobsView.tsx` and
+      `src/renderer/views/RepoPage.tsx` one `PageHeader` as the first child of
+      their page root. Draw the Jobs view group titles with `SectionHeading`, and
+      show `EmptyState` with a `JOB_EMPTY_MESSAGES` line when a group or the repo
+      Jobs tab is empty. `JobListPage.tsx` is under `src/renderer/plugins/` and
+      must not import `EmptyState`, so `RepoPage.tsx` gives the empty content to
+      it as a prop. Create `test/unit/pageHeader.test.tsx`.
+    requirementIds:
+      - R-180
+      - R-181
+      - R-151
+      - R-138
+      - R-53
+    adrRefs:
+      - ADR-0071
+      - ADR-0070
+      - ADR-0064
+      - ADR-0057
+      - ADR-0058
+    dependsOn:
+      - RD-204
+    acceptanceCriteria:
+      - "The module `src/renderer/selectors/jobList.ts` shall export
+        `JOB_EMPTY_MESSAGES` as `{ waiting: 'No jobs are waiting for you.',
+        running: 'No jobs are running.', finished: 'No jobs have finished.', repo:
+        'No jobs for this repo yet.' }`. (Test:
+        `src/renderer/selectors/jobList.test.ts`.)"
+      - "When the jobs store holds no job for a group, `selectJobGroups` shall
+        still return that group with an empty item list, for each of the Waiting
+        for you, Running and Finished groups. (Test:
+        `src/renderer/selectors/jobList.test.ts`.)"
+      - "The Jobs view shall render exactly one `PageHeader` with the title `Jobs`
+        as the first element child of its root, and each group title as a
+        `SectionHeading`. (Test: new `test/unit/pageHeader.test.tsx`.)"
+      - "When a Jobs view group has no jobs, the view shall render one
+        `EmptyState` with that group's `JOB_EMPTY_MESSAGES` line under the group's
+        `SectionHeading`, and no job row in that group. (Test:
+        `test/unit/pageHeader.test.tsx`.)"
+      - "The repo page shall render exactly one `PageHeader` with the repo name as
+        its title as the first element child of its page root, with the
+        `Breadcrumb` `nav` as a sibling before that root. The controls that sit
+        beside the repo name today shall move to the `PageHeader` `actions` slot
+        with no change to their behaviour. (Test: `test/unit/pageHeader.test.tsx`
+        and `src/renderer/views/RepoPage.test.tsx`.)"
+      - "When `selectRepoJobsTab` returns an empty list, the repo page Jobs tab
+        shall show one `EmptyState` with `JOB_EMPTY_MESSAGES.repo`. `RepoPage.tsx`
+        shall create it and pass it to `JobListPage` through a new `empty?:
+        ReactNode` prop, and `JobListPage` shall show it in place of its list and
+        keep its action buttons. (Test: `test/unit/pageHeader.test.tsx`.)"
+      - "When the jobs store holds jobs for a repo only from a plugin that is not
+        enabled, the repo Jobs tab shall list them as it does today and show no
+        `EmptyState`. (Test: `test/unit/pageHeader.test.tsx`.)"
+      - "The `JobListPage` title shall render through `SectionHeading` with the
+        same text. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "Each Jobs view group region and the repo page shall keep the accessible
+        name that it has today. (Test: `test/unit/pageHeader.test.tsx` with
+        `getByRole('region', { name })`.)"
+      - "The `pnpm test` and `pnpm run test:e2e` scripts shall pass. (Check: `pnpm
+        test`, `pnpm run test:e2e`.)"
+    outOfScope:
+      - The task shall not add a `PageHeader` to Settings or the job page. RD-209
+        and RD-208 do that.
+      - The task shall not show an `EmptyState` on a plugin page or a plugin list
+        (ADR-0058 clause 14, ADR-0071 clause 9).
+      - The task shall not change the order, grouping or limit of listed jobs, or
+        how a disabled plugin's jobs show (ADR-0057).
+      - The task shall not change the breadcrumb text or its links (ADR-0064).
+      - The task shall not change the plugin tab panels of the repo page. The
+        R-190 task outside feedback items 1 to 4 removes their title.
+    risk: low
+    estimate: M
+  - id: RD-208
+    status: todo
+    title: Give the job page a PageHeader and draw its History and question titles
+      with SectionHeading
+    description: Change `src/renderer/plugins/JobThreadPage.tsx` so that the first
+      child of the page root is one `PageHeader` with the job title. The
+      `Breadcrumb` `nav` stays a sibling before that root. The History and open
+      question titles render through `SectionHeading`, and `--space-section`
+      separates the page blocks. Job titles and plugin labels are hostile plugin
+      output and reach the header only as text props.
+    requirementIds:
+      - R-180
+      - R-181
+      - R-184
+      - R-185
+      - R-53
+    adrRefs:
+      - ADR-0071
+      - ADR-0070
+      - ADR-0064
+      - ADR-0063
+    dependsOn:
+      - RD-207
+    acceptanceCriteria:
+      - "The job page shall render exactly one `PageHeader` as the first element
+        child of its page root, with the `Breadcrumb` `nav` as a sibling before
+        that root. (Test: a new case in `test/unit/pageHeader.test.tsx`.)"
+      - "The job page `PageHeader` shall have as `title` the text that the job
+        page `h2` shows today, and as `context` the repo and plugin line that the
+        page shows today. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "The job page shall render the `History` title and the `QUESTION_HEADING`
+        title through `SectionHeading`, and shall have no `h2` or `h3` element of
+        its own. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "In Chromium, the vertical space between consecutive job page blocks (the
+        open question, the progress or result block, and History) shall equal the
+        resolved `--space-section`. (Test: new
+        `src/renderer/components/jobPage.layout.test.tsx`.)"
+      - "When the job title holds the text `<b>x</b>`, the job page shall show it
+        as literal text. (Test: `test/unit/jobPages.test.tsx`.)"
+      - "The `pnpm test` and `pnpm run test:e2e` scripts shall pass, including
+        `e2e/pluginJobs.spec.ts`. (Check: `pnpm test`, `pnpm run test:e2e`.)"
+    outOfScope:
+      - The task shall not change the block order, decision behaviour or History
+        content of the job page (ADR-0063).
+      - The task shall not change the breadcrumb text or its links (ADR-0064).
+      - The task shall not change the `DecisionBlock` heading markup, because
+        R-198 is deferred.
+      - The task shall not change the fixed height of the progress log box
+        (ADR-0019).
+    risk: medium
+    estimate: S
+  - id: RD-209
+    status: todo
+    title: Give Settings a PageHeader and draw its section titles with SectionHeading
+    description: Add one `PageHeader` with the title `Settings` as the first child
+      of `src/renderer/views/Settings.tsx`. Draw every Settings section title with
+      `SectionHeading`, and separate the sections by `--space-section`. Keep the
+      section texts and controls as they are.
+    requirementIds:
+      - R-180
+      - R-181
+      - R-177
+      - R-178
+      - R-53
+    adrRefs:
+      - ADR-0071
+      - ADR-0070
+      - ADR-0017
+    dependsOn:
+      - RD-207
+    acceptanceCriteria:
+      - "The view `src/renderer/views/Settings.tsx` shall render exactly one
+        `PageHeader` with the title `Settings` as the first element child of its
+        root. (Test: a new case in `test/unit/pageHeader.test.tsx`.)"
+      - "The section titles that are `h2` elements today in
+        `src/renderer/views/Settings.tsx`,
+        `src/renderer/views/settings/PluginSettingsSections.tsx` and
+        `src/renderer/views/settings/PluginsSection.tsx` shall render through
+        `SectionHeading` with the same text. (Test:
+        `src/renderer/views/Settings.test.tsx` finds each title with
+        `getByRole('heading', { level: 2, name })`.)"
+      - "Each Settings section shall keep the accessible name that it has today.
+        (Test: `src/renderer/views/Settings.test.tsx`.)"
+      - "In Chromium, the vertical space between two consecutive Settings sections
+        shall equal the resolved `--space-section`. (Test: new
+        `src/renderer/components/settingsLayout.layout.test.tsx`.)"
+      - "The `pnpm test` and `pnpm run test:e2e` scripts shall pass. (Check: `pnpm
+        test`, `pnpm run test:e2e`.)"
+    outOfScope:
+      - The task shall not change the open plugin row. RD-210 does that.
+      - The task shall not change checkbox labels. The R-194 task outside feedback
+        items 1 to 4 does that.
+      - The task shall not change the Remove buttons or move list rows to an
+        action list, because R-199 and R-201 are deferred.
+      - The task shall not move other Settings gaps or padding to the layout
+        tokens, because R-198 is deferred (ADR-0070 clause 5).
+    risk: low
+    estimate: S
+  - id: RD-210
+    status: todo
+    title: Lay out the open Settings plugin row with panel padding, one facts grid
+      and the warning under the header
+    description: Change the open plugin row in
+      `src/renderer/views/settings/PluginRow.tsx`,
+      `src/renderer/views/settings/PluginsSection.tsx` and
+      `src/renderer/components/PluginDetails.tsx`. The row body gets
+      `--space-panel` padding and five groups separated by `--space-group`. All
+      facts share one label column, and no box sits inside the row. The
+      full-rights warning becomes one normal-weight paragraph with a vendored
+      Lucide triangle-alert icon under the row header, and describe values stay
+      React text children.
+    requirementIds:
+      - R-182
+      - R-183
+      - R-177
+      - R-178
+      - R-53
+    adrRefs:
+      - ADR-0070
+      - ADR-0047
+      - ADR-0034
+      - ADR-0049
+      - ADR-0017
+    dependsOn:
+      - RD-209
+    acceptanceCriteria:
+      - "The file `src/renderer/components/icons/TriangleAlertIcon.tsx` shall draw
+        the Lucide triangle-alert icon in `currentColor`, and
+        `src/renderer/components/icons/index.ts` shall export it. (Test:
+        `test/unit/icons.test.tsx`.)"
+      - "While a plugin row is open, its body shall hold five groups in this
+        order: status and facts (Path, Name, Version, Protocol version), Where it
+        appears, Actions (only for a version 1 plugin), What the plugin says it
+        does, and the row buttons. (Test:
+        `src/renderer/views/Settings.test.tsx`.)"
+      - "While a plugin row is open, the first element in the row body shall be
+        one `p` that holds a `TriangleAlertIcon`, `FULL_RIGHTS_WARNING`,
+        `RUNS_COMMANDS_NOTE` and, for a version 1 plugin only,
+        `BACKGROUND_PROCESSES_NOTE`. No other element in the row shall hold these
+        texts. (Test: `src/renderer/views/Settings.test.tsx`.)"
+      - "In Chromium, the warning paragraph shall have a computed `font-weight` of
+        400, and its icon shall have the computed `color` of the resolved
+        `--color-status-warning-fg`. (Test: new
+        `src/renderer/components/PluginDetails.layout.test.tsx`.)"
+      - "In Chromium, the open row body shall have a computed padding equal to the
+        resolved `--space-panel` on all four sides. The vertical space between
+        consecutive groups shall equal the resolved `--space-group`, and the space
+        between items inside a group shall equal the resolved `--space-item`.
+        (Test: `src/renderer/components/PluginDetails.layout.test.tsx`.)"
+      - "In Chromium, with a long path and a long capability label, the value of
+        each fact and the value or list of Where it appears, Actions and What the
+        plugin says it does shall start at the same x position. (Test:
+        `src/renderer/components/PluginDetails.layout.test.tsx`.)"
+      - "In Chromium, while a plugin row is open, no descendant of the row other
+        than `button`, `input` and `[role=checkbox]` elements shall have a
+        non-zero computed border width, and the outer element of the row shall
+        keep its border. (Test:
+        `src/renderer/components/PluginDetails.layout.test.tsx`.)"
+      - "In Chromium, the group labels Where it appears, Actions and What the
+        plugin says it does shall have the computed `font-size` and `font-weight`
+        of the resolved `--font-size-group-label` and `--font-weight-group-label`.
+        (Test: `src/renderer/components/PluginDetails.layout.test.tsx`.)"
+      - "When a describe field such as a capability label holds the text
+        `<b>x</b>`, the row shall show it as literal text. (Test:
+        `src/renderer/views/Settings.test.tsx`.)"
+      - "The `pnpm test` and `pnpm run test:e2e` scripts shall pass. (Check: `pnpm
+        test`, `pnpm run test:e2e`.)"
+    outOfScope:
+      - The task shall not change the warning texts, the add flow stages or when
+        the app runs a plugin (ADR-0047).
+      - The task shall not change how describe output is read or validated.
+      - The task shall not set one bullet style for the app, because R-200 is
+        deferred.
+      - The task shall not change the Remove button style, because R-201 is
+        deferred.
+    risk: medium
+    estimate: M
+  - id: RD-211
+    status: todo
+    title: Space plugin page primitives by the section gap, title them with
+      SectionHeading and cap target rows
+    description: Change `src/renderer/plugins/PluginView.tsx`, `List.tsx` and
+      `PluginNavPage.tsx`. Consecutive primitives and the page action row get one
+      `--space-section` gap, and primitive titles render through `SectionHeading`.
+      The nav page title renders through `PageHeader`. A list row with a target
+      gets a capped width, so its chevron sits near the row text, and every plugin
+      text stays a React text child.
+    requirementIds:
+      - R-184
+      - R-185
+      - R-180
+      - R-181
+      - R-53
+    adrRefs:
+      - ADR-0071
+      - ADR-0070
+      - ADR-0058
+      - ADR-0068
+      - ADR-0049
+    dependsOn:
+      - RD-204
+      - RD-205
+    acceptanceCriteria:
+      - "The file `src/renderer/styles/tokens.css` shall declare
+        `--size-target-row-max-width: 560px`. (Check: `pnpm run lint:vars`.)"
+      - "The component `PluginView` shall render the title of a list, table or
+        document primitive as a `SectionHeading` whose text child is that title.
+        Outside the content of a document primitive, `PluginView` shall render no
+        `h3` or `h4` element of its own. (Test: `test/unit/pluginPage.test.tsx`,
+        with a document that holds `# a` and `### c` to show that the
+        `DOC_HEADING_LEVELS` elements inside the document still render.)"
+      - "When a page status result holds no primitives and no actions, the plugin
+        page shall render no `EmptyState` and no text of its own in the tab panel.
+        (Test: `test/unit/pluginPage.test.tsx`.)"
+      - "In Chromium, the vertical space between any two consecutive primitives on
+        a plugin page shall equal the resolved `--space-section`, and so shall the
+        space between the page status action row and the first primitive. (Test:
+        new `src/renderer/components/pluginPage.layout.test.tsx`.)"
+      - "In Chromium, the `SectionHeading` of a primitive shall have a larger
+        computed `font-size` than every heading inside a document primitive on the
+        same page. (Test: `src/renderer/components/pluginPage.layout.test.tsx`.)"
+      - "In Chromium at a 960px wide page, a list row with a target shall be no
+        wider than the resolved `--size-target-row-max-width`, and its chevron
+        shall sit inside the right edge of the row. (Test:
+        `src/renderer/components/pluginPage.layout.test.tsx`.)"
+      - "The nav page title in `src/renderer/plugins/PluginNavPage.tsx` shall
+        render through `PageHeader` with the same text, as the first element child
+        of the nav page root. (Test: `test/unit/pluginPage.test.tsx`.)"
+      - "When a primitive title or the nav page title holds the text `<b>x</b>`,
+        the page shall show it as literal text. (Test:
+        `test/unit/pluginPage.test.tsx`.)"
+      - "The `pnpm test` and `pnpm run test:e2e` scripts shall pass, including
+        `e2e/pluginPageInput.spec.ts`. (Check: `pnpm test`, `pnpm run test:e2e`.)"
+    outOfScope:
+      - The task shall not change the list group label element or its style. The
+        R-190 task outside feedback items 1 to 4 owns it (ADR-0071 clause 5).
+      - The task shall not change the heading elements inside a document
+        primitive. RD-205 sets them through `DOC_HEADING_LEVELS`.
+      - The task shall not change `src/renderer/plugins/PluginRepoPage.tsx`. The
+        R-190 task outside feedback items 1 to 4 removes its tab panel title.
+      - The task shall not change the action button styles. The R-189 task outside
+        feedback items 1 to 4 does that.
+      - The task shall not change the indent of related-task rows, because R-202
+        is deferred.
+      - The task shall not add list group folding. The R-192 task outside feedback
+        items 1 to 4 does that.
+    risk: medium
+    estimate: M
+  - id: RD-212
+    status: todo
+    title: Follow CommonMark for intraword underscores and keep inline code on one line
+    description: "Change the underscore emphasis delimiters in the inline pattern of
+      `src/renderer/plugins/documentBlocks.ts`, so `_` and `__` inside a word or a
+      path such as `src/main/__tests__/` make no italic or bold text. Set
+      `whiteSpace: 'nowrap'` in the `inlineCode` StyleX style of
+      `src/renderer/plugins/DocumentView.tsx`, so inline code never breaks inside
+      its own text. Add one fixed sample paragraph to the example plugin's task
+      walkthrough for an offline e2e case. The task trusts the restricted parser
+      of T-109 and changes only its underscore delimiters."
+    requirementIds:
+      - R-187
+    adrRefs:
+      - ADR-0049
+      - ADR-0017
+      - ADR-0046
+      - ADR-0055
+      - ADR-0070
+    dependsOn:
+      - RD-205
+    acceptanceCriteria:
+      - "When `parseDocumentInlines` reads `see src/main/__tests__/ now`, it shall
+        return one text inline that holds the whole input, with no `bold` or
+        `italic` inline. (Test: `test/unit/pluginDocumentBlocks.test.ts`.)"
+      - "When `parseDocumentInlines` reads `snake_case_name`, `snake__case__name`,
+        `src/renderer/__tests__/` and `a__b__c`, it shall return one text inline
+        for each input, with no `bold` or `italic` inline. (Test:
+        `test/unit/pluginDocumentBlocks.test.ts`.)"
+      - 'When `parseDocumentInlines` reads `a __bold__ b`, `(__bold__)`,
+        `__bold__.`, `a _it_ b` and `"_it_"`, it shall return a `bold` inline with
+        the text `bold` for each of the first three inputs and an `italic` inline
+        with the text `it` for each of the last two. (Test:
+        `test/unit/pluginDocumentBlocks.test.ts`.)'
+      - "The `parseDocumentInlines` function shall open a `_` or `__` delimiter
+        only at the start of the text, after whitespace or after one of `(`, `[`,
+        `\"`, `'`, and shall close it only at the end of the text, before
+        whitespace or before one of `.`, `,`, `;`, `:`, `!`, `?`, `)`, `]`, `\"`,
+        `'`. (Test: `test/unit/pluginDocumentBlocks.test.ts`, with `x__y__ z` and
+        `x __y__z` both returned as one text inline.)"
+      - "When `parseDocumentInlines` reads `a **bold** b`, `a *it* b` and `` a
+        `x__y__z` b ``, it shall return the same inlines that it returns before
+        this change. (Test: `test/unit/pluginDocumentBlocks.test.ts`.)"
+      - "When `DocumentView` renders the paragraph `` Files:
+        `src/main/__tests__/`, src/renderer/__tests__/ and snake_case_name. ``, it
+        shall render no `strong` or `em` element and exactly one `code` element,
+        whose text is `src/main/__tests__/`. (Test:
+        `test/unit/documentView.test.tsx`.)"
+      - "The `inlineCode` StyleX style in `src/renderer/plugins/DocumentView.tsx`
+        shall set `whiteSpace` to `nowrap` and shall add no literal length, colour
+        or font value. (Check: `git diff` of the file and `pnpm run
+        lint:renderer`.)"
+      - "When the example plugin's `task` view runs with the task id `t-1`,
+        `protocol/examples/example-plugin/plugin.mjs` shall return a document
+        whose Markdown holds the paragraph `` Files: `src/main/__tests__/`,
+        src/renderer/__tests__/ and snake_case_name. `` directly after the summary
+        paragraph. (Test: `test/unit/pluginCheck.test.ts`.)"
+      - "When the e2e test opens the example plugin's task page for `t-1` by page
+        clicks, the `code` element whose text is `src/main/__tests__/` shall have
+        a computed `white-space` of `nowrap` and exactly one client rect, and that
+        paragraph shall hold no `strong` or `em` element. (Test: a new case in
+        `e2e/pluginPageInput.spec.ts`.)"
+      - "When `protocol/plugin-check` runs the example plugin with and without
+        `--input`, every output shall pass schema validation, and the example
+        plugin shall import no module beyond the ones it imports before this
+        change. (Check: `pnpm test`, which runs `pnpm run lint:plugins`.)"
+    outOfScope:
+      - The task shall not change how `*` and `**` work inside a word.
+      - The task shall not add Markdown features beyond the restricted set of
+        ADR-0049.
+      - The task shall not add a horizontal scroll or a line break inside long
+        inline code. A long code span can overflow its paragraph, and R-187
+        accepts this.
+      - The task shall not change the document heading levels, line length or line
+        height. RD-205 does that.
+      - The task shall not change Markdown tables. RD-206 renders them through
+        DataTable.
+      - The task shall not change the example plugin's Mermaid diagram. RD-213
+        owns every diagram change.
+    risk: medium
+    estimate: M
+  - id: RD-213
+    status: todo
+    title: Draw each Mermaid diagram in a framed, centred box that fits its height,
+      with actor labels inside their boxes
+    description: Put each drawn Mermaid SVG in a framed, centred container with a
+      token border, a token radius and `--space-panel` padding. After the draw,
+      set the SVG's `width` and `height` attributes from its `viewBox`, so the
+      container fits the diagram with no empty space below it. Set `font-family`
+      and `font-size` presentation attributes on the SVG text to the values
+      Mermaid measured with, so actor labels stay inside their boxes. The task
+      trusts the presentation-attribute colours of RD-202 and keeps every ADR-0049
+      lock.
+    requirementIds:
+      - R-188
+      - R-177
+    adrRefs:
+      - ADR-0049
+      - ADR-0070
+      - ADR-0017
+      - ADR-0025
+    dependsOn:
+      - RD-202
+      - RD-203
+    acceptanceCriteria:
+      - "When a diagram draws and its `viewBox` holds four finite numbers with a
+        positive third and fourth number, `src/renderer/plugins/MermaidBlock.tsx`
+        shall set the inserted SVG's `width` and `height` attributes to the third
+        and fourth numbers. (Test: `test/unit/mermaidBlock.test.tsx`.)"
+      - "If the drawn SVG has no `viewBox`, or its `viewBox` does not hold four
+        finite numbers with a positive third and fourth number, then the block
+        shall keep the `width` and `height` attributes that Mermaid gave and shall
+        show the diagram. (Test: `test/unit/mermaidBlock.test.tsx`, with a mocked
+        `mermaid.render` result.)"
+      - "When a later status result gives the block a different diagram source,
+        the block shall set the `width` and `height` from the new SVG's `viewBox`
+        and shall keep no size from the earlier SVG. (Test:
+        `test/unit/mermaidBlock.test.tsx`, with two mocked `mermaid.render`
+        results of different sizes.)"
+      - "When the block calls `mermaid.initialize`, it shall pass a top-level
+        `fontFamily` and `fontSize` equal to the `fontFamily` and `fontSize`
+        values of `readMermaidThemeVariables()`. (Test:
+        `test/unit/mermaidBlock.test.tsx`.)"
+      - "When a diagram draws, the block shall set a `font-family` and a
+        `font-size` attribute on each SVG `text` element to the same two values
+        that it passed to `mermaid.initialize`. (Test:
+        `test/unit/mermaidBlock.test.tsx`.)"
+      - "The `LOCKED_CONFIG_KEYS` constant shall hold `fontSize` in addition to
+        every key that it holds before this change. (Test:
+        `test/unit/mermaidBlock.test.tsx`.)"
+      - 'If the Mermaid source holds a `%%{init: {"fontFamily": "serif",
+        "fontSize": 40}}%%` directive, then the block shall pass the token font
+        family and font size to the drawn text attributes. (Test:
+        `test/unit/mermaidBlock.test.tsx`.)'
+      - "When a diagram draws, the inserted SVG shall hold no `style` attribute on
+        any element and no `<style>` element. (Test:
+        `test/unit/mermaidBlock.test.tsx`.)"
+      - "The block shall apply a new `frame` StyleX style only to the container of
+        a drawn diagram. That style shall set `borderColor` to
+        `var(--color-border)`, `borderRadius` to `var(--radius-sm)`, `padding` to
+        `var(--space-panel)` and `overflowX` to `auto`, and shall centre the SVG
+        horizontally, with only `var(--…)` values, `0`, keywords and `1px`.
+        (Check: `pnpm run lint:vars` and `pnpm run lint:renderer`.)"
+      - "While the draw has not finished, the block shall show the `aria-busy` box
+        with the existing `diagram` style and no `frame` style. (Test:
+        `test/unit/mermaidBlock.test.tsx`.)"
+      - "If a diagram fails to draw, then the block shall show the source in
+        `CodeBlock` with no frame. (Test: `test/unit/mermaidBlock.test.tsx`, where
+        the existing failure case passes unchanged.)"
+      - "When the e2e test opens the example plugin's task page for `t-2` by page
+        clicks, the frame's height shall be at most the SVG's height plus twice
+        the `--space-panel` value plus 2px, and the space left of the SVG shall
+        differ from the space right of it by at most 1px. (Test: a new case in
+        `e2e/mermaidTheme.spec.ts`.)"
+      - "When the e2e test opens the example plugin's task page for `t-2` by page
+        clicks, the bounding box of each `text.actor` element shall lie inside the
+        bounding box of the `rect.actor` element of the same actor. (Test: a new
+        case in `e2e/mermaidTheme.spec.ts`.)"
+      - "The block shall keep `securityLevel: 'strict'` and `htmlLabels: false`,
+        and the existing tests in `test/unit/mermaidBlock.test.tsx` shall pass
+        unchanged. (Test: `test/unit/mermaidBlock.test.tsx`.)"
+    outOfScope:
+      - The task shall not change the colours that RD-202 sets on the SVG. RD-202
+        is merged and stays as it is.
+      - The task shall not change the Content-Security-Policy in
+        `src/renderer/index.html`.
+      - The task shall not change the example plugin's sequence diagram, because
+        the diagram of task `t-2` already has two actors to test.
+      - The task shall not add the screenshot or contrast check for diagrams. The
+        visual spec task for R-195 and R-196, drafted in the other feedback call,
+        does that.
+      - The task shall not change the size of the `aria-busy` box that shows
+        before the draw finishes.
+      - The task shall not change the gap between the diagram and other
+        primitives. RD-211 sets the section gap between primitives.
+    risk: medium
+    estimate: M
+  - id: RD-214
+    status: todo
+    title: Remove the tab panel title, draw the first page action as primary, and
+      give stats and list group labels their own levels
+    description: Make four plugin page changes for R-189 and R-190. Remove the title
+      and repo name from the tab panel in
+      `src/renderer/plugins/PluginRepoPage.tsx`, because the repo page
+      `PageHeader` of RD-207 shows them. Draw the first page status action as the
+      existing primary button and the other actions as secondary buttons, and put
+      stats in fixed-width columns. Make `src/renderer/plugins/List.tsx` the only
+      owner of the group label element, with `role="heading"` and `aria-level="3"`
+      at the group-label ramp step, and keep every plugin string a React text
+      child (ADR-0071 clause 12).
+    requirementIds:
+      - R-189
+      - R-190
+      - R-178
+    adrRefs:
+      - ADR-0071
+      - ADR-0070
+      - ADR-0058
+      - ADR-0062
+      - ADR-0049
+      - ADR-0023
+    dependsOn:
+      - RD-203
+      - RD-204
+      - RD-207
+      - RD-211
+    acceptanceCriteria:
+      - "When a plugin repo page tab is open, the tab panel in
+        `src/renderer/plugins/PluginRepoPage.tsx` shall render no `h1` to `h6`
+        element outside the primitives that `PluginView` draws, and no text equal
+        to the page title or the repo name. Headings from `SectionHeading`
+        primitive titles and from document primitive content do not count as the
+        panel's own. (Test: `test/unit/pluginPage.test.tsx`, with a page title and
+        repo name that no primitive text contains.)"
+      - "When a plugin repo page tab is open, the tab panel `section` shall have
+        an `aria-label` equal to the page title. (Test:
+        `test/unit/pluginPage.test.tsx`.)"
+      - 'When a page status returns three actions,
+        `src/renderer/plugins/PluginActionRow.tsx` shall render the first button
+        with `data-variant="primary"` and the existing primary button class, and
+        the second and third with `data-variant="secondary"` and the existing
+        secondary button class. (Test: `test/unit/pluginPage.test.tsx`.)'
+      - 'When a page status returns one or more actions, the page shall contain
+        exactly one `[data-variant="primary"]` element. When it returns no
+        actions, the page shall contain none. (Test:
+        `test/unit/pluginPage.test.tsx`.)'
+      - 'Where `PluginActionRow` draws the done next steps under a job result,
+        every button shall have `data-variant="secondary"`. (Test:
+        `test/unit/pluginPage.test.tsx`.)'
+      - "If an action label, a stat value or a group label holds HTML markup such
+        as `<b>x</b>`, then the app shall show the markup as literal text and add
+        no element for it. (Test: `test/unit/pluginPage.test.tsx` and
+        `test/unit/pluginList.test.tsx`.)"
+      - "When a stats primitive shows four stats whose values have 1, 4, 12 and 40
+        characters, `src/renderer/plugins/Stats.tsx` shall give each stat cell the
+        same rendered width, equal to `--plugin-stat-column-width`. A value wider
+        than its column shall stay on one line and end with an ellipsis. (Test:
+        `src/renderer/components/__tests__/pluginStats.layout.test.tsx`, which
+        this task creates.)"
+      - "`src/renderer/styles/tokens.css` shall declare
+        `--plugin-stat-column-width` as a `calc()` or `var()` of existing size
+        tokens with no new px literal, and `pnpm run lint:vars` shall pass.
+        (Check: `pnpm test`.)"
+      - "Every `gap`, `row-gap`, `column-gap` and `padding*` value that this task
+        adds or changes in the stats and list styles shall use `--space-section`,
+        `--space-group`, `--space-item`, `--space-panel`, `0` or a component-size
+        token (ADR-0070 clause 4). (Check: a reviewer reads the diff; `pnpm run
+        lint:vars`.)"
+      - '`src/renderer/plugins/List.tsx` shall render each group label as one
+        element that is not `h1` to `h6`, with `role="heading"` and
+        `aria-level="3"`. (Test: `test/unit/pluginList.test.tsx` renders `List`
+        alone and inside `PluginView`, and counts one such element for each
+        labelled group.)'
+      - 'If any component under `src/renderer/plugins/` other than `List.tsx`
+        renders an element with `role="heading"` and `aria-level="3"`, then
+        `test/unit/pluginList.test.tsx` shall fail. (Test:
+        `test/unit/pluginList.test.tsx` renders every primitive in a fixture page
+        status and asserts that each `[role="heading"][aria-level="3"]` element
+        sits inside a `List` group.)'
+      - "When a list with a title, two labelled groups and rows renders, the
+        computed font size of the list title (`SectionHeading`) shall be larger
+        than that of a group label. A group label shall differ from row text in
+        computed font size or font weight, and shall use only
+        `--font-size-group-label` and `--font-weight-group-label`. (Test:
+        `src/renderer/components/__tests__/pluginListLevels.layout.test.tsx`,
+        which this task creates.)"
+      - "When a plugin page status returns an empty result, the page shall draw no
+        element that the result does not ask for (ADR-0058 clause 14). (Test: the
+        existing empty-result case in `test/unit/pluginPage.test.tsx` passes
+        unchanged.)"
+    outOfScope:
+      - The task shall not add a `Button` component or change any button outside
+        `PluginActionRow.tsx`. R-201 (later) covers this.
+      - The task shall not draw repeated row actions, such as each plugin's Remove
+        in Settings, as quiet buttons. R-201 (later) covers this.
+      - The task shall not change the `repo.card` slot buttons (ADR-0062 clause 4)
+        or the Update button (R-189).
+      - The task shall not change the titles in `PluginNavPage.tsx` or
+        `PluginInputPage.tsx`, or the primitive titles that RD-211 draws with
+        `SectionHeading`.
+      - The task shall not change the document heading levels. RD-205 sets them.
+      - The task shall not add group folding. RD-216 adds it.
+      - The task shall not change the table primitive. RD-206 changes it.
+      - The task shall not add the repo page `PageHeader`. RD-207 adds it.
+    risk: medium
+    estimate: M
+  - id: RD-215
+    status: todo
+    title: Add the optional collapsed flag to version 1 list groups, and use it in
+      the example plugin
+    description: 'Add an optional boolean `collapsed` to a list group in
+      `protocol/schemas/v1/list.schema.json` and to the v1 list group type in
+      `src/shared/types.ts` (R-191). An absent flag means `false`, and the schema
+      `description` says the flag is ignored on a group with no title. The version
+      0 schemas and `protocol/version.json` stay as they are. Add the two
+      fixtures, a `protocol/SPEC.md` section and a changelog entry, and make one
+      example plugin list group labelled "Done" set `collapsed: true` (ADR-0072
+      clause 9).'
+    requirementIds:
+      - R-191
+      - R-192
+    adrRefs:
+      - ADR-0072
+      - ADR-0055
+      - ADR-0046
+      - ADR-0048
+    dependsOn: []
+    acceptanceCriteria:
+      - "`protocol/schemas/v1/list.schema.json` shall accept an optional boolean
+        `collapsed` on a list group. (Test: `test/unit/protocolSchemas.test.ts`
+        validates `protocol/fixtures/v1/valid/list-group-collapsed.json`, which
+        this task creates as a status result whose labelled list group sets
+        `collapsed: true`.)"
+      - 'If a v1 list group sets `collapsed` to the string `"true"`, then
+        validation shall fail. (Test: `test/unit/protocolSchemas.test.ts` with
+        `protocol/fixtures/v1/invalid/list-group-collapsed-not-boolean.json`,
+        which this task creates.)'
+      - "The `description` of `collapsed` in
+        `protocol/schemas/v1/list.schema.json` shall say that the flag is ignored
+        on a group with no title. (Check: a reviewer reads the schema.)"
+      - "Every existing fixture under `protocol/fixtures/v1/valid/` and
+        `protocol/fixtures/valid/` shall still pass, and `protocol/version.json`
+        shall still list 0 and 1. (Test: `test/unit/protocolSchemas.test.ts`.)"
+      - "The task shall change no file under `protocol/schemas/` outside
+        `protocol/schemas/v1/`, and shall not change `protocol/version.json`.
+        (Check: `git diff`.)"
+      - "The v1 list group type in `src/shared/types.ts` shall gain `collapsed?:
+        boolean`. (Check: `pnpm run typecheck`.)"
+      - "`protocol/SPEC.md` shall gain a 'List group collapsed' section that says
+        the flag is ignored on a group with no title, and a changelog entry that
+        says version 1 plugins without the flag are unaffected. (Check: a reviewer
+        reads `protocol/SPEC.md`.)"
+      - "When the example plugin in `protocol/examples/example-plugin/` returns
+        its page status, the output shall hold exactly one list group with
+        `collapsed: true`, labelled `Done`, with two or more items. (Test:
+        `test/unit/pluginCheck.test.ts`.)"
+      - "When `protocol/plugin-check` runs on the example plugin, it shall pass,
+        and `pnpm run lint:plugins` shall pass. (Check: `pnpm test`.)"
+    outOfScope:
+      - The task shall not change the renderer. RD-216 draws folded groups.
+      - The task shall not change the example plugin's jobs, actions, task page
+        inputs or any file it reads.
+      - "The task shall not change the flow-engine plugin, because it is not in
+        this repo. That plugin sets `collapsed: true` on its Done group itself."
+    risk: medium
+    estimate: S
+  - id: RD-216
+    status: todo
+    title: Draw a collapsed labelled list group folded, keep the user's fold in
+      memory only, and test it offline
+    description: Create `src/renderer/store/pluginListFoldStore.ts` with
+      `getListGroupFold`, `setListGroupFold` and `deletePluginListFolds` over an
+      in-memory map keyed by `PluginListFoldKey` (ADR-0072 clause 4). Add a
+      parsed-code case to `scripts/check-renderer-boundaries.mts` that refuses
+      storage APIs and IPC imports in that file. Change the group label of RD-214
+      in `List.tsx` to hold one fold button with the label, an app-computed count
+      and a fold arrow. A labelled group starts folded from its store entry, or
+      else from `collapsed`, and an unlabelled group always shows open.
+    requirementIds:
+      - R-192
+    adrRefs:
+      - ADR-0072
+      - ADR-0071
+      - ADR-0070
+      - ADR-0065
+      - ADR-0017
+      - ADR-0049
+      - ADR-0061
+    dependsOn:
+      - RD-214
+      - RD-215
+    acceptanceCriteria:
+      - "When no entry exists for a key, `getListGroupFold` shall return
+        `undefined`. After two `setListGroupFold` calls for one key, it shall
+        return the last value. Two keys that differ only in `repoRealpath` (`null`
+        and a path) shall have separate entries. (Test:
+        `src/renderer/store/pluginListFoldStore.test.ts`, which this task
+        creates.)"
+      - "When `deletePluginListFolds(pluginPath)` runs, the store shall delete
+        every entry for that plugin and keep the entries of other plugins. (Test:
+        `src/renderer/store/pluginListFoldStore.test.ts`.)"
+      - "If `src/renderer/store/pluginListFoldStore.ts` refers to `localStorage`,
+        `sessionStorage` or `window.localStorage`, uses `window.api`, or imports
+        `src/preload/preload.ts` or `electron`, then `pnpm run lint:renderer`
+        shall fail and name the file and line. If the same names appear only in a
+        comment or a string, then it shall pass. (Test:
+        `test/renderer-boundaries.test.ts`, with one sample of each form.)"
+      - 'When a labelled group has `collapsed: true` and no store entry,
+        `src/renderer/plugins/List.tsx` shall show, inside the `role="heading"`
+        `aria-level="3"` element, one `button` with `aria-expanded="false"`, the
+        group label, the count of items received and the fold arrow icon from
+        `src/renderer/components/icons/` that the Repos list section headers use
+        (T-181). It shall show no item rows. (Test:
+        `test/unit/pluginList.test.tsx`.)'
+      - 'When a labelled group has no `collapsed` flag and no store entry, the
+        list shall show it open with `aria-expanded="true"`. (Test:
+        `test/unit/pluginList.test.tsx`.)'
+      - "If a group's label is `Done (99)` or its object holds an extra field such
+        as `count: 99`, then the shown count shall still equal the number of items
+        in the group. (Test: `test/unit/pluginList.test.tsx`.)"
+      - "When the user clicks the fold button or presses Enter or Space on it, the
+        list shall toggle the group and call `setListGroupFold` with the plugin
+        path, the view id, the repo realpath or `null`, and the group label as
+        `groupLabel`. (Test: `test/unit/pluginList.test.tsx`.)"
+      - "`List` shall take a required fold scope prop of plugin path, view id and
+        repo realpath or `null`, so that a caller without one fails `pnpm run
+        typecheck`. Where `List` renders inside a job thread, the scope shall be
+        the job's plugin path, view id `job:<jobId>` and the job's repo realpath
+        or `null`. (Check: `pnpm run typecheck`; Test:
+        `test/unit/pluginList.test.tsx`.)"
+      - "When the user folds a group, and the list then unmounts and mounts again,
+        the group shall still be folded. (Test: `test/unit/pluginList.test.tsx`.)"
+      - "When a later status result changes `collapsed` for a group that has a
+        store entry, the list shall keep the user's choice. (Test:
+        `test/unit/pluginList.test.tsx`.)"
+      - "If the store holds an entry whose group label is not in the latest result
+        for its scope, then the list shall ignore it. When a later result has that
+        label in the same scope, the list shall use the entry again. (Test:
+        `test/unit/pluginList.test.tsx`.)"
+      - "When the renderer handles a plugin disable or remove from Settings, it
+        shall call `deletePluginListFolds` for that plugin path, and the store
+        shall then hold no entry for it. (Test: `test/unit/pluginList.test.tsx`.)"
+      - "When the user folds or unfolds a group, the app shall make no call on the
+        mocked preload plugin API. (Test: `test/unit/pluginList.test.tsx`, with a
+        mock that records calls.)"
+      - "Where a group has no label, the list shall ignore `collapsed`, show the
+        group open, show no fold button and no fold arrow, and make no store call.
+        (Test: `test/unit/pluginList.test.tsx`.)"
+      - "The fold button shall be in the Tab order and show the ADR-0017 clause 7
+        focus ring, and `pnpm run lint:styles` and `pnpm run lint:renderer` shall
+        pass. (Check: `pnpm test`.)"
+      - "Every `gap`, `row-gap`, `column-gap` and `padding*` value that this task
+        adds or changes for the fold button shall use a layout token, `0` or a
+        component-size token (ADR-0070 clause 4). (Check: a reviewer reads the
+        diff; `pnpm run lint:vars`.)"
+      - "When `e2e/pluginListFold.spec.ts`, which this task creates, runs offline
+        with the example plugin and repos from `e2e/fixtures/buildFixtures.ts`, it
+        shall reach the page with the Done group by page clicks from the Repos
+        list, see the group folded, click to unfold it and see its rows, then
+        click to fold it again. It shall wait only on page conditions and pass
+        `pnpm run lint:e2e` with no exemption. (Check: `pnpm run test:e2e`.)"
+    outOfScope:
+      - The task shall not keep fold state across a relaunch or in the settings
+        file, because the owner chose memory only (question 2, answer A).
+      - The task shall not change the protocol or the example plugin. RD-215
+        changes them.
+      - The task shall not change the Repos list section folds of ADR-0065.
+      - The task shall not give a page opened with input its own fold scope. It
+        shares the view id of its page.
+      - The task shall not change the group label's role, level or ramp tokens.
+        RD-214 sets them.
+    risk: medium
+    estimate: M
+  - id: RD-217
+    status: todo
+    title: Make the repo.card slot one badge row high
+    description: Set `--plugin-card-slot-height` in `src/renderer/styles/tokens.css`
+      to `var(--row-height-sm)`, so that a one-line badge leaves no empty band
+      (R-193). Put each slot state in `src/renderer/plugins/PluginCardSlot.tsx` on
+      that one row, and cut long text with an ellipsis. The slot buttons keep
+      their style, labels and count (ADR-0062 clause 4). The slot height still
+      never changes between states (ADR-0019), as the owner chose (question 1,
+      answer A).
+    requirementIds:
+      - R-193
+      - R-102
+    adrRefs:
+      - ADR-0019
+      - ADR-0062
+      - ADR-0070
+      - ADR-0023
+    dependsOn:
+      - RD-203
+    acceptanceCriteria:
+      - "`src/renderer/styles/tokens.css` shall set `--plugin-card-slot-height` to
+        `var(--row-height-sm)`. (Test:
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx` expects the
+        slot height to equal `--row-height-sm`.)"
+      - "`--job-cancel-row-height` shall keep its current computed height,
+        `calc(var(--row-height-sm) * 2 + var(--space-2))`, and shall no longer
+        refer to `--plugin-card-slot-height`. (Check: a reviewer reads the diff of
+        `tokens.css`; `pnpm run lint:vars`.)"
+      - "In each state of the existing `STATES` table and in the waiting, failed
+        and running job states, every visible child of the slot shall lie inside
+        the slot's box on one row. (Test:
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx`.)"
+      - "When the slot shows a one-line badge, the space below the badge in the
+        slot shall be no larger than the space above it. (Test:
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx`.)"
+      - "If the badge text, a job line or an error message is wider than the room
+        beside the buttons, then the text shall stay on one line with an ellipsis,
+        and every button, N more and Jobs (N) shall stay fully visible. (Test:
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx`.)"
+      - "Every `gap`, `row-gap`, `column-gap` and `padding*` value that this task
+        adds or changes for the slot shall use `--space-item`, `--space-group`,
+        `0` or a component-size token (ADR-0070 clause 4). (Check: a reviewer
+        reads the diff; `pnpm run lint:vars`.)"
+      - "When the slot changes from one state to another, the card height shall
+        not change. (Test: the existing same-height cases in
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx`; Check:
+        `e2e/layoutShift.spec.ts` and `e2e/pluginCardSlot.spec.ts` pass in `pnpm
+        run test:e2e`.)"
+    outOfScope:
+      - The task shall not size the slot to its content or amend ADR-0019, because
+        the owner chose option A.
+      - The task shall not change the slot buttons' style, labels, count or order
+        (ADR-0062 clause 4), or which state wins the slot.
+      - The task shall not change the Update button (R-189).
+    risk: low
+    estimate: S
+  - id: RD-218
+    status: todo
+    title: "Fix three small styles: Settings checkbox labels, the action dialog Run
+      border and the dark Up to date chip"
+    description: Add a required `label` prop to `SettingSwitch` in
+      `src/renderer/views/Settings.tsx`, so that no checkbox label repeats its
+      section heading word for word. Remove `dialogStyles.button` from the Run
+      button in `src/renderer/plugins/runTarget.tsx`, so that Run has the border
+      of the other primary buttons. Change the dark-theme value that the "Up to
+      date" chip uses in `src/renderer/styles/tokens.css`, so that its text
+      reaches 4.5:1 contrast. The task trusts the Settings `PageHeader` and
+      `SectionHeading` work of RD-209 and does not change it.
+    requirementIds:
+      - R-194
+    adrRefs:
+      - ADR-0017
+      - ADR-0062
+      - ADR-0071
+    dependsOn:
+      - RD-209
+    acceptanceCriteria:
+      - "The `SettingSwitch` component in `src/renderer/views/Settings.tsx` shall
+        take a required `label: string` prop and render it as the checkbox label
+        text in place of `title`. (Check: `pnpm run typecheck`.)"
+      - "The Fetch on refresh, Allow fast-forward and Show issue and pull request
+        counts switches shall have the labels `Fetch every repo on Refresh`, `Let
+        me fast-forward a branch that is only behind` and `Show counts on repo
+        cards`. (Test: `src/renderer/views/Settings.test.tsx` finds each one with
+        `getByRole('switch', { name })`.)"
+      - "Each of the three switches shall have a label text that differs from its
+        section heading text, compared case-insensitively after a whitespace trim.
+        (Test: `src/renderer/views/Settings.test.tsx`.)"
+      - "Each switch shall keep its `aria-describedby` help line. (Test:
+        `src/renderer/views/Settings.test.tsx`.)"
+      - "If a save of one of these switches fails, then the error text shall still
+        name the setting by its `title`. (Test:
+        `src/renderer/views/Settings.test.tsx` with a rejected save.)"
+      - "If a spec under `e2e/` finds one of these switches by its old label text,
+        then the task shall change that locator to the new label. (Check: `pnpm
+        run test:e2e`.)"
+      - "The Run button in `src/renderer/plugins/runTarget.tsx` shall get its
+        style only from `stylex.props(controlStyles.primary,
+        controlStyles.focusRing)`, with no `dialogStyles.button`, and the Cancel
+        and Close buttons of the dialog shall keep their current styles. (Check:
+        diff of `src/renderer/plugins/runTarget.tsx`.)"
+      - "In Chromium, the computed `border-top-width`, `border-top-style`,
+        `border-top-color` and `border-radius` of the action dialog's Run button
+        shall equal those of a button styled with `controlStyles.primary` and
+        `controlStyles.focusRing` alone, in the light and the dark theme. (Test:
+        new `src/renderer/components/dialogRunButton.layout.test.tsx`, with the
+        theme set through `test/layout/emulateTheme.ts`.)"
+      - "While the dialog form is not ready or a run request is in flight, the Run
+        button shall stay disabled. (Test: the existing cases in
+        `test/unit/pluginActions.test.tsx` pass.)"
+      - "The `test/unit/tokens.contrast.test.ts` test shall check, in the dark
+        theme, the `fg` that `UPSTREAM_COLORS.upToDate` in
+        `src/renderer/repo/upstreamColors.ts` resolves to against its `bg`
+        composited over the token that the repo card uses as its background, at
+        4.5:1 or more. (Test: `test/unit/tokens.contrast.test.ts`.)"
+      - "Each value that the task changes in `src/renderer/styles/tokens.css`
+        shall refer to an existing palette step and shall be no new colour
+        literal. (Check: `pnpm run lint:styles` and `pnpm run lint:vars`.)"
+      - "The light-theme tone tokens shall keep their values. (Test:
+        `test/unit/tokens.themes.test.ts` passes unchanged.)"
+      - "The `pnpm test` and `pnpm run test:e2e` scripts shall pass. (Check: the
+        delivery checks.)"
+    outOfScope:
+      - The task shall not change the Settings section headings, help lines or
+        plugin settings fields in
+        `src/renderer/views/settings/PluginSettingsSections.tsx`.
+      - The task shall not add a `Button` component or change any button other
+        than Run, because ADR-0071 clause 1 adds no `Button` and R-201 is
+        deferred.
+      - The task shall not change the `repo.card` slot buttons or the Update
+        button (ADR-0071 clause 11, R-189).
+      - The task shall not change the chip's text, its shape or the upstream tone
+        map in `src/renderer/styles/upstreamTone.ts`.
+      - The task shall not check the contrast of every view. RD-220 does that.
+      - The task shall not change the open Settings plugin row. RD-210 does that.
+      - The task shall not add the Settings `PageHeader` or `SectionHeading`.
+        RD-209 does that.
+    risk: low
+    estimate: S
+  - id: RD-219
+    status: todo
+    title: Add the e2e text contrast helper and a spec that shows it fails on low
+      contrast
+    description: Add `e2e/fixtures/contrast.ts` with `MIN_TEXT_CONTRAST` and
+      `expectTextContrast`. This is the test harness that the visual spec of
+      RD-220 uses. The helper runs in the page and checks every visible text node
+      and SVG `text` element against the background that it composites from the
+      ancestor backgrounds. The task trusts `launchPluginJobsApp` in
+      `e2e/fixtures/pluginJobsFixture.ts` to start the built app offline.
+    requirementIds:
+      - R-195
+    adrRefs:
+      - ADR-0073
+      - ADR-0061
+    dependsOn: []
+    acceptanceCriteria:
+      - "The module `e2e/fixtures/contrast.ts` shall export `MIN_TEXT_CONTRAST`
+        with the value `4.5` and `expectTextContrast(page: Page): Promise<void>`.
+        (Check: `pnpm run typecheck`.)"
+      - "The `expectTextContrast` helper shall compute the WCAG 2.x contrast ratio
+        between an element's computed `color`, or `fill` for SVG `text`, and the
+        background that it gets by compositing each ancestor's `background-color`,
+        alpha included, from the element up to the root. (Test: new
+        `e2e/contrastCheck.spec.ts` replaces the `document.body` content of the
+        app launched with `launchPluginJobsApp` with a sample that has `rgba`
+        backgrounds over a known root colour, and the reported ratio equals the
+        expected ratio to two decimals.)"
+      - "When the page holds a visible HTML text element with a ratio under
+        `MIN_TEXT_CONTRAST`, the `expectTextContrast` helper shall reject with a
+        message that holds the element's text and its ratio to two decimals.
+        (Test: `e2e/contrastCheck.spec.ts` with a `#777` on `#888` sample.)"
+      - "When the page holds a visible SVG `text` element with a ratio under
+        `MIN_TEXT_CONTRAST`, the `expectTextContrast` helper shall reject with a
+        message that holds that text and its ratio. (Test:
+        `e2e/contrastCheck.spec.ts`.)"
+      - "If a low-contrast element has `display: none`, `visibility: hidden` or
+        zero size, or sits inside such an ancestor, then the `expectTextContrast`
+        helper shall not report it. (Test: `e2e/contrastCheck.spec.ts`, one sample
+        for each case.)"
+      - "When `document.body` holds only a `#000` on `#fff` text sample, the
+        `expectTextContrast` helper shall resolve. (Test:
+        `e2e/contrastCheck.spec.ts`.)"
+      - "The `pnpm run lint:e2e` script shall pass on `e2e/contrastCheck.spec.ts`
+        and `e2e/fixtures/contrast.ts` with no exemption, and neither file shall
+        use a fixed wait. (Check: `pnpm test`.)"
+    outOfScope:
+      - The task shall not create `e2e/visual.spec.ts`. RD-220 does that.
+      - The task shall not change any token or app colour. RD-218 does the chip
+        fix.
+      - The task shall not check non-text contrast such as borders or icons,
+        because R-195 covers text only.
+      - The task shall not change `scripts/check-e2e-safety.mts`.
+    risk: low
+    estimate: S
+  - id: RD-220
+    status: todo
+    title: "Add e2e/visual.spec.ts: open each main view in both themes by clicks,
+      check contrast and compare macOS baselines"
+    description: Add `e2e/visual.spec.ts`. It starts the built app offline with only
+      the example plugin enabled, sets the window to `VISUAL_WINDOW_SIZE`, and
+      opens six views in the Light and Dark themes by page clicks. On each view,
+      it waits only on page conditions, runs `expectTextContrast` and, on darwin
+      only, calls `toHaveScreenshot`. Add the `test:e2e:update-visual` script,
+      document it in `README.md`, and commit the macOS baselines, recorded after
+      the layout tasks so that they show the final views.
+    requirementIds:
+      - R-195
+      - R-196
+      - R-197
+    adrRefs:
+      - ADR-0073
+      - ADR-0035
+      - ADR-0061
+    dependsOn:
+      - RD-219
+      - RD-218
+      - RD-206
+      - RD-208
+      - RD-210
+      - RD-212
+      - RD-213
+      - RD-216
+      - RD-217
+    acceptanceCriteria:
+      - "The spec `e2e/visual.spec.ts` shall declare `VISUAL_WINDOW_SIZE` as `{
+        width: number, height: number }` and set the app window to that size once
+        before the first view. (Test: the spec asserts that `window.innerWidth`
+        and `window.innerHeight` equal the constant.)"
+      - "The spec shall build its fixture repos only with
+        `e2e/fixtures/buildFixtures.ts`, block the network as
+        `e2e/readonly-offline.spec.ts` does, and enable only the plugin under
+        `protocol/examples/example-plugin/`. (Test: the spec asserts that the
+        Settings plugin list shows exactly one plugin. Check: the spec diff names
+        no `flow-engine` or `dev-env` path.)"
+      - "The spec shall set the theme to Light and then to Dark only with a click
+        on the Light or Dark card of the Settings theme picker, and shall not call
+        `emulateMedia` or write the settings file. (Check: diff of
+        `e2e/visual.spec.ts`.)"
+      - "For each theme, the spec shall reach the Repos list, the repo page, a
+        plugin page of the example plugin, the job page, the Jobs view and
+        Settings only by clicks and key presses that start on the Repos list, with
+        no `page.goto`, no IPC from `evaluate` and no write to an app state file.
+        (Check: diff of `e2e/visual.spec.ts`.)"
+      - "The job page shall show an example plugin sample job that the spec starts
+        by a click on the example plugin's action button, with progress driven
+        only by the example plugin's time scale or state file. (Check: `pnpm run
+        lint:e2e`.)"
+      - "Before each check, the spec shall wait for `document.fonts.ready`, for
+        every Mermaid block on the view to hold an `svg`, and for no element with
+        a `data-testid` from `src/renderer/components/skeletons/` to be visible,
+        and shall use no fixed wait. (Check: `pnpm run lint:e2e` passes the spec
+        with no exemption.)"
+      - "On each of the six views in each theme, the spec shall call
+        `expectTextContrast(page)`, and the test shall fail when the call rejects.
+        (Test: `pnpm run test:e2e` runs `e2e/visual.spec.ts`.)"
+      - "The spec shall declare `MAX_DIFF_PIXEL_RATIO` with a value of at most
+        `0.01`, and each `toHaveScreenshot` call shall pass it as
+        `maxDiffPixelRatio` with `animations: 'disabled'` and `caret: 'hide'`.
+        (Test: the spec asserts `MAX_DIFF_PIXEL_RATIO <= 0.01`.)"
+      - "While `process.platform` is `darwin`, the spec shall call
+        `toHaveScreenshot` once for each view and theme, with a name that holds
+        the view and the theme. (Check: diff of `e2e/visual.spec.ts`.)"
+      - "While `process.platform` is not `darwin`, the spec shall skip only the
+        `toHaveScreenshot` calls and still run every contrast check. (Check: diff
+        of `e2e/visual.spec.ts`.)"
+      - "The 12 darwin baseline PNG files shall be committed under the spec's
+        Playwright snapshot folder, recorded with `E2E_HIDDEN_WINDOW` unset.
+        (Check: `git diff --stat` lists 12 PNG files.)"
+      - "The `package.json` file shall define `test:e2e:update-visual` as `pnpm
+        run build && playwright test -c e2e/playwright.config.ts
+        e2e/visual.spec.ts --update-snapshots`. (Check: `package.json` diff.)"
+      - "The `README.md` file shall have a section that documents `pnpm run
+        test:e2e:update-visual` as the only way to update the baselines. The
+        section shall state that baselines exist only for macOS, that they are
+        reviewed as an image diff in the same change, and that `test:e2e:headed`
+        never records them. (Check: `README.md` diff.)"
+      - "If a view's screenshot differs from its baseline by more than
+        `MAX_DIFF_PIXEL_RATIO` on darwin, then the `pnpm run test:e2e` script
+        shall fail. (Check: Playwright `toHaveScreenshot` behaviour with the
+        committed baselines.)"
+      - "The `pnpm run test:e2e` script shall pass with `e2e/visual.spec.ts` in
+        the default hidden-window mode. (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not add baselines for Linux or Windows (owner answer 5,
+        option A).
+      - The task shall not add fixed waits or a fixed-wait exemption to
+        `scripts/check-e2e-safety.mts` (owner answer 4, option B).
+      - The task shall not fix layout or colour defects. If a view fails contrast,
+        the task shall stop and name the failing text in its report. The chip fix
+        is RD-218.
+      - The task shall not change `E2E_HIDDEN_WINDOW`, the defaults in
+        `e2e/playwright.config.ts` or `e2e/listScreenshots.spec.ts`.
+      - The task shall not fold and unfold the collapsed list group. RD-216 does
+        that.
+      - The task shall not change the Mermaid colour work of RD-202 or the Mermaid
+        box of RD-213.
+      - The task shall not add the view PageHeaders. RD-207, RD-208 and RD-209 do
+        that.
+    risk: medium
+    estimate: M

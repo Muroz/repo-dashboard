@@ -8,6 +8,8 @@ relations:
     clauses: [5]
   - kind: related-to
     adr: ADR-0045
+  - kind: related-to
+    adr: ADR-0072
 ---
 
 # Group order and folded sections live in the settings file, and only the newest group change can be undone, from a main-process snapshot for 10 seconds

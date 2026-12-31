@@ -37,6 +37,12 @@ relations:
   - kind: amended-by
     adr: ADR-0068
     clauses: [1]
+  - kind: related-to
+    adr: ADR-0070
+  - kind: related-to
+    adr: ADR-0071
+  - kind: related-to
+    adr: ADR-0072
 ---
 
 # Plugins return data that the app draws as fixed primitives with its own components, as plain text except a restricted Markdown and strict Mermaid document

@@ -8,6 +8,8 @@ relations:
     clauses: [4]
   - kind: related-to
     adr: ADR-0025
+  - kind: related-to
+    adr: ADR-0073
 ---
 
 # Theme preview swatches read fixed --theme-preview-* tokens that hold the same value in both themes

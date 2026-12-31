@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-30
 applies-to: [src/main/plugins/runner.ts, protocol/SPEC.md, protocol/plugin-check, test/unit/pluginRunner.test.ts, test/unit/pluginCheck.test.ts]
 relations:

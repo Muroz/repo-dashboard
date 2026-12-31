@@ -24,6 +24,8 @@ relations:
   - kind: related-to
     adr: ADR-0066
     clauses: [3]
+  - kind: related-to
+    adr: ADR-0071
 ---
 
 # Decision, progress and thread render as fixed app components, a version 1 card action may run a declared action, and a waiting decision always wins the repo.card slot

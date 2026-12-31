@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-30
 applies-to: [protocol/**, src/renderer/plugins/**, e2e/pluginPageInput.spec.ts, test/unit/pluginList.test.tsx]
 relations:

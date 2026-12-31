@@ -16,6 +16,8 @@ relations:
   - kind: related-to
     adr: ADR-0068
     clauses: [8]
+  - kind: related-to
+    adr: ADR-0071
 ---
 
 # The repo.card slot shows waiting, then recently failed, then running jobs, then a plugin badge with up to two buttons, and every action opens one combined dialog and then the job page

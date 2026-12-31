@@ -31,6 +31,10 @@ relations:
   - kind: related-to
     adr: ADR-0068
     clauses: [7]
+  - kind: related-to
+    adr: ADR-0070
+  - kind: related-to
+    adr: ADR-0073
 ---
 
 # Every style value comes from semantic tokens in one file, and the theme is picked by nativeTheme.themeSource from a stored Light, Dark or System setting

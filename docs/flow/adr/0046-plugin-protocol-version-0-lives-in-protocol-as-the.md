@@ -10,6 +10,8 @@ relations:
   - kind: amended-by
     adr: ADR-0055
     clauses: [1, 2, 7, 9]
+  - kind: related-to
+    adr: ADR-0073
 ---
 
 # Plugin protocol version 0 lives in protocol/ as the only source of its schemas, and the app and plugin-check validate with the same files

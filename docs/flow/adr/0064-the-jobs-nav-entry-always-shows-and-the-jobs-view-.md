@@ -17,6 +17,8 @@ relations:
   - kind: related-to
     adr: ADR-0069
     clauses: [6, 7]
+  - kind: related-to
+    adr: ADR-0071
 ---
 
 # The Jobs nav entry always shows, and the Jobs view, the job page and the repo page are app-owned views navigated by breadcrumb

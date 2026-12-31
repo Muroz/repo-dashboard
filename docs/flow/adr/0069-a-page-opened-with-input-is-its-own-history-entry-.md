@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-30
 applies-to: [src/renderer/plugins/**, src/renderer/views/RepoPage.tsx, src/main/plugins/pageInputCache.ts, test/unit/pluginPage.test.tsx, test/unit/pageTitle.test.ts, test/unit/pageInputCache.test.ts]
 relations:
