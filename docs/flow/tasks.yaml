@@ -11141,3 +11141,51 @@ tasks:
       - The task shall not change what main checks before it spawns a plugin.
     risk: low
     estimate: S
+  - id: RD-202
+    status: ready
+    title: Give Mermaid diagrams their token colours as SVG attributes
+    description: "The app's Content-Security-Policy, `style-src 'self'`, blocks the
+      `<style>` element that Mermaid puts inside each SVG, and that element holds
+      every colour of the diagram. The SVG then draws its text and shapes in the
+      default black, so in dark mode the text cannot be seen on the dark
+      background. Keep the policy as it is. After Mermaid draws, set the colours
+      that `MERMAID_THEME_TOKENS` reads as `fill` and `stroke` presentation
+      attributes on the SVG's text, node shapes, edges, arrow heads, labels and
+      cluster boxes, which the policy does not block."
+    requirementIds: []
+    adrRefs:
+      - ADR-0049
+      - ADR-0025
+      - ADR-0017
+    dependsOn: []
+    acceptanceCriteria:
+      - "`src/renderer/plugins/MermaidBlock.tsx` shall set a `fill` attribute on
+        each SVG `text` and `tspan` element to the value of `--color-text`, and
+        on each node shape to the value of `--color-surface-raised`. (Test:
+        `src/renderer/plugins/MermaidBlock.test.tsx`, with the token values that
+        the dark theme gives.)"
+      - "The block shall set a `stroke` attribute on each node shape to the value
+        of `--color-border-strong`, and on each edge path to the value of
+        `--color-text-muted`, and a `fill` attribute on each arrow head marker to
+        the value of `--color-text-muted`. (Test: the same file.)"
+      - "The block shall set colours only through presentation attributes. It
+        shall not add a `style` attribute, a `<style>` element, a `class`
+        that a stylesheet must define, or a change to the
+        Content-Security-Policy in `src/renderer/index.html`. (Test: the same
+        file asserts no `style` attribute and no `<style>` element in the
+        inserted SVG. Check: `git diff` shows no change to the policy.)"
+      - "When a Mermaid diagram draws in dark mode, the text colour that the
+        browser computes for each label shall be the value of `--color-text`.
+        (Test: an e2e case in `e2e/theme.spec.ts` or a new
+        `e2e/mermaidTheme.spec.ts`, with the example plugin's walkthrough
+        document and `page.emulateMedia({ colorScheme: 'dark' })`.)"
+      - "The block shall keep `securityLevel: 'strict'`, `htmlLabels: false` and
+        the list of locked config keys as they are (ADR-0049 clauses 2 and 16).
+        (Test: the existing MermaidBlock tests pass unchanged.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change the colours of the design tokens.
+      - The task shall not loosen the Content-Security-Policy.
+    risk: medium
+    estimate: S
