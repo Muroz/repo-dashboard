@@ -730,13 +730,13 @@ describe('App page action wiring', () => {
         { plugin: INPUT_PLUGIN, openLink },
       );
       await click(pageNav().getByRole('button', { name: 'Board' }));
-      expect(screen.getByRole('heading', { level: 1, name: 'Board doc' })).toBeTruthy();
+      expect(screen.getByRole('heading', { level: 2, name: 'Board doc' })).toBeTruthy();
       await click(screen.getByRole('link', { name: 'Board doc link' }));
       expect(openLink.mock.calls).toEqual([['https://example.com/9']]);
 
       await click(screen.getByRole('button', { name: 'Bug row' }));
       const inputPage = screen.getByRole('region', { name: 'Bug walkthrough' });
-      expect(within(inputPage).getByRole('heading', { level: 1 }).textContent).toBe('Bug walkthrough');
+      expect(within(inputPage).getByRole('heading', { level: 2 }).textContent).toBe('Bug walkthrough');
       await click(within(inputPage).getByRole('link', { name: 'Bug walkthrough link' }));
       expect(openLink.mock.calls).toEqual([['https://example.com/9'], ['https://example.com/15']]);
     });
@@ -754,7 +754,7 @@ describe('App page action wiring', () => {
         }),
       );
       await click(within(screen.getByTestId('plugin-card-slot')).getByRole('button', { name: 'Open detail' }));
-      expect(screen.getByRole('heading', { level: 1, name: 'Detail doc' })).toBeTruthy();
+      expect(screen.getByRole('heading', { level: 2, name: 'Detail doc' })).toBeTruthy();
       await click(screen.getByRole('link', { name: 'Detail doc link' }));
       expect(openLink.mock.calls).toEqual([['https://example.com/10']]);
     });

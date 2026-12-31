@@ -579,7 +579,7 @@ describe('PluginView', () => {
       const { container } = render(<PluginView primitives={[badge, doc, table]} openLink={vi.fn()} />);
       expect(screen.getByRole('heading', { level: 4 }).textContent).toBe('About <b>it</b>');
       expect(container.querySelector('b')).toBeNull();
-      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Heading');
+      expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Heading');
       expect(screen.getByText('Healthy')).toBeTruthy();
       expect(screen.getByText('cell')).toBeTruthy();
       expect(screen.queryByRole('group', { name: schemaTitle })).toBeNull();

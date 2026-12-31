@@ -87,7 +87,7 @@ describe('DocumentView', () => {
     ].join('\n');
     const { container } = render(<DocumentView markdown={markdown} openLink={opened()} />);
 
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Title');
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Title');
     expect(screen.getByRole('heading', { level: 6 }).textContent).toBe('Small');
     expect(container.querySelector('strong')!.textContent).toBe('bold');
     expect(container.querySelector('em')!.textContent).toBe('italic');
@@ -126,7 +126,7 @@ describe('DocumentView on plugin pages', () => {
   async function documentMarkup(page: ReactElement): Promise<string> {
     render(page);
     await act(async () => {});
-    const heading = await screen.findByRole('heading', { level: 1, name: 'Task t-1' });
+    const heading = await screen.findByRole('heading', { level: 2, name: 'Task t-1' });
     const markup = heading.parentElement!.innerHTML;
     cleanup();
     return markup;
@@ -165,7 +165,7 @@ describe('DocumentView on plugin pages', () => {
     // The markup is the walkthrough itself: its heading, a paragraph and the list of steps.
     const shown = document.createElement('div');
     shown.innerHTML = withInput;
-    expect([...shown.children].map((child) => child.tagName)).toEqual(['H1', 'P', 'UL']);
+    expect([...shown.children].map((child) => child.tagName)).toEqual(['H2', 'P', 'UL']);
     expect(shown.querySelector('li')?.textContent).toBe('Reproduce the bug with a new test account');
   });
 });

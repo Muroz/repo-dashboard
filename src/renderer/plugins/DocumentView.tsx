@@ -36,10 +36,21 @@ const styles = stylex.create({
     lineHeight: 'var(--line-height-tight)',
     margin: 0,
   },
-  h1: { fontSize: 'var(--font-size-2xl)' },
-  h2: { fontSize: 'var(--font-size-xl)' },
-  h3: { fontSize: 'var(--font-size-lg)' },
-  h4: { fontSize: 'var(--font-size-md)' },
+  // Keyed by Markdown level, not by the element each level renders as. The
+  // ramp has no doc-h5 or doc-h6 token, so H5 and H6 share the H4 size
+  // (ADR-0070 clauses 7 and 9).
+  h1: { fontSize: 'var(--font-size-doc-h1)' },
+  h2: { fontSize: 'var(--font-size-doc-h2)' },
+  h3: { fontSize: 'var(--font-size-doc-h3)' },
+  h4: { fontSize: 'var(--font-size-doc-h4)' },
+  h5: { fontSize: 'var(--font-size-doc-h4)' },
+  h6: { fontSize: 'var(--font-size-doc-h4)' },
+  // Running text only. Code blocks, tables and Mermaid diagrams keep the
+  // document's full width (ADR-0070 clause 8).
+  measure: {
+    lineHeight: 'var(--line-height-document)',
+    maxWidth: 'var(--measure-document)',
+  },
   paragraph: { margin: 0 },
   list: {
     display: 'flex',
@@ -95,8 +106,21 @@ const styles = stylex.create({
   },
 });
 
-const HEADING_STYLES = [styles.h1, styles.h2, styles.h3, styles.h4, styles.h4, styles.h4] as const;
-const HEADING_TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
+/**
+ * The element each Markdown heading level renders as. Every level sits one
+ * element deeper, so a plugin's H1 never competes with the page's own title,
+ * and H5 and H6 both render as `h6` (ADR-0070 clause 7).
+ */
+export const DOC_HEADING_LEVELS = { 1: 'h2', 2: 'h3', 3: 'h4', 4: 'h5', 5: 'h6', 6: 'h6' } as const;
+
+const HEADING_STYLES = {
+  1: styles.h1,
+  2: styles.h2,
+  3: styles.h3,
+  4: styles.h4,
+  5: styles.h5,
+  6: styles.h6,
+} as const;
 
 function Inlines({ content, openLink }: { content: readonly DocumentInline[]; openLink: OpenLink }): ReactNode {
   return content.map((part, index) => {
@@ -145,23 +169,23 @@ function Blocks({ blocks, openLink }: { blocks: readonly DocumentBlock[]; openLi
 function Block({ block, openLink }: { block: DocumentBlock; openLink: OpenLink }) {
   switch (block.type) {
     case 'heading': {
-      const Tag = HEADING_TAGS[block.level - 1]!;
+      const Tag = DOC_HEADING_LEVELS[block.level];
       return (
-        <Tag {...stylex.props(styles.heading, HEADING_STYLES[block.level - 1])}>
+        <Tag {...stylex.props(styles.heading, HEADING_STYLES[block.level])}>
           <Inlines content={block.content} openLink={openLink} />
         </Tag>
       );
     }
     case 'paragraph':
       return (
-        <p {...stylex.props(styles.paragraph)}>
+        <p {...stylex.props(styles.paragraph, styles.measure)}>
           <Inlines content={block.content} openLink={openLink} />
         </p>
       );
     case 'list': {
       const Tag = block.ordered ? 'ol' : 'ul';
       return (
-        <Tag {...stylex.props(styles.list)}>
+        <Tag {...stylex.props(styles.list, styles.measure)}>
           {block.items.map((item, index) => (
             <li key={index}>
               <div {...stylex.props(styles.stack)}>
@@ -205,7 +229,7 @@ function Block({ block, openLink }: { block: DocumentBlock; openLink: OpenLink }
       );
     case 'quote':
       return (
-        <blockquote {...stylex.props(styles.quote, styles.stack)}>
+        <blockquote {...stylex.props(styles.quote, styles.stack, styles.measure)}>
           <Blocks blocks={block.blocks} openLink={openLink} />
         </blockquote>
       );
