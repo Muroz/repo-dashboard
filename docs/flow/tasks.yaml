@@ -11645,7 +11645,7 @@ tasks:
     risk: medium
     estimate: S
   - id: RD-209
-    status: todo
+    status: done
     title: Give Settings a PageHeader and draw its section titles with SectionHeading
     description: Add one `PageHeader` with the title `Settings` as the first child
       of `src/renderer/views/Settings.tsx`. Draw every Settings section title with

@@ -6,4 +6,6 @@
   font-weight: var(--font-weight-section-heading);
   line-height: var(--line-height-tight);
   margin: 0;
+  /* A plugin may send a long title with no spaces. */
+  overflow-wrap: anywhere;
 }

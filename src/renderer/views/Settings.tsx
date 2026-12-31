@@ -11,6 +11,8 @@ import type { ListEditResult, ScanSettings, SettingsApi, Theme } from '../../sha
 import { controlStyles } from '../components/controlStyles';
 import { FetchHelpLink } from '../components/FetchHelpLink';
 import { GroupsEditor } from '../components/GroupsEditor';
+import { PageHeader } from '../components/patterns/PageHeader';
+import { SectionHeading } from '../components/patterns/SectionHeading';
 import { ThemePicker } from '../components/ThemePicker';
 import type { GroupsState } from '../hooks/useGroups';
 import { PluginSettingsSections } from './settings/PluginSettingsSections';
@@ -21,18 +23,13 @@ const styles = stylex.create({
     color: 'var(--color-text)',
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-7)',
+    // The space between sections (ADR-0070 clause 4).
+    gap: 'var(--space-section)',
   },
   section: {
     display: 'flex',
     flexDirection: 'column',
     gap: 'var(--space-4)',
-  },
-  heading: {
-    fontSize: 'var(--font-size-lg)',
-    fontWeight: 'var(--font-weight-semibold)',
-    lineHeight: 'var(--line-height-tight)',
-    margin: 0,
   },
   help: {
     color: 'var(--color-text-muted)',
@@ -256,9 +253,7 @@ function SettingSwitch({ id, title, help, on, save, onSaved, children }: Setting
 
   return (
     <section aria-labelledby={id} {...stylex.props(styles.section)}>
-      <h2 id={id} {...stylex.props(styles.heading)}>
-        {title}
-      </h2>
+      <SectionHeading id={id}>{title}</SectionHeading>
       <label {...stylex.props(styles.form)}>
         <input
           type="checkbox"
@@ -320,9 +315,7 @@ function ThemeSetting({ theme, save, onSaved }: ThemeSettingProps) {
 
   return (
     <section aria-labelledby="settings-theme" {...stylex.props(styles.section)}>
-      <h2 id="settings-theme" {...stylex.props(styles.heading)}>
-        Theme
-      </h2>
+      <SectionHeading id="settings-theme">Theme</SectionHeading>
       <ThemePicker value={theme} onChange={choose} />
       {error !== null && (
         <p role="alert" {...stylex.props(styles.error)}>
@@ -382,8 +375,20 @@ export function SettingsView({
     };
   }, [api, reloadKey]);
 
-  if (loadError) return <p role="alert" {...stylex.props(styles.error)}>Could not read settings.</p>;
-  if (settings === null) return <p {...stylex.props(styles.help)}>Loading settings…</p>;
+  if (loadError || settings === null) {
+    return (
+      <div {...stylex.props(styles.view)}>
+        <PageHeader title="Settings" />
+        {loadError ? (
+          <p role="alert" {...stylex.props(styles.error)}>
+            Could not read settings.
+          </p>
+        ) : (
+          <p {...stylex.props(styles.help)}>Loading settings…</p>
+        )}
+      </div>
+    );
+  }
 
   const setField = (field: keyof ScanSettings) => (list: string[]) =>
     setSettings((current) => (current === null ? current : { ...current, [field]: list }));
@@ -410,14 +415,13 @@ export function SettingsView({
 
   return (
     <div {...stylex.props(styles.view)}>
+      <PageHeader title="Settings" />
       <p {...stylex.props(styles.help)}>
         Changes apply from the next scan. Adding a root starts a scan; after other changes, use Refresh to scan now.
       </p>
 
       <section aria-labelledby="settings-roots" {...stylex.props(styles.section)}>
-        <h2 id="settings-roots" {...stylex.props(styles.heading)}>
-          Roots
-        </h2>
+        <SectionHeading id="settings-roots">Roots</SectionHeading>
         <p {...stylex.props(styles.help)}>The folders the app scans for git repos.</p>
         <ValueList
           label="Roots"
@@ -442,9 +446,7 @@ export function SettingsView({
       </section>
 
       <section aria-labelledby="settings-patterns" {...stylex.props(styles.section)}>
-        <h2 id="settings-patterns" {...stylex.props(styles.heading)}>
-          Ignore patterns
-        </h2>
+        <SectionHeading id="settings-patterns">Ignore patterns</SectionHeading>
         <p {...stylex.props(styles.help)}>
           Patterns are matched relative to each root. The scan never enters a matching folder, for example{' '}
           <code>**/archive</code> or <code>clients/*/old</code>.
@@ -470,9 +472,7 @@ export function SettingsView({
       </section>
 
       <section aria-labelledby="settings-skip" {...stylex.props(styles.section)}>
-        <h2 id="settings-skip" {...stylex.props(styles.heading)}>
-          Skip list
-        </h2>
+        <SectionHeading id="settings-skip">Skip list</SectionHeading>
         <p {...stylex.props(styles.help)}>
           Folder names the scan never enters, at any depth. It always skips <code>.git</code>.
         </p>
@@ -506,9 +506,7 @@ export function SettingsView({
       </section>
 
       <section aria-labelledby="settings-groups" {...stylex.props(styles.section)}>
-        <h2 id="settings-groups" {...stylex.props(styles.heading)}>
-          Groups
-        </h2>
+        <SectionHeading id="settings-groups">Groups</SectionHeading>
         <p {...stylex.props(styles.help)}>
           Each group is a section in the repo list. Deleting a group moves its repos to Ungrouped. Group changes need no
           scan.

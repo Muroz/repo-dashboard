@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The Jobs view, the repo page and the job page each open with one
+// Settings, the Jobs view, the repo page and the job page each open with one
 // PageHeader. The Jobs view and the repo page draw their section titles with
 // SectionHeading, and show EmptyState for an empty job list from jobList.ts
 // (ADR-0071 clauses 2, 4, 8 and 9).
@@ -14,6 +14,7 @@ import { createJobsStore, initialJobsState, jobsLoaded, JobsStoreProvider, type 
 import { initialPluginState, setContributions, type EnabledPlugin } from '../../src/renderer/store/pluginStore';
 import { JobsView } from '../../src/renderer/views/JobsView';
 import { REPO_NOT_SCANNED_MESSAGE, RepoPage } from '../../src/renderer/views/RepoPage';
+import { renderFixedSettings } from '../../src/renderer/views/settings/settingsTesting';
 
 afterEach(() => {
   cleanup();
@@ -63,7 +64,7 @@ const GROUPS: [JobGroupId, string][] = [
   ['finished', 'Finished'],
 ];
 
-/** The state that puts a record in each group. */
+/** One state, of those `groupOf` in jobList.ts maps to each group, that puts a record there. */
 const STATE_IN: Record<JobGroupId, PluginJobRecord['state']> = { waiting: 'waiting', running: 'running', finished: 'done' };
 
 const pageHeaders = () => document.querySelectorAll('.page-header');
@@ -82,6 +83,17 @@ function showJobsView(state: JobsState = initialJobsState, enabled: EnabledPlugi
     </JobsStoreProvider>,
   );
 }
+
+describe('the Settings view', () => {
+  it('renders exactly one PageHeader titled Settings as the first element child of its root', async () => {
+    const { container } = await renderFixedSettings();
+    const root = container.firstElementChild!;
+    expect(pageHeaders()).toHaveLength(1);
+    expect(root.firstElementChild).toBe(pageHeaders()[0]);
+    expect(within(root.firstElementChild as HTMLElement).getByRole('heading', { level: 1 }).textContent).toBe('Settings');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+});
 
 describe('the Jobs view', () => {
   it('renders exactly one PageHeader titled Jobs as the first element child of its root', () => {

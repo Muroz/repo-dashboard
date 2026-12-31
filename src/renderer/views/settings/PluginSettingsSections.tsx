@@ -9,6 +9,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useState } from 'react';
 import type { PluginSettingResult, PluginSettingsSection, SettingsApi } from '../../../shared/types';
+import { SectionHeading } from '../../components/patterns/SectionHeading';
 import { PluginField, type SaveField } from '../../plugins/PluginFields';
 
 const styles = stylex.create({
@@ -16,13 +17,6 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     gap: 'var(--space-4)',
-  },
-  heading: {
-    fontSize: 'var(--font-size-lg)',
-    fontWeight: 'var(--font-weight-semibold)',
-    lineHeight: 'var(--line-height-tight)',
-    margin: 0,
-    overflowWrap: 'anywhere',
   },
   error: {
     color: 'var(--color-status-error-fg)',
@@ -58,9 +52,7 @@ function PluginSection({ section, api }: { section: PluginSettingsSection; api: 
 
   return (
     <section aria-labelledby={headingId} {...stylex.props(styles.section)}>
-      <h2 id={headingId} {...stylex.props(styles.heading)}>
-        {section.title}
-      </h2>
+      <SectionHeading id={headingId}>{section.title}</SectionHeading>
       {section.fields.map((field) => (
         <PluginField
           key={field.id}

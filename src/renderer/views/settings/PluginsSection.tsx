@@ -13,6 +13,7 @@ import * as stylex from '@stylexjs/stylex';
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { PluginChangeResult, PluginRecord, PluginReview, PluginsApi, PluginSummary } from '../../../shared/types';
 import { controlStyles } from '../../components/controlStyles';
+import { SectionHeading } from '../../components/patterns/SectionHeading';
 import { FULL_RIGHTS_WARNING, PluginDetails } from '../../components/PluginDetails';
 import { PluginErrorCard, type FailedPluginRunResult } from '../../plugins/PluginErrorCard';
 import { PluginRow } from './PluginRow';
@@ -31,12 +32,6 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     gap: 'var(--space-4)',
-  },
-  heading: {
-    fontSize: 'var(--font-size-lg)',
-    fontWeight: 'var(--font-weight-semibold)',
-    lineHeight: 'var(--line-height-tight)',
-    margin: 0,
   },
   subheading: {
     fontSize: 'var(--font-size-md)',
@@ -484,9 +479,7 @@ export function PluginsSection({ api, onPluginsChanged, onPluginApproving, onPlu
 
   return (
     <section aria-labelledby="settings-plugins" {...stylex.props(styles.section)}>
-      <h2 id="settings-plugins" {...stylex.props(styles.heading)}>
-        Plugins
-      </h2>
+      <SectionHeading id="settings-plugins">Plugins</SectionHeading>
       <p {...stylex.props(styles.help)}>
         A plugin is a program you add here. It stays off until you review it and choose Enable.
       </p>

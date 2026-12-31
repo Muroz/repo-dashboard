@@ -256,15 +256,47 @@ describe('Settings view', () => {
     expect(items('Skip list')).toEqual(DEFAULTS);
   });
 
+  it('draws every section title as a SectionHeading that names its section', async () => {
+    const { api } = fakeApi();
+    api.getPluginSettingsSections.mockResolvedValue([
+      { pluginPath: FOLDER, title: 'Flows settings', fields: [], values: {} },
+    ]);
+    await renderView(api);
+    const titles = [
+      'Roots',
+      'Ignore patterns',
+      'Skip list',
+      'Groups',
+      'Fetch on refresh',
+      'Allow fast-forward',
+      'Show issue and pull request counts',
+      'Theme',
+      'Plugins',
+      'Flows settings',
+    ];
+    const headings = screen.getAllByRole('heading', { level: 2 });
+    expect(headings.map((heading) => heading.textContent)).toEqual(titles);
+    for (const name of titles) {
+      const heading = screen.getByRole('heading', { level: 2, name });
+      expect(heading.classList.contains('section-heading')).toBe(true);
+      const region = section(name);
+      expect(region.tagName).toBe('SECTION');
+      expect(region.getAttribute('aria-labelledby')).toBe(heading.id);
+    }
+  });
+
   it('says it is loading until settings arrive, and reports a read failure', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { api } = fakeApi();
     let reject!: (reason: unknown) => void;
     api.getScanSettings.mockImplementationOnce(() => new Promise((_resolve, r) => (reject = r)));
-    renderSettings({ api });
+    const { container } = renderSettings({ api });
+    const header = () => container.firstElementChild!.firstElementChild!;
     expect(screen.getByText('Loading settings…')).toBeTruthy();
+    expect(within(header() as HTMLElement).getByRole('heading', { level: 1 }).textContent).toBe('Settings');
     await act(async () => reject(new Error('ipc down')));
     expect(screen.getByRole('alert').textContent).toBe('Could not read settings.');
+    expect(within(header() as HTMLElement).getByRole('heading', { level: 1 }).textContent).toBe('Settings');
     error.mockRestore();
   });
 
