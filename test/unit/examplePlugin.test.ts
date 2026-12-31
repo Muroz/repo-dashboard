@@ -315,12 +315,14 @@ describe('example plugin task page', () => {
     expect(fence![0]).toContain('activate');
   });
 
-  it('walks through t-1 with its fixed summary and steps', () => {
+  it('walks through t-1 with its fixed summary, files paragraph and steps', () => {
     expect(firstMarkdown(status(taskView(), '--input', '{"task":"t-1"}'))).toBe(
       [
         '# Task t-1',
         '',
         'Fix the login bug. Users who change their password can still sign in with the old one.',
+        '',
+        'Files: `src/main/__tests__/`, src/renderer/__tests__/ and snake_case_name.',
         '',
         '- Reproduce the bug with a new test account',
         '- Find where the session keeps the old password hash',

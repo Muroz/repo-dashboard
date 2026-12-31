@@ -96,13 +96,16 @@ function baseName(path) {
  * The fixed tasks that the `nav` view lists and the `task` view shows. Each
  * title, summary and step is plain text: no line breaks and no Markdown
  * markers. A task may also have `diagram`, Mermaid source that its
- * walkthrough shows after the steps.
+ * walkthrough shows after the steps, and `files`, a Markdown paragraph that
+ * follows the summary. The `t-1` paragraph mixes inline code with bare paths
+ * and names that hold `_` and `__`, which the app must show as plain text.
  */
 const TASKS = [
   {
     id: 't-1',
     title: 'Fix the login bug',
     summary: 'Users who change their password can still sign in with the old one.',
+    files: 'Files: `src/main/__tests__/`, src/renderer/__tests__/ and snake_case_name.',
     steps: [
       'Reproduce the bug with a new test account',
       'Find where the session keeps the old password hash',
@@ -143,8 +146,9 @@ const TASKS = [
 
 /**
  * The `task` view's walkthrough Markdown for `input`. A known task id gives
- * its heading, summary, a list of steps and, when the task has one, a mermaid
- * fence with its diagram. An unknown id gives a paragraph
+ * its heading, summary, its files paragraph when it has one, a list of steps
+ * and, when the task has one, a mermaid fence with its diagram. An unknown id
+ * gives a paragraph
  * and no list. No `task` key gives a prompt to pick one.
  */
 function taskWalkthroughMarkdown(input) {
@@ -160,7 +164,8 @@ function taskWalkthroughMarkdown(input) {
   }
   const steps = known.steps.map((step) => `- ${step}`).join('\n');
   const diagram = known.diagram === undefined ? '' : `\n\`\`\`mermaid\n${known.diagram}\n\`\`\`\n`;
-  return `# Task ${known.id}\n\n${known.title}. ${known.summary}\n\n${steps}\n${diagram}`;
+  const files = known.files === undefined ? '' : `${known.files}\n\n`;
+  return `# Task ${known.id}\n\n${known.title}. ${known.summary}\n\n${files}${steps}\n${diagram}`;
 }
 
 const VIEWS = {

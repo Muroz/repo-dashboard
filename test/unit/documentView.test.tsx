@@ -112,6 +112,16 @@ describe('DocumentView', () => {
     expect(container.querySelector('p')!.textContent).toBe(html);
     expect(container.textContent).not.toContain('alt');
   });
+
+  it('draws paths and names that hold underscores as text, beside one inline code element', () => {
+    const { container } = render(
+      <DocumentView markdown="Files: `src/main/__tests__/`, src/renderer/__tests__/ and snake_case_name." openLink={opened()} />,
+    );
+    expect(container.querySelector('strong, em')).toBeNull();
+    const codes = [...container.querySelectorAll('code')];
+    expect(codes.map((element) => element.textContent)).toEqual(['src/main/__tests__/']);
+    expect(container.querySelector('p')!.textContent).toBe('Files: src/main/__tests__/, src/renderer/__tests__/ and snake_case_name.');
+  });
 });
 
 describe('DocumentView on plugin pages', () => {
@@ -162,10 +172,10 @@ describe('DocumentView on plugin pages', () => {
     );
 
     expect(withInput).toBe(withoutInput);
-    // The markup is the walkthrough itself: its heading, a paragraph and the list of steps.
+    // The markup is the walkthrough itself: its heading, the summary and files paragraphs and the list of steps.
     const shown = document.createElement('div');
     shown.innerHTML = withInput;
-    expect([...shown.children].map((child) => child.tagName)).toEqual(['H2', 'P', 'UL']);
+    expect([...shown.children].map((child) => child.tagName)).toEqual(['H2', 'P', 'P', 'UL']);
     expect(shown.querySelector('li')?.textContent).toBe('Reproduce the bug with a new test account');
   });
 });

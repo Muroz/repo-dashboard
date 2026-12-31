@@ -5,7 +5,9 @@
 // breadcrumb reads that page, then the task page's title. The `task` page
 // declares `inputs`, so the header shows no nav entry for it. Every step is a page
 // click with networking blocked. Cmd+[, the mouse back button and the back
-// swipe have emulated-event unit tests instead.
+// swipe have emulated-event unit tests instead. A second case checks that the
+// task page draws its files paragraph with unbroken inline code and no
+// emphasis from the underscores in paths and names.
 
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -88,6 +90,34 @@ test.describe('a plugin page opened with input', () => {
       await row.click();
       await expect(taskPage).toBeVisible({ timeout: TIMEOUT });
       await expectTaskBreadcrumb();
+
+      expect(networkUrls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+    expect(readNetLog(fixture)).toEqual([]);
+  });
+
+  test('keeps inline code on one line and draws underscores in paths and names as text', async () => {
+    const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home'));
+    try {
+      const pluginNav = page.getByRole('navigation', { name: 'Plugin pages' });
+      await pluginNav.getByRole('button', { name: OVERVIEW, exact: true }).click({ timeout: TIMEOUT });
+      const overview = page.getByRole('region', { name: OVERVIEW, exact: true });
+      await overview.getByRole('button', { name: new RegExp(`^${ROW_TITLE}`) }).click({ timeout: TIMEOUT });
+
+      const taskPage = page.getByRole('region', { name: TASK_TITLE, exact: true });
+      await expect(taskPage).toBeVisible({ timeout: TIMEOUT });
+      const code = taskPage.locator('code').filter({ hasText: /^src\/main\/__tests__\/$/ });
+      await expect(code).toHaveCount(1);
+      const layout = await code.evaluate((element) => ({
+        whiteSpace: getComputedStyle(element).whiteSpace,
+        rects: element.getClientRects().length,
+      }));
+      expect(layout).toEqual({ whiteSpace: 'nowrap', rects: 1 });
+      const paragraph = code.locator('xpath=parent::p');
+      await expect(paragraph).toHaveText('Files: src/main/__tests__/, src/renderer/__tests__/ and snake_case_name.');
+      await expect(paragraph.locator('strong, em')).toHaveCount(0);
 
       expect(networkUrls).toEqual([]);
     } finally {

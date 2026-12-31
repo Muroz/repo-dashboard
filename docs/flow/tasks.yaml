@@ -11842,7 +11842,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-212
-    status: todo
+    status: done
     title: Follow CommonMark for intraword underscores and keep inline code on one line
     description: "Change the underscore emphasis delimiters in the inline pattern of
       `src/renderer/plugins/documentBlocks.ts`, so `_` and `__` inside a word or a

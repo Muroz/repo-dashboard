@@ -174,3 +174,59 @@ describe('parseDocumentInlines', () => {
     expect(parseDocumentInlines('')).toEqual([]);
   });
 });
+
+describe('parseDocumentInlines: underscore emphasis rules', () => {
+  it.each([
+    'see src/main/__tests__/ now',
+    'snake_case_name',
+    'snake__case__name',
+    'src/renderer/__tests__/',
+    'a__b__c',
+    // An opener or a closer inside a word.
+    'x__y__ z',
+    'x __y__z',
+    'x _y_z',
+    'x_y_ z',
+    // Before or after a character outside the opener and closer sets.
+    'a-__b__-c',
+    'a /_b_/ c',
+    // Whitespace just inside a run, even behind more underscores.
+    '__ a __',
+    '__a __',
+    '__ a__',
+    '_ a _',
+    '_a _',
+    '_ a_',
+    '___ a ___',
+  ])('keeps %j as one text inline', (input) => {
+    expect(parseDocumentInlines(input)).toEqual([text(input)]);
+  });
+
+  it.each<[string, DocumentInline[]]>([
+    ['a __bold__ b', [text('a '), bold(text('bold')), text(' b')]],
+    ['(__bold__)', [text('('), bold(text('bold')), text(')')]],
+    ['__bold__.', [bold(text('bold')), text('.')]],
+    ['[__bold__]', [text('['), bold(text('bold')), text(']')]],
+    ["'__bold__', __bold__; __bold__: __bold__! __bold__?", [
+      text("'"), bold(text('bold')), text("', "), bold(text('bold')), text('; '), bold(text('bold')),
+      text(': '), bold(text('bold')), text('! '), bold(text('bold')), text('?'),
+    ]],
+    ['a _it_ b', [text('a '), italic(text('it')), text(' b')]],
+    ['"_it_"', [text('"'), italic(text('it')), text('"')]],
+    ['_it_', [italic(text('it'))]],
+    ['__a src/__tests__/ b__', [bold(text('a src/__tests__/ b'))]],
+    ['___it___', [bold(italic(text('it')))]],
+    ['_a_b_', [italic(text('a_b'))]],
+  ])('reads %j with its emphasis', (input, expected) => {
+    expect(parseDocumentInlines(input)).toEqual(expected);
+  });
+
+  it.each<[string, DocumentInline[]]>([
+    ['a **bold** b', [text('a '), bold(text('bold')), text(' b')]],
+    ['a *it* b', [text('a '), italic(text('it')), text(' b')]],
+    ['a `x__y__z` b', [text('a '), code('x__y__z'), text(' b')]],
+    ['a**b**c', [text('a'), bold(text('b')), text('c')]],
+  ])('reads %j as before', (input, expected) => {
+    expect(parseDocumentInlines(input)).toEqual(expected);
+  });
+});

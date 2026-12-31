@@ -132,6 +132,21 @@ describe('plugin-check on the example plugin', () => {
     expect(headings).toEqual(['# Choose a task', '# Unknown task']);
   });
 
+  it('puts the files paragraph for t-1 directly after its summary paragraph', () => {
+    const result = spawnSync(EXAMPLE, ['status', '--view', 'task', '--input', '{"task":"t-1"}'], {
+      encoding: 'utf8',
+      env: { ...process.env, EXAMPLE_PLUGIN_STATE_DIR: tempDir() },
+    });
+    expect(result.status).toBe(0);
+    const first = (JSON.parse(result.stdout) as { primitives: { type: string; markdown: string }[] }).primitives[0];
+    expect(first?.type).toBe('document');
+    const paragraphs = first!.markdown.split('\n\n');
+    expect(paragraphs.slice(1, 3)).toEqual([
+      'Fix the login bug. Users who change their password can still sign in with the old one.',
+      'Files: `src/main/__tests__/`, src/renderer/__tests__/ and snake_case_name.',
+    ]);
+  });
+
   it('exits 0 with --repo set to a path that does not exist', () => {
     const missing = join(tmpdir(), `no-such-folder-${process.pid}-${Date.now()}`, 'repo');
     expect(exampleCheck(['--repo', missing])).toMatchObject({ status: 0, stderr: '' });

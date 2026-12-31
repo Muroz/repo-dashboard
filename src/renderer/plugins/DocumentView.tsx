@@ -75,6 +75,7 @@ const styles = stylex.create({
     fontFamily: 'var(--font-family-mono)',
     fontSize: 'var(--font-size-sm)',
     paddingInline: 'var(--space-1)',
+    whiteSpace: 'nowrap',
   },
   bold: { fontWeight: 'var(--font-weight-semibold)' },
   link: {

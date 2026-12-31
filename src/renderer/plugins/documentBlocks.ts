@@ -37,10 +37,31 @@ const QUOTE = /^ {0,3}> ?/;
 const DELIMITER_CELL = /^:?-+:?$/;
 
 // A code span, an image, a link, bold or italic, whichever comes first. A link
-// label holds no brackets, so `[![alt](img)](url)` never becomes a link. A
-// single underscore inside a word, as in `id_ed25519`, is not italics.
-const INLINE =
-  /(`+)([\s\S]*?)\1|!\[[^\]]*\]\([^)]*\)|\[([^[\]]*)\]\(([^)]*)\)|\*\*(.+?)\*\*|__(.+?)__|\*(\S(?:.*?\S)?)\*|(?<![\p{L}\p{N}_])_(\S(?:.*?\S)?)_(?![\p{L}\p{N}_])/gu;
+// label holds no brackets, so `[![alt](img)](url)` never becomes a link.
+//
+// Like CommonMark, but stricter: `_` and `__` never open or close inside a word
+// or a path, so `snake_case` and `src/main/__tests__/` stay text. A run opens
+// only at the start, after whitespace or after `( [ " '`, and closes only at
+// the end, before whitespace or before `. , ; : ! ? ) ] " '`. Any other
+// punctuation next to a run, such as `-` or `/`, keeps it as text. Whitespace
+// just inside a run, even behind more underscores as in `__ a __`, keeps it as
+// text too. A run that finds no partner stays in the surrounding text. `*` and
+// `**` keep their own rules.
+const UNDERSCORE_OPEN = String.raw`(?<=^|[\s(\["'])`;
+const UNDERSCORE_CLOSE = String.raw`(?=$|[\s.,;:!?)\]"'])`;
+const UNDERSCORE_BODY = String.raw`(?!_*\s)(\S(?:.*?\S)?)(?<!\s_*)`;
+const INLINE = new RegExp(
+  [
+    String.raw`(\x60+)([\s\S]*?)\1`,
+    String.raw`!\[[^\]]*\]\([^)]*\)`,
+    String.raw`\[([^[\]]*)\]\(([^)]*)\)`,
+    String.raw`\*\*(.+?)\*\*`,
+    `${UNDERSCORE_OPEN}__${UNDERSCORE_BODY}__${UNDERSCORE_CLOSE}`,
+    String.raw`\*(\S(?:.*?\S)?)\*`,
+    `${UNDERSCORE_OPEN}_${UNDERSCORE_BODY}_${UNDERSCORE_CLOSE}`,
+  ].join('|'),
+  'gu',
+);
 
 function pushText(out: DocumentInline[], text: string): void {
   if (text === '') return;
