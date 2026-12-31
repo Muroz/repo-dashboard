@@ -2,7 +2,8 @@
 // card's Jobs control or an action that names a `repo.page` (ADR-0064 clauses
 // 6 and 8). It shows a `Repos › <name>` breadcrumb, the repo's name, `~`
 // path, branch and upstream state, and a row of tabs: one per enabled plugin
-// `repo.page` that applies to the repo, in plugin order, then Jobs.
+// `repo.page` that applies to the repo, in plugin order, then Jobs. A page
+// that declares `inputs` gets no tab: it opens only from a target.
 //
 // App passes the repo's entry from the scan store. Only the selected plugin
 // tab calls `openPage`, once each time it is shown, and main checks the
@@ -31,7 +32,13 @@ import type { PluginActionHandlers } from '../plugins/PluginActionRow';
 import { PluginErrorCard, type FailedPluginRunResult } from '../plugins/PluginErrorCard';
 import { PluginRepoPage } from '../plugins/PluginRepoPage';
 import { isPluginEnabled } from '../selectors/jobList';
-import { scanViewKey, type IncomingCardResult, type PluginState } from '../store/pluginStore';
+import {
+  pageDeclaresInputs,
+  scanViewKey,
+  type HeldContribution,
+  type IncomingCardResult,
+  type PluginState,
+} from '../store/pluginStore';
 
 type PageResult = PluginRunResult<PluginStatus>;
 
@@ -147,26 +154,50 @@ export function repoPageTabs(plugins: PluginState, realpath: string, keep: RepoP
   const tabs: PluginTab[] = [];
   for (const [pluginPath, contributions] of plugins.contributions) {
     if (!isPluginEnabled(plugins, pluginPath)) continue;
-    const hasCard = contributions.some((c) => c.kind === 'repo.card');
-    const refreshViews = new Set(
-      contributions.filter((c) => c.kind === 'repo.card' && c.statusOnRefresh !== false).map((c) => c.view),
-    );
-    const hasCardResult = [...plugins.results.values()].some(
-      (result) =>
-        result.pluginPath === pluginPath &&
-        result.repoRealpath === realpath &&
-        !(refreshViews.has(result.viewId) && skippedByFinishedScan(result, plugins.finishedScanId, plugins.finishedScanViews)),
-    );
+    const applies = pageAppliesTest(plugins, pluginPath, contributions, realpath);
     for (const c of contributions) {
-      if (c.kind !== 'repo.page') continue;
-      const applies = c.when === undefined || !hasCard || hasCardResult || isTab({ pluginPath, pageId: c.id }, keep);
-      if (applies) tabs.push({ pluginPath, pageId: c.id, label: c.title ?? c.id });
+      if (c.kind !== 'repo.page' || pageDeclaresInputs(c)) continue;
+      if (applies(c) || isTab({ pluginPath, pageId: c.id }, keep)) tabs.push({ pluginPath, pageId: c.id, label: c.title ?? c.id });
     }
   }
   return tabs;
 }
 
+/** The `repoPageTabs` guess at whether one of the plugin's pages applies to `realpath`, without the shown-tab exception. */
+function pageAppliesTest(
+  plugins: PluginState,
+  pluginPath: string,
+  contributions: readonly HeldContribution[],
+  realpath: string,
+): (page: HeldContribution) => boolean {
+  const hasCard = contributions.some((c) => c.kind === 'repo.card');
+  const refreshViews = new Set(contributions.filter((c) => c.kind === 'repo.card' && c.statusOnRefresh !== false).map((c) => c.view));
+  const hasCardResult = [...plugins.results.values()].some(
+    (result) =>
+      result.pluginPath === pluginPath &&
+      result.repoRealpath === realpath &&
+      !(refreshViews.has(result.viewId) && skippedByFinishedScan(result, plugins.finishedScanId, plugins.finishedScanViews)),
+  );
+  return (page) => page.when === undefined || !hasCard || hasCardResult;
+}
+
 const pluginTab = ({ pluginPath, pageId }: PluginTab): RepoPageTab => ({ kind: 'plugin', pluginPath, pageId });
+
+/**
+ * The page `wanted` names when it is a `repo.page` that declares `inputs` and
+ * applies to `realpath`. Such a page has no tab, but a target that gives none
+ * of its input still opens it here, and the plugin decides what to draw
+ * (ADR-0066 clause 7). The caller has already turned a disabled plugin's
+ * `wanted` into the first tab. Unlike a tab, the shown page gets no exception
+ * from the `when` rule, or the rule would never hide it.
+ */
+function inputsPageWithoutTab(plugins: PluginState, realpath: string, wanted: RepoPageTab): PluginTab | undefined {
+  if (wanted.kind !== 'plugin') return undefined;
+  const contributions = plugins.contributions.get(wanted.pluginPath) ?? [];
+  const page = contributions.find((c) => c.kind === 'repo.page' && c.id === wanted.pageId && pageDeclaresInputs(c));
+  if (page === undefined || !pageAppliesTest(plugins, wanted.pluginPath, contributions, realpath)(page)) return undefined;
+  return { pluginPath: wanted.pluginPath, pageId: page.id, label: page.title ?? page.id };
+}
 
 export interface RepoPageProps {
   realpath: string;
@@ -233,6 +264,7 @@ function ScannedRepo({
   });
   // -1 when the wanted page is not one of the repo's tabs.
   const selectedIndex = selected.kind === 'jobs' ? pluginTabs.length : pluginTabs.findIndex((t) => isTab(t, selected));
+  const untabbed = selectedIndex === -1 ? inputsPageWithoutTab(plugins, realpath, selected) : undefined;
 
   const labels = [...pluginTabs.map((t) => t.label), 'Jobs'];
   const tabId = (index: number) => `${baseId}-tab-${index}`;
@@ -261,10 +293,10 @@ function ScannedRepo({
     panel = (
       <JobListPage scope={{ repo: realpath }} repoName={entry.name} plugins={plugins} runAction={runAction} onOpenJob={onOpenJob} />
     );
-  } else if (selectedIndex === -1) {
+  } else if (selectedIndex === -1 && untabbed === undefined) {
     panel = <PluginErrorCard result={PAGE_NOT_ON_REPO} />;
   } else {
-    const shown = pluginTabs[selectedIndex]!;
+    const shown = untabbed ?? pluginTabs[selectedIndex]!;
     panel = (
       <PluginRepoPage
         // A new key for another page or visit, so its call and result start fresh.
@@ -335,7 +367,7 @@ function ScannedRepo({
         role="tabpanel"
         id={panelId}
         {...(selected.kind === 'plugin' && selectedIndex === -1
-          ? { 'aria-label': selected.pageId }
+          ? { 'aria-label': untabbed?.label ?? selected.pageId }
           : { 'aria-labelledby': tabId(selectedIndex) })}
       >
         {panel}

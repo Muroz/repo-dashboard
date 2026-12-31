@@ -2,7 +2,8 @@
 // opens with input, goes back through the breadcrumb and opens the row again
 // (ADR-0068 clause 11, ADR-0069 clauses 1 and 2). The Tasks list sits on
 // the plugin's `Example overview` nav page, which takes no repo, so the
-// breadcrumb reads that page, then the task page's title. Every step is a page
+// breadcrumb reads that page, then the task page's title. The `task` page
+// declares `inputs`, so the header shows no nav entry for it. Every step is a page
 // click with networking blocked. Cmd+[, the mouse back button and the back
 // swipe have emulated-event unit tests instead.
 
@@ -20,6 +21,8 @@ const ROW_TITLE = 'Fix the login bug';
 const ROW_ID = 't-1';
 // `pageTitle` takes the heading of the `task` view's document.
 const TASK_TITLE = `Task ${ROW_ID}`;
+// The `task` nav page's describe title. It declares `inputs`, so the header gives it no entry.
+const TASK_PAGE_TITLE = 'Example task';
 
 test.describe('a plugin page opened with input', () => {
   let base: string;
@@ -38,7 +41,13 @@ test.describe('a plugin page opened with input', () => {
   test('opens from a list row, returns through the breadcrumb and opens again with the same title', async () => {
     const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home'));
     try {
-      await page.getByRole('navigation', { name: 'Plugin pages' }).getByRole('button', { name: OVERVIEW, exact: true }).click({ timeout: TIMEOUT });
+      const pluginNav = page.getByRole('navigation', { name: 'Plugin pages' });
+      const expectNoTaskEntry = async () => {
+        await expect(pluginNav.getByRole('button')).toHaveText([OVERVIEW]);
+        await expect(pluginNav.getByRole('button', { name: TASK_PAGE_TITLE })).toHaveCount(0);
+      };
+      await pluginNav.getByRole('button', { name: OVERVIEW, exact: true }).click({ timeout: TIMEOUT });
+      await expectNoTaskEntry();
       const overview = page.getByRole('region', { name: OVERVIEW, exact: true });
       // A row with a target is one button holding its title and detail (ADR-0068 clause 3).
       const row = overview.getByRole('button', { name: new RegExp(`^${ROW_TITLE}`) });
@@ -57,6 +66,7 @@ test.describe('a plugin page opened with input', () => {
       };
       await expect(taskPage).toBeVisible({ timeout: TIMEOUT });
       await expectTaskBreadcrumb();
+      await expectNoTaskEntry();
       await expect(overview).toBeHidden();
       // The page has no in-page Back button. You go back with system back
       // navigation or the breadcrumb (ADR-0069 clause 1).

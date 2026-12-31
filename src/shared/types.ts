@@ -549,6 +549,8 @@ export interface PluginDescribe {
     /** `false` keeps the view out of launch and Refresh calls (ADR-0047 clause 14). */
     statusOnRefresh?: boolean;
     when?: { files: string[] };
+    /** The input keys a version 1 page declares (ADR-0066 clause 5). Hostile plugin data that the schema checked. */
+    inputs?: string[];
   }[];
   /** The schema requires it; test fixtures that never read it may leave it out. */
   settingsFields?: PluginSettingField[];

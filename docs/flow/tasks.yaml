@@ -11106,7 +11106,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-201
-    status: ready
+    status: done
     title: Show no tab and no nav entry for a page that declares inputs
     description: "A page that declares `inputs`, such as a plugin's page for one
       task, opens only from a row or button that gives its input. Today the repo

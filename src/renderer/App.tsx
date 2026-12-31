@@ -33,6 +33,7 @@ import { isPluginEnabled, selectWaitingCount } from './selectors/jobList';
 import { createJobsStore, JobsStoreProvider, type JobsStore } from './store/jobsStore';
 import {
   createPluginStore,
+  navEntries,
   navPages,
   type HeldContribution,
   type NavPage,
@@ -240,6 +241,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
   const pluginStore = useMemo(() => givenPlugins ?? createPluginStore(), [givenPlugins]);
   const pluginState = useSyncExternalStore(pluginStore.subscribe, pluginStore.getState);
   const pageEntries = useMemo(() => navPages(pluginState), [pluginState]);
+  const headerEntries = useMemo(() => navEntries(pluginState), [pluginState]);
   const jobsStore = useMemo(() => givenJobs ?? createJobsStore(api.jobs), [givenJobs, api]);
   useEffect(() => jobsStore.start(), [jobsStore]);
   const jobsState = useSyncExternalStore(jobsStore.subscribe, jobsStore.getState);
@@ -664,9 +666,9 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
         </nav>
         <LegendDialog />
         <RefreshButton scanning={state.scanning} onRefresh={() => api.startScan()} />
-        {pageEntries.length > 0 && (
+        {headerEntries.length > 0 && (
           <nav aria-label="Plugin pages" {...stylex.props(styles.pluginNav)}>
-            {pageEntries.map((entry) => {
+            {headerEntries.map((entry) => {
               const current = view === 'pluginPage' && isNavPage(entry, openNavPage);
               return (
                 <button

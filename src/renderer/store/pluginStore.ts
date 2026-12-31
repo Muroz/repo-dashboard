@@ -236,11 +236,27 @@ export function hasCardSlot(state: PluginState): boolean {
 /** A `nav.page` contribution with the path of the plugin that declares it. */
 export type NavPage = HeldContribution & { pluginPath: string };
 
-/** The `nav.page` contributions of enabled plugins, in plugin order. */
+/**
+ * Whether a page declares `inputs` (ADR-0066 clause 5). Such a page opens
+ * only from a list row or action target, so it gets no tab and no nav entry.
+ */
+export function pageDeclaresInputs(contribution: Pick<PluginContribution, 'inputs'>): boolean {
+  return Array.isArray(contribution.inputs) && contribution.inputs.length > 0;
+}
+
+/**
+ * The `nav.page` contributions of enabled plugins, in plugin order, including
+ * pages that declare `inputs`, so a target can still find its page.
+ */
 export function navPages(state: PluginState): NavPage[] {
   return [...state.contributions].flatMap(([pluginPath, contributions]) =>
     contributions.filter((c) => c.kind === 'nav.page').map((c) => ({ ...c, pluginPath })),
   );
+}
+
+/** The header's nav entries: `navPages` without the pages that declare `inputs`. */
+export function navEntries(state: PluginState): NavPage[] {
+  return navPages(state).filter((page) => !pageDeclaresInputs(page));
 }
 
 /** The `settings.section` contributions of enabled plugins. */

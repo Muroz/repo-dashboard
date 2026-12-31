@@ -4,7 +4,9 @@ import {
   cardResults,
   createPluginStore,
   hasCardSlot,
+  navEntries,
   navPages,
+  pageDeclaresInputs,
   resultAge,
   scanViewKey,
   settingsSections,
@@ -357,6 +359,30 @@ describe('plugin store', () => {
       { kind: 'nav.page', id: 'overview', view: 'overview', needsReview: false, pluginPath: BETA },
       { kind: 'nav.page', id: 'overview', view: 'overview', needsReview: false, pluginPath: ALPHA },
     ]);
+  });
+
+  it('gives the header no nav entry for a nav page that declares inputs, and keeps it in navPages for targets', () => {
+    const store = createPluginStore();
+    store.setContributions([
+      {
+        path: ALPHA,
+        contributions: [
+          { kind: 'nav.page', id: 'overview', view: 'overview' },
+          { kind: 'nav.page', id: 'task', view: 'task', inputs: ['task'] },
+          { kind: 'nav.page', id: 'empty-inputs', view: 'empty-inputs', inputs: [] },
+        ],
+      },
+    ]);
+    expect(navEntries(store.getState()).map((page) => page.id)).toEqual(['overview', 'empty-inputs']);
+    expect(navPages(store.getState()).map((page) => page.id)).toEqual(['overview', 'task', 'empty-inputs']);
+  });
+
+  it.each<[string, { inputs?: string[] }, boolean]>([
+    ['one declared key', { inputs: ['task'] }, true],
+    ['an empty inputs list', { inputs: [] }, false],
+    ['no inputs', {}, false],
+  ])('pageDeclaresInputs, for a page with %s, gives %s', (_name, page, expected) => {
+    expect(pageDeclaresInputs(page)).toBe(expected);
   });
 
   it('orders one repo’s card results by plugin', () => {

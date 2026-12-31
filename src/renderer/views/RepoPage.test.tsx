@@ -111,6 +111,7 @@ async function renderApp({ enabled = [], records = [], openPage, cards = [], det
     list: async () => [],
     summaries: async () => [],
     openPage: openPageMock,
+    cachedPage: async () => ({ entry: null }),
     onCardResult: () => () => {},
   };
   const answers: Partial<RepoDashboardApi> = {
@@ -425,6 +426,147 @@ describe('opening the repo page from a card', () => {
   });
 });
 
+describe('a page that declares inputs', () => {
+  const TASK = { kind: 'repo.page', id: 'task', view: 'task', title: 'Task', inputs: ['task'] };
+  const withTask = (extra: EnabledPlugin['contributions'] = []): EnabledPlugin => ({
+    path: PLUGIN_A,
+    contributions: [{ kind: 'repo.page', id: 'a1', view: 'a1', title: 'Alpha' }, TASK, ...extra],
+  });
+  const taskRow = (input?: Record<string, string>): PageResult => ({
+    ok: true,
+    value: {
+      protocolVersion: 1,
+      primitives: [{ type: 'list', groups: [{ items: [{ title: 'Fix login', target: { page: 'task', ...(input === undefined ? {} : { input }) } }] }] }],
+    },
+  });
+  const taskPage: PageResult = { ok: true, value: { protocolVersion: 1, primitives: [{ type: 'badge', label: 'Fix login', tone: 'neutral' }] } };
+  const answer: PluginsApi['openPage'] = async (_path, pageId) => (pageId === 'task' ? taskPage : taskRow({ task: 't-1' }));
+
+  it('draws no tab for it, and keeps the tab of a page without inputs', async () => {
+    const { openPage } = await renderApp({ enabled: [withTask()], openPage: answer });
+    await openFromName();
+    expect(tabLabels()).toEqual(['Alpha', 'Jobs']);
+    expect(openPage.mock.calls).toEqual([[PLUGIN_A, 'a1', REPO]]);
+  });
+
+  // A version 1 page action, since a page target with input fails validation in version 0 (ADR-0066 clause 3).
+  const taskButton: PageResult = {
+    ok: true,
+    value: { protocolVersion: 1, primitives: [], actions: [{ label: 'Open task', target: { page: 'task', input: { task: 't-1' } } }] },
+  };
+  it.each<[string, PageResult, string]>([
+    ['a list row', taskRow({ task: 't-1' }), 'Fix login'],
+    ['a page action button', taskButton, 'Open task'],
+  ])('opens it with the input and its breadcrumb when the user clicks %s whose target names it', async (_name, alpha, control) => {
+    const { openPage } = await renderApp({
+      enabled: [withTask()],
+      openPage: async (_path, pageId) => (pageId === 'task' ? taskPage : alpha),
+    });
+    await openFromName();
+    await click(within(screen.getByRole('tabpanel', { name: 'Alpha' })).getByRole('button', { name: control }));
+    expect(openPage.mock.calls).toEqual([
+      [PLUGIN_A, 'a1', REPO],
+      [PLUGIN_A, 'task', REPO, { task: 't-1' }],
+    ]);
+    expect(breadcrumb().textContent).toBe('Repos›app›Alpha›Fix login');
+    // The repo page and its tabs stay mounted, hidden, under the input page.
+    expect(tabs()).toEqual([]);
+    expect(screen.getAllByRole('tab', { hidden: true }).map((tab) => tab.textContent)).toEqual(['Alpha', 'Jobs']);
+  });
+
+  it('opens it without a tab from a card target that gives no input', async () => {
+    const { openPage } = await renderApp({
+      enabled: [withTask([{ kind: 'repo.card', id: 'card', view: 'card' }])],
+      openPage: answer,
+      cards: [cardFor(PLUGIN_A, [{ label: 'Open task', target: { page: 'task' } }])],
+    });
+    await click(within(screen.getByTestId('plugin-card-slot')).getByRole('button', { name: 'Open task' }));
+    expect(tabLabels()).toEqual(['Alpha', 'Jobs']);
+    expect(selectedTab()).toBeUndefined();
+    expect(openPage.mock.calls).toEqual([[PLUGIN_A, 'task', REPO]]);
+    expect(within(screen.getByRole('tabpanel', { name: 'Task' })).getByText('Fix login')).toBeTruthy();
+  });
+
+  describe('opened by page id with no input, as a card target does', () => {
+    const CARD = { kind: 'repo.card', id: 'card', view: 'card' };
+    const GATED_TASK = { ...TASK, when: { files: ['.task'] } };
+    const cardResult = (repoRealpath: string) => (state: typeof initialPluginState) =>
+      applyResult(state, { scanId: 1, ...cardFor(PLUGIN_A), repoRealpath });
+    const needsReview = (state: typeof initialPluginState) =>
+      applyResult(state, {
+        scanId: 1,
+        pluginPath: PLUGIN_A,
+        viewId: 'card',
+        repoRealpath: REPO,
+        result: { ok: false, kind: 'NEEDS_REVIEW', message: 'changed', stderr: '' },
+      });
+    const ENTRY = { id: REPO, name: 'app', path: REPO, displayPath: DISPLAY_PATH, status: 'loaded' as const, details: DETAILS };
+
+    it.each<[string, EnabledPlugin['contributions'], ((state: typeof initialPluginState) => typeof initialPluginState)[], string, 'opens' | 'not on repo' | 'first tab']>([
+      ['an inputs page of a plugin with no repo.card', [TASK], [], 'task', 'opens'],
+      ['a when-gated inputs page with a card result for the repo', [CARD, GATED_TASK], [cardResult(REPO)], 'task', 'opens'],
+      ['a when-gated inputs page with no card result for the repo', [CARD, GATED_TASK], [], 'task', 'not on repo'],
+      ['a when-gated inputs page with a card result for another repo only', [CARD, GATED_TASK], [cardResult('/code/other')], 'task', 'not on repo'],
+      ['a page id the plugin does not declare', [TASK], [], 'gone', 'not on repo'],
+      ['a nav.page that declares inputs', [{ ...TASK, kind: 'nav.page' }], [], 'task', 'not on repo'],
+      ['an inputs page of a plugin main disabled', [CARD, TASK], [needsReview], 'task', 'first tab'],
+    ])('%s', async (_name, contributions, steps, pageId, outcome) => {
+      const plugins = steps.reduce((s, step) => step(s), setContributions(initialPluginState, [{ path: PLUGIN_A, contributions }]));
+      const openPage = vi.fn<(path: string, pageId: string, repo: string) => Promise<PageResult>>(async () => taskPage);
+      const onSelectTab = vi.fn();
+      render(
+        <JobsStoreProvider value={createJobsStore(null, initialJobsState)}>
+          <RepoPage
+            realpath={REPO}
+            entry={ENTRY}
+            plugins={plugins}
+            tab={{ kind: 'plugin', pluginPath: PLUGIN_A, pageId }}
+            onSelectTab={onSelectTab}
+            onOpenRepos={vi.fn()}
+            openPage={openPage}
+            actionHandlers={() => ({ declared: undefined, runAction: vi.fn(pending), onOpenJob: vi.fn(), openPage: vi.fn(pending) })}
+            runAction={vi.fn(pending)}
+            onOpenJob={vi.fn()}
+            visit={0}
+          />
+        </JobsStoreProvider>,
+      );
+      await settle();
+      expect(tabs().some((tab) => tab.textContent === 'Task')).toBe(false);
+      const errorCard = screen.queryByRole('group', { name: PLUGIN_ERROR_TITLES.STALE });
+      if (outcome === 'opens') {
+        expect(openPage.mock.calls).toEqual([[PLUGIN_A, 'task', REPO]]);
+        expect(within(screen.getByRole('tabpanel', { name: 'Task' })).getByText('Fix login')).toBeTruthy();
+        expect(errorCard).toBeNull();
+      } else if (outcome === 'not on repo') {
+        expect(openPage).not.toHaveBeenCalled();
+        expect(errorCard?.textContent).toContain('The plugin declares no such page for this repo.');
+      } else {
+        // A disabled plugin's page falls back to the first tab, here Jobs, before any page lookup.
+        expect(openPage).not.toHaveBeenCalled();
+        expect(errorCard).toBeNull();
+        expect(onSelectTab).toHaveBeenCalledWith({ kind: 'jobs' });
+      }
+    });
+  });
+
+  it('gives the header no nav entry for a nav page that declares inputs, and keeps the others', async () => {
+    await renderApp({
+      enabled: [
+        {
+          path: PLUGIN_A,
+          contributions: [
+            { kind: 'nav.page', id: 'overview', view: 'overview', title: 'Overview' },
+            { kind: 'nav.page', id: 'find', view: 'find', title: 'Find', inputs: ['q'] },
+          ],
+        },
+      ],
+    });
+    const nav = screen.getByRole('navigation', { name: 'Plugin pages' });
+    expect(within(nav).getAllByRole('button').map((button) => button.textContent)).toEqual(['Overview']);
+  });
+});
+
 describe('the shown tab', () => {
   const GATED = { id: 'b1', title: 'Bravo', when: { files: ['.bravo'] } };
   const gatedCard = (scanId: number) => ({ scanId, ...cardFor(PLUGIN_B) });
@@ -547,6 +689,7 @@ describe('repoPageTabs', () => {
 
   it.each<[string, EnabledPlugin['contributions'], Step[], string[]]>([
     ['a page with no when rule, with no card result', [CARD, OPEN], [finish(1)], ['open']],
+    ['a page that declares inputs, beside one that does not', [CARD, OPEN, { ...OPEN, id: 'task', view: 'task', inputs: ['task'] }], [finish(1)], ['open']],
     ['a when-gated page of a plugin with no repo.card', [GATED], [finish(1)], ['gated']],
     ['a when-gated page with no card result for the repo', [CARD, GATED], [finish(1)], []],
     ['a when-gated page with a card result from the newest finished scan', [CARD, GATED], [start(1), cardIn(1), finish(1)], ['gated']],
@@ -625,6 +768,12 @@ describe('repoPageTabs', () => {
     expect(repoPageTabs(state, REPO, { kind: 'plugin', pluginPath: PLUGIN_A, pageId: 'gated' }).map((tab) => tab.pageId)).toEqual(['gated']);
     expect(repoPageTabs(state, REPO, { kind: 'plugin', pluginPath: PLUGIN_A, pageId: 'other' })).toEqual([]);
     expect(repoPageTabs(state, REPO, { kind: 'jobs' })).toEqual([]);
+  });
+
+  it('gives no tab to a page that declares inputs, even while it is shown', () => {
+    const TASK = { ...OPEN, id: 'task', view: 'task', inputs: ['task'] };
+    const state = finish(1)(setContributions(initialPluginState, [{ path: PLUGIN_A, contributions: [TASK] }]));
+    expect(repoPageTabs(state, REPO, { kind: 'plugin', pluginPath: PLUGIN_A, pageId: 'task' })).toEqual([]);
   });
 });
 
