@@ -245,6 +245,38 @@
   --space-8: 32px;
 
   /*
+   * Layout tokens and the heading ramp (ADR-0070). Shared patterns and layout
+   * fixes take gaps, padding and heading sizes from these, not from raw steps.
+   * Each one names a spacing or type-scale step, never a literal, and
+   * `test/unit/tokens.layout.test.ts` keeps them that way.
+   */
+  --space-section: var(--space-7);
+  --space-group: var(--space-5);
+  --space-item: var(--space-4);
+  --space-panel: var(--space-6);
+
+  --font-size-page-title: var(--font-size-2xl);
+  --font-weight-page-title: var(--font-weight-semibold);
+  --font-size-section-heading: var(--font-size-xl);
+  --font-weight-section-heading: var(--font-weight-semibold);
+  --font-size-group-label: var(--font-size-lg);
+  --font-weight-group-label: var(--font-weight-semibold);
+
+  /*
+   * Plugin document headings sit below the group label, so a Markdown H1 never
+   * outranks the page around it. H5 and H6 use `--font-size-doc-h4`; there is
+   * no doc-h5 or doc-h6 token (ADR-0070 clauses 7 and 9).
+   */
+  --font-size-doc-h1: var(--font-size-lg);
+  --font-size-doc-h2: var(--font-size-md);
+  --font-size-doc-h3: var(--font-size-sm);
+  --font-size-doc-h4: var(--font-size-xs);
+
+  /* Plugin document body text: a readable line length, looser than body text (ADR-0070 clause 8). */
+  --measure-document: 72ch;
+  --line-height-document: var(--line-height-relaxed);
+
+  /*
    * Fixed heights for one line of content. A loaded region and its skeleton
    * both take their height from these (ADR-0019 clause 1).
    */

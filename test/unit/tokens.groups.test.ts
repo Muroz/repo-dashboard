@@ -3,7 +3,7 @@
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { readTokenBlocks } from './helpers/parseTokens';
+import { readTokenBlocks, resolveToken } from './helpers/parseTokens';
 import { TOKENS_FILE, rendererFiles } from './helpers/rendererFiles';
 
 const { root } = readTokenBlocks();
@@ -28,7 +28,7 @@ describe('tokens.css groups', () => {
   });
 
   it('uses only the weights 400, 500 and 600', () => {
-    const weights = names.filter((name) => name.startsWith('--font-weight-')).map((name) => root.get(name));
+    const weights = names.filter((name) => name.startsWith('--font-weight-')).map((name) => resolveToken(root, name));
     expect(new Set(weights)).toEqual(new Set(['400', '500', '600']));
   });
 
