@@ -12111,6 +12111,13 @@ tasks:
         element that the result does not ask for (ADR-0058 clause 14). (Test: the
         existing empty-result case in `test/unit/pluginPage.test.tsx` passes
         unchanged.)"
+      - "`src/renderer/plugins/PluginRepoPage.tsx` shall set the gap of the column
+        that holds the action row and `PluginView` to `var(--space-section)`, so
+        that the action row sits one section gap above the first primitive.
+        (Test: `src/renderer/components/pluginPage.layout.test.tsx`.)"
+      - "The repo-page action-row case in `pluginPage.layout.test.tsx` shall run as
+        a normal test, with its `it.fails` marker removed, and pass. (Test: the
+        same file.)"
     outOfScope:
       - The task shall not add a `Button` component or change any button outside
         `PluginActionRow.tsx`. R-201 (later) covers this.
