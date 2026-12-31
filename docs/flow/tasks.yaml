@@ -12625,3 +12625,50 @@ tasks:
       - The task shall not change DataTable's column widths or styles.
     risk: low
     estimate: S
+  - id: RD-222
+    status: ready
+    title: Move the pattern and decision styles to StyleX and refuse new renderer CSS files
+    description: "The owner's rule is StyleX for every renderer style. Four plain CSS
+      files break it: `components/patterns/PageHeader.css`, `SectionHeading.css`,
+      `EmptyState.css` and `plugins/decisionBlock.css`. Move each into a
+      `stylex.create` object in its component, with the same token values, and
+      delete the file. Add a check so no new CSS file can appear under
+      `src/renderer` except the four that StyleX can't replace: `styles/tokens.css`,
+      `styles/base.css`, `assets/fonts/fonts.css` and `notes/noteContent.css`,
+      which styles checkboxes that Tiptap draws outside React."
+    requirementIds: []
+    adrRefs:
+      - ADR-0017
+      - ADR-0023
+      - ADR-0058
+      - ADR-0071
+    dependsOn:
+      - RD-209
+    acceptanceCriteria:
+      - "`PageHeader.tsx`, `SectionHeading.tsx`, `EmptyState.tsx` and
+        `DecisionBlock.tsx` shall style their elements only through `stylex.create`
+        and `stylex.props`, with the same token values the CSS files hold today,
+        and shall import no `.css` file. (Test: the existing tests of the four
+        components pass, and `pnpm run lint:styles` and `pnpm run lint:vars`
+        pass.)"
+      - "The four CSS files shall not exist after the task. (Check: `git ls-files
+        'src/renderer/**/*.css'` lists only `styles/tokens.css`, `styles/base.css`,
+        `assets/fonts/fonts.css` and `notes/noteContent.css`.)"
+      - "If a `.css` file under `src/renderer` is not one of those four, then
+        `pnpm run lint:renderer` shall fail and name the file. (Test:
+        `test/renderer-boundaries.test.ts`, with a sample file that the check
+        refuses and the four allowed files that it accepts.)"
+      - "The rendered look shall not change: a long unbroken section title still
+        wraps, the decision block keeps its border, radius, hover colour and focus
+        ring, and the page header and empty state keep their spacing. (Test: the
+        existing layout and unit tests of the four components.)"
+      - "Any ADR clause that names one of the four removed files shall name the
+        component's StyleX styles instead. (Check: `grep -rn` for the four file
+        names under `docs/flow/adr` finds none.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change `tokens.css`, `base.css`, `fonts.css` or
+        `noteContent.css`.
+    risk: medium
+    estimate: S
