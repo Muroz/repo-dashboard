@@ -200,13 +200,39 @@ describe('Table', () => {
         }}
       />,
     );
-    // 'Cost' holds a currency sign and a thousands comma, so it is not numeric.
     const numeric = [...container.querySelectorAll('thead th')].map((th) => th.getAttribute('data-numeric'));
-    expect(numeric).toEqual([null, null, 'true', 'true', null]);
+    expect(numeric).toEqual([null, 'true', 'true', 'true', null]);
     const cells = [...container.querySelectorAll('tbody tr')].map((tr) =>
       [...tr.querySelectorAll('td')].map((td) => td.getAttribute('data-numeric')),
     );
-    for (const row of cells) expect(row).toEqual([null, null, 'true', 'true', null]);
+    for (const row of cells) expect(row).toEqual([null, 'true', 'true', 'true', null]);
+  });
+
+  it('draws a Cost column of dollar amounts as numeric and the Item column as text', () => {
+    const { container } = render(
+      <Table
+        primitive={{
+          type: 'table',
+          columns: ['Item', 'Cost'],
+          rows: [
+            ['Build minutes', '$15.65'],
+            ['Storage', '$1,204.00'],
+            ['Refund', '-$4'],
+          ],
+        }}
+      />,
+    );
+    const headers = [...container.querySelectorAll('thead th')];
+    expect(headers.map((th) => th.textContent)).toEqual(['Item', 'Cost']);
+    expect(headers.map((th) => th.getAttribute('data-numeric'))).toEqual([null, 'true']);
+    const cells = [...container.querySelectorAll('tbody tr')].map((tr) =>
+      [...tr.querySelectorAll('td')].map((td) => td.getAttribute('data-numeric')),
+    );
+    expect(cells).toEqual([
+      [null, 'true'],
+      [null, 'true'],
+      [null, 'true'],
+    ]);
   });
 
   it('draws only the rows of a new result with fewer rows', () => {
@@ -226,19 +252,36 @@ describe('isNumericColumn', () => {
     ['percentages', ['12%', '100%', '2.5%']],
     ['negative numbers', ['-2.5', '-3', '-7%']],
     ['numbers beside empty cells', ['', '7', '', '8']],
-  ])('is true for %s', (_name, cells) => {
-    expect(isNumericColumn(cells)).toBe(true);
-  });
-
-  it.each([
     ['thousands commas', ['1,204.00']],
-    ['a comma-led amount', [',204.00']],
     ['a dollar sign', ['$5']],
     ['a negative dollar amount', ['-$4']],
     ['a yen sign', ['¥120']],
     ['a euro sign', ['€3']],
+    ['a pound sign', ['£7.50']],
+    ['grouped and plain amounts together', ['$1,204.00', '$1204.00', '-1,000,000']],
     ['spaces around a number', [' 8 ']],
     ['a blank cell beside numbers', ['7', '  ']],
+  ])('is true for %s', (_name, cells) => {
+    expect(isNumericColumn(cells)).toBe(true);
+  });
+
+  it.each(['$15.65', '$1,204.00', '-$4', '€3', '3', '12%', '-2.5', '1,204'])('is true for the cell %s', (cell) => {
+    expect(isNumericColumn([cell])).toBe(true);
+  });
+
+  it.each(['2026-12-30 21:29', '2026-01-01', 'merged', 'T-179', ',204.00', '1,20', '1e+21'])(
+    'is false for the cell %s',
+    (cell) => {
+      expect(isNumericColumn([cell])).toBe(false);
+    },
+  );
+
+  it.each([
+    ['a comma-led amount', [',204.00']],
+    ['a short comma group', ['1,20']],
+    ['a long comma group', ['1,2045']],
+    ['a sign after the currency', ['$-4']],
+    ['two currency signs', ['$€4']],
     ['an exponent', ['1e+21']],
     ['a date and time', ['2026-12-30 21:29']],
     ['a date', ['2026-01-01']],
@@ -248,6 +291,7 @@ describe('isNumericColumn', () => {
     ['a number with a trailing dot', ['3.']],
     ['a bare sign', ['-']],
     ['only empty cells', ['', '']],
+    ['only empty or whitespace cells', ['', '  ', '\t']],
     ['no cells', []],
   ])('is false for %s', (_name, cells) => {
     expect(isNumericColumn(cells)).toBe(false);

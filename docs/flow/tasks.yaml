@@ -12596,7 +12596,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-221
-    status: ready
+    status: done
     title: Count money, thousands commas and signed amounts as numeric table columns
     description: "`isNumericColumn` in `src/renderer/plugins/Table.tsx` takes only
       plain numbers and percentages, so a cost column such as \"$15.65\" stays
