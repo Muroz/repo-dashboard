@@ -211,7 +211,11 @@ describe('the repo page header', () => {
     expect(breadcrumb().textContent).toBe('Repos›app');
     expect(within(breadcrumb()).getByRole('button', { name: 'Repos' })).toBeTruthy();
     expect(within(breadcrumb()).queryByRole('button', { name: 'app' })).toBeNull();
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('app');
+    // The breadcrumb sits before the page root, whose first child is the PageHeader with the name.
+    const root = screen.getByRole('region', { name: 'Repo app' });
+    expect(root.previousElementSibling).toBe(breadcrumb());
+    expect(root.firstElementChild?.className).toBe('page-header');
+    expect(within(root.firstElementChild as HTMLElement).getByRole('heading', { level: 1 }).textContent).toBe('app');
     expect(screen.getByTestId('repo-page-path').textContent).toBe(DISPLAY_PATH);
     // The branch name comes from the repo, so it shows as text.
     const branch = screen.getByTestId('repo-page-branch');
@@ -314,7 +318,7 @@ describe('the repo page tabs', () => {
     const { openPage } = await renderApp();
     await openFromName();
     expect(breadcrumb().textContent).toBe('Repos›app');
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('app');
+    expect(screen.getByRole('heading', { level: 1, name: 'app' })).toBeTruthy();
     expect(screen.getByTestId('repo-page-path').textContent).toBe(DISPLAY_PATH);
     expect(screen.getByTestId('repo-page-state')).toBeTruthy();
     expect(tabLabels()).toEqual(['Jobs']);

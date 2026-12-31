@@ -323,7 +323,7 @@ describe('plugin protocol version 0 compatibility', () => {
 
     await act(async () => void jobsEntry().click());
     expect(jobsEntry().getAttribute('aria-current')).toBe('page');
-    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([
+    expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual([
       'Waiting for you',
       'Running',
       'Finished',

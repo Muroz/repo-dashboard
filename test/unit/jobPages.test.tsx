@@ -228,6 +228,43 @@ describe('JobListPage', () => {
     expect(container.textContent).toBe('Jobs');
   });
 
+  it('draws its Jobs title through SectionHeading and keeps the region name Jobs', () => {
+    const api = jobsApi();
+    render(
+      provide(
+        storeWith(api, jobsLoaded(initialJobsState, RECORDS)),
+        <JobListPage scope={{ repo: REPO }} repoName="app" plugins={pluginState()} runAction={api.runAction} onOpenJob={vi.fn()} />,
+      ),
+    );
+    const heading = screen.getByRole('heading', { name: 'Jobs' });
+    expect(heading.className).toBe('section-heading');
+    expect(heading.textContent).toBe('Jobs');
+    expect(within(screen.getByRole('region', { name: 'Jobs' })).getByText('app')).toBeTruthy();
+  });
+
+  it.each<[string, PluginJobRecord[], number]>([
+    ['shows the empty content in place of the list and keeps the action buttons', [], 0],
+    ['shows its rows and not the empty content when it lists jobs', RECORDS, 4],
+  ])('%s', (_name, records, rows) => {
+    const api = jobsApi();
+    render(
+      provide(
+        storeWith(api, jobsLoaded(initialJobsState, records)),
+        <JobListPage
+          scope={{ repo: REPO }}
+          plugins={pluginState()}
+          runAction={api.runAction}
+          onOpenJob={vi.fn()}
+          empty={<p data-testid="empty-content">Nothing here</p>}
+        />,
+      ),
+    );
+    expect(screen.queryAllByTestId('job-row')).toHaveLength(rows);
+    expect(screen.queryByTestId('empty-content') !== null).toBe(rows === 0);
+    expect(screen.queryByRole('list', { name: 'Jobs' }) !== null).toBe(rows > 0);
+    expect(within(screen.getByRole('group', { name: 'Actions' })).getAllByRole('button')).toHaveLength(1);
+  });
+
   it('reports each running job of an enabled plugin while mounted, and removes them on unmount', async () => {
     const api = jobsApi();
     const { unmount } = render(
@@ -1069,7 +1106,7 @@ describe('App job entry points', () => {
     await renderApp({ enabled: [], records: [] });
     expect(screen.queryByRole('heading', { name: 'Waiting for you' })).toBeNull();
     await act(async () => void fireEvent.click(jobsNav()!));
-    expect(screen.getByRole('heading', { level: 2, name: 'Jobs' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Jobs' })).toBeTruthy();
     expect(groupHeadings()).toEqual(['Waiting for you', 'Running', 'Finished']);
     expect(listHidden()).toBe(true);
   });
@@ -1108,7 +1145,7 @@ describe('App job entry points', () => {
   );
 });
 
-const groupHeadings = () => screen.queryAllByRole('heading', { level: 3 }).map((heading) => heading.textContent);
+const groupHeadings = () => screen.queryAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
 
 /** Each row's repo, action, detail and start time text. */
 const rowCells = () =>

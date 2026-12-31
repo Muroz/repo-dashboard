@@ -11520,7 +11520,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-207
-    status: todo
+    status: done
     title: Show a PageHeader and empty states on the Jobs view and the repo page
     description: Give `src/renderer/views/JobsView.tsx` and
       `src/renderer/views/RepoPage.tsx` one `PageHeader` as the first child of

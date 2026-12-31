@@ -1160,7 +1160,7 @@ describe('App waiting count', () => {
     expect(jobsNav().getAttribute('aria-current')).toBeNull();
     fireEvent.click(within(line()!).getByRole('button', { name: 'Open Jobs' }));
     expect(jobsNav().getAttribute('aria-current')).toBe('page');
-    expect(screen.getByRole('heading', { level: 2, name: 'Jobs' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Jobs' })).toBeTruthy();
   });
 
   it('updates the nav count and the waiting line together as waiting jobs run and finish', async () => {
@@ -1385,7 +1385,7 @@ describe('App plugin repo pages', () => {
       const actions = within(screen.getByRole('group', { name: 'Actions' }));
       await act(async () => void fireEvent.click(actions.getByRole('button', { name: 'Sync' })));
       expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'sync', repo: null, input: {} }]]);
-      expect(screen.queryByRole('heading', { level: 2, name: 'Jobs' })).toBeNull();
+      expect(screen.queryByRole('heading', { level: 1, name: 'Jobs' })).toBeNull();
       expectJobPage(openJob, 'Sync');
     });
   });

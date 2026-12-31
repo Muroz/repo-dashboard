@@ -9,14 +9,18 @@
 //
 // The page reports each running or cancelling row of an enabled plugin as on
 // screen, so main polls those jobs every second (ADR-0057 clause 9). It adds
-// no empty-state text of its own (ADR-0058 clause 14). Labels, states, times
-// and ids came from plugins and render only as React text children; the start
-// time also goes in a `dateTime` attribute, which React sets as plain text.
+// no empty-state text of its own (ADR-0058 clause 14): with no rows it shows
+// only the `empty` content its caller passes. The repo page builds that from
+// `EmptyState`, which no file here may import (ADR-0071 clause 9). Labels,
+// states, times and ids came from plugins and render only as React text
+// children; the start time also goes in a `dateTime` attribute, which React
+// sets as plain text.
 
 import * as stylex from '@stylexjs/stylex';
-import { useId, useSyncExternalStore } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import type { PluginAction, PluginJobsApi } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
+import { SectionHeading } from '../components/patterns/SectionHeading';
 import { isPluginEnabled, selectJobList, selectRepoJobsTab } from '../selectors/jobList';
 import { initialJobsState, useJobsStore, type JobsState } from '../store/jobsStore';
 import type { PluginState } from '../store/pluginStore';
@@ -42,12 +46,6 @@ const styles = stylex.create({
     flexDirection: 'column',
     gap: 'var(--space-1)',
     minWidth: 0,
-  },
-  title: {
-    fontSize: 'var(--font-size-lg)',
-    fontWeight: 'var(--font-weight-semibold)',
-    lineHeight: 'var(--line-height-tight)',
-    margin: 0,
   },
   repo: {
     color: 'var(--color-text-muted)',
@@ -104,6 +102,8 @@ export interface JobListPageProps {
   plugins: PluginState;
   runAction: PluginJobsApi['runAction'];
   onOpenJob(pluginPath: string, jobId: string): void;
+  /** Shown in place of the list when the page has no rows. The action buttons still show. */
+  empty?: ReactNode;
 }
 
 /** The enabled plugins' actions with the scope the page lists, in plugin order. */
@@ -119,20 +119,17 @@ export function scopeActions(plugins: PluginState, repo: string | null): { plugi
 const noSubscribe = (): (() => void) => () => {};
 const noJobs = (): JobsState => initialJobsState;
 
-export function JobListPage({ scope, repoName, plugins, runAction, onOpenJob }: JobListPageProps) {
-  const titleId = useId();
+export function JobListPage({ scope, repoName, plugins, runAction, onOpenJob, empty }: JobListPageProps) {
   const store = useJobsStore();
   const jobs = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getState ?? noJobs);
   const items = scope.repo === null ? selectJobList(jobs, plugins, null) : selectRepoJobsTab(jobs, plugins, scope.repo);
   const actions = scopeActions(plugins, scope.repo);
 
   return (
-    <section aria-labelledby={titleId} {...stylex.props(styles.root)}>
+    <section aria-label="Jobs" {...stylex.props(styles.root)}>
       <header {...stylex.props(styles.header)}>
         <div {...stylex.props(styles.heading)}>
-          <h3 id={titleId} {...stylex.props(styles.title)}>
-            Jobs
-          </h3>
+          <SectionHeading>Jobs</SectionHeading>
           {scope.repo !== null && (
             <p title={scope.repo} {...stylex.props(styles.repo)}>
               {repoName ?? scope.repo}
@@ -156,7 +153,7 @@ export function JobListPage({ scope, repoName, plugins, runAction, onOpenJob }: 
           ))}
         </div>
       )}
-      {items.length > 0 && (
+      {items.length === 0 ? empty : (
         <ul aria-label="Jobs" {...stylex.props(styles.list)}>
           {items.map(({ key, entry, needsReview }) => {
             const { pluginPath, jobId, actionId, state, startedAt } = entry.job;

@@ -1,7 +1,8 @@
 // One repo's own page, opened by realpath from the repo name on its card, a
 // card's Jobs control or an action that names a `repo.page` (ADR-0064 clauses
-// 6 and 8). It shows a `Repos › <name>` breadcrumb, the repo's name, `~`
-// path, branch and upstream state, and a row of tabs: one per enabled plugin
+// 6 and 8). It shows a `Repos › <name>` breadcrumb, then the page itself: a
+// `PageHeader` titled with the repo's name (ADR-0071 clause 2), the `~` path,
+// branch and upstream state, and a row of tabs: one per enabled plugin
 // `repo.page` that applies to the repo, in plugin order, then Jobs. A page
 // that declares `inputs` gets no tab: it opens only from a target.
 //
@@ -10,7 +11,8 @@
 // plugin path, page id and realpath again (ADR-0049 clause 14). With no plugin
 // tab, nothing calls a plugin. A realpath the latest scan lacks shows a fixed
 // message, and the page then draws no tab and calls no plugin. The Jobs tab
-// lists only the records the jobs store already holds. Like a card, it reports
+// lists only the records the jobs store already holds, and an `EmptyState`
+// line when it lists none (ADR-0071 clause 8). Like a card, it reports
 // a running job of an enabled plugin as on screen, so main polls that job
 // (ADR-0057 clause 9); it asks main for nothing else (ADR-0064 clause 2).
 //
@@ -23,6 +25,8 @@ import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
 import type { PluginJobsApi, PluginRunResult, PluginsApi, PluginStatus, RepoEntry } from '../../shared/types';
 import { Breadcrumb } from '../components/Breadcrumb';
 import { controlStyles } from '../components/controlStyles';
+import { EmptyState } from '../components/patterns/EmptyState';
+import { PageHeader } from '../components/patterns/PageHeader';
 import type { RepoPageTab } from '../components/repoCard/repoPageNav';
 import { UpstreamPill } from '../components/repoCard/UpstreamPill';
 import { rowStyles } from '../components/rowLayout';
@@ -31,7 +35,7 @@ import { JobListPage } from '../plugins/JobListPage';
 import type { PluginActionHandlers } from '../plugins/PluginActionRow';
 import { PluginErrorCard, type FailedPluginRunResult } from '../plugins/PluginErrorCard';
 import { PluginRepoPage } from '../plugins/PluginRepoPage';
-import { isPluginEnabled } from '../selectors/jobList';
+import { isPluginEnabled, JOB_EMPTY_MESSAGES } from '../selectors/jobList';
 import {
   pageDeclaresInputs,
   scanViewKey,
@@ -56,17 +60,18 @@ export const PAGE_NOT_ON_REPO: FailedPluginRunResult = {
 const mono = termLookStyle('mono');
 
 const styles = stylex.create({
+  // Holds the breadcrumb and, after it, the page root.
+  frame: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-group)',
+    minWidth: 0,
+  },
   root: {
     display: 'flex',
     flexDirection: 'column',
     gap: 'var(--space-5)',
     minWidth: 0,
-  },
-  name: {
-    fontSize: 'var(--font-size-xl)',
-    fontWeight: 'var(--font-weight-semibold)',
-    lineHeight: 'var(--line-height-tight)',
-    margin: 0,
   },
   state: {
     fontSize: 'var(--font-size-md)',
@@ -225,16 +230,19 @@ export function RepoPage(props: RepoPageProps) {
   const { realpath, entry, onOpenRepos } = props;
   const name = entry?.name ?? realpath;
   return (
-    <section aria-label={`Repo ${name}`} {...stylex.props(styles.root)}>
+    <div {...stylex.props(styles.frame)}>
       <Breadcrumb parts={[{ label: 'Repos', onSelect: onOpenRepos }, { label: name }]} />
-      {entry === undefined ? (
-        <p role="status" {...stylex.props(styles.message)}>
-          {REPO_NOT_SCANNED_MESSAGE}
-        </p>
-      ) : (
-        <ScannedRepo {...props} entry={entry} />
-      )}
-    </section>
+      <section aria-label={`Repo ${name}`} {...stylex.props(styles.root)}>
+        <PageHeader title={name} />
+        {entry === undefined ? (
+          <p role="status" {...stylex.props(styles.message)}>
+            {REPO_NOT_SCANNED_MESSAGE}
+          </p>
+        ) : (
+          <ScannedRepo {...props} entry={entry} />
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -294,7 +302,14 @@ function ScannedRepo({
   let panel;
   if (selected.kind === 'jobs') {
     panel = (
-      <JobListPage scope={{ repo: realpath }} repoName={entry.name} plugins={plugins} runAction={runAction} onOpenJob={onOpenJob} />
+      <JobListPage
+        scope={{ repo: realpath }}
+        repoName={entry.name}
+        plugins={plugins}
+        runAction={runAction}
+        onOpenJob={onOpenJob}
+        empty={<EmptyState message={JOB_EMPTY_MESSAGES.repo} />}
+      />
     );
   } else if (selectedIndex === -1 && untabbed === undefined) {
     panel = <PluginErrorCard result={PAGE_NOT_ON_REPO} />;
@@ -318,10 +333,7 @@ function ScannedRepo({
 
   return (
     <>
-      <header {...stylex.props(rowStyles.stack)}>
-        <h2 title={entry.name} {...stylex.props(rowStyles.truncate, styles.name)}>
-          {entry.name}
-        </h2>
+      <div {...stylex.props(rowStyles.stack)}>
         <div {...stylex.props(rowStyles.row)}>
           <span data-testid="repo-page-path" title={entry.displayPath} {...stylex.props(mono, rowStyles.truncate)}>
             {entry.displayPath}
@@ -341,7 +353,7 @@ function ScannedRepo({
             <UpstreamPill details={details} />
           </div>
         )}
-      </header>
+      </div>
       <div role="tablist" aria-label="Repo pages" onKeyDown={onKeyDown} {...stylex.props(styles.tabs)}>
         {labels.map((label, index) => {
           const isSelected = index === selectedIndex;

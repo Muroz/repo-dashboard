@@ -5,6 +5,7 @@ import { initialPluginState, setContributions, type PluginState } from '../store
 import {
   failedSinceOpened,
   isPluginEnabled,
+  JOB_EMPTY_MESSAGES,
   repoJobCount,
   REPO_TAB_FINISHED_LIMIT,
   selectCardSlot,
@@ -216,6 +217,28 @@ describe('selectJobGroups', () => {
       { id: 'running', label: 'Running', jobs: [] },
       { id: 'finished', label: 'Finished', jobs: [] },
     ]);
+  });
+
+  it.each<[string, PluginJobRecord['state'][]]>([
+    ['waiting', ['running', 'done']],
+    ['running', ['waiting', 'failed']],
+    ['finished', ['waiting', 'cancelling']],
+  ])('keeps the %s group, with no jobs, when only the other groups hold jobs', (empty, states) => {
+    const records = states.map((state, index) => job(`job-${index}`, state, '2026-12-01T08:00:00.000Z', REPO));
+    const result = groups(records);
+    expect(result.map((group) => group.id)).toEqual(['waiting', 'running', 'finished']);
+    for (const group of result) expect(group.jobs.length === 0).toBe(group.id === empty);
+  });
+});
+
+describe('JOB_EMPTY_MESSAGES', () => {
+  it('holds one line per Jobs view group and one for a repo Jobs tab', () => {
+    expect(JOB_EMPTY_MESSAGES).toEqual({
+      waiting: 'No jobs are waiting for you.',
+      running: 'No jobs are running.',
+      finished: 'No jobs have finished.',
+      repo: 'No jobs for this repo yet.',
+    });
   });
 });
 

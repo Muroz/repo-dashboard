@@ -79,6 +79,17 @@ export function selectRepoJobsTab(jobs: JobsState, plugins: PluginState, repo: s
 
 export type JobGroupId ='waiting' | 'running' | 'finished';
 
+/**
+ * The `EmptyState` line for each empty Jobs view group, and for a repo page's
+ * empty Jobs tab (ADR-0071 clause 8).
+ */
+export const JOB_EMPTY_MESSAGES: Readonly<Record<JobGroupId | 'repo', string>> = {
+  waiting: 'No jobs are waiting for you.',
+  running: 'No jobs are running.',
+  finished: 'No jobs have finished.',
+  repo: 'No jobs for this repo yet.',
+};
+
 /** One group of the Jobs view. */
 export interface JobGroup {
   id: JobGroupId;

@@ -604,7 +604,7 @@ test.describe('read-only and offline', () => {
       const jobs = page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Jobs', exact: true });
       await jobs.click();
       await expect(jobs).toHaveAttribute('aria-current', 'page');
-      await expect(page.getByRole('heading', { level: 3 })).toHaveText(['Waiting for you', 'Running', 'Finished']);
+      await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Waiting for you', 'Running', 'Finished']);
       await expect(page.getByTestId('job-row')).toHaveCount(0);
       await expect(page.getByTestId('jobs-waiting-count')).toHaveCount(0);
       expect(requested.all.length).toBeGreaterThan(0);
