@@ -69,6 +69,7 @@ describe('vendored icons', () => {
         'GearIcon.tsx',
         'InfoCircleIcon.tsx',
         'TerminalIcon.tsx',
+        'TriangleAlertIcon.tsx',
       ]),
     );
   });
@@ -104,6 +105,17 @@ describe('vendored icons', () => {
     ['an svg with the glyph class and a height attribute', () => <svg {...iconAttributes} {...sized} height={16} />],
   ])('rejects %s', (_case, NotAnIcon) => {
     expect(() => assertIconSvg(NotAnIcon)).toThrow();
+  });
+
+  it("draws Lucide's triangle-alert paths in currentColor", () => {
+    const { container } = render(<index.TriangleAlertIcon />);
+    const svg = container.querySelector('svg');
+    expect(svg?.getAttribute('stroke')).toBe('currentColor');
+    expect([...container.querySelectorAll('path')].map((path) => path.getAttribute('d'))).toEqual([
+      'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3',
+      'M12 9v4',
+      'M12 17h.01',
+    ]);
   });
 
   it('accepts an svg sized by the glyph class', () => {

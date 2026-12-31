@@ -11692,7 +11692,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-210
-    status: todo
+    status: done
     title: Lay out the open Settings plugin row with panel padding, one facts grid
       and the warning under the header
     description: Change the open plugin row in

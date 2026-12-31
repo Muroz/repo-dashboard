@@ -1,15 +1,24 @@
-// What a plugin declares, as the Settings review screen and a plugin's
-// details both show it: path, name, version, protocol version, where it
-// appears, its actions and their scope, every declared capability and the
-// full-rights warning (ADR-0047 clause 6, ADR-0057 clause 14, ADR-0048
-// clauses 2 and 5). Both screens draw these fields only through this
-// component, so they can't drift apart.
+// The body of an open Settings plugin row, for both the details and the review
+// screen: the full-rights warning, then the status and facts (path, name,
+// version, protocol version), where the plugin appears, its actions and their
+// scope, every declared capability, and the row's own buttons (ADR-0047 clause
+// 6, ADR-0057 clause 14, ADR-0048 clauses 2 and 5). Both screens draw these
+// fields only through this component, so they can't drift apart.
+//
+// The body is one grid. Every label sits in its first column and every value
+// in its second, and each group is a subgrid row of it, so all values start at
+// the same x. Gaps and padding come from the ADR-0070 layout tokens, and
+// group labels from the heading ramp. The row's list item is the only box:
+// apart from its buttons, no part of the body has a border or background of
+// its own, and an error after a failed call shows as a bare error card.
 //
 // The describe and the path are plugin data and hostile (ADR-0047 clause 18).
 // Every string from them renders only as a React text child, never in an
 // attribute and never as HTML.
 
 import * as stylex from '@stylexjs/stylex';
+import { useId, type ReactNode } from 'react';
+import { TriangleAlertIcon } from './icons';
 
 export const FULL_RIGHTS_WARNING =
   "This plugin runs with your full user rights. Repo Dashboard can't enforce anything it claims.";
@@ -21,64 +30,91 @@ export const RUNS_COMMANDS_NOTE = 'It may run commands in your repos, whatever i
 export const BACKGROUND_PROCESSES_NOTE =
   "This plugin starts background processes that keep running after the app's call returns.";
 
-const styles = stylex.create({
-  details: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 'var(--space-4)',
-  },
-  subheading: {
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-semibold)',
-    margin: 0,
-  },
-  help: {
-    color: 'var(--color-text-muted)',
-    fontSize: 'var(--font-size-md)',
-    margin: 0,
-  },
-  warning: {
-    backgroundColor: 'var(--color-status-warning-bg)',
-    borderRadius: 'var(--radius-md)',
-    color: 'var(--color-status-warning-fg)',
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-semibold)',
-    margin: 0,
-    padding: 'var(--space-4)',
-  },
-  warningLine: {
-    margin: 0,
-  },
-  facts: {
-    columnGap: 'var(--space-5)',
+/** The padding and group gap every open plugin row's body uses, whatever it shows. */
+export const rowBodyStyles = stylex.create({
+  body: {
+    columnGap: 'var(--space-group)',
     display: 'grid',
     fontSize: 'var(--font-size-md)',
-    gridTemplateColumns: 'max-content 1fr',
-    margin: 0,
-    rowGap: 'var(--space-2)',
+    gridTemplateColumns: 'max-content minmax(0, 1fr)',
+    padding: 'var(--space-panel)',
+    rowGap: 'var(--space-group)',
   },
-  factRow: {
-    display: 'contents',
+  /** Turns the body into one column, for a row that shows no facts. */
+  stack: {
+    display: 'flex',
+    flexDirection: 'column',
+  },
+  /** A group that takes the whole width, such as the warning or the buttons. */
+  wide: {
+    gridColumn: '1 / -1',
+    margin: 0,
+    minWidth: 0,
+  },
+});
+
+const styles = stylex.create({
+  warning: {
+    alignItems: 'flex-start',
+    display: 'flex',
+    fontWeight: 'var(--font-weight-regular)',
+    gap: 'var(--space-item)',
+    overflowWrap: 'anywhere',
+  },
+  warningIcon: {
+    color: 'var(--color-status-warning-fg)',
+    display: 'flex',
+    flexShrink: 0,
+  },
+  // A row of the body grid whose two columns line up with every other group's.
+  group: {
+    display: 'grid',
+    gridColumn: '1 / -1',
+    gridTemplateColumns: 'subgrid',
+    margin: 0,
+    rowGap: 'var(--space-item)',
+  },
+  groupLabel: {
+    fontSize: 'var(--font-size-group-label)',
+    fontWeight: 'var(--font-weight-group-label)',
+    gridColumn: 1,
+    margin: 0,
   },
   term: {
     color: 'var(--color-text-muted)',
+    gridColumn: 1,
   },
-  detail: {
+  value: {
+    gridColumn: 2,
     margin: 0,
+    minWidth: 0,
     overflowWrap: 'anywhere',
   },
   path: {
     fontFamily: 'var(--font-family-mono)',
-    minWidth: 0,
+  },
+  muted: {
+    color: 'var(--color-text-muted)',
+    margin: 0,
   },
   plainList: {
     display: 'flex',
     flexDirection: 'column',
-    fontSize: 'var(--font-size-md)',
-    gap: 'var(--space-1)',
+    gap: 'var(--space-item)',
     margin: 0,
-    overflowWrap: 'anywhere',
-    paddingInlineStart: 'var(--space-6)',
+    // Room for the browser's own bullets, which stay as they were (R-200 sets one bullet style later).
+    paddingInlineStart: 'var(--space-panel)',
+  },
+  capabilities: {
+    columnGap: 'var(--space-group)',
+    display: 'grid',
+    gridTemplateColumns: 'max-content minmax(0, 1fr)',
+    rowGap: 'var(--space-item)',
+  },
+  footer: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-item)',
   },
 });
 
@@ -125,84 +161,139 @@ const CAPABILITIES = [
   { key: 'runsCommandsInRepos', label: 'Runs commands in your repos' },
 ] as const;
 
-export interface PluginDetailsProps {
-  /** The plugin's stored path. */
-  path: string;
-  /** A describe or manifest main validated. Its fields are read defensively all the same. */
-  describe: Record<string, unknown>;
+/** The full-rights warning as one paragraph behind a warning icon. Its texts are the app's own. */
+export function PluginWarning({ notes }: { notes: readonly string[] }) {
+  return (
+    <p data-testid="plugin-warning" {...stylex.props(rowBodyStyles.wide, styles.warning)}>
+      <span {...stylex.props(styles.warningIcon)}>
+        <TriangleAlertIcon />
+      </span>
+      {notes.join(' ')}
+    </p>
+  );
 }
 
-export function PluginDetails({ path, describe }: PluginDetailsProps) {
-  const contributions = contributionsOf(describe);
-  // Main validated the describe against the version it declares, so this is the version it was checked as.
-  const isVersion1 = describe.protocolVersion === 1;
-  const actions = isVersion1 ? actionsOf(describe) : [];
+/** A labelled group: its label in the first column and `children` in the second. */
+function Group({ label, children }: { label: string; children: ReactNode }) {
+  const id = useId();
   return (
-    <div data-testid="plugin-details" {...stylex.props(styles.details)}>
-      <dl {...stylex.props(styles.facts)}>
-        <dt {...stylex.props(styles.term)}>Path</dt>
-        <dd data-testid="plugin-review-path" {...stylex.props(styles.detail, styles.path)}>
+    <div role="group" aria-labelledby={id} data-testid="plugin-group" {...stylex.props(styles.group)}>
+      <h3 id={id} {...stylex.props(styles.groupLabel)}>
+        {label}
+      </h3>
+      <div {...stylex.props(styles.value)}>{children}</div>
+    </div>
+  );
+}
+
+function Fact({ term, testId, mono = false, children }: { term: string; testId: string; mono?: boolean; children: string }) {
+  return (
+    <>
+      <dt {...stylex.props(styles.term)}>{term}</dt>
+      <dd data-testid={testId} {...stylex.props(styles.value, mono && styles.path)}>
+        {children}
+      </dd>
+    </>
+  );
+}
+
+export interface PluginDetailsProps {
+  /** The body's accessible name, such as "Plugin details" or "Review plugin". */
+  title: string;
+  /** The plugin's stored path. */
+  path: string;
+  /**
+   * A describe or manifest main validated. Its fields are read defensively all
+   * the same. `null` when main holds none, which shows only the status, the
+   * path and `children`, with no warning.
+   */
+  describe: Record<string, unknown> | null;
+  /** The row's status, shown as the first fact when given. */
+  status?: string | undefined;
+  /** The last group: the row's buttons and any note or error that goes with them. */
+  children: ReactNode;
+}
+
+export function PluginDetails({ title, path, describe, status, children }: PluginDetailsProps) {
+  // Main validated the describe against the version it declares, so this is the version it was checked as.
+  const isVersion1 = describe?.protocolVersion === 1;
+  const contributions = describe === null ? [] : contributionsOf(describe);
+  const actions = describe !== null && isVersion1 ? actionsOf(describe) : [];
+  const notes = isVersion1
+    ? [FULL_RIGHTS_WARNING, RUNS_COMMANDS_NOTE, BACKGROUND_PROCESSES_NOTE]
+    : [FULL_RIGHTS_WARNING, RUNS_COMMANDS_NOTE];
+  return (
+    <div role="group" aria-label={title} data-testid="plugin-row-body" {...stylex.props(rowBodyStyles.body)}>
+      {describe !== null && <PluginWarning notes={notes} />}
+      <dl data-testid="plugin-group" {...stylex.props(styles.group)}>
+        {status !== undefined && (
+          <Fact term="Status" testId="plugin-details-status">
+            {status}
+          </Fact>
+        )}
+        <Fact term="Path" testId="plugin-review-path" mono>
           {path}
-        </dd>
-        <dt {...stylex.props(styles.term)}>Name</dt>
-        <dd data-testid="plugin-review-name" {...stylex.props(styles.detail)}>
-          {text(describe.name)}
-        </dd>
-        <dt {...stylex.props(styles.term)}>Version</dt>
-        <dd data-testid="plugin-review-version" {...stylex.props(styles.detail)}>
-          {text(describe.version)}
-        </dd>
-        <dt {...stylex.props(styles.term)}>Protocol version</dt>
-        <dd data-testid="plugin-review-protocol-version" {...stylex.props(styles.detail)}>
-          {numberText(describe.protocolVersion)}
-        </dd>
+        </Fact>
+        {describe !== null && (
+          <>
+            <Fact term="Name" testId="plugin-review-name">
+              {text(describe.name)}
+            </Fact>
+            <Fact term="Version" testId="plugin-review-version">
+              {text(describe.version)}
+            </Fact>
+            <Fact term="Protocol version" testId="plugin-review-protocol-version">
+              {numberText(describe.protocolVersion)}
+            </Fact>
+          </>
+        )}
       </dl>
-      <h4 {...stylex.props(styles.subheading)}>Where it appears</h4>
-      {contributions.length === 0 ? (
-        <p {...stylex.props(styles.help)}>Nothing.</p>
-      ) : (
-        <ul aria-label="Where it appears" {...stylex.props(styles.plainList)}>
-          {contributions.map((contribution, index) => (
-            // Contributions from a hostile plugin may repeat, so the key is the position.
-            <li key={index}>
-              <code>{contribution.kind}</code>: {contribution.title}
-            </li>
-          ))}
-        </ul>
-      )}
-      <div {...stylex.props(styles.warning)}>
-        <p {...stylex.props(styles.warningLine)}>{FULL_RIGHTS_WARNING}</p>
-        <p {...stylex.props(styles.warningLine)}>{RUNS_COMMANDS_NOTE}</p>
-        {isVersion1 && <p {...stylex.props(styles.warningLine)}>{BACKGROUND_PROCESSES_NOTE}</p>}
-      </div>
-      {isVersion1 && (
+      {describe !== null && (
         <>
-          <h4 {...stylex.props(styles.subheading)}>Actions</h4>
-          {actions.length === 0 ? (
-            <p {...stylex.props(styles.help)}>None.</p>
-          ) : (
-            <ul aria-label="Actions" {...stylex.props(styles.plainList)}>
-              {actions.map((action) => (
-                // The version 1 schema requires unique action ids, so the id is a stable key.
-                <li key={action.id}>
-                  <span>{action.label}</span>: <span {...stylex.props(styles.term)}>{action.scope}</span>
-                </li>
-              ))}
-            </ul>
+          <Group label="Where it appears">
+            {contributions.length === 0 ? (
+              <p {...stylex.props(styles.muted)}>Nothing.</p>
+            ) : (
+              <ul aria-label="Where it appears" {...stylex.props(styles.plainList)}>
+                {contributions.map((contribution, index) => (
+                  // Contributions from a hostile plugin may repeat, so the key is the position.
+                  <li key={index}>
+                    <code>{contribution.kind}</code>: {contribution.title}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Group>
+          {isVersion1 && (
+            <Group label="Actions">
+              {actions.length === 0 ? (
+                <p {...stylex.props(styles.muted)}>None.</p>
+              ) : (
+                <ul aria-label="Actions" {...stylex.props(styles.plainList)}>
+                  {actions.map((action) => (
+                    // The version 1 schema requires unique action ids, so the id is a stable key.
+                    <li key={action.id}>
+                      <span>{action.label}</span>: <span {...stylex.props(styles.muted)}>{action.scope}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Group>
           )}
+          <Group label="What the plugin says it does">
+            <dl aria-label="What the plugin says it does" {...stylex.props(styles.capabilities)}>
+              {CAPABILITIES.map(({ key, label }) => (
+                <Fact key={key} term={label} testId={`plugin-capability-${key}`}>
+                  {capabilityOf(describe, key)}
+                </Fact>
+              ))}
+            </dl>
+          </Group>
         </>
       )}
-      <h4 {...stylex.props(styles.subheading)}>What the plugin says it does</h4>
-      <dl aria-label="What the plugin says it does" {...stylex.props(styles.facts)}>
-        {CAPABILITIES.map(({ key, label }) => (
-          <div key={key} {...stylex.props(styles.factRow)}>
-            <dt {...stylex.props(styles.term)}>{label}</dt>
-            <dd data-testid={`plugin-capability-${key}`} {...stylex.props(styles.detail)}>
-              {capabilityOf(describe, key)}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <div data-testid="plugin-group" {...stylex.props(rowBodyStyles.wide, styles.footer)}>
+        {children}
+      </div>
     </div>
   );
 }

@@ -10,11 +10,11 @@
 // it restricts nothing a plugin does (ADR-0048 clause 5).
 
 import * as stylex from '@stylexjs/stylex';
-import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PluginChangeResult, PluginRecord, PluginReview, PluginsApi, PluginSummary } from '../../../shared/types';
 import { controlStyles } from '../../components/controlStyles';
 import { SectionHeading } from '../../components/patterns/SectionHeading';
-import { FULL_RIGHTS_WARNING, PluginDetails } from '../../components/PluginDetails';
+import { FULL_RIGHTS_WARNING, PluginDetails, PluginWarning, rowBodyStyles } from '../../components/PluginDetails';
 import { PluginErrorCard, type FailedPluginRunResult } from '../../plugins/PluginErrorCard';
 import { PluginRow } from './PluginRow';
 
@@ -33,29 +33,19 @@ const styles = stylex.create({
     flexDirection: 'column',
     gap: 'var(--space-4)',
   },
-  subheading: {
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-semibold)',
-    margin: 0,
-  },
   help: {
     color: 'var(--color-text-muted)',
     fontSize: 'var(--font-size-md)',
     margin: 0,
   },
+  // Each row is its own box (`PluginRow`), so the list itself draws none.
   list: {
-    backgroundColor: 'var(--color-surface-raised)',
-    borderColor: 'var(--color-border)',
-    borderRadius: 'var(--radius-md)',
-    borderStyle: 'solid',
-    borderWidth: 1,
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
     listStyle: 'none',
     margin: 0,
-    paddingBlock: 'var(--space-3)',
-    paddingInline: 'var(--space-5)',
+    padding: 0,
   },
   path: {
     fontFamily: 'var(--font-family-mono)',
@@ -64,43 +54,18 @@ const styles = stylex.create({
     minWidth: 0,
     overflowWrap: 'anywhere',
   },
-  panel: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 'var(--space-4)',
-  },
-  warning: {
-    backgroundColor: 'var(--color-status-warning-bg)',
-    borderRadius: 'var(--radius-md)',
-    color: 'var(--color-status-warning-fg)',
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-semibold)',
-    margin: 0,
-    padding: 'var(--space-4)',
-  },
-  facts: {
-    columnGap: 'var(--space-5)',
-    display: 'grid',
-    fontSize: 'var(--font-size-md)',
-    gridTemplateColumns: 'max-content 1fr',
-    margin: 0,
-    rowGap: 'var(--space-2)',
-  },
-  term: {
-    color: 'var(--color-text-muted)',
-  },
-  detail: {
-    margin: 0,
-    overflowWrap: 'anywhere',
-  },
   actions: {
     display: 'flex',
     gap: 'var(--space-4)',
   },
+  rowActions: {
+    display: 'flex',
+    gap: 'var(--space-item)',
+  },
   button: {
     fontSize: 'var(--font-size-md)',
-    paddingBlock: 'var(--space-2)',
-    paddingInline: 'var(--space-5)',
+    paddingBlock: 'var(--size-plugin-control-padding-block)',
+    paddingInline: 'var(--size-plugin-control-padding-inline)',
   },
   error: {
     color: 'var(--color-status-error-fg)',
@@ -156,8 +121,9 @@ function newRow(record: PluginRecord): PluginSummary {
   };
 }
 
+/** A failure inside an open row. The row is the only box, so the card draws none of its own. */
 function FailureView({ failure }: { failure: Failure }) {
-  if ('kind' in failure) return <PluginErrorCard result={failure} />;
+  if ('kind' in failure) return <PluginErrorCard result={failure} bare />;
   return (
     <p role="alert" {...stylex.props(styles.error)}>
       {failure.message}
@@ -165,14 +131,18 @@ function FailureView({ failure }: { failure: Failure }) {
   );
 }
 
-/** A labelled part of the open row, such as the details or the review. */
-function Panel({ title, children }: { title: string; children: ReactNode }) {
-  const headingId = useId();
+/**
+ * The body of an open row that shows no plugin facts, such as the warning
+ * before an executable runs. It has the same padding and gaps as the details.
+ */
+function Panel({ title, children }: { title?: string; children: ReactNode }) {
   return (
-    <div role="group" aria-labelledby={headingId} {...stylex.props(styles.panel)}>
-      <h3 id={headingId} {...stylex.props(styles.subheading)}>
-        {title}
-      </h3>
+    <div
+      role={title === undefined ? undefined : 'group'}
+      aria-label={title}
+      data-testid="plugin-row-body"
+      {...stylex.props(rowBodyStyles.body, rowBodyStyles.stack)}
+    >
       {children}
     </div>
   );
@@ -390,26 +360,15 @@ export function PluginsSection({ api, onPluginsChanged, onPluginApproving, onPlu
     const { phase } = row;
     switch (phase.name) {
       case 'loading':
-        return <p {...stylex.props(styles.help)}>Reading the plugin…</p>;
+        return (
+          <Panel>
+            <p {...stylex.props(styles.help)}>Reading the plugin…</p>
+          </Panel>
+        );
       case 'details':
         return (
-          <Panel title="Plugin details">
-            <dl {...stylex.props(styles.facts)}>
-              <dt {...stylex.props(styles.term)}>Status</dt>
-              <dd data-testid="plugin-details-status" {...stylex.props(styles.detail)}>
-                {summary.status}
-              </dd>
-              {summary.describe === null && (
-                <>
-                  <dt {...stylex.props(styles.term)}>Path</dt>
-                  <dd data-testid="plugin-review-path" {...stylex.props(styles.detail, styles.path)}>
-                    {summary.path}
-                  </dd>
-                </>
-              )}
-            </dl>
-            {summary.describe !== null && <PluginDetails path={summary.path} describe={summary.describe} />}
-            <div {...stylex.props(styles.actions)}>
+          <PluginDetails title="Plugin details" path={summary.path} describe={summary.describe} status={summary.status}>
+            <div {...stylex.props(styles.rowActions)}>
               {summary.enabled && summary.describe !== null ? (
                 <>
                   <button type="button" disabled={busy} onClick={() => void disable(summary.path)} {...stylex.props(...button)}>
@@ -426,16 +385,17 @@ export function PluginsSection({ api, onPluginsChanged, onPluginApproving, onPlu
               )}
             </div>
             {row.error !== null && <FailureView failure={row.error} />}
-          </Panel>
+          </PluginDetails>
         );
       case 'warning':
+        // Only the full-rights text shows here: nothing has run yet, so the app knows nothing else (ADR-0047 clause 5).
         return (
           <Panel title="Before this plugin runs">
+            <PluginWarning notes={[FULL_RIGHTS_WARNING]} />
             <p data-testid="plugin-warning-path" {...stylex.props(styles.path)}>
               {summary.path}
             </p>
-            <p {...stylex.props(styles.warning)}>{FULL_RIGHTS_WARNING}</p>
-            <div {...stylex.props(styles.actions)}>
+            <div {...stylex.props(styles.rowActions)}>
               <button type="button" disabled={busy} onClick={() => void confirm(summary.path)} {...stylex.props(...button)}>
                 Continue
               </button>
@@ -450,10 +410,9 @@ export function PluginsSection({ api, onPluginsChanged, onPluginApproving, onPlu
         // `show` sends a failed describe to the `failed` phase, so this is always a success.
         if (!review.result.ok) return null;
         return (
-          <Panel title="Review plugin">
-            <PluginDetails path={review.path} describe={review.result.value} />
+          <PluginDetails title="Review plugin" path={review.path} describe={review.result.value}>
             <p {...stylex.props(styles.help)}>{HASHES_NOTE}</p>
-            <div {...stylex.props(styles.actions)}>
+            <div {...stylex.props(styles.rowActions)}>
               <button type="button" disabled={busy} onClick={() => void enable(review)} {...stylex.props(...primaryButton)}>
                 Enable
               </button>
@@ -461,18 +420,18 @@ export function PluginsSection({ api, onPluginsChanged, onPluginApproving, onPlu
                 Cancel
               </button>
             </div>
-          </Panel>
+          </PluginDetails>
         );
       }
       case 'failed':
         return (
-          <div {...stylex.props(styles.panel)}>
+          <Panel>
             <p data-testid="plugin-failed-path" {...stylex.props(styles.path)}>
               {summary.path}
             </p>
             <FailureView failure={phase.failure} />
             <p {...stylex.props(styles.help)}>The plugin stays off.</p>
-          </div>
+          </Panel>
         );
     }
   };

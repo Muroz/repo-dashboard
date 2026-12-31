@@ -41,6 +41,7 @@ import {
   RUNS_COMMANDS_NOTE,
 } from '../components/PluginDetails';
 import { FetchHelpProvider } from '../components/FetchHelpDialog';
+import { TriangleAlertIcon } from '../components/icons';
 import { GroupsProvider } from '../components/GroupsProvider';
 import { useGroups } from '../hooks/useGroups';
 import { SettingsView, type SettingsViewProps } from './Settings';
@@ -957,6 +958,8 @@ describe('Settings view', () => {
     const details = (index = 0) => within(rowItem(index)).getByRole('group', { name: 'Plugin details' });
     const reviewPanel = (index = 0) => within(rowItem(index)).getByRole('group', { name: 'Review plugin' });
     const warningPanel = (index = 0) => within(rowItem(index)).getByRole('group', { name: 'Before this plugin runs' });
+    /** The full-rights warning paragraph in an open row's body. */
+    const warningOf = (body: HTMLElement) => within(body).getByTestId('plugin-warning');
     const buttonsIn = (element: HTMLElement) => within(element).getAllByRole('button').map((button) => button.textContent);
     /** The section never offers a way back, because the list never leaves the screen. */
     const expectNoBack = () => {
@@ -1072,8 +1075,7 @@ describe('Settings view', () => {
         'Build: One repo',
       ]);
       expect(card.getByTestId('plugin-capability-usesNetwork').textContent).toBe('Yes');
-      expect(card.getByText(FULL_RIGHTS_WARNING)).toBeTruthy();
-      expect(card.getByText(BACKGROUND_PROCESSES_NOTE)).toBeTruthy();
+      expect(warningOf(details()).textContent).toBe(`${FULL_RIGHTS_WARNING} ${RUNS_COMMANDS_NOTE} ${BACKGROUND_PROCESSES_NOTE}`);
       expect(buttonsIn(details())).toEqual(['Disable', 'Remove']);
       expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
       expectNoBack();
@@ -1146,7 +1148,7 @@ describe('Settings view', () => {
       expect(review.getByTestId('plugin-review-version').textContent).toBe('1.2.0');
       expect(review.getByRole('list', { name: 'Where it appears' })).toBeTruthy();
       expect(review.getByTestId('plugin-capability-usesNetwork').textContent).toBe('Yes');
-      expect(review.getByText(FULL_RIGHTS_WARNING)).toBeTruthy();
+      expect(warningOf(reviewPanel()).textContent).toBe(`${FULL_RIGHTS_WARNING} ${RUNS_COMMANDS_NOTE}`);
       expect(review.getByText(HASHES_NOTE)).toBeTruthy();
       expect(buttonsIn(reviewPanel())).toEqual(['Enable', 'Cancel']);
       expect(area().queryByRole('group', { name: 'Plugin details' })).toBeNull();
@@ -1170,7 +1172,8 @@ describe('Settings view', () => {
       const plugins = await withPlugins([needsReview(EXE, 'executable')]);
       await openRow();
       expect(plugins.review.mock.calls).toEqual([[EXE]]);
-      expect(warningPanel().textContent).toBe(`Before this plugin runs${EXE}${FULL_RIGHTS_WARNING}ContinueCancel`);
+      expect(warningPanel().textContent).toBe(`${FULL_RIGHTS_WARNING}${EXE}ContinueCancel`);
+      expect(warningOf(warningPanel()).textContent).toBe(FULL_RIGHTS_WARNING);
       expect(plugins.confirmWarning).not.toHaveBeenCalled();
       expect(area().queryByRole('button', { name: 'Enable' })).toBeNull();
     });
@@ -1178,8 +1181,9 @@ describe('Settings view', () => {
     it('shows only the status, the path and Review for an enabled executable main knows no describe for', async () => {
       const plugins = await withPlugins([ENABLED_EXE]);
       await openRow();
-      expect(details().textContent).toBe(`Plugin detailsStatusEnabledPath${EXE}Review`);
-      expect(within(details()).queryByText(FULL_RIGHTS_WARNING)).toBeNull();
+      expect(details().textContent).toBe(`StatusEnabledPath${EXE}Review`);
+      expect(within(details()).queryByText(FULL_RIGHTS_WARNING, { exact: false })).toBeNull();
+      expect(within(details()).queryByTestId('plugin-warning')).toBeNull();
       expect(plugins.review).not.toHaveBeenCalled();
 
       // Review on an executable runs the existing flow: the warning first, with nothing run.
@@ -1229,16 +1233,32 @@ describe('Settings view', () => {
       const plugins = await withPlugins([DISABLED_FOLDER], { [FOLDER]: describe });
       plugins.review.mockResolvedValue(reviewOf(FOLDER, 'folder', describe));
 
+      // Every group but the status fact and the buttons comes from the shared component.
+      const describedGroups = (body: HTMLElement) => {
+        const groups = Array.from(body.children, (child) => child.cloneNode(true) as HTMLElement);
+        groups[1]!.querySelector('[data-testid="plugin-details-status"]')?.previousElementSibling?.remove();
+        groups[1]!.querySelector('[data-testid="plugin-details-status"]')?.remove();
+        // Each mount makes its own label ids, so they are left out.
+        for (const element of groups.flatMap((group) => [group, ...group.querySelectorAll('*')])) {
+          element.removeAttribute('id');
+          element.removeAttribute('aria-labelledby');
+        }
+        return groups.slice(0, -1).map((group) => group.outerHTML);
+      };
       await openRow();
-      const shownInDetails = within(details()).getByTestId('plugin-details').outerHTML;
+      const shownInDetails = describedGroups(details());
       await click('Review');
-      const shownInReview = within(reviewPanel()).getByTestId('plugin-details').outerHTML;
-      expect(shownInReview).toBe(shownInDetails);
+      const shownInReview = describedGroups(reviewPanel());
+      expect(shownInReview).toEqual(shownInDetails);
 
       // And the shared component draws every field the review promises.
       cleanup();
-      render(<PluginDetails path={FOLDER} describe={describe} />);
-      const fields = within(screen.getByTestId('plugin-details'));
+      render(
+        <PluginDetails title="Review plugin" path={FOLDER} describe={describe}>
+          {null}
+        </PluginDetails>,
+      );
+      const fields = within(screen.getByTestId('plugin-row-body'));
       expect(fields.getAllByRole('term').map((term) => term.textContent)).toEqual([
         'Path',
         'Name',
@@ -1259,9 +1279,95 @@ describe('Settings view', () => {
       ]);
       expect(fields.getByRole('list', { name: 'Where it appears' })).toBeTruthy();
       expect(fields.getByRole('list', { name: 'Actions' }).textContent).toBe('Build: One repo');
-      expect(fields.getByText(FULL_RIGHTS_WARNING)).toBeTruthy();
-      expect(fields.getByText(RUNS_COMMANDS_NOTE)).toBeTruthy();
-      expect(fields.getByText(BACKGROUND_PROCESSES_NOTE)).toBeTruthy();
+      expect(fields.getByTestId('plugin-warning').textContent).toBe(
+        `${FULL_RIGHTS_WARNING} ${RUNS_COMMANDS_NOTE} ${BACKGROUND_PROCESSES_NOTE}`,
+      );
+    });
+
+    describe('the open row body (R-182, R-183)', () => {
+      const V1: PluginDescribe = { ...DESCRIBE, protocolVersion: 1, actions: [{ id: 'build', label: 'Build', scope: 'repo' }] };
+      const NOTES = [FULL_RIGHTS_WARNING, RUNS_COMMANDS_NOTE, BACKGROUND_PROCESSES_NOTE];
+
+      /** Names each group after the warning: a facts group by its terms, a labelled group by its label, the last by its buttons. */
+      const groupsOf = (body: HTMLElement) =>
+        Array.from(body.children)
+          .slice(1)
+          .map((group) => {
+            expect(group.getAttribute('data-testid')).toBe('plugin-group');
+            if (group.tagName === 'DL') return Array.from(group.querySelectorAll(':scope > dt'), (term) => term.textContent).join(', ');
+            const label = group.querySelector(':scope > h3');
+            return label === null ? buttonsIn(group as HTMLElement).join(', ') : label.textContent;
+          });
+
+      it.each([
+        {
+          version: 'a version 1 plugin',
+          describe: V1,
+          groups: ['Status, Path, Name, Version, Protocol version', 'Where it appears', 'Actions', 'What the plugin says it does', 'Disable, Remove'],
+        },
+        {
+          version: 'a version 0 plugin',
+          describe: DESCRIBE,
+          groups: ['Status, Path, Name, Version, Protocol version', 'Where it appears', 'What the plugin says it does', 'Disable, Remove'],
+        },
+      ])('holds the warning and then the groups in order, for $version', async ({ describe, groups }) => {
+        await withPlugins([ENABLED_EXE], { [EXE]: describe });
+        await openRow();
+        expect(groupsOf(details())).toEqual(groups);
+      });
+
+      it('holds the same groups in the review, with no status and Enable in the last', async () => {
+        const plugins = await withPlugins([needsReview(FOLDER, 'folder')]);
+        plugins.review.mockResolvedValueOnce(reviewOf(FOLDER, 'folder', V1));
+        await openRow();
+        expect(groupsOf(reviewPanel())).toEqual([
+          'Path, Name, Version, Protocol version',
+          'Where it appears',
+          'Actions',
+          'What the plugin says it does',
+          'Enable, Cancel',
+        ]);
+      });
+
+      it.each([
+        { version: 'a version 1 plugin', describe: V1, notes: NOTES },
+        { version: 'a version 0 plugin', describe: DESCRIBE, notes: NOTES.slice(0, 2) },
+      ])('starts with one paragraph holding the icon and the warning texts, and no other element holds them, for $version', async ({
+        describe,
+        notes,
+      }) => {
+        await withPlugins([ENABLED_EXE], { [EXE]: describe });
+        await openRow();
+        const first = details().firstElementChild!;
+        expect(first.tagName).toBe('P');
+        expect(first).toBe(warningOf(details()));
+        const icon = render(<TriangleAlertIcon />).container.innerHTML;
+        expect(first.querySelectorAll('svg')).toHaveLength(1);
+        expect(first.querySelector('svg')!.outerHTML).toBe(icon);
+        expect(first.textContent).toBe(notes.join(' '));
+
+        const ownText = (element: Element) =>
+          Array.from(element.childNodes, (node) => (node.nodeType === Node.TEXT_NODE ? node.textContent : '')).join('');
+        for (const element of rowItem().querySelectorAll('*')) {
+          if (NOTES.some((note) => ownText(element).includes(note))) expect(element).toBe(first);
+        }
+        for (const note of notes) expect(rowItem().textContent!.split(note)).toHaveLength(2);
+      });
+
+      it('shows describe fields such as a contribution title or an action label holding markup as literal text', async () => {
+        await withPlugins([ENABLED_EXE], {
+          [EXE]: {
+            ...V1,
+            contributions: [{ kind: 'repo.card', id: 'x', title: '<b>x</b>' } as PluginDescribe['contributions'][0]],
+            actions: [{ id: 'bold', label: '<b>x</b>', scope: 'repo' }],
+          },
+        });
+        await openRow();
+        const body = within(details());
+        expect(body.getByRole('list', { name: 'Where it appears' }).textContent).toBe('repo.card: <b>x</b>');
+        expect(body.getByRole('list', { name: 'Actions' }).textContent).toBe('<b>x</b>: One repo');
+        expect(rowItem().querySelector('b')).toBeNull();
+      });
     });
 
     it('renders a hostile name, version and path in the header and the open row as literal text', async () => {
@@ -1330,8 +1436,8 @@ describe('Settings view', () => {
       expect(expanded()).toEqual(['true']);
       const warning = warningPanel();
       expect(within(warning).getByTestId('plugin-warning-path').textContent).toBe(EXE);
-      expect(within(warning).getByText(FULL_RIGHTS_WARNING)).toBeTruthy();
-      expect(warning.textContent).toBe(`Before this plugin runs${EXE}${FULL_RIGHTS_WARNING}ContinueCancel`);
+      expect(warningOf(warning).textContent).toBe(FULL_RIGHTS_WARNING);
+      expect(warning.textContent).toBe(`${FULL_RIGHTS_WARNING}${EXE}ContinueCancel`);
       expect(FULL_RIGHTS_WARNING).toBe(
         "This plugin runs with your full user rights. Repo Dashboard can't enforce anything it claims.",
       );
@@ -1350,7 +1456,7 @@ describe('Settings view', () => {
       expect(
         Array.from(review.getByRole('list', { name: 'Where it appears' }).querySelectorAll('li'), (li) => li.textContent),
       ).toEqual(['repo.card: Flow badge', 'nav.page: All flows']);
-      expect(review.getByText(FULL_RIGHTS_WARNING)).toBeTruthy();
+      expect(warningOf(reviewPanel()).textContent).toBe(`${FULL_RIGHTS_WARNING} ${RUNS_COMMANDS_NOTE}`);
       expect(review.getByTestId('plugin-capability-writesFiles').textContent).toBe('No');
       expect(review.getByTestId('plugin-capability-usesNetwork').textContent).toBe('Yes');
       expect(review.getByTestId('plugin-capability-runsCommandsInRepos').textContent).toBe('Yes');
@@ -1379,7 +1485,7 @@ describe('Settings view', () => {
       plugins.review.mockResolvedValueOnce(reviewOf(FOLDER, 'folder', { ...DESCRIBE, capabilities }));
       await openRow();
       const review = within(reviewPanel());
-      expect(review.getByText(RUNS_COMMANDS_NOTE)).toBeTruthy();
+      expect(warningOf(reviewPanel()).textContent).toContain(RUNS_COMMANDS_NOTE);
       expect(RUNS_COMMANDS_NOTE).toMatch(/may run commands in your repos/);
       // The declared capability stays a separate row under the plugin's own claims.
       expect(review.getByTestId('plugin-capability-runsCommandsInRepos').textContent).toBe(row);
@@ -1815,7 +1921,7 @@ describe('Settings view', () => {
 
       it('says the plugin starts background processes', async () => {
         const review = within(await reviewWith({ ...DESCRIBE, protocolVersion: 1, actions: ACTIONS }));
-        expect(review.getByText(BACKGROUND_PROCESSES_NOTE)).toBeTruthy();
+        expect(review.getByTestId('plugin-warning').textContent).toContain(BACKGROUND_PROCESSES_NOTE);
         expect(BACKGROUND_PROCESSES_NOTE).toBe(
           "This plugin starts background processes that keep running after the app's call returns.",
         );
@@ -1825,12 +1931,13 @@ describe('Settings view', () => {
         const review = within(await reviewWith({ ...DESCRIBE, protocolVersion: 1, actions: [] }));
         expect(review.queryByRole('list', { name: 'Actions' })).toBeNull();
         expect(review.getByText('None.')).toBeTruthy();
-        expect(review.getByText(BACKGROUND_PROCESSES_NOTE)).toBeTruthy();
+        expect(review.getByTestId('plugin-warning').textContent).toContain(BACKGROUND_PROCESSES_NOTE);
       });
 
       it('shows neither the actions nor the background note for a version 0 plugin, even if it lists actions', async () => {
         const review = within(await reviewWith({ ...DESCRIBE, actions: ACTIONS }));
-        expect(review.queryByText(BACKGROUND_PROCESSES_NOTE)).toBeNull();
+        expect(review.queryByText(BACKGROUND_PROCESSES_NOTE, { exact: false })).toBeNull();
+        expect(review.getByTestId('plugin-warning').textContent).toBe(`${FULL_RIGHTS_WARNING} ${RUNS_COMMANDS_NOTE}`);
         expect(review.queryByRole('list', { name: 'Actions' })).toBeNull();
         expect(review.queryByText('Actions')).toBeNull();
         expect(review.queryByText('Build')).toBeNull();

@@ -16,7 +16,11 @@ export interface SettingsFixture {
   pluginSections?: PluginSettingsSection[];
 }
 
-/** A settings api whose plugin reads return `fixture`, whose other reads return fixed defaults, and whose writes never settle. */
+/**
+ * A settings api whose `plugins.summaries` and `getPluginSettingsSections`
+ * return `fixture`, whose other reads return fixed defaults, and whose writes
+ * never settle.
+ */
 export function fixedSettingsApi({ plugins = [], pluginSections = [] }: SettingsFixture = {}): SettingsApi & GroupsApi {
   return {
     getScanSettings: async () => ({ roots: ['/code'], ignorePatterns: [], skipList: ['node_modules'] }),

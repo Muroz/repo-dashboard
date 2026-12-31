@@ -7,3 +7,4 @@ export { GearIcon } from './GearIcon';
 export { InfoCircleIcon } from './InfoCircleIcon';
 export { MoreHorizontalIcon } from './MoreHorizontalIcon';
 export { TerminalIcon } from './TerminalIcon';
+export { TriangleAlertIcon } from './TriangleAlertIcon';

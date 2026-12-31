@@ -1,6 +1,8 @@
 // One plugin in the Settings list: a header button and, inline below it, the
-// row's body, built on the shared `Disclosure`. The name, version and status
-// render only as React text children (ADR-0047 clause 18).
+// row's body, built on the shared `Disclosure`. The list item is the row's one
+// bordered box, so the header and the body draw no border of their own. The
+// name, version and status render only as React text children (ADR-0047
+// clause 18).
 
 import * as stylex from '@stylexjs/stylex';
 import type { ReactNode } from 'react';
@@ -10,14 +12,24 @@ import { Disclosure } from '../../components/Disclosure';
 import { ChevronDownIcon } from '../../components/icons';
 
 const styles = stylex.create({
+  row: {
+    backgroundColor: 'var(--color-surface-raised)',
+    borderColor: 'var(--color-border)',
+    borderRadius: 'var(--radius-md)',
+    borderStyle: 'solid',
+    borderWidth: 1,
+  },
   header: {
+    borderRadius: 'var(--radius-md)',
+    borderWidth: 0,
     alignItems: 'center',
     display: 'flex',
     fontSize: 'var(--font-size-md)',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     minHeight: 'var(--row-height-md)',
-    paddingBlock: 'var(--space-2)',
-    paddingInline: 'var(--space-4)',
+    paddingBlock: 'var(--size-plugin-control-padding-block)',
+    // The same inset as the body's padding, so the name lines up with the labels below it.
+    paddingInline: 'var(--space-panel)',
     textAlign: 'start',
     width: '100%',
   },
@@ -49,9 +61,6 @@ const styles = stylex.create({
   closed: {
     transform: 'rotate(-90deg)',
   },
-  body: {
-    paddingBlock: 'var(--space-3)',
-  },
 });
 
 export interface PluginRowProps {
@@ -66,7 +75,7 @@ export interface PluginRowProps {
 
 export function PluginRow({ summary, open, onToggle, children, itemRef }: PluginRowProps) {
   return (
-    <li ref={itemRef}>
+    <li ref={itemRef} data-testid="plugin-row" {...stylex.props(styles.row)}>
       <Disclosure
         // The text children give the header its name: name, version, then status.
         label={
@@ -86,10 +95,10 @@ export function PluginRow({ summary, open, onToggle, children, itemRef }: Plugin
         }
         open={open}
         onToggle={onToggle}
-        triggerStyle={[controlStyles.button, controlStyles.focusRing, styles.header]}
+        triggerStyle={[controlStyles.quiet, controlStyles.focusRing, styles.header]}
       >
         {/* A closed row mounts no body, so only the open row's buttons are in the page. */}
-        {open && <div {...stylex.props(styles.body)}>{children}</div>}
+        {open && children}
       </Disclosure>
     </li>
   );

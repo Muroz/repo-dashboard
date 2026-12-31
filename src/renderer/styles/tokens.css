@@ -323,6 +323,10 @@
    */
   --size-select-checkbox: 16px;
 
+  /* The text inset of the Settings plugin row's header and buttons (ADR-0070 clause 4). */
+  --size-plugin-control-padding-block: var(--space-2);
+  --size-plugin-control-padding-inline: var(--space-5);
+
   /*
    * The Undo message at the bottom of the window. It floats over the list, so
    * showing or hiding it moves no card (ADR-0019 clause 5).

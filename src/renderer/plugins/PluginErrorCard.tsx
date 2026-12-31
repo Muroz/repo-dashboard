@@ -43,6 +43,14 @@ const styles = stylex.create({
     minWidth: 0,
     padding: 'var(--space-4)',
   },
+  // Drops the card's own box, for a place that is already one, such as an open Settings plugin row.
+  bare: {
+    backgroundColor: 'var(--color-transparent)',
+    borderRadius: 0,
+    borderStyle: 'none',
+    borderWidth: 0,
+    padding: 0,
+  },
   title: {
     fontSize: 'var(--font-size-md)',
     fontWeight: 'var(--font-weight-semibold)',
@@ -101,17 +109,19 @@ export interface PluginErrorCardProps {
    * need more height.
    */
   oneLine?: boolean;
+  /** Draws no border, background or padding, keeping only the error colour. */
+  bare?: boolean;
 }
 
 /** The title for the error kind, the message, and the stderr behind a disclosure when there is any. */
-export function PluginErrorCard({ result, oneLine = false }: PluginErrorCardProps) {
+export function PluginErrorCard({ result, oneLine = false, bare = false }: PluginErrorCardProps) {
   const title = PLUGIN_ERROR_TITLES[result.kind];
   return (
     <div
       role="group"
       aria-label={title}
       data-kind={result.kind}
-      {...stylex.props(styles.card, oneLine && styles.oneLineCard)}
+      {...stylex.props(styles.card, oneLine && styles.oneLineCard, bare && styles.bare)}
     >
       <p {...stylex.props(styles.title, oneLine && styles.oneLine)}>{title}</p>
       <p
