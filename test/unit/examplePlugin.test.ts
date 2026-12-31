@@ -295,7 +295,24 @@ describe('example plugin task page', () => {
     expect(lines(markdown)[0]).toBe(`# Task ${id}`);
     expect(paragraphLines(markdown).length).toBeGreaterThan(0);
     expect(listLines(markdown).length).toBeGreaterThan(1);
-    expect(markdown).not.toContain('```');
+  });
+
+  it.each(['t-1', 't-3'])('puts no code fence in the walkthrough for task %s', (id) => {
+    expect(firstMarkdown(status(taskView(), '--input', JSON.stringify({ task: id })))).not.toContain('```');
+  });
+
+  it('ends the t-2 walkthrough with a mermaid sequence diagram after its steps', () => {
+    const markdown = firstMarkdown(status(taskView(), '--input', '{"task":"t-2"}'));
+    const fence = /\n```mermaid\nsequenceDiagram\n[^`]+\n```\n$/.exec(markdown);
+    expect(fence).not.toBeNull();
+    expect(markdown.indexOf('- Ask a teammate to read the draft')).toBeLessThan(fence!.index);
+    // Filled, open and cross arrow heads, a note and an activation bar, so
+    // e2e/mermaidTheme.spec.ts draws each part the block colours in a sequence diagram.
+    expect(fence![0]).toContain('->>');
+    expect(fence![0]).toContain('-)');
+    expect(fence![0]).toContain('-x');
+    expect(fence![0]).toContain('Note right of');
+    expect(fence![0]).toContain('activate');
   });
 
   it('walks through t-1 with its fixed summary and steps', () => {

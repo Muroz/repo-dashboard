@@ -11142,7 +11142,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-202
-    status: ready
+    status: done
     title: Give Mermaid diagrams their token colours as SVG attributes
     description: "The app's Content-Security-Policy, `style-src 'self'`, blocks the
       `<style>` element that Mermaid puts inside each SVG, and that element holds

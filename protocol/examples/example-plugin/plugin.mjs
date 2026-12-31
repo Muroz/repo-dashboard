@@ -94,7 +94,9 @@ function baseName(path) {
 
 /**
  * The fixed tasks that the `nav` view lists and the `task` view shows. Each
- * walkthrough is plain text: no line breaks and no Markdown markers.
+ * title, summary and step is plain text: no line breaks and no Markdown
+ * markers. A task may also have `diagram`, Mermaid source that its
+ * walkthrough shows after the steps.
  */
 const TASKS = [
   {
@@ -118,6 +120,18 @@ const TASKS = [
       'Write one plain sentence for each change',
       'Ask a teammate to read the draft',
     ],
+    diagram: [
+      'sequenceDiagram',
+      '  participant Author',
+      '  participant Teammate',
+      '  Author->>Teammate: Send the draft',
+      '  activate Teammate',
+      '  Note right of Teammate: Reads each change',
+      '  Teammate-->>Author: Comments',
+      '  deactivate Teammate',
+      '  Author-)Teammate: Final notes',
+      '  Teammate-xAuthor: Approved',
+    ].join('\n'),
   },
   {
     id: 't-3',
@@ -129,7 +143,8 @@ const TASKS = [
 
 /**
  * The `task` view's walkthrough Markdown for `input`. A known task id gives
- * its heading, summary and a list of steps. An unknown id gives a paragraph
+ * its heading, summary, a list of steps and, when the task has one, a mermaid
+ * fence with its diagram. An unknown id gives a paragraph
  * and no list. No `task` key gives a prompt to pick one.
  */
 function taskWalkthroughMarkdown(input) {
@@ -144,7 +159,8 @@ function taskWalkthroughMarkdown(input) {
     return `# Unknown task\n\nThe example plugin has no task with the id ${JSON.stringify(input.task)}.\n`;
   }
   const steps = known.steps.map((step) => `- ${step}`).join('\n');
-  return `# Task ${known.id}\n\n${known.title}. ${known.summary}\n\n${steps}\n`;
+  const diagram = known.diagram === undefined ? '' : `\n\`\`\`mermaid\n${known.diagram}\n\`\`\`\n`;
+  return `# Task ${known.id}\n\n${known.title}. ${known.summary}\n\n${steps}\n${diagram}`;
 }
 
 const VIEWS = {
