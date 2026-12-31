@@ -11275,7 +11275,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-204
-    status: todo
+    status: done
     title: Add the PageHeader, SectionHeading and EmptyState pattern components and
       refuse EmptyState imports in plugins/
     description: Create `src/renderer/components/patterns/` with `PageHeader`,

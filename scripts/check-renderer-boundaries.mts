@@ -13,7 +13,9 @@
 // `dangerouslySetInnerHTML`, `innerHTML`, `outerHTML` or `insertAdjacentHTML`,
 // except that `plugins/MermaidBlock.tsx` may use `dangerouslySetInnerHTML` for
 // the SVG Mermaid draws. Only that file may import `mermaid`, and no file may
-// import a module from a URL. The rules are in:
+// import a module from a URL. No file under `plugins/` but a test may import
+// `components/patterns/EmptyState`, so a plugin page draws only what the plugin
+// returns. The rules are in:
 // - ADR-0025, docs/flow/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md
 // - ADR-0024 clause 2, docs/flow/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md
 // - ADR-0034 clauses 1, 2 and 4, docs/flow/adr/0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md
@@ -23,6 +25,7 @@
 // - ADR-0041 clause 5
 // - ADR-0045 clauses 1 and 2
 // - ADR-0049 clauses 2 and 7
+// - ADR-0071 clause 9
 //
 // Usage: tsx scripts/check-renderer-boundaries.mts [folder]   (default: src/renderer)
 //
@@ -34,7 +37,8 @@
 // and project-type rules only .ts/.tsx files (not tests). The Radix Select rule
 // parses every .ts/.tsx file and the native select rule every .tsx file, tests
 // included. The markup rule parses every .ts/.tsx file under `plugins/`, and the
-// Mermaid and URL import rules every .ts/.tsx file, tests included. None of
+// Mermaid and URL import rules every .ts/.tsx file, tests included. The
+// EmptyState rule parses every .ts/.tsx file under `plugins/` except tests. None of
 // these parsing rules reads comments.
 //
 // The main process picks the theme by setting `nativeTheme.themeSource`, and
@@ -425,6 +429,52 @@ function moduleSourceHits(text: string, file: string): Hit[] {
   return hits;
 }
 
+/** The app's empty-state component, relative to the scanned folder, with no extension. */
+const EMPTY_STATE_MODULE = 'components/patterns/EmptyState';
+
+// Extensions a bundler may add or that a specifier may name, and a Vite query
+// or hash such as `?url`.
+const SCRIPT_EXTENSION = /\.(?:[cm]?[jt]sx?)$/;
+const QUERY_OR_HASH = /[?#].*$/;
+
+/**
+ * The module a relative specifier in `file` names, relative to the scanned
+ * folder, with no extension and no trailing `/index`. Undefined for a package
+ * specifier, which can't name a file under the scanned folder.
+ */
+function resolveRelative(specifier: string, file: string): string | undefined {
+  if (!specifier.startsWith('./') && !specifier.startsWith('../')) return undefined;
+  const resolved = path.posix.join(path.posix.dirname(file), specifier.replace(QUERY_OR_HASH, ''));
+  return resolved.replace(/\/$/, '').replace(SCRIPT_EXTENSION, '').replace(/\/index$/, '');
+}
+
+/**
+ * ADR-0071 clause 9, for one .ts/.tsx file under `plugins/` that is not a
+ * test: an import, re-export, import type or `import()` whose specifier
+ * resolves to `components/patterns/EmptyState`. Only specifier nodes are read,
+ * so the path in a comment or an ordinary string never counts. The compare
+ * ignores case because macOS resolves `emptystate` to the same file.
+ */
+function emptyStateHits(text: string, file: string): Hit[] {
+  const source = parseScript(text, file);
+  const hits: Hit[] = [];
+  const visit = (node: ts.Node): void => {
+    const module = importedModule(node);
+    if (module && ts.isStringLiteralLike(module)) {
+      const resolved = resolveRelative(module.text, file);
+      if (resolved?.toLowerCase() === EMPTY_STATE_MODULE.toLowerCase()) {
+        hits.push({
+          offset: node.getStart(source),
+          message: `import of ${EMPTY_STATE_MODULE} in a plugin view; a plugin page draws only what the plugin returns (ADR-0071 clause 9)`,
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return hits;
+}
+
 const previewTokenMessage =`${PREVIEW_TOKEN}* token outside the theme picker (ADR-0035)`;
 
 /** ADR-0035 clause 3, for one .css file. */
@@ -566,6 +616,13 @@ export const RULES: readonly Rule[] = [
     // ADR-0049 clause 7.
     find: (text, file) => (SCRIPT_FILE.test(file) ? moduleSourceHits(text, file) : []),
   },
+  {
+    // ADR-0071 clause 9. A test is not a plugin view, so it may import EmptyState.
+    find: (text, file) =>
+      file.startsWith(PLUGINS_FOLDER) && SCRIPT_FILE.test(file) && !TEST_FILE.test(file)
+        ? emptyStateHits(text, file)
+        : [],
+  },
 ];
 
 function lineAt(text: string, offset: number): number {
@@ -613,14 +670,14 @@ function main(): void {
   const violations = findViolations(readSources(folder), folder);
   if (violations.length > 0) {
     console.error(
-      `Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035, ADR-0038, ADR-0041, ADR-0042, ADR-0045 and ADR-0049):`,
+      `Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035, ADR-0038, ADR-0041, ADR-0042, ADR-0045, ADR-0049 and ADR-0071):`,
     );
     for (const { file, line, message } of violations) console.error(`${file}:${line}: ${message}`);
     process.exitCode = 1;
     return;
   }
   console.log(
-    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell, ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE}, ${SELECT_PACKAGE} and native <select> only in ${SELECT_FILE}, no markup sinks in ${PLUGINS_FOLDER}, mermaid only in ${MERMAID_FILE}, no URL imports, under ${folder}.`,
+    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell, ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE}, ${SELECT_PACKAGE} and native <select> only in ${SELECT_FILE}, no markup sinks in ${PLUGINS_FOLDER}, mermaid only in ${MERMAID_FILE}, no URL imports, no ${EMPTY_STATE_MODULE} in ${PLUGINS_FOLDER}, under ${folder}.`,
   );
 }
 

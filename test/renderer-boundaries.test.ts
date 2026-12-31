@@ -825,6 +825,92 @@ describe('findViolations: where code may load from', () => {
   });
 });
 
+// ADR-0071 clause 9. The scanned folder is src/renderer, as in `pnpm run lint:renderer`.
+describe('findViolations: EmptyState in plugin views', () => {
+  const report = (text: string, file = 'src/renderer/plugins/PluginPage.tsx'): string[] =>
+    findViolations([{ file, text }], 'src/renderer').map((v) => `${v.line}: ${v.message}`);
+  const hit = (line: number): string =>
+    `${line}: import of components/patterns/EmptyState in a plugin view; a plugin page draws only what the plugin returns (ADR-0071 clause 9)`;
+
+  it.each([
+    ['a named import', "x;\nimport { EmptyState } from '../components/patterns/EmptyState';"],
+    ['an aliased import', "x;\nimport { EmptyState as Nothing } from '../components/patterns/EmptyState';"],
+    ['a namespace import', "x;\nimport * as patterns from '../components/patterns/EmptyState';"],
+    ['a type import', "x;\nimport type { EmptyStateProps } from '../components/patterns/EmptyState';"],
+    ['an import with the .tsx extension', "x;\nimport { EmptyState } from '../components/patterns/EmptyState.tsx';"],
+    ['an import with a .js extension', "x;\nimport { EmptyState } from '../components/patterns/EmptyState.js';"],
+    ['an import with a Vite query', "x;\nimport e from '../components/patterns/EmptyState.tsx?url';"],
+    ['an import through a detour', "x;\nimport { EmptyState } from './../views/../components/patterns/EmptyState';"],
+    ['an import in other case', "x;\nimport { EmptyState } from '../components/patterns/emptystate';"],
+    ['an index import', "x;\nimport { EmptyState } from '../components/patterns/EmptyState/index';"],
+    ['a named re-export', "x;\nexport { EmptyState } from '../components/patterns/EmptyState';"],
+    ['an aliased re-export', "x;\nexport { EmptyState as Empty } from '../components/patterns/EmptyState';"],
+    ['a star re-export', "x;\nexport * from '../components/patterns/EmptyState';"],
+    ['a dynamic import', "x;\nconst load = () => import('../components/patterns/EmptyState');"],
+    ['a dynamic import of a plain template', 'x;\nconst load = () => import(`../components/patterns/EmptyState`);'],
+    ['an import type', "x;\ntype P = import('../components/patterns/EmptyState').EmptyStateProps;"],
+  ])('reports %s', (_name, text) => {
+    expect(report(text)).toEqual([hit(2)]);
+  });
+
+  it('resolves the specifier from a nested plugin folder', () => {
+    const text = "import { EmptyState } from '../../components/patterns/EmptyState';";
+    expect(report(text, 'src/renderer/plugins/list/PluginList.tsx')).toEqual([hit(1)]);
+    expect(report("import { EmptyState } from '../components/patterns/EmptyState';", 'src/renderer/plugins/list/PluginList.tsx')).toEqual([]);
+  });
+
+  it.each([
+    ['the path in a comment', "// import { EmptyState } from '../components/patterns/EmptyState';\n/* import('../components/patterns/EmptyState') */"],
+    ['the path in an ordinary string', "const s = '../components/patterns/EmptyState';\nload('../components/patterns/EmptyState');"],
+    ['the other patterns', "import { PageHeader } from '../components/patterns/PageHeader';\nimport { SectionHeading } from '../components/patterns/SectionHeading';"],
+    ['the stylesheet', "import '../components/patterns/EmptyState.css';"],
+    ['a module of another name', "import { EmptyStateX } from '../components/patterns/EmptyStateX';\nimport a from './EmptyState';"],
+    ['a package of the same name', "import a from 'components/patterns/EmptyState';"],
+    ['a dynamic import of a variable', 'const load = () => import(name);'],
+  ])('ignores %s', (_name, text) => {
+    expect(report(text)).toEqual([]);
+  });
+
+  it.each([
+    ['a test under plugins/', 'src/renderer/plugins/PluginPage.test.tsx', "import { EmptyState } from '../components/patterns/EmptyState';"],
+    ['a .ts test under plugins/', 'src/renderer/plugins/a.test.ts', "import { EmptyState } from '../components/patterns/EmptyState';"],
+    ['a view outside plugins/', 'src/renderer/views/JobsView.tsx', "import { EmptyState } from '../components/patterns/EmptyState';"],
+    ['a plugins/ folder deeper down', 'src/renderer/views/plugins/A.tsx', "import { EmptyState } from '../../components/patterns/EmptyState';"],
+    ['a file that is not .ts or .tsx', 'src/renderer/plugins/notes.md', "import { EmptyState } from '../components/patterns/EmptyState';"],
+  ])('does not apply to %s', (_name, file, text) => {
+    expect(report(text, file)).toEqual([]);
+  });
+
+  it('reads a .ts file under plugins/ too', () => {
+    expect(report("export { EmptyState } from '../components/patterns/EmptyState';", 'src/renderer/plugins/index.ts')).toEqual([hit(1)]);
+  });
+
+  it.each([
+    ['a relative import', "import { EmptyState } from '../components/patterns/EmptyState';"],
+    ['an aliased import', "import { EmptyState as E } from '../components/patterns/EmptyState';"],
+    ['a re-export', "export { EmptyState } from '../components/patterns/EmptyState';"],
+    ['a dynamic import', "const load = () => import('../components/patterns/EmptyState');"],
+  ])('fails the script on %s in a plugin view, naming file and line', (_name, line) => {
+    const dir = fixture({ 'plugins/PluginPage.tsx': `export const x = 1;\n${line}\n` });
+    const { status, output } = check(dir);
+    expect(status).toBe(1);
+    expect(output).toContain('plugins/PluginPage.tsx:2: import of components/patterns/EmptyState in a plugin view');
+  });
+
+  it('passes the script on the path in a comment and a string, a plugin test and a view', () => {
+    const importLine = "import { EmptyState } from '../components/patterns/EmptyState';\n";
+    const dir = fixture({
+      'plugins/PluginPage.tsx':
+        "// import { EmptyState } from '../components/patterns/EmptyState';\nexport const s = '../components/patterns/EmptyState';\n",
+      'plugins/PluginPage.test.tsx': importLine,
+      'views/JobsView.tsx': importLine,
+    });
+    const { status, output } = check(dir);
+    expect(output).toContain('lint:renderer');
+    expect(status).toBe(0);
+  });
+});
+
 describe('package.json wiring', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
     scripts: Record<string, string>;
