@@ -1,7 +1,8 @@
 // One job's page, which App shows in place of the repo list. It renders, in
-// this order: a breadcrumb, the action's label with a state badge, the line
-// `on <repo>, started <time>`, one main block, and the job's History
-// (ADR-0064 clause 5). The main block is the open question while the job
+// this order: a breadcrumb, then the page root. The root opens with one
+// `PageHeader` holding the action's label, the line `on <repo>, started
+// <time>` and a state badge (ADR-0071 clause 2), then one main block and the
+// job's History (ADR-0064 clause 5). The main block is the open question while the job
 // waits for an answer, its progress while it runs or cancels, and its outcome,
 // summary and the `done` event's next steps once it finishes. A successful
 // answer removes the question.
@@ -27,11 +28,12 @@
 //
 // Every job id, state, event and record value came from a plugin and renders
 // only as React text children or through the primitive components (ADR-0058
-// clauses 2 and 16). The start time also goes in a `dateTime` attribute,
-// which React sets as plain text.
+// clauses 2 and 16). The label also names the page root through
+// `aria-label`, which React sets as plain text, and reaches `PageHeader` only
+// as string props (ADR-0071 clause 12).
 
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { BadgeTone } from '../../shared/pluginViews';
 import type {
   JobCallReply,
@@ -46,6 +48,8 @@ import type {
   PluginStatusAction,
 } from '../../shared/types';
 import { Breadcrumb, type BreadcrumbPart } from '../components/Breadcrumb';
+import { PageHeader } from '../components/patterns/PageHeader';
+import { SectionHeading } from '../components/patterns/SectionHeading';
 import {
   initialJobsState,
   isAnswered,
@@ -126,6 +130,11 @@ export function shownStartTime(time: string): string {
   return Number.isNaN(date.getTime()) ? time : date.toLocaleString();
 }
 
+/** The page header's context line, `on <repo>, started <time>`. */
+export function jobContextLine(shownRepo: string, startedAt: string): string {
+  return `on ${shownRepo}, started ${shownStartTime(startedAt)}`;
+}
+
 /** What the main block draws from the events the store holds for one job. */
 export interface JobProgressView {
   /** The latest progress phase and fraction, or `null` when no progress event arrived. */
@@ -168,32 +177,20 @@ export function ReportVisibleJob({ pluginPath, jobId }: { pluginPath: string; jo
 }
 
 const styles = stylex.create({
+  // Holds the breadcrumb and, after it, the page root.
+  frame: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-group)',
+    minWidth: 0,
+  },
+  // The header, the main block and History sit `--space-section` apart, and
+  // none of them sets an outer margin (ADR-0070 clause 4).
   root: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-6)',
+    gap: 'var(--space-section)',
     minWidth: 0,
-  },
-  header: {
-    alignItems: 'center',
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: 'var(--space-4)',
-    minWidth: 0,
-  },
-  title: {
-    fontSize: 'var(--font-size-lg)',
-    fontWeight: 'var(--font-weight-semibold)',
-    lineHeight: 'var(--line-height-tight)',
-    margin: 0,
-    minWidth: 0,
-    overflowWrap: 'anywhere',
-  },
-  context: {
-    color: 'var(--color-text-muted)',
-    fontSize: 'var(--font-size-sm)',
-    margin: 0,
-    overflowWrap: 'anywhere',
   },
   main: {
     borderStyle: 'none',
@@ -216,12 +213,6 @@ const styles = stylex.create({
     minWidth: 0,
     padding: 'var(--space-6)',
   },
-  panelHeading: {
-    color: 'var(--color-status-warning-fg)',
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-semibold)',
-    margin: 0,
-  },
   outcome: {
     fontSize: 'var(--font-size-md)',
     fontWeight: 'var(--font-weight-semibold)',
@@ -236,15 +227,10 @@ const styles = stylex.create({
     color: 'var(--color-text-muted)',
     margin: 0,
   },
-  historyHeading: {
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-semibold)',
-    margin: 0,
-  },
   history: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-group)',
     minWidth: 0,
   },
 });
@@ -304,7 +290,6 @@ export function JobThreadPage({
   onOpenJobs,
   onOpenRepo,
 }: JobThreadPageProps) {
-  const titleId = useId();
   const store = useJobsStore();
   const jobsState = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getState ?? noJobs);
   // `undefined` until `markJobOpened` replies; `null` when the call rejected.
@@ -410,36 +395,38 @@ export function JobThreadPage({
     );
   }
 
-  return (
-    <section aria-labelledby={titleId} {...stylex.props(styles.root)}>
-      {report && <ReportVisibleJob pluginPath={pluginPath} jobId={jobId} />}
-      <Breadcrumb parts={crumbs} />
-      <header {...stylex.props(styles.header)}>
-        <h2 id={titleId} {...stylex.props(styles.title)}>
-          {label}
-        </h2>
+  const badges =
+    entry === undefined && !needsReview ? undefined : (
+      <>
         {entry !== undefined && (
           <Badge
             primitive={{ type: 'badge', label: JOB_STATE_LABELS[entry.job.state], tone: STATE_TONES[entry.job.state] }}
           />
         )}
         {needsReview && <Badge primitive={{ type: 'badge', label: NEEDS_REVIEW_LABEL, tone: 'warning' }} />}
-      </header>
-      {entry !== undefined && (
-        <p data-testid="job-context" {...stylex.props(styles.context)}>
-          {`on ${shownRepo}, started `}
-          <time dateTime={entry.job.startedAt}>{shownStartTime(entry.job.startedAt)}</time>
-        </p>
-      )}
-      {main}
-      {!gone && failure === null && entry !== undefined && (
-        <div {...stylex.props(styles.history)}>
-          <h3 {...stylex.props(styles.historyHeading)}>History</h3>
-          {/* The renderer holds no describe, so plugin entries show the fallback label. */}
-          <JobHistory history={entry.job.history} describe={null} openLink={needsReview ? heldLink : openLink} />
-        </div>
-      )}
-    </section>
+      </>
+    );
+
+  return (
+    <div {...stylex.props(styles.frame)}>
+      {report && <ReportVisibleJob pluginPath={pluginPath} jobId={jobId} />}
+      <Breadcrumb parts={crumbs} />
+      <section aria-label={label} {...stylex.props(styles.root)}>
+        <PageHeader
+          title={label}
+          {...(entry !== undefined && { context: jobContextLine(shownRepo, entry.job.startedAt) })}
+          {...(badges !== undefined && { actions: badges })}
+        />
+        {main}
+        {!gone && failure === null && entry !== undefined && (
+          <div data-testid="job-history" {...stylex.props(styles.history)}>
+            <SectionHeading>History</SectionHeading>
+            {/* The renderer holds no describe, so plugin entries show the fallback label. */}
+            <JobHistory history={entry.job.history} describe={null} openLink={needsReview ? heldLink : openLink} />
+          </div>
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -476,7 +463,7 @@ function MainBlock({ entry, view, finished, cancellable, needsReview, jobs, open
   } else if (state === 'waiting' && decision !== null && !answered) {
     block = (
       <section aria-label={QUESTION_HEADING} {...stylex.props(styles.panel)}>
-        <h3 {...stylex.props(styles.panelHeading)}>{QUESTION_HEADING}</h3>
+        <SectionHeading>{QUESTION_HEADING}</SectionHeading>
         <DecisionBlock
           pluginPath={pluginPath}
           jobId={jobId}

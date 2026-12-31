@@ -172,7 +172,8 @@ export async function startSampleJob(page: Page): Promise<void> {
 
   const job = page.getByRole('region', { name: 'Run sample job', exact: true });
   await expect(job).toBeVisible();
-  await job.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Repos', exact: true }).click();
+  // The breadcrumb sits just before the job page's region, not inside it.
+  await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Repos', exact: true }).click();
   await expect(jobsSlot(page)).toBeVisible();
 }
 

@@ -1340,7 +1340,7 @@ describe('App plugin repo pages', () => {
     // The job page asks main for the job it shows, and titles it with the declared action label.
     const expectJobPage = (openJob: ReturnType<typeof vi.fn>, title: string) => {
       expect(openJob.mock.calls).toEqual([[{ pluginPath: PLUGIN, jobId: 'job-5' }]]);
-      expect(screen.getByRole('heading', { level: 2, name: title })).toBeTruthy();
+      expect(screen.getByRole('heading', { level: 1, name: title })).toBeTruthy();
       expect(screen.getByTestId('job-main')).toBeTruthy();
       expect(listHidden()).toBe(true);
     };

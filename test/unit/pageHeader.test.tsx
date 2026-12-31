@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-// The Jobs view and the repo page each open with one PageHeader, draw their
-// section titles with SectionHeading, and show EmptyState for an empty job
-// list from jobList.ts (ADR-0071 clauses 2, 4, 8 and 9).
+// The Jobs view, the repo page and the job page each open with one
+// PageHeader. The Jobs view and the repo page draw their section titles with
+// SectionHeading, and show EmptyState for an empty job list from jobList.ts
+// (ADR-0071 clauses 2, 4, 8 and 9).
 
 import '../../src/renderer/notes/testDom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PluginAction, PluginJobRecord, RepoDetails, RepoEntry } from '../../src/shared/types';
-import { NEEDS_REVIEW_LABEL } from '../../src/renderer/plugins/JobThreadPage';
+import { JobThreadPage, NEEDS_REVIEW_LABEL } from '../../src/renderer/plugins/JobThreadPage';
 import { JOB_EMPTY_MESSAGES, type JobGroupId } from '../../src/renderer/selectors/jobList';
 import { createJobsStore, initialJobsState, jobsLoaded, JobsStoreProvider, type JobsState } from '../../src/renderer/store/jobsStore';
 import { initialPluginState, setContributions, type EnabledPlugin } from '../../src/renderer/store/pluginStore';
@@ -62,7 +63,7 @@ const GROUPS: [JobGroupId, string][] = [
   ['finished', 'Finished'],
 ];
 
-/** A record in each group but `empty`. */
+/** The state that puts a record in each group. */
 const STATE_IN: Record<JobGroupId, PluginJobRecord['state']> = { waiting: 'waiting', running: 'running', finished: 'done' };
 
 const pageHeaders = () => document.querySelectorAll('.page-header');
@@ -237,5 +238,47 @@ describe('the repo page', () => {
   it('keeps the accessible name of the page root', async () => {
     await showRepoPage();
     expect(screen.getByRole('region', { name: 'Repo app' })).toBeTruthy();
+  });
+});
+
+describe('the job page', () => {
+  it.each<[string, PluginJobRecord | null, string]>([
+    ['a recorded job, titled with its action label', record('job-1', { state: 'running' }), 'Ship'],
+    ['a job the store does not hold, titled with its id', null, 'job-1'],
+  ])('renders one PageHeader as the first element child of the page root, after the breadcrumb, for %s', async (_name, job, title) => {
+    const jobs = {
+      openJob: vi.fn(pending),
+      markJobOpened: vi.fn(pending),
+      answer: vi.fn(pending),
+      cancel: vi.fn(pending),
+      runAction: vi.fn(pending),
+    };
+    render(
+      <JobsStoreProvider value={createJobsStore(null, jobsLoaded(initialJobsState, job === null ? [] : [job]))}>
+        <JobThreadPage
+          pluginPath={PLUGIN}
+          jobId="job-1"
+          actions={[SHIP]}
+          needsReview={false}
+          jobs={jobs}
+          openLink={vi.fn(pending)}
+          onOpenJob={vi.fn()}
+          openPage={vi.fn(pending)}
+          origin="repos"
+          repoName={() => 'app'}
+          onOpenRepos={vi.fn()}
+          onOpenJobs={vi.fn()}
+          onOpenRepo={vi.fn()}
+        />
+      </JobsStoreProvider>,
+    );
+    await settle();
+    const root = screen.getByRole('region', { name: title });
+    expect(pageHeaders()).toHaveLength(1);
+    expect(root.firstElementChild).toBe(pageHeaders()[0]);
+    expect(within(root.firstElementChild as HTMLElement).getByRole('heading', { level: 1 }).textContent).toBe(title);
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(root.previousElementSibling).toBe(breadcrumb());
+    expect(root.contains(breadcrumb())).toBe(false);
   });
 });

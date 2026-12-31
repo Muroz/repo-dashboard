@@ -129,7 +129,7 @@ test.describe('plugin jobs', () => {
 
       // ADR-0058 clause 13: the repo's job list shows the job as finished. The
       // Jobs part of the job page's breadcrumb returns to it (ADR-0064 clause 7).
-      await job.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Jobs', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Jobs', exact: true }).click();
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText('Run sample job');
       await expect(rows).toContainText('Cancelled');
@@ -191,7 +191,7 @@ test.describe('plugin jobs', () => {
       await expect(outcome.locator(':scope > p')).toHaveText(['Cancelled', `Cancelled "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
 
       // ADR-0058 clause 13: the repo's job list shows the job as cancelled.
-      await job.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Repos', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Repos', exact: true }).click();
       await jobsControl(page).click();
       const rows = page.getByTestId('job-row');
       await expect(rows).toHaveCount(1);
@@ -223,7 +223,7 @@ test.describe('plugin jobs', () => {
       await job.getByRole('region', { name: 'Finish the sample job', exact: true }).getByRole('button', { name: 'Merge', exact: true }).click();
       const outcome = job.getByRole('region', { name: 'Result', exact: true });
       await expect(outcome.locator(':scope > p')).toHaveText(['Done', `Merged "${SAMPLE_LABEL}".`], { timeout: TIMEOUT });
-      await job.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Repos', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Repos', exact: true }).click();
 
       // ADR-0060: the job's end ran the plugin's card views for this repo with
       // its fresh names, so the `.flows.yaml` card now applies and its Example

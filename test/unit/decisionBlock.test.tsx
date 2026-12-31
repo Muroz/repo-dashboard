@@ -392,7 +392,7 @@ describe('the job page question panel (ADR-0064 clause 5)', () => {
   it('holds DecisionBlock in a panel headed "Waiting for your answer" while the job waits', async () => {
     showPage(waitingStore().store, answering());
     await settle();
-    expect(within(panel()!).getByRole('heading', { level: 3, name: QUESTION_HEADING })).toBeTruthy();
+    expect(within(panel()!).getByRole('heading', { level: 2, name: QUESTION_HEADING })).toBeTruthy();
     expect(within(panel()!).getByRole('region', { name: 'Merge the branch?' })).toBeTruthy();
     expect(within(panel()!).getByRole<HTMLButtonElement>('button', { name: 'Merge' }).disabled).toBe(false);
   });

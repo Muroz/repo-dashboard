@@ -488,7 +488,7 @@ describe('App page action wiring', () => {
     await click(within(actionRow()).getByRole('button', { name: 'Sync' }));
     expect(runAction.mock.calls).toEqual([[{ pluginPath: PLUGIN, actionId: 'sync', repo: null, input: {} }]]);
     // The job page replaces the board. It is titled from the reply's record, which `started` gives the ship action.
-    expect(heading()).toBe('Ship');
+    expect(screen.getByRole('heading', { level: 1, name: 'Ship' })).toBeTruthy();
     expect(screen.getByTestId('job-main')).toBeTruthy();
     expect(screen.queryByRole('toolbar', { name: 'Plugin page' })).toBeNull();
   });

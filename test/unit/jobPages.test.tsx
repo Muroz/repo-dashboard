@@ -33,7 +33,9 @@ import {
   JOB_GONE_MESSAGE,
   JOB_UNREACHABLE_MESSAGE,
   JobThreadPage,
+  jobContextLine,
   NEEDS_REVIEW_LABEL,
+  QUESTION_HEADING,
   shownStartTime,
   type JobPageOrigin,
 } from '../../src/renderer/plugins/JobThreadPage';
@@ -399,27 +401,98 @@ function showThread({
 const breadcrumb = () => screen.getByRole('navigation', { name: 'Breadcrumb' });
 const crumbTexts = () => within(breadcrumb()).getAllByRole('listitem').map((item) => item.textContent!.replace('›', ''));
 const mainBlock = () => screen.getByTestId('job-main');
-const contextLine = () => screen.getByTestId('job-context');
+const contextLine = () => document.querySelector<HTMLElement>('.page-header-context')!;
+const headerTitle = () => document.querySelector('.page-header-title')?.textContent;
+const jobRoot = () => breadcrumb().nextElementSibling as HTMLElement;
 const isBefore = (first: Element, second: Element) => (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
 describe('JobThreadPage layout (ADR-0064 clause 5)', () => {
   const running = record('job-1', { state: 'running', history: HISTORY });
 
-  it('renders the breadcrumb, the heading with a state badge, the context line, one main block and History last', async () => {
-    const { container } = showThread({ state: stateWith(running, EVENTS) });
+  it('renders the breadcrumb, the PageHeader with a state badge, one main block and History last', async () => {
+    showThread({ state: stateWith(running, EVENTS) });
     await settle();
-    const heading = screen.getByRole('heading', { level: 2, name: 'Build' });
-    const header = heading.parentElement!;
-    expect(within(header).getByText('Running').dataset.tone).toBe('accent');
+    const heading = screen.getByRole('heading', { level: 1, name: 'Build' });
+    const header = heading.closest('.page-header')!;
+    expect(within(header as HTMLElement).getByText('Running').dataset.tone).toBe('accent');
     expect(contextLine().textContent).toBe(`on app, started ${shownStartTime(running.startedAt)}`);
-    expect(contextLine().querySelector('time')!.getAttribute('dateTime')).toBe(running.startedAt);
     const history = screen.getByRole('list', { name: 'History' });
     const parts = [breadcrumb(), heading, contextLine(), mainBlock(), history];
     for (let i = 1; i < parts.length; i += 1) expect(isBefore(parts[i - 1]!, parts[i]!)).toBe(true);
     expect(screen.getAllByTestId('job-main')).toHaveLength(1);
-    const page = container.querySelector('section[aria-labelledby]')!;
+    const page = jobRoot();
     expect(page.lastElementChild!.contains(history)).toBe(true);
     expect(within(history).getByText('compiled')).toBeTruthy();
+  });
+
+  it('passes PageHeader the h2 title and the repo line the page showed before as its title and context', async () => {
+    showThread({ state: stateWith(running, EVENTS) });
+    await settle();
+    expect(headerTitle()).toBe('Build');
+    expect(contextLine().textContent).toBe(jobContextLine('app', running.startedAt));
+    expect(jobContextLine('app', running.startedAt)).toBe(`on app, started ${shownStartTime(running.startedAt)}`);
+  });
+
+  it('titles the PageHeader with the job id while it holds no record, and shows no context line', async () => {
+    showThread({ state: initialJobsState });
+    await settle();
+    expect(headerTitle()).toBe('job-1');
+    expect(document.querySelector('.page-header-context')).toBeNull();
+    expect(document.querySelector('.page-header-actions')).toBeNull();
+  });
+
+  it.each<[string, () => JobsState]>([
+    ['running', () => stateWith(running, EVENTS)],
+    ['waiting at a question', () => stateWith(record('job-1', { state: 'waiting', history: HISTORY }), [event(1, 'decision', { decision: DECISION })])],
+    ['finished', () => stateWith(record('job-1', { history: HISTORY }), [DONE], 'done')],
+  ])('draws its section titles through SectionHeading and has no h2 or h3 of its own while %s', async (_name, state) => {
+    showThread({ state: state() });
+    await settle();
+    const sectionHeadings = [...jobRoot().querySelectorAll('.section-heading')];
+    // DecisionBlock keeps its own heading markup, so its headings don't count as the page's.
+    const own = [...jobRoot().querySelectorAll('h2, h3')].filter(
+      (element) => !element.classList.contains('section-heading') && element.closest('.decision') === null,
+    );
+    expect(own).toEqual([]);
+    expect(sectionHeadings.at(-1)!.textContent).toBe('History');
+    expect(within(screen.getByTestId('job-history')).getByRole('heading', { level: 2 }).className).toBe('section-heading');
+    const question = screen.queryByRole('region', { name: QUESTION_HEADING });
+    if (question !== null) {
+      const heading = within(question).getByRole('heading', { name: QUESTION_HEADING });
+      expect(heading.className).toBe('section-heading');
+      expect(sectionHeadings.map((element) => element.textContent)).toEqual([QUESTION_HEADING, 'History']);
+    } else {
+      expect(sectionHeadings.map((element) => element.textContent)).toEqual(['History']);
+    }
+  });
+
+  it('shows a job title that holds markup as literal text', async () => {
+    const actions = [{ id: 'build', label: '<b>x</b>', scope: 'repo' as const }];
+    const api = jobsApi();
+    render(
+      provide(
+        storeWith(api, stateWith(running)),
+        <JobThreadPage
+          {...KEY}
+          actions={actions}
+          needsReview={false}
+          jobs={api}
+          openLink={vi.fn()}
+          onOpenJob={vi.fn()}
+          openPage={vi.fn()}
+          origin="repos"
+          repoName={repoNames}
+          onOpenRepos={vi.fn()}
+          onOpenJobs={vi.fn()}
+          onOpenRepo={vi.fn()}
+        />,
+      ),
+    );
+    await settle();
+    expect(headerTitle()).toBe('<b>x</b>');
+    expect(screen.getByRole('region', { name: '<b>x</b>' })).toBeTruthy();
+    expect(document.querySelector('.page-header b')).toBeNull();
+    expect(document.querySelector('b')).toBeNull();
   });
 
   it('renders no Action, Input, State or Started field labels and no Back button', async () => {
