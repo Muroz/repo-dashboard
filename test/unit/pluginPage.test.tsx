@@ -31,6 +31,8 @@ import { PLUGIN_ERROR_TITLES } from '../../src/renderer/plugins/PluginErrorCard'
 import { PluginInputPage } from '../../src/renderer/plugins/PluginInputPage';
 import { PAGE_UNREACHABLE_MESSAGE, PluginNavPage } from '../../src/renderer/plugins/PluginNavPage';
 import { PluginRepoPage } from '../../src/renderer/plugins/PluginRepoPage';
+import { PluginView } from '../../src/renderer/plugins/PluginView';
+import { DOC_HEADING_LEVELS } from '../../src/renderer/plugins/DocumentView';
 import { JobThreadPage } from '../../src/renderer/plugins/JobThreadPage';
 import { applyPush, createJobsStore, initialJobsState, jobsLoaded, JobsStoreProvider } from '../../src/renderer/store/jobsStore';
 import { createPluginStore, type EnabledPlugin } from '../../src/renderer/store/pluginStore';
@@ -143,6 +145,59 @@ describe('a plugin page with no primitives', () => {
     expect(screen.queryByRole('status')).toBeNull();
     expect(pageTexts()).toEqual(['Board', 'Refresh']);
     expect(screen.getByRole('region').textContent).toBe('BoardRefresh');
+    expect(screen.queryByTestId('empty-state')).toBeNull();
+  });
+});
+
+describe('plugin page titles', () => {
+  const HOSTILE = '<b>x</b>';
+  const titled = (title: string): unknown[] => [
+    { type: 'list', title, groups: [{ title: 'Group label', items: [{ title: 'Row' }] }] },
+    { type: 'table', title, columns: ['Col'], rows: [['cell']] },
+    { type: 'document', title, markdown: '# a\n\n### c' },
+  ];
+  const sectionHeadings = () => screen.getAllByTestId('section-heading');
+
+  it('draws the title of a list, a table and a document as a SectionHeading whose only child is the title text', () => {
+    render(<PluginView primitives={[titled('Tasks')[0], titled('Branches')[1], titled('Guide')[2]]} />);
+    expect(sectionHeadings().map((heading) => heading.textContent)).toEqual(['Tasks', 'Branches', 'Guide']);
+    for (const heading of sectionHeadings()) {
+      expect([...heading.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+    }
+  });
+
+  it("keeps the document's DOC_HEADING_LEVELS headings, and draws no h3 or h4 outside the document content", () => {
+    const { container } = render(<PluginView primitives={titled('Guide')} />);
+    // The third SectionHeading is the document's, and the document content follows it.
+    const content = sectionHeadings()[2]!.nextElementSibling!;
+    expect(within(content as HTMLElement).getByText('a').tagName).toBe(DOC_HEADING_LEVELS[1].toUpperCase());
+    expect(within(content as HTMLElement).getByText('c').tagName).toBe(DOC_HEADING_LEVELS[3].toUpperCase());
+    const deep = [...container.querySelectorAll('h3, h4')];
+    expect(deep.map((element) => element.textContent)).toEqual(['c']);
+    expect(deep.every((element) => content.contains(element))).toBe(true);
+  });
+
+  it('shows a primitive title of <b>x</b> as literal text', () => {
+    const { container } = render(<PluginView primitives={titled(HOSTILE)} />);
+    expect(sectionHeadings().map((heading) => heading.textContent)).toEqual([HOSTILE, HOSTILE, HOSTILE]);
+    expect(container.querySelector('b')).toBeNull();
+  });
+
+  it('draws the nav page title through PageHeader as the first element child of the page root', async () => {
+    renderNavPage(EMPTY);
+    await settle();
+    const header = screen.getByRole('region', { name: 'Board' }).firstElementChild!;
+    expect(header.getAttribute('data-testid')).toBe('page-header');
+    expect(within(header as HTMLElement).getByRole('heading', { level: 1 }).textContent).toBe('Board');
+  });
+
+  it('shows a nav page title of <b>x</b> as literal text', async () => {
+    const openPage = vi.fn().mockResolvedValue(EMPTY);
+    render(<PluginNavPage openPage={openPage} pluginPath={PLUGIN} pageId="board" title={HOSTILE} actionHandlers={handlers()} />);
+    await settle();
+    const region = screen.getByRole('region', { name: HOSTILE });
+    expect(screen.getByTestId('page-header-title').textContent).toBe(HOSTILE);
+    expect(region.querySelector('b')).toBeNull();
   });
 });
 
@@ -447,7 +502,10 @@ describe('App page action wiring', () => {
   }
 
   const pageNav = () => within(screen.getByRole('navigation', { name: 'Plugin pages' }));
-  const heading = () => screen.getByRole('heading', { level: 2 }).textContent;
+  // The shown nav page's PageHeader title. The app header has an h1 of its own.
+  const heading = () =>
+    screen.getAllByRole('heading', { level: 1 }).find((element) => element.getAttribute('data-testid') === 'page-header-title')
+      ?.textContent;
 
   it('keeps a STALE page action in place, opens another page with one request, and opens the job a run action starts', async () => {
     const boardStatus = status([
@@ -792,6 +850,17 @@ describe('App page action wiring', () => {
       await click(crumb('Repos'));
       expect(viewTab('Repos').getAttribute('aria-current')).toBe('page');
       expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
+    });
+
+    it('draws no EmptyState and no text of its own in the repo page tab panel for a result with no primitives and no actions', async () => {
+      await openDetail({ [`detail@${REPO}`]: [result([])] });
+      const panel = screen.getByRole('tabpanel');
+      expect(within(panel).queryByTestId('empty-state')).toBeNull();
+      expect(within(panel).queryByRole('group', { name: 'Page actions' })).toBeNull();
+      // Only the repo page tab's own title and repo name remain.
+      const tab = within(panel).getByRole('region');
+      expect(tab.querySelector('header')!.textContent).toBe('Detailapp');
+      expect(panel.textContent).toBe('Detailapp');
     });
 
     it('goes back from a repo page input page to the repo page on Cmd+[, and does nothing more on a second press', async () => {

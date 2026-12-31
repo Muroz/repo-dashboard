@@ -450,7 +450,9 @@ describe('App plugin nav pages', () => {
     await open('<b>Lint overview</b>');
     expect(openPage.mock.calls).toEqual([[PLUGIN, 'overview']]);
     expect(entry.getAttribute('aria-current')).toBe('page');
-    expect(toolbar().getByRole('heading').textContent).toBe('<b>Lint overview</b>');
+    const navPage = within(screen.getByRole('region', { name: '<b>Lint overview</b>' }));
+    expect(navPage.getByTestId('page-header-title').textContent).toBe('<b>Lint overview</b>');
+    expect(navPage.getByTestId('page-header-actions').contains(screen.getByRole('toolbar', { name: 'Plugin page' }))).toBe(true);
     expect(screen.getByText('no lint errors')).toBeTruthy();
     expect(screen.getByRole('region', { name: '<b>Lint overview</b>' })).toBeTruthy();
     // The page shows and the repo list hides.

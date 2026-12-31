@@ -11,6 +11,9 @@
 //
 // A document primitive draws through `DocumentView`, which parses its
 // restricted Markdown (ADR-0049 clause 4) and sends link clicks to `openLink`.
+// The titles of a list, a table and a document render through
+// `SectionHeading` (ADR-0071 clause 4), and a page status's action row sits
+// above the first primitive.
 //
 // The view hands `onOpenPage` and `runTargets` to every list it draws, for
 // rows that carry a target (ADR-0068 clause 7), and to every thread, whose
@@ -21,6 +24,7 @@ import * as stylex from '@stylexjs/stylex';
 import { Component, type ReactNode } from 'react';
 import type { JobPrimitive, PageTarget, PluginPrimitive } from '../../shared/pluginViews';
 import type { PluginJobState, PluginJobsApi, PluginsApi } from '../../shared/types';
+import { SectionHeading } from '../components/patterns/SectionHeading';
 import { Badge } from './Badge';
 import { CodeBlock } from './CodeBlock';
 import { DecisionBlock } from './DecisionBlock';
@@ -130,16 +134,17 @@ function JobPrimitiveView({
 }
 
 /**
- * A document primitive: its title as a text child and its Markdown through
- * `DocumentView`. The entry is hostile, so a non-string `markdown` throws and
- * the entry's boundary shows the error card, and a non-string `title` is left out.
+ * A document primitive: its title as the text child of a `SectionHeading` and
+ * its Markdown through `DocumentView`. The entry is hostile, so a non-string
+ * `markdown` throws and the entry's boundary shows the error card, and a
+ * non-string `title` is left out.
  */
 function DocumentEntry({ entry, openLink }: { entry: object; openLink: OpenLink }) {
   const { title, markdown } = entry as { title?: unknown; markdown?: unknown };
   if (typeof markdown !== 'string') throw new TypeError('document markdown is not a string');
   return (
     <div {...stylex.props(styles.document)}>
-      {typeof title === 'string' && <h4 {...stylex.props(styles.documentTitle)}>{title}</h4>}
+      {typeof title === 'string' && <SectionHeading>{title}</SectionHeading>}
       <DocumentView markdown={markdown} openLink={openLink} />
     </div>
   );
@@ -189,26 +194,21 @@ class PrimitiveBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 }
 
+// The view's gaps come only from the layout tokens (ADR-0070 clause 4). The
+// action row and each entry are flex items with no margin, so the space
+// between two of them is `--space-section`.
 const styles = stylex.create({
   root: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-6)',
+    gap: 'var(--space-section)',
     minWidth: 0,
   },
   document: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-3)',
+    gap: 'var(--space-group)',
     minWidth: 0,
-  },
-  documentTitle: {
-    color: 'var(--color-text)',
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-semibold)',
-    lineHeight: 'var(--line-height-tight)',
-    margin: 0,
-    overflowWrap: 'anywhere',
   },
 });
 
@@ -234,6 +234,11 @@ export interface PluginViewProps {
    * document link opens nothing.
    */
   openLink?: OpenLink | undefined;
+  /**
+   * A page status's action row, drawn above the first primitive with the same
+   * gap as between two primitives (ADR-0062 clause 7).
+   */
+  actions?: ReactNode;
 }
 
 interface EntryProps {
@@ -254,11 +259,12 @@ function Entry({ entry, job, targets, openLink }: EntryProps) {
   return <PluginErrorCard result={failure(UNKNOWN_PRIMITIVE_MESSAGE)} />;
 }
 
-export function PluginView({ primitives, job, onOpenPage, runTargets, openLink }: PluginViewProps) {
+export function PluginView({ primitives, job, onOpenPage, runTargets, openLink, actions }: PluginViewProps) {
   const targets: ListTargetHandlers = { onOpenPage, runTargets: runTargets ?? job?.runTargets };
   const link = openLink ?? job?.openLink ?? noLink;
   return (
     <div {...stylex.props(styles.root)}>
+      {actions}
       {primitives.map((entry, index) => (
         // Entries have no id of their own, so the key is the position.
         <PrimitiveBoundary key={index} entry={entry}>

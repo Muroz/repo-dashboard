@@ -1,20 +1,19 @@
-// A plugin's table: column headings and rows of cells, drawn by `DataTable`.
+// A plugin's table: column headings and rows of cells, drawn by `DataTable`,
+// under its title drawn by `SectionHeading` (ADR-0071 clause 4).
 // The title, headings and cells are hostile plugin output (ADR-0049 clause
 // 16), so each renders only as a text child.
 
 import * as stylex from '@stylexjs/stylex';
 import type { TablePrimitive } from '../../shared/pluginViews';
 import { DataTable } from '../components/patterns/DataTable';
+import { SectionHeading } from '../components/patterns/SectionHeading';
 
 const styles = stylex.create({
-  title: {
-    color: 'var(--color-text)',
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-semibold)',
-    lineHeight: 'var(--line-height-tight)',
-    margin: 0,
-    overflowWrap: 'anywhere',
-    paddingBottom: 'var(--space-3)',
+  root: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-group)',
+    minWidth: 0,
   },
 });
 
@@ -43,8 +42,8 @@ export function Table({ primitive }: { primitive: TablePrimitive }) {
     numeric: isNumericColumn(primitive.rows.map((row) => (row[index] === undefined ? '' : String(row[index])))),
   }));
   return (
-    <div>
-      {primitive.title !== undefined && <p {...stylex.props(styles.title)}>{primitive.title}</p>}
+    <div {...stylex.props(styles.root)}>
+      {primitive.title !== undefined && <SectionHeading>{primitive.title}</SectionHeading>}
       <DataTable columns={columns} rows={primitive.rows} />
     </div>
   );

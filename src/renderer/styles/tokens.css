@@ -327,6 +327,9 @@
   --size-plugin-control-padding-block: var(--space-2);
   --size-plugin-control-padding-inline: var(--space-5);
 
+  /* The widest a plugin list row with a target grows, so its chevron stays near the row text. */
+  --size-target-row-max-width: 560px;
+
   /*
    * The Undo message at the bottom of the window. It floats over the list, so
    * showing or hiding it moves no card (ADR-0019 clause 5).

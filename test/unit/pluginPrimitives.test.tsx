@@ -145,7 +145,8 @@ describe('List', () => {
   it('puts each group in its own list, and a group with no title draws none', () => {
     const { container } = render(<List primitive={list} />);
     expect(container.querySelectorAll('ul')).toHaveLength(2);
-    expect([...container.querySelectorAll('p')].map((p) => p.textContent)).toEqual(['Tasks', 'Running']);
+    expect(screen.getByTestId('section-heading').textContent).toBe('Tasks');
+    expect([...container.querySelectorAll('p')].map((p) => p.textContent)).toEqual(['Running']);
   });
 });
 
@@ -162,8 +163,8 @@ describe('Table', () => {
 
   it('shows the title above the table, columns in thead and rows in tbody', () => {
     const { container } = render(<Table primitive={table} />);
-    const title = container.querySelector('p');
-    expect(title?.textContent).toBe('Branches');
+    const title = screen.getByTestId('section-heading');
+    expect(title.textContent).toBe('Branches');
     expect(title!.compareDocumentPosition(container.querySelector('table')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(container.querySelectorAll('table')).toHaveLength(1);
 
@@ -182,7 +183,7 @@ describe('Table', () => {
 
   it('draws no title when the plugin gives none', () => {
     const { container } = render(<Table primitive={{ type: 'table', columns: ['A'], rows: [] }} />);
-    expect(container.querySelector('p')).toBeNull();
+    expect(screen.queryByTestId('section-heading')).toBeNull();
     expect(container.querySelector('caption')).toBeNull();
   });
 
@@ -701,9 +702,9 @@ describe('PluginView', () => {
 
     it('draws the title as text and the Markdown through DocumentView, between the entries around it', () => {
       const { container } = render(<PluginView primitives={[badge, doc, table]} openLink={vi.fn()} />);
-      expect(screen.getByRole('heading', { level: 4 }).textContent).toBe('About <b>it</b>');
+      expect(screen.getByTestId('section-heading').textContent).toBe('About <b>it</b>');
       expect(container.querySelector('b')).toBeNull();
-      expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Heading');
+      expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['About <b>it</b>', 'Heading']);
       expect(screen.getByText('Healthy')).toBeTruthy();
       expect(screen.getByText('cell')).toBeTruthy();
       expect(screen.queryByRole('group', { name: schemaTitle })).toBeNull();

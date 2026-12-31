@@ -1,4 +1,5 @@
-// A plugin's grouped list. Each item shows its title, detail and meta text,
+// A plugin's grouped list, under its title drawn by `SectionHeading` (ADR-0071
+// clause 4). Each item shows its title, detail and meta text,
 // and a tone, when it has one, colours the item's leading edge. Every string
 // is hostile plugin output (ADR-0049 clause 16). The titles, detail and meta
 // render only as text children. The tone also goes in `data-tone`, but only
@@ -18,6 +19,7 @@ import { useState, type ReactNode } from 'react';
 import type { ListItem, ListPrimitive, PageTarget, RunActionTarget } from '../../shared/pluginViews';
 import { controlStyles } from '../components/controlStyles';
 import { ChevronRightIcon } from '../components/icons';
+import { SectionHeading } from '../components/patterns/SectionHeading';
 import { ACTION_NOT_DECLARED, type PluginActionHandlers } from './PluginActionRow';
 import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
 import { useRunTarget, type RunTargetOptions } from './runTarget';
@@ -27,16 +29,8 @@ const styles = stylex.create({
   root: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-5)',
+    gap: 'var(--space-group)',
     minWidth: 0,
-  },
-  title: {
-    color: 'var(--color-text)',
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-semibold)',
-    lineHeight: 'var(--line-height-tight)',
-    margin: 0,
-    overflowWrap: 'anywhere',
   },
   group: {
     display: 'flex',
@@ -112,6 +106,8 @@ const styles = stylex.create({
     transitionDuration: 'var(--motion-duration-fast)',
     transitionProperty: 'background-color',
     transitionTimingFunction: 'var(--motion-easing-standard)',
+    // Capped, so on a wide page the end-aligned chevron stays near the row text.
+    maxWidth: 'var(--size-target-row-max-width)',
     width: '100%',
   },
   rowText: {
@@ -243,7 +239,7 @@ export function List({ primitive, onOpenPage, runTargets }: ListProps) {
   const handlers: ListTargetHandlers = { onOpenPage, runTargets };
   return (
     <div {...stylex.props(styles.root)}>
-      {primitive.title !== undefined && <p {...stylex.props(styles.title)}>{primitive.title}</p>}
+      {primitive.title !== undefined && <SectionHeading>{primitive.title}</SectionHeading>}
       {primitive.groups.map((group, groupIndex) => (
         <div key={groupIndex} {...stylex.props(styles.group)}>
           {group.title !== undefined && <p {...stylex.props(styles.groupTitle)}>{group.title}</p>}

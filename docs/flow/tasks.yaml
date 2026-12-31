@@ -11771,7 +11771,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-211
-    status: todo
+    status: done
     title: Space plugin page primitives by the section gap, title them with
       SectionHeading and cap target rows
     description: Change `src/renderer/plugins/PluginView.tsx`, `List.tsx` and

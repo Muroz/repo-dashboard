@@ -85,11 +85,15 @@ function fill(name: string, value: string) {
 }
 
 describe('a list row without a target', () => {
-  // ADR-0068 clause 8: this snapshot came from the list component before rows
-  // could carry targets. Never regenerate it.
+  // ADR-0068 clause 8: this snapshot of the group and its rows came from the
+  // list component before rows could carry targets. Never regenerate it. The
+  // list title above the group is a SectionHeading (ADR-0071 clause 4), so the
+  // snapshot starts at the group.
   it('renders the same markup as before rows could carry a target', () => {
     const { container } = render(<List primitive={PLAIN} />);
-    expect(container.innerHTML).toMatchInlineSnapshot(`"<div class="x78zum5 xdt5ytf xcs7a5p xeuugli"><p class="xiuzu7u x1gujx4r x2mo6ok x1ifaezc x1ghz6dp xj0a0fe">Branches</p><div class="x78zum5 xdt5ytf xmgkybt"><p class="x1nwqfl6 x1eqnyfr x1e4wzip x1ifaezc x1ghz6dp xj0a0fe">Open</p><ul class="x78zum5 xdt5ytf xmgkybt xe8uvvx x1ghz6dp x1717udv"><li class="x1sci0ru x1t7ytsu x1im9wmf x78zum5 xdt5ytf xm15xud xeuugli x1ea1lah"><span class="xiuzu7u x1gujx4r x1ifaezc xj0a0fe">main</span></li><li class="x1sci0ru x1t7ytsu x1im9wmf x78zum5 xdt5ytf xm15xud xeuugli x1ea1lah"><span class="xiuzu7u x1gujx4r x1ifaezc xj0a0fe">feature</span><span class="x1nwqfl6 x1eqnyfr xrcjqr0 xj0a0fe">two commits ahead</span></li><li data-tone="warning" class="x1t7ytsu x1im9wmf x78zum5 xdt5ytf xm15xud xeuugli x1ea1lah xzw78ux" style="--x-borderInlineStartColor: var(--color-status-warning-fg);"><span class="xiuzu7u x1gujx4r x1ifaezc xj0a0fe">fix</span><span class="x1nwqfl6 x1eqnyfr xrcjqr0 xj0a0fe">one commit behind</span><span class="x1nwqfl6 x1eqnyfr xrcjqr0 xj0a0fe">yesterday</span></li></ul></div></div>"`);
+    expect(screen.getByTestId('section-heading').textContent).toBe('Branches');
+    const group = container.querySelector('ul')!.parentElement!;
+    expect(group.outerHTML).toMatchInlineSnapshot(`"<div class="x78zum5 xdt5ytf xmgkybt"><p class="x1nwqfl6 x1eqnyfr x1e4wzip x1ifaezc x1ghz6dp xj0a0fe">Open</p><ul class="x78zum5 xdt5ytf xmgkybt xe8uvvx x1ghz6dp x1717udv"><li class="x1sci0ru x1t7ytsu x1im9wmf x78zum5 xdt5ytf xm15xud xeuugli x1ea1lah"><span class="xiuzu7u x1gujx4r x1ifaezc xj0a0fe">main</span></li><li class="x1sci0ru x1t7ytsu x1im9wmf x78zum5 xdt5ytf xm15xud xeuugli x1ea1lah"><span class="xiuzu7u x1gujx4r x1ifaezc xj0a0fe">feature</span><span class="x1nwqfl6 x1eqnyfr xrcjqr0 xj0a0fe">two commits ahead</span></li><li data-tone="warning" class="x1t7ytsu x1im9wmf x78zum5 xdt5ytf xm15xud xeuugli x1ea1lah xzw78ux" style="--x-borderInlineStartColor: var(--color-status-warning-fg);"><span class="xiuzu7u x1gujx4r x1ifaezc xj0a0fe">fix</span><span class="x1nwqfl6 x1eqnyfr xrcjqr0 xj0a0fe">one commit behind</span><span class="x1nwqfl6 x1eqnyfr xrcjqr0 xj0a0fe">yesterday</span></li></ul></div>"`);
   });
 
   it('renders the same markup when the caller gives target handlers, with no button, chevron or focus stop', () => {
