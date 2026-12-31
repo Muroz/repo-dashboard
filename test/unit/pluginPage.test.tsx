@@ -786,7 +786,7 @@ describe('App page action wiring', () => {
       expect(crumbs()).toEqual(['Repos', 'app', 'Detail', 't-1']);
       await click(crumb('app'));
       expect(screen.getByRole('tab', { name: 'Detail' }).getAttribute('aria-selected')).toBe('true');
-      expect(screen.getByRole('region', { name: 'Repo app' }).querySelector('.page-header-title')?.textContent).toBe('app');
+      expect(screen.getByRole('region', { name: 'Repo app' }).querySelector('[data-testid="page-header-title"]')?.textContent).toBe('app');
 
       await click(within(actionRow()).getByRole('button', { name: 'Open task' }));
       await click(crumb('Repos'));

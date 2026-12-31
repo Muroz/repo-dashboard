@@ -13,6 +13,9 @@ relations:
     adr: ADR-0071
   - kind: related-to
     adr: ADR-0073
+  - kind: amended-by
+    adr: ADR-0074
+    clauses: [3]
 ---
 
 # Gaps, padding and heading sizes in the shared patterns and the layout fixes come only from four semantic layout tokens and one heading ramp in tokens.css, document headings included

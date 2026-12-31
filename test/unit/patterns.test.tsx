@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The shared page patterns (ADR-0071 clauses 1, 2, 4, 8 and 12): their
-// elements, their optional parts, plugin text kept as text, and one own
-// stylesheet per component.
+// elements, their optional parts, plugin text kept as text, and StyleX styles
+// in place of a stylesheet, as in the decision block.
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -16,6 +16,7 @@ afterEach(cleanup);
 
 const HOSTILE = '<b>x</b>';
 const PATTERNS = path.resolve(__dirname, '../../src/renderer/components/patterns');
+const PLUGINS = path.resolve(__dirname, '../../src/renderer/plugins');
 
 describe('PageHeader', () => {
   it('renders one header holding one h1 with the title, and nothing else when given only a title', () => {
@@ -27,7 +28,7 @@ describe('PageHeader', () => {
     expect(h1s[0]!.textContent).toBe('Jobs');
     expect(container.querySelectorAll('p')).toHaveLength(0);
     expect(container.querySelectorAll('button')).toHaveLength(0);
-    expect(container.querySelector('.page-header-actions')).toBeNull();
+    expect(container.querySelector('[data-testid="page-header-actions"]')).toBeNull();
     expect(headers[0]!.textContent).toBe('Jobs');
   });
 
@@ -120,18 +121,26 @@ describe('EmptyState', () => {
   });
 });
 
-describe('pattern stylesheets', () => {
+describe('pattern and decision styles', () => {
   /** Every module specifier the file imports, read from its parsed import declarations. */
   const imports = (file: string): string[] => {
-    const text = readFileSync(path.join(PATTERNS, file), 'utf8');
+    const text = readFileSync(file, 'utf8');
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     return source.statements
       .filter(ts.isImportDeclaration)
       .map((statement) => (statement.moduleSpecifier as ts.StringLiteral).text);
   };
 
-  it.each(['PageHeader', 'SectionHeading', 'EmptyState'])('%s.tsx imports only its own stylesheet', (name) => {
-    expect(readFileSync(path.join(PATTERNS, `${name}.css`), 'utf8').length).toBeGreaterThan(0);
-    expect(imports(`${name}.tsx`).filter((specifier) => specifier.endsWith('.css'))).toEqual([`./${name}.css`]);
+  it.each([
+    path.join(PATTERNS, 'PageHeader.tsx'),
+    path.join(PATTERNS, 'SectionHeading.tsx'),
+    path.join(PATTERNS, 'EmptyState.tsx'),
+    path.join(PATTERNS, 'DataTable.tsx'),
+    path.join(PLUGINS, 'DecisionBlock.tsx'),
+  ])('%s styles itself with StyleX and imports no stylesheet', (file) => {
+    const specifiers = imports(file);
+    expect(specifiers).toContain('@stylexjs/stylex');
+    expect(specifiers.filter((specifier) => specifier.endsWith('.css'))).toEqual([]);
+    expect(readFileSync(file, 'utf8')).not.toMatch(/className=/);
   });
 });

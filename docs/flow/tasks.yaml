@@ -12626,7 +12626,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-222
-    status: ready
+    status: done
     title: Move the pattern and decision styles to StyleX and refuse new renderer CSS files
     description: "The owner's rule is StyleX for every renderer style. Four plain CSS
       files break it: `components/patterns/PageHeader.css`, `SectionHeading.css`,

@@ -278,7 +278,7 @@ describe('Settings view', () => {
     expect(headings.map((heading) => heading.textContent)).toEqual(titles);
     for (const name of titles) {
       const heading = screen.getByRole('heading', { level: 2, name });
-      expect(heading.classList.contains('section-heading')).toBe(true);
+      expect(heading.dataset.testid).toBe('section-heading');
       const region = section(name);
       expect(region.tagName).toBe('SECTION');
       expect(region.getAttribute('aria-labelledby')).toBe(heading.id);

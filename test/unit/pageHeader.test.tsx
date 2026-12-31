@@ -67,9 +67,9 @@ const GROUPS: [JobGroupId, string][] = [
 /** One state, of those `groupOf` in jobList.ts maps to each group, that puts a record there. */
 const STATE_IN: Record<JobGroupId, PluginJobRecord['state']> = { waiting: 'waiting', running: 'running', finished: 'done' };
 
-const pageHeaders = () => document.querySelectorAll('.page-header');
+const pageHeaders = () => document.querySelectorAll('[data-testid="page-header"]');
 const emptyStates = (scope: ParentNode = document) =>
-  [...scope.querySelectorAll('.empty-state')].map((element) => element.textContent);
+  [...scope.querySelectorAll('[data-testid="empty-state"]')].map((element) => element.textContent);
 
 function showJobsView(state: JobsState = initialJobsState, enabled: EnabledPlugin[] = [FLOW]) {
   render(
@@ -106,11 +106,11 @@ describe('the Jobs view', () => {
 
   it('draws each group title as a SectionHeading inside the region of the same name', () => {
     showJobsView();
-    const headings = [...document.querySelectorAll('.section-heading')];
+    const headings = screen.getAllByTestId('section-heading');
     expect(headings.map((heading) => heading.textContent)).toEqual(GROUPS.map(([, label]) => label));
     for (const [, label] of GROUPS) {
       const region = screen.getByRole('region', { name: label });
-      expect(region.querySelector('.section-heading')?.textContent).toBe(label);
+      expect(within(region).getByTestId('section-heading').textContent).toBe(label);
     }
   });
 
@@ -131,8 +131,8 @@ describe('the Jobs view', () => {
       if (id === empty) {
         expect(emptyStates(region)).toEqual([JOB_EMPTY_MESSAGES[id]]);
         expect(rows).toEqual([]);
-        const heading = region.querySelector('.section-heading')!;
-        const line = region.querySelector('.empty-state')!;
+        const heading = within(region).getByTestId('section-heading');
+        const line = within(region).getByTestId('empty-state');
         expect(heading.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       } else {
         expect(emptyStates(region)).toEqual([]);

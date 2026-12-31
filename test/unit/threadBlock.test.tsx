@@ -360,7 +360,7 @@ describe('a thread that takes no text', () => {
   it('has no controls but the open decision buttons and notes field', () => {
     const { container } = show(thread([msg('a', 'plugin', [DECISION])], false));
     const controls = [...container.querySelectorAll('button, textarea, input, select, a, [tabindex]')];
-    const decision = container.querySelector('section.decision')!;
+    const decision = container.querySelector('section[data-testid="decision"]')!;
     expect(controls.length).toBe(3);
     expect(controls.every((control) => decision.contains(control))).toBe(true);
     expect(controls.map((control) => control.textContent || control.tagName)).toEqual(['TEXTAREA', 'Merge', 'Drop']);

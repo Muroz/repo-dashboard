@@ -816,7 +816,7 @@ describe('PluginView', () => {
           <PluginView primitives={[decision]} job={calling} />
         </JobsStoreProvider>,
       );
-      expect(container.querySelector('section.decision')).not.toBeNull();
+      expect(container.querySelector('section[data-testid="decision"]')).not.toBeNull();
       expect(screen.getByRole('heading', { name: 'Merge it?' })).toBeTruthy();
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: 'Merge' }));

@@ -17,7 +17,9 @@
 // `components/patterns/EmptyState`, so a plugin page draws only what the plugin
 // returns. No `.ts` or `.tsx` file under `plugins/` but a test may render a `table`,
 // `thead`, `tbody`, `tr`, `th` or `td` element itself; tables go through
-// `components/patterns/DataTable`. The rules are in:
+// `components/patterns/DataTable`. The only `.css` files allowed are
+// `styles/tokens.css`, `styles/base.css`, `assets/fonts/fonts.css` and
+// `notes/noteContent.css`; every other style is StyleX. The rules are in:
 // - ADR-0025, docs/flow/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md
 // - ADR-0024 clause 2, docs/flow/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md
 // - ADR-0034 clauses 1, 2 and 4, docs/flow/adr/0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md
@@ -28,6 +30,7 @@
 // - ADR-0045 clauses 1 and 2
 // - ADR-0049 clauses 2 and 7
 // - ADR-0071 clauses 6 and 9
+// - ADR-0074 clause 2
 //
 // Usage: tsx scripts/check-renderer-boundaries.mts [folder]   (default: src/renderer)
 //
@@ -698,6 +701,41 @@ export const RULES: readonly Rule[] = [
   },
 ];
 
+/**
+ * The only stylesheets allowed under the scanned folder, relative to it
+ * (ADR-0074 clause 2). Every other renderer style is a `stylex.create` object.
+ */
+export const ALLOWED_STYLESHEETS: ReadonlySet<string> = new Set([
+  'styles/tokens.css',
+  'styles/base.css',
+  'assets/fonts/fonts.css',
+  'notes/noteContent.css',
+]);
+
+// Vite loads `.CSS` as a stylesheet too.
+const STYLESHEET = /\.css$/i;
+
+/**
+ * ADR-0074 clause 2: one violation for each `.css` file in `files` that is
+ * not in {@link ALLOWED_STYLESHEETS}. `folder` is the scanned folder the
+ * paths sit under.
+ */
+export function findStrayStylesheets(files: readonly string[], folder = '.'): Violation[] {
+  return files
+    .filter((file) => STYLESHEET.test(file))
+    .filter((file) => !ALLOWED_STYLESHEETS.has(path.relative(folder, file).split(path.sep).join('/')))
+    .map((file) => ({
+      file,
+      line: 1,
+      message: 'stylesheet outside the allowed four; style renderer code with stylex.create (ADR-0074 clause 2)',
+    }));
+}
+
+/** {@link findStrayStylesheets} for every file under `folder`. */
+export function strayStylesheets(folder = 'src/renderer'): Violation[] {
+  return findStrayStylesheets(listFiles(folder), folder);
+}
+
 function lineAt(text: string, offset: number): number {
   let line = 1;
   for (let i = 0; i < offset; i++) if (text.charCodeAt(i) === 10) line++;
@@ -723,10 +761,11 @@ export function findViolations(
 }
 
 /**
- * Every file under `folder`, paths relative to the working directory. A symlink
- * to a file counts as a file. The walk doesn't follow symlinked folders.
+ * Every file under `folder`, sorted, paths relative to the working directory.
+ * A symlink to a file counts as a file. The walk doesn't follow symlinked
+ * folders.
  */
-export function readSources(folder: string): Source[] {
+function listFiles(folder: string): string[] {
   return readdirSync(folder, { withFileTypes: true, recursive: true })
     .map((entry) => ({ entry, file: path.join(entry.parentPath, entry.name) }))
     .filter(
@@ -734,23 +773,34 @@ export function readSources(folder: string): Source[] {
         entry.isFile() || (entry.isSymbolicLink() && statSync(file, { throwIfNoEntry: false })?.isFile() === true),
     )
     .map(({ file }) => path.relative(process.cwd(), file).split(path.sep).join('/'))
-    .sort()
-    .map((file) => ({ file, text: readFileSync(file, 'utf8') }));
+    .sort();
+}
+
+/** Every file under `folder` with its text, as {@link listFiles} lists them. */
+export function readSources(folder: string): Source[] {
+  return listFiles(folder).map((file) => ({ file, text: readFileSync(file, 'utf8') }));
 }
 
 function main(): void {
   const folder = process.argv[2] ?? 'src/renderer';
-  const violations = findViolations(readSources(folder), folder);
+  const sources = readSources(folder);
+  const violations = [
+    ...findStrayStylesheets(
+      sources.map(({ file }) => file),
+      folder,
+    ),
+    ...findViolations(sources, folder),
+  ];
   if (violations.length > 0) {
     console.error(
-      `Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035, ADR-0038, ADR-0041, ADR-0042, ADR-0045, ADR-0049 and ADR-0071):`,
+      `Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035, ADR-0038, ADR-0041, ADR-0042, ADR-0045, ADR-0049, ADR-0071 and ADR-0074):`,
     );
     for (const { file, line, message } of violations) console.error(`${file}:${line}: ${message}`);
     process.exitCode = 1;
     return;
   }
   console.log(
-    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell, ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE}, ${SELECT_PACKAGE} and native <select> only in ${SELECT_FILE}, no markup sinks in ${PLUGINS_FOLDER}, mermaid only in ${MERMAID_FILE}, no URL imports, no ${EMPTY_STATE_MODULE} in ${PLUGINS_FOLDER}, tables in ${PLUGINS_FOLDER} only through ${DATA_TABLE_MODULE}, under ${folder}.`,
+    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell, ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE}, ${SELECT_PACKAGE} and native <select> only in ${SELECT_FILE}, no markup sinks in ${PLUGINS_FOLDER}, mermaid only in ${MERMAID_FILE}, no URL imports, no ${EMPTY_STATE_MODULE} in ${PLUGINS_FOLDER}, tables in ${PLUGINS_FOLDER} only through ${DATA_TABLE_MODULE}, no stylesheets but ${[...ALLOWED_STYLESHEETS].join(', ')}, under ${folder}.`,
   );
 }
 

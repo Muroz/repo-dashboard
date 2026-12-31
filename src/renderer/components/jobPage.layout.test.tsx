@@ -90,7 +90,7 @@ describe('job page block spacing', () => {
 
     const block = screen.getByTestId('job-main').firstElementChild!;
     if (region !== null) expect(block).toBe(screen.getByRole('region', { name: region }));
-    const header = document.querySelector('.page-header')!.getBoundingClientRect();
+    const header = screen.getByTestId('page-header').getBoundingClientRect();
     const main = block.getBoundingClientRect();
     const history = screen.getByTestId('job-history').getBoundingClientRect();
 

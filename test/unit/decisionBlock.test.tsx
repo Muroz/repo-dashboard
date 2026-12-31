@@ -110,9 +110,9 @@ const settle = () => act(async () => {});
 describe('DecisionBlock layout', () => {
   it('draws the first option as the main button, the rest as secondary buttons, and one notes field', () => {
     const { container } = show(waitingStore().store, answering());
-    const main = container.querySelectorAll('.decision-main');
+    const main = container.querySelectorAll('[data-variant="main"]');
     expect([...main].map((node) => node.textContent)).toEqual(['Merge']);
-    const secondary = container.querySelectorAll('.decision-secondary');
+    const secondary = container.querySelectorAll('[data-variant="secondary"]');
     expect([...secondary].map((node) => node.textContent)).toEqual(['Drop the branch', 'Retry with notes']);
     expect(container.querySelectorAll('textarea')).toHaveLength(1);
     expect(screen.getAllByRole('textbox')).toHaveLength(1);

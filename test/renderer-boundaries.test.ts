@@ -4,7 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { findViolations } from '../scripts/check-renderer-boundaries.mts';
+import {
+  ALLOWED_STYLESHEETS,
+  findStrayStylesheets,
+  findViolations,
+  strayStylesheets,
+} from '../scripts/check-renderer-boundaries.mts';
 import { SCRIPT_TEST_TIMEOUT_MS } from './scriptTimeout';
 
 vi.setConfig({ testTimeout: SCRIPT_TEST_TIMEOUT_MS });
@@ -216,7 +221,7 @@ describe('check-renderer-boundaries script: icons and theme preview tokens', () 
       'components/ThemePicker.tsx': 'export const dark = `var(--theme-preview-dark-surface)`;\n',
       'components/ThemePicker.test.ts': "const token = '--theme-preview-dark-surface';\n",
       'styles/tokens.css': ':root {\n  --theme-preview-light-surface: #fff;\n  --x: var(--theme-preview-light-surface);\n}\n',
-      'styles/card.css': '/* not var(--theme-preview-light-surface) */\n.card { color: red; }\n',
+      'styles/base.css': '/* not var(--theme-preview-light-surface) */\n.card { color: red; }\n',
       'App.tsx': '// var(--theme-preview-light-surface)\n/* <img> */\nexport const App = () => <img src="logo.png" alt="" />;\n',
     });
     const { status, output } = check(dir);
@@ -995,6 +1000,56 @@ describe('findViolations: table elements in plugin views', () => {
     const { status, output } = check(dir);
     expect(output).toContain('lint:renderer');
     expect(status).toBe(0);
+  });
+});
+
+// ADR-0074 clause 2. Paths are relative to the scanned folder, which stands in for src/renderer.
+describe('stylesheets under the renderer', () => {
+  const ALLOWED = ['styles/tokens.css', 'styles/base.css', 'assets/fonts/fonts.css', 'notes/noteContent.css'];
+  const allowedFiles = Object.fromEntries(ALLOWED.map((file) => [file, ':root {}\n']));
+  const message = 'stylesheet outside the allowed four; style renderer code with stylex.create (ADR-0074 clause 2)';
+
+  it('allows exactly the four stylesheets StyleX cannot replace', () => {
+    expect([...ALLOWED_STYLESHEETS].sort()).toEqual([...ALLOWED].sort());
+  });
+
+  it('passes the script on a tree holding only the four allowed stylesheets', () => {
+    const { status, output } = check(fixture(allowedFiles));
+    expect(output).toContain('lint:renderer');
+    expect(status).toBe(0);
+  });
+
+  it('fails the script on any other stylesheet beside the four, naming it', () => {
+    const dir = fixture({ ...allowedFiles, 'components/patterns/Foo.css': '.foo {}\n' });
+    const { status, output } = check(dir);
+    expect(status).toBe(1);
+    expect(output).toContain(`components/patterns/Foo.css:1: ${message}`);
+    for (const file of ALLOWED) expect(output).not.toContain(`${file}:`);
+  });
+
+  it('walks a given folder and reports each stray stylesheet', () => {
+    const dir = fixture({ ...allowedFiles, 'plugins/decisionBlock.css': '', 'a/b/Deep.CSS': '', 'App.tsx': '' });
+    const files = strayStylesheets(dir).map((violation) => path.relative(dir, violation.file));
+    expect(files).toEqual(['a/b/Deep.CSS', 'plugins/decisionBlock.css']);
+  });
+
+  it.each([
+    ['an allowed name in another folder', 'components/styles/tokens.css'],
+    ['an allowed folder with another name', 'styles/theme.css'],
+    ['an allowed name under a nested copy of the folder', 'lib/notes/noteContent.css'],
+  ])('reports %s', (_name, file) => {
+    expect(findStrayStylesheets([`src/renderer/${file}`], 'src/renderer')).toEqual([
+      { file: `src/renderer/${file}`, line: 1, message },
+    ]);
+  });
+
+  it('judges each path relative to the scanned folder', () => {
+    expect(findStrayStylesheets(['src/renderer/styles/tokens.css'], 'src/renderer')).toEqual([]);
+    expect(findStrayStylesheets(['src/renderer/styles/tokens.css'], 'src')).toHaveLength(1);
+  });
+
+  it('ignores files that are not stylesheets', () => {
+    expect(findStrayStylesheets(['src/renderer/a.tsx', 'src/renderer/a.css.ts', 'src/renderer/a.scss'], 'src/renderer')).toEqual([]);
   });
 });
 

@@ -22,6 +22,7 @@
 // failure (ADR-0019 clause 5). Once the user confirms, the options and notes
 // stay disabled, also when the cancel fails (ADR-0058 clause 15).
 
+import * as stylex from '@stylexjs/stylex';
 import { useId, useState, useSyncExternalStore } from 'react';
 import type { PluginDecision, PluginJobFailure, PluginJobState, PluginJobsApi, PluginsApi } from '../../shared/types';
 import {
@@ -34,12 +35,134 @@ import {
   useJobsStore,
   type JobsState,
 } from '../store/jobsStore';
+import { controlStyles } from '../components/controlStyles';
 import { CancelControl, useJobCancel } from './CancelControl';
 import { DocumentView } from './DocumentView';
 import { answerFailureCard, PluginErrorCard } from './PluginErrorCard';
-import './decisionBlock.css';
 
 export { answerFailureCard };
+
+// Every value is a semantic token (ADR-0017 clauses 2 and 3). Each button and
+// the notes field get the shared hover colour and `controlStyles.focusRing`
+// (clause 7).
+const styles = stylex.create({
+  decision: {
+    backgroundColor: 'var(--color-surface-raised)',
+    borderColor: 'var(--color-border)',
+    borderRadius: 'var(--radius-md)',
+    borderStyle: 'solid',
+    borderWidth: 1,
+    color: 'var(--color-text)',
+    display: 'flex',
+    flexDirection: 'column',
+    fontSize: 'var(--font-size-md)',
+    gap: 'var(--space-5)',
+    lineHeight: 'var(--line-height-normal)',
+    minWidth: 0,
+    overflowWrap: 'anywhere',
+    padding: 'var(--space-6)',
+  },
+  title: {
+    fontSize: 'var(--font-size-lg)',
+    fontWeight: 'var(--font-weight-semibold)',
+    lineHeight: 'var(--line-height-tight)',
+    margin: 0,
+  },
+  detailTitle: {
+    fontSize: 'var(--font-size-md)',
+    fontWeight: 'var(--font-weight-semibold)',
+    margin: 0,
+  },
+  notesField: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-2)',
+  },
+  notesLabel: {
+    color: 'var(--color-text-muted)',
+    fontSize: 'var(--font-size-sm)',
+  },
+  notes: {
+    backgroundColor: 'var(--color-control-bg)',
+    borderColor: {
+      default: 'var(--color-control-border)',
+      ':hover': 'var(--color-control-border-hover)',
+    },
+    borderRadius: 'var(--radius-sm)',
+    borderStyle: 'solid',
+    borderWidth: 1,
+    color: 'var(--color-control-text)',
+    fontFamily: 'var(--font-family-sans)',
+    fontSize: 'var(--font-size-md)',
+    lineHeight: 'var(--line-height-normal)',
+    minHeight: 'var(--row-height-lg)',
+    paddingBlock: 'var(--space-3)',
+    paddingInline: 'var(--space-4)',
+    resize: 'vertical',
+  },
+  row: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 'var(--space-4)',
+  },
+  confirm: {
+    backgroundColor: 'var(--color-status-warning-bg)',
+    borderRadius: 'var(--radius-sm)',
+    color: 'var(--color-status-warning-fg)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-4)',
+    padding: 'var(--space-5)',
+  },
+  confirmText: {
+    margin: 0,
+  },
+  button: {
+    borderRadius: 'var(--radius-sm)',
+    borderStyle: 'solid',
+    borderWidth: 1,
+    cursor: { default: 'pointer', ':disabled': 'default' },
+    fontFamily: 'var(--font-family-sans)',
+    fontSize: 'var(--font-size-md)',
+    fontWeight: 'var(--font-weight-medium)',
+    minHeight: 'var(--row-height-md)',
+    opacity: { default: null, ':disabled': 0.6 },
+    paddingBlock: 'var(--space-3)',
+    paddingInline: 'var(--space-5)',
+  },
+  main: {
+    backgroundColor: 'var(--color-accent)',
+    borderColor: 'var(--color-accent)',
+    color: 'var(--color-on-accent)',
+  },
+  // Applied only to an enabled button, so a disabled one keeps its colour under the pointer.
+  mainHover: {
+    backgroundColor: { default: 'var(--color-accent)', ':hover': 'var(--color-accent-hover)' },
+    borderColor: { default: 'var(--color-accent)', ':hover': 'var(--color-accent-hover)' },
+  },
+  secondary: {
+    backgroundColor: 'var(--color-control-bg)',
+    borderColor: 'var(--color-control-border)',
+    color: 'var(--color-control-text)',
+  },
+  secondaryHover: {
+    backgroundColor: { default: 'var(--color-control-bg)', ':hover': 'var(--color-control-bg-hover)' },
+    borderColor: { default: 'var(--color-control-border)', ':hover': 'var(--color-control-border-hover)' },
+  },
+});
+
+/** Props for a decision button: the first option's look when `main`, else the secondary look. */
+function buttonProps(main: boolean, disabled: boolean) {
+  return {
+    'data-variant': main ? 'main' : 'secondary',
+    ...stylex.props(
+      controlStyles.focusRing,
+      styles.button,
+      main ? styles.main : styles.secondary,
+      !disabled && (main ? styles.mainHover : styles.secondaryHover),
+    ),
+  };
+}
 
 // Fixed text: it doesn't repeat the rejection, which may hold anything.
 export const ANSWER_UNSENT_MESSAGE = 'The app could not send the answer.';
@@ -138,59 +261,62 @@ export function DecisionBlock({
   const detail = detailDocument(decision.detail);
 
   return (
-    <section className="decision" aria-labelledby={titleId}>
-      <h3 id={titleId} className="decision-title">
+    <section data-testid="decision" aria-labelledby={titleId} {...stylex.props(styles.decision)}>
+      <h3 id={titleId} {...stylex.props(styles.title)}>
         {decision.title}
       </h3>
       <DocumentView markdown={decision.summary} openLink={openLink} />
       {detail !== null && (
         <>
-          {detail.title !== undefined && <h4 className="decision-detail-title">{detail.title}</h4>}
+          {detail.title !== undefined && <h4 {...stylex.props(styles.detailTitle)}>{detail.title}</h4>}
           <DocumentView markdown={detail.markdown} openLink={openLink} />
         </>
       )}
-      <div className="decision-notes-field">
-        <label htmlFor={notesId} className="decision-notes-label">
+      <div {...stylex.props(styles.notesField)}>
+        <label htmlFor={notesId} {...stylex.props(styles.notesLabel)}>
           Notes
         </label>
         <textarea
           id={notesId}
-          className="decision-notes"
           value={notes}
           disabled={locked}
           onChange={(event) => setNotes(event.target.value)}
+          {...stylex.props(controlStyles.focusRing, styles.notes)}
         />
       </div>
-      <div className="decision-options" role="group" aria-label="Options">
-        {decision.options.map((option, index) => (
-          <button
-            key={option.id}
-            type="button"
-            className={index === 0 ? 'decision-main' : 'decision-secondary'}
-            disabled={locked || confirming !== null || cancelControl.confirming || blockedByNotes(option.id)}
-            onClick={() => press(option.id)}
-          >
-            {option.label}
-          </button>
-        ))}
+      <div role="group" aria-label="Options" {...stylex.props(styles.row)}>
+        {decision.options.map((option, index) => {
+          const disabled = locked || confirming !== null || cancelControl.confirming || blockedByNotes(option.id);
+          return (
+            <button
+              key={option.id}
+              type="button"
+              disabled={disabled}
+              onClick={() => press(option.id)}
+              {...buttonProps(index === 0, disabled)}
+            >
+              {option.label}
+            </button>
+          );
+        })}
       </div>
       {showCancel && <CancelControl control={cancelControl} disabled={locked || confirming !== null} />}
       {confirmOption !== undefined && !locked && (
-        <div className="decision-confirm" role="group" aria-label="Confirm discarding work">
-          <p className="decision-confirm-text">
+        <div role="group" aria-label="Confirm discarding work" {...stylex.props(styles.confirm)}>
+          <p {...stylex.props(styles.confirmText)}>
             {'This choice discards work: '}
             {confirmOption.label}
           </p>
-          <div className="decision-confirm-actions">
+          <div {...stylex.props(styles.row)}>
             <button
               type="button"
-              className="decision-main"
               disabled={blockedByNotes(confirmOption.id)}
               onClick={() => send(confirmOption.id)}
+              {...buttonProps(true, blockedByNotes(confirmOption.id))}
             >
               Confirm
             </button>
-            <button type="button" className="decision-secondary" onClick={() => setConfirming(null)}>
+            <button type="button" onClick={() => setConfirming(null)} {...buttonProps(false, false)}>
               Cancel
             </button>
           </div>

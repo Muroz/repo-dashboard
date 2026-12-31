@@ -1,7 +1,7 @@
 // The shared page patterns, measured in Chromium: heading sizes come from the
-// heading ramp, the empty-state line is muted, the title and context sit
-// `--space-item` apart, and a long context stays on one line (ADR-0070
-// clause 3, ADR-0071 clauses 2 and 8, ADR-0019 clause 2).
+// heading ramp, the empty-state line is muted, the gaps come from the layout
+// tokens, a long section title wraps, and a long context stays on one line
+// (ADR-0070 clause 3, ADR-0071 clauses 2 and 8, ADR-0019 clause 2).
 
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -55,7 +55,41 @@ describe('heading and muted text styles', () => {
   });
 });
 
+describe('SectionHeading layout', () => {
+  it('wraps a long title with no spaces inside its box', () => {
+    const title = 'x'.repeat(400);
+    render(
+      <div style={{ width: 'calc(var(--space-8) * 6)' }}>
+        <SectionHeading>{title}</SectionHeading>
+      </div>,
+    );
+    const heading = screen.getByRole('heading', { level: 2 });
+    expect(heading.scrollWidth).toBeLessThanOrEqual(heading.clientWidth);
+    expect(heading.getBoundingClientRect().height).toBeGreaterThan(parseFloat(getComputedStyle(heading).lineHeight));
+  });
+});
+
+describe('EmptyState layout', () => {
+  it('puts --space-item between the message and the action', () => {
+    render(<EmptyState message="No jobs yet." action={<button type="button">Start one</button>} />);
+    const line = screen.getByText('No jobs yet.').getBoundingClientRect();
+    const action = screen.getByRole('button', { name: 'Start one' }).getBoundingClientRect();
+    const space = parseFloat(resolved('row-gap', '--space-item'));
+    expect(space).toBeGreaterThan(0);
+    expect(action.top - line.bottom).toBeCloseTo(space, 1);
+  });
+});
+
 describe('PageHeader layout', () => {
+  it('puts --space-group between the text and the actions', () => {
+    render(<PageHeader title="Repo" actions={<button type="button">Refresh</button>} />);
+    const text = screen.getByRole('heading', { level: 1 }).parentElement!.getBoundingClientRect();
+    const actions = screen.getByTestId('page-header-actions').getBoundingClientRect();
+    const space = parseFloat(resolved('column-gap', '--space-group'));
+    expect(space).toBeGreaterThan(0);
+    expect(actions.left - text.right).toBeCloseTo(space, 1);
+  });
+
   it('puts --space-item between the title and the context line', () => {
     render(<PageHeader title="Repo" context="~/code/repo" />);
     const title = screen.getByRole('heading', { level: 1 }).getBoundingClientRect();

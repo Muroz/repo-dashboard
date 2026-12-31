@@ -15,6 +15,9 @@ relations:
     adr: ADR-0064
   - kind: related-to
     adr: ADR-0072
+  - kind: amended-by
+    adr: ADR-0074
+    clauses: [1]
 ---
 
 # Page titles, section headings, app-owned empty states and plugin tables render only through shared PageHeader, SectionHeading, EmptyState and DataTable components, and plugin pages never gain an empty state

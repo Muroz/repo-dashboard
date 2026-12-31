@@ -239,7 +239,7 @@ describe('JobListPage', () => {
       ),
     );
     const heading = screen.getByRole('heading', { name: 'Jobs' });
-    expect(heading.className).toBe('section-heading');
+    expect(heading.dataset.testid).toBe('section-heading');
     expect(heading.textContent).toBe('Jobs');
     expect(within(screen.getByRole('region', { name: 'Jobs' })).getByText('app')).toBeTruthy();
   });
@@ -401,8 +401,8 @@ function showThread({
 const breadcrumb = () => screen.getByRole('navigation', { name: 'Breadcrumb' });
 const crumbTexts = () => within(breadcrumb()).getAllByRole('listitem').map((item) => item.textContent!.replace('›', ''));
 const mainBlock = () => screen.getByTestId('job-main');
-const contextLine = () => document.querySelector<HTMLElement>('.page-header-context')!;
-const headerTitle = () => document.querySelector('.page-header-title')?.textContent;
+const contextLine = () => screen.getByTestId('page-header-context');
+const headerTitle = () => screen.queryByTestId('page-header-title')?.textContent;
 const jobRoot = () => breadcrumb().nextElementSibling as HTMLElement;
 const isBefore = (first: Element, second: Element) => (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
@@ -413,7 +413,7 @@ describe('JobThreadPage layout (ADR-0064 clause 5)', () => {
     showThread({ state: stateWith(running, EVENTS) });
     await settle();
     const heading = screen.getByRole('heading', { level: 1, name: 'Build' });
-    const header = heading.closest('.page-header')!;
+    const header = heading.closest('[data-testid="page-header"]')!;
     expect(within(header as HTMLElement).getByText('Running').dataset.tone).toBe('accent');
     expect(contextLine().textContent).toBe(`on app, started ${shownStartTime(running.startedAt)}`);
     const history = screen.getByRole('list', { name: 'History' });
@@ -437,8 +437,8 @@ describe('JobThreadPage layout (ADR-0064 clause 5)', () => {
     showThread({ state: initialJobsState });
     await settle();
     expect(headerTitle()).toBe('job-1');
-    expect(document.querySelector('.page-header-context')).toBeNull();
-    expect(document.querySelector('.page-header-actions')).toBeNull();
+    expect(screen.queryByTestId('page-header-context')).toBeNull();
+    expect(screen.queryByTestId('page-header-actions')).toBeNull();
   });
 
   it.each<[string, () => JobsState]>([
@@ -448,18 +448,18 @@ describe('JobThreadPage layout (ADR-0064 clause 5)', () => {
   ])('draws its section titles through SectionHeading and has no h2 or h3 of its own while %s', async (_name, state) => {
     showThread({ state: state() });
     await settle();
-    const sectionHeadings = [...jobRoot().querySelectorAll('.section-heading')];
+    const sectionHeadings = within(jobRoot()).getAllByTestId('section-heading');
     // DecisionBlock keeps its own heading markup, so its headings don't count as the page's.
-    const own = [...jobRoot().querySelectorAll('h2, h3')].filter(
-      (element) => !element.classList.contains('section-heading') && element.closest('.decision') === null,
+    const own = [...jobRoot().querySelectorAll<HTMLElement>('h2, h3')].filter(
+      (element) => element.dataset.testid !== 'section-heading' && element.closest('[data-testid="decision"]') === null,
     );
     expect(own).toEqual([]);
     expect(sectionHeadings.at(-1)!.textContent).toBe('History');
-    expect(within(screen.getByTestId('job-history')).getByRole('heading', { level: 2 }).className).toBe('section-heading');
+    expect(within(screen.getByTestId('job-history')).getByRole('heading', { level: 2 }).dataset.testid).toBe('section-heading');
     const question = screen.queryByRole('region', { name: QUESTION_HEADING });
     if (question !== null) {
       const heading = within(question).getByRole('heading', { name: QUESTION_HEADING });
-      expect(heading.className).toBe('section-heading');
+      expect(heading.dataset.testid).toBe('section-heading');
       expect(sectionHeadings.map((element) => element.textContent)).toEqual([QUESTION_HEADING, 'History']);
     } else {
       expect(sectionHeadings.map((element) => element.textContent)).toEqual(['History']);
@@ -491,7 +491,7 @@ describe('JobThreadPage layout (ADR-0064 clause 5)', () => {
     await settle();
     expect(headerTitle()).toBe('<b>x</b>');
     expect(screen.getByRole('region', { name: '<b>x</b>' })).toBeTruthy();
-    expect(document.querySelector('.page-header b')).toBeNull();
+    expect(screen.getByTestId('page-header').querySelector('b')).toBeNull();
     expect(document.querySelector('b')).toBeNull();
   });
 

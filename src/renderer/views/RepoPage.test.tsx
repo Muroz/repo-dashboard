@@ -214,7 +214,7 @@ describe('the repo page header', () => {
     // The breadcrumb sits before the page root, whose first child is the PageHeader with the name.
     const root = screen.getByRole('region', { name: 'Repo app' });
     expect(root.previousElementSibling).toBe(breadcrumb());
-    expect(root.firstElementChild?.className).toBe('page-header');
+    expect(root.firstElementChild).toBe(within(root).getByTestId('page-header'));
     expect(within(root.firstElementChild as HTMLElement).getByRole('heading', { level: 1 }).textContent).toBe('app');
     expect(screen.getByTestId('repo-page-path').textContent).toBe(DISPLAY_PATH);
     // The branch name comes from the repo, so it shows as text.
