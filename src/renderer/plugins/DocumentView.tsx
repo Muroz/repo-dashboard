@@ -8,9 +8,11 @@
 import * as stylex from '@stylexjs/stylex';
 import { useMemo, type MouseEvent, type ReactNode } from 'react';
 import type { PluginsApi } from '../../shared/types';
+import { DataTable } from '../components/patterns/DataTable';
 import { CodeBlock } from './CodeBlock';
 import { parseDocumentBlocks, type DocumentBlock, type DocumentInline } from './documentBlocks';
 import { MermaidBlock } from './MermaidBlock';
+import { isNumericColumn } from './Table';
 
 type OpenLink = PluginsApi['openLink'];
 
@@ -82,29 +84,12 @@ const styles = stylex.create({
     },
     textDecoration: 'underline',
   },
-  tableWrap: {
-    maxWidth: '100%',
-    overflowX: 'auto',
-  },
-  table: {
-    borderCollapse: 'collapse',
-    fontSize: 'var(--font-size-sm)',
-    width: '100%',
-  },
-  cell: {
-    borderBottomColor: 'var(--color-border)',
-    borderBottomStyle: 'solid',
-    borderBottomWidth: 1,
-    paddingBlock: 'var(--space-2)',
-    paddingInline: 'var(--space-4)',
-    textAlign: 'start',
-    verticalAlign: 'top',
-  },
-  headCell: {
-    color: 'var(--color-text-muted)',
-    fontWeight: 'var(--font-weight-medium)',
-  },
 });
+
+/** The text of `content` with its formatting dropped. */
+export function plainText(content: readonly DocumentInline[]): string {
+  return content.map((part) => ('text' in part ? part.text : plainText(part.content))).join('');
+}
 
 /**
  * The element each Markdown heading level renders as. Every level sits one
@@ -122,7 +107,12 @@ const HEADING_STYLES = {
   6: styles.h6,
 } as const;
 
-function Inlines({ content, openLink }: { content: readonly DocumentInline[]; openLink: OpenLink }): ReactNode {
+/**
+ * The elements for `content`. A plain function rather than a component, so
+ * each element's `children` hold its text and `DataTable` can count it when it
+ * picks the column that fills the width.
+ */
+function inlines(content: readonly DocumentInline[], openLink: OpenLink): ReactNode[] {
   return content.map((part, index) => {
     switch (part.type) {
       case 'text':
@@ -136,15 +126,11 @@ function Inlines({ content, openLink }: { content: readonly DocumentInline[]; op
       case 'bold':
         return (
           <strong key={index} {...stylex.props(styles.bold)}>
-            <Inlines content={part.content} openLink={openLink} />
+            {inlines(part.content, openLink)}
           </strong>
         );
       case 'italic':
-        return (
-          <em key={index}>
-            <Inlines content={part.content} openLink={openLink} />
-          </em>
-        );
+        return <em key={index}>{inlines(part.content, openLink)}</em>;
       case 'link': {
         const open = (event: MouseEvent<HTMLAnchorElement>) => {
           event.preventDefault();
@@ -154,7 +140,7 @@ function Inlines({ content, openLink }: { content: readonly DocumentInline[]; op
         };
         return (
           <a key={index} href={part.href} onClick={open} {...stylex.props(styles.link)}>
-            <Inlines content={part.content} openLink={openLink} />
+            {inlines(part.content, openLink)}
           </a>
         );
       }
@@ -172,15 +158,13 @@ function Block({ block, openLink }: { block: DocumentBlock; openLink: OpenLink }
       const Tag = DOC_HEADING_LEVELS[block.level];
       return (
         <Tag {...stylex.props(styles.heading, HEADING_STYLES[block.level])}>
-          <Inlines content={block.content} openLink={openLink} />
+          {inlines(block.content, openLink)}
         </Tag>
       );
     }
     case 'paragraph':
       return (
-        <p {...stylex.props(styles.paragraph, styles.measure)}>
-          <Inlines content={block.content} openLink={openLink} />
-        </p>
+        <p {...stylex.props(styles.paragraph, styles.measure)}>{inlines(block.content, openLink)}</p>
       );
     case 'list': {
       const Tag = block.ordered ? 'ol' : 'ul';
@@ -202,30 +186,14 @@ function Block({ block, openLink }: { block: DocumentBlock; openLink: OpenLink }
       return <MermaidBlock source={block.source} />;
     case 'table':
       return (
-        <div {...stylex.props(styles.tableWrap)}>
-          <table {...stylex.props(styles.table)}>
-            <thead>
-              <tr>
-                {block.header.map((cell, index) => (
-                  <th key={index} scope="col" {...stylex.props(styles.cell, styles.headCell)}>
-                    <Inlines content={cell} openLink={openLink} />
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {block.rows.map((row, rowIndex) => (
-                <tr key={rowIndex}>
-                  {row.map((cell, index) => (
-                    <td key={index} {...stylex.props(styles.cell)}>
-                      <Inlines content={cell} openLink={openLink} />
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          columns={block.header.map((cell, index) => ({
+            id: String(index),
+            header: plainText(cell),
+            numeric: isNumericColumn(block.rows.map((row) => plainText(row[index] ?? []))),
+          }))}
+          rows={block.rows.map((row) => row.map((cell) => inlines(cell, openLink)))}
+        />
       );
     case 'quote':
       return (

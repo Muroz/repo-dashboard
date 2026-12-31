@@ -15,7 +15,9 @@
 // the SVG Mermaid draws. Only that file may import `mermaid`, and no file may
 // import a module from a URL. No file under `plugins/` but a test may import
 // `components/patterns/EmptyState`, so a plugin page draws only what the plugin
-// returns. The rules are in:
+// returns. No `.ts` or `.tsx` file under `plugins/` but a test may render a `table`,
+// `thead`, `tbody`, `tr`, `th` or `td` element itself; tables go through
+// `components/patterns/DataTable`. The rules are in:
 // - ADR-0025, docs/flow/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md
 // - ADR-0024 clause 2, docs/flow/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md
 // - ADR-0034 clauses 1, 2 and 4, docs/flow/adr/0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md
@@ -25,7 +27,7 @@
 // - ADR-0041 clause 5
 // - ADR-0045 clauses 1 and 2
 // - ADR-0049 clauses 2 and 7
-// - ADR-0071 clause 9
+// - ADR-0071 clauses 6 and 9
 //
 // Usage: tsx scripts/check-renderer-boundaries.mts [folder]   (default: src/renderer)
 //
@@ -38,7 +40,8 @@
 // parses every .ts/.tsx file and the native select rule every .tsx file, tests
 // included. The markup rule parses every .ts/.tsx file under `plugins/`, and the
 // Mermaid and URL import rules every .ts/.tsx file, tests included. The
-// EmptyState rule parses every .ts/.tsx file under `plugins/` except tests. None of
+// EmptyState rule parses every .ts/.tsx file under `plugins/` except tests, and
+// the table rule every .ts/.tsx file under `plugins/` except tests. None of
 // these parsing rules reads comments.
 //
 // The main process picks the theme by setting `nativeTheme.themeSource`, and
@@ -475,6 +478,69 @@ function emptyStateHits(text: string, file: string): Hit[] {
   return hits;
 }
 
+/** The shared table component, relative to the scanned folder, with no extension. */
+const DATA_TABLE_MODULE = 'components/patterns/DataTable';
+const TABLE_ELEMENTS = new Set(['table', 'thead', 'tbody', 'tr', 'th', 'td']);
+const tableMessage = (what: string): string =>
+  `${what} in a plugin view; render tables through ${DATA_TABLE_MODULE} (ADR-0071 clause 6)`;
+
+// The element factories each module exports, so an aliased import such as
+// `import { jsx as h } from 'react/jsx-runtime'` still counts.
+const ELEMENT_FACTORIES: Record<string, Set<string>> = {
+  react: new Set(['createElement']),
+  'react/jsx-runtime': new Set(['jsx', 'jsxs']),
+  'react/jsx-dev-runtime': new Set(['jsxDEV']),
+};
+const FACTORY_NAMES = new Set(Object.values(ELEMENT_FACTORIES).flatMap((names) => [...names]));
+
+/** The local names that `source` imports for an element factory, plus `createElement`. */
+function elementFactoryNames(source: ts.SourceFile): Set<string> {
+  const names = new Set(['createElement']);
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    const factories = ELEMENT_FACTORIES[statement.moduleSpecifier.text];
+    const bindings = statement.importClause?.namedBindings;
+    if (!factories || !bindings || !ts.isNamedImports(bindings)) continue;
+    for (const element of bindings.elements) {
+      if (factories.has((element.propertyName ?? element.name).text)) names.add(element.name.text);
+    }
+  }
+  return names;
+}
+
+/**
+ * ADR-0071 clause 6, for one .ts or .tsx file under `plugins/` that is not a
+ * test: a JSX element named `table`, `thead`, `tbody`, `tr`, `th` or `td`, and
+ * an element factory call whose first argument is one of those names as a
+ * string literal. A factory call is `createElement`, a local name imported for
+ * `createElement`, `jsx`, `jsxs` or `jsxDEV`, or `x.<one of those names>`. A
+ * name in a comment or any other string never counts.
+ */
+function tableElementHits(text: string, file: string): Hit[] {
+  const source = parseScript(text, file);
+  const factories = elementFactoryNames(source);
+  const hits: Hit[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const tag = node.tagName.getText(source);
+      if (TABLE_ELEMENTS.has(tag)) hits.push({ offset: node.getStart(source), message: tableMessage(`<${tag}>`) });
+    }
+    if (ts.isCallExpression(node)) {
+      const name = ts.isIdentifier(node.expression) ? node.expression.text : member(node.expression)?.name;
+      const isFactory = ts.isIdentifier(node.expression)
+        ? factories.has(node.expression.text)
+        : name !== undefined && FACTORY_NAMES.has(name);
+      const [first] = node.arguments;
+      if (isFactory && first && ts.isStringLiteralLike(first) && TABLE_ELEMENTS.has(first.text)) {
+        hits.push({ offset: node.getStart(source), message: tableMessage(`${name}('${first.text}')`) });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return hits;
+}
+
 const previewTokenMessage =`${PREVIEW_TOKEN}* token outside the theme picker (ADR-0035)`;
 
 /** ADR-0035 clause 3, for one .css file. */
@@ -623,6 +689,13 @@ export const RULES: readonly Rule[] = [
         ? emptyStateHits(text, file)
         : [],
   },
+  {
+    // ADR-0071 clause 6. A test may build table markup to check DataTable.
+    find: (text, file) =>
+      file.startsWith(PLUGINS_FOLDER) && SCRIPT_FILE.test(file) && !TEST_FILE.test(file)
+        ? tableElementHits(text, file)
+        : [],
+  },
 ];
 
 function lineAt(text: string, offset: number): number {
@@ -677,7 +750,7 @@ function main(): void {
     return;
   }
   console.log(
-    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell, ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE}, ${SELECT_PACKAGE} and native <select> only in ${SELECT_FILE}, no markup sinks in ${PLUGINS_FOLDER}, mermaid only in ${MERMAID_FILE}, no URL imports, no ${EMPTY_STATE_MODULE} in ${PLUGINS_FOLDER}, under ${folder}.`,
+    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell, ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE}, ${SELECT_PACKAGE} and native <select> only in ${SELECT_FILE}, no markup sinks in ${PLUGINS_FOLDER}, mermaid only in ${MERMAID_FILE}, no URL imports, no ${EMPTY_STATE_MODULE} in ${PLUGINS_FOLDER}, tables in ${PLUGINS_FOLDER} only through ${DATA_TABLE_MODULE}, under ${folder}.`,
   );
 }
 

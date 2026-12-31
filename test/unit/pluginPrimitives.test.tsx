@@ -27,7 +27,7 @@ import {
   type PluginViewJob,
 } from '../../src/renderer/plugins/PluginView';
 import { Stats } from '../../src/renderer/plugins/Stats';
-import { Table } from '../../src/renderer/plugins/Table';
+import { isNumericColumn, Table } from '../../src/renderer/plugins/Table';
 import { PLUGIN_TONE_COLORS, toneColors } from '../../src/renderer/plugins/tones';
 import { createJobsStore, JobsStoreProvider, type JobsStore } from '../../src/renderer/store/jobsStore';
 import type { PluginDecision, PluginJobUpdate } from '../../src/shared/types';
@@ -160,9 +160,12 @@ describe('Table', () => {
     ],
   };
 
-  it('shows the title as a caption, columns in thead and rows in tbody', () => {
+  it('shows the title above the table, columns in thead and rows in tbody', () => {
     const { container } = render(<Table primitive={table} />);
-    expect(container.querySelector('caption')?.textContent).toBe('Branches');
+    const title = container.querySelector('p');
+    expect(title?.textContent).toBe('Branches');
+    expect(title!.compareDocumentPosition(container.querySelector('table')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(container.querySelectorAll('table')).toHaveLength(1);
 
     const headings = [...container.querySelectorAll('thead th')];
     expect(headings.map((th) => th.textContent)).toEqual(['Name', 'Ahead']);
@@ -177,9 +180,77 @@ describe('Table', () => {
     ]);
   });
 
-  it('draws no caption when the plugin gives no title', () => {
+  it('draws no title when the plugin gives none', () => {
     const { container } = render(<Table primitive={{ type: 'table', columns: ['A'], rows: [] }} />);
+    expect(container.querySelector('p')).toBeNull();
     expect(container.querySelector('caption')).toBeNull();
+  });
+
+  it('marks each column numeric from its own cells', () => {
+    const { container } = render(
+      <Table
+        primitive={{
+          type: 'table',
+          columns: ['Task', 'Cost', 'Done', 'Ahead', 'Note'],
+          rows: [
+            ['T-179', '$5.65', '12%', 3, ''],
+            ['merged', '1,204.00', '-2.5%', 0, ''],
+            ['x', '', '100%', -1],
+          ],
+        }}
+      />,
+    );
+    // 'Cost' holds a currency sign and a thousands comma, so it is not numeric.
+    const numeric = [...container.querySelectorAll('thead th')].map((th) => th.getAttribute('data-numeric'));
+    expect(numeric).toEqual([null, null, 'true', 'true', null]);
+    const cells = [...container.querySelectorAll('tbody tr')].map((tr) =>
+      [...tr.querySelectorAll('td')].map((td) => td.getAttribute('data-numeric')),
+    );
+    for (const row of cells) expect(row).toEqual([null, null, 'true', 'true', null]);
+  });
+
+  it('draws only the rows of a new result with fewer rows', () => {
+    const { container, rerender } = render(<Table primitive={table} />);
+    rerender(<Table primitive={{ ...table, rows: [['release', 1]] }} />);
+    const rows = [...container.querySelectorAll('tbody tr')].map((tr) =>
+      [...tr.querySelectorAll('td')].map((td) => td.textContent),
+    );
+    expect(rows).toEqual([['release', '1']]);
+  });
+});
+
+describe('isNumericColumn', () => {
+  it.each([
+    ['decimals', ['5.65']],
+    ['whole numbers', ['3', '0', '42']],
+    ['percentages', ['12%', '100%', '2.5%']],
+    ['negative numbers', ['-2.5', '-3', '-7%']],
+    ['numbers beside empty cells', ['', '7', '', '8']],
+  ])('is true for %s', (_name, cells) => {
+    expect(isNumericColumn(cells)).toBe(true);
+  });
+
+  it.each([
+    ['thousands commas', ['1,204.00']],
+    ['a comma-led amount', [',204.00']],
+    ['a dollar sign', ['$5']],
+    ['a negative dollar amount', ['-$4']],
+    ['a yen sign', ['¥120']],
+    ['a euro sign', ['€3']],
+    ['spaces around a number', [' 8 ']],
+    ['a blank cell beside numbers', ['7', '  ']],
+    ['an exponent', ['1e+21']],
+    ['a date and time', ['2026-12-30 21:29']],
+    ['a date', ['2026-01-01']],
+    ['a word', ['merged']],
+    ['a task id', ['T-179']],
+    ['one text cell among numbers', ['1', '2', 'n/a']],
+    ['a number with a trailing dot', ['3.']],
+    ['a bare sign', ['-']],
+    ['only empty cells', ['', '']],
+    ['no cells', []],
+  ])('is false for %s', (_name, cells) => {
+    expect(isNumericColumn(cells)).toBe(false);
   });
 });
 
@@ -471,6 +542,15 @@ describe('hostile plugin strings render as text', () => {
   ])('shows %s verbatim and makes no img element', (_name, element) => {
     const { container } = render(element);
     expect(screen.getByText(HOSTILE).textContent).toBe(HOSTILE);
+    expect(container.querySelector('img')).toBeNull();
+  });
+
+  it('shows a table header and cell of <img src=x> as text in their th and td', () => {
+    const { container } = render(
+      <Table primitive={{ type: 'table', columns: ['<img src=x>'], rows: [['<img src=x>']] }} />,
+    );
+    expect(container.querySelector('th')!.textContent).toBe('<img src=x>');
+    expect(container.querySelector('td')!.textContent).toBe('<img src=x>');
     expect(container.querySelector('img')).toBeNull();
   });
 });

@@ -1,72 +1,47 @@
-// A plugin's table: column headings and rows of cells. The title, headings and
-// cells are hostile plugin output (ADR-0049 clause 16), so each renders only as
-// a text child.
+// A plugin's table: column headings and rows of cells, drawn by `DataTable`.
+// The title, headings and cells are hostile plugin output (ADR-0049 clause
+// 16), so each renders only as a text child.
 
 import * as stylex from '@stylexjs/stylex';
 import type { TablePrimitive } from '../../shared/pluginViews';
+import { DataTable } from '../components/patterns/DataTable';
 
 const styles = stylex.create({
-  wrap: {
-    maxWidth: '100%',
-    overflowX: 'auto',
-  },
-  table: {
-    borderCollapse: 'collapse',
+  title: {
     color: 'var(--color-text)',
-    fontSize: 'var(--font-size-sm)',
-    lineHeight: 'var(--line-height-normal)',
-    width: '100%',
-  },
-  caption: {
     fontSize: 'var(--font-size-md)',
     fontWeight: 'var(--font-weight-semibold)',
     lineHeight: 'var(--line-height-tight)',
+    margin: 0,
     overflowWrap: 'anywhere',
     paddingBottom: 'var(--space-3)',
-    textAlign: 'start',
-  },
-  cell: {
-    borderBottomColor: 'var(--color-border)',
-    borderBottomStyle: 'solid',
-    borderBottomWidth: 1,
-    overflowWrap: 'anywhere',
-    paddingBlock: 'var(--space-2)',
-    paddingInline: 'var(--space-4)',
-    textAlign: 'start',
-    verticalAlign: 'top',
-  },
-  head: {
-    color: 'var(--color-text-muted)',
-    fontWeight: 'var(--font-weight-medium)',
   },
 });
 
+// An optional minus, digits, an optional decimal part and an optional percent
+// sign. Currency signs, thousands commas, spaces and exponents don't match.
+const NUMBER = /^-?\d+(\.\d+)?%?$/;
+
+/**
+ * Whether a column holds numbers: at least one cell is not `''` and every
+ * such cell reads as a number. The protocol has no column type, so the app
+ * decides from the cell text.
+ */
+export function isNumericColumn(cells: string[]): boolean {
+  const filled = cells.filter((cell) => cell !== '');
+  return filled.length > 0 && filled.every((cell) => NUMBER.test(cell));
+}
+
 export function Table({ primitive }: { primitive: TablePrimitive }) {
+  const columns = primitive.columns.map((header, index) => ({
+    id: String(index),
+    header,
+    numeric: isNumericColumn(primitive.rows.map((row) => (row[index] === undefined ? '' : String(row[index])))),
+  }));
   return (
-    <div {...stylex.props(styles.wrap)}>
-      <table {...stylex.props(styles.table)}>
-        {primitive.title !== undefined && <caption {...stylex.props(styles.caption)}>{primitive.title}</caption>}
-        <thead>
-          <tr>
-            {primitive.columns.map((column, index) => (
-              <th key={index} scope="col" {...stylex.props(styles.cell, styles.head)}>
-                {column}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {primitive.rows.map((row, rowIndex) => (
-            <tr key={rowIndex}>
-              {row.map((cell, index) => (
-                <td key={index} {...stylex.props(styles.cell)}>
-                  {cell}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div>
+      {primitive.title !== undefined && <p {...stylex.props(styles.title)}>{primitive.title}</p>}
+      <DataTable columns={columns} rows={primitive.rows} />
     </div>
   );
 }

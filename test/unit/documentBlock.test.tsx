@@ -9,9 +9,25 @@ import { cleanup, render } from '@testing-library/react';
 import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PluginsApi } from '../../src/shared/types';
-import { DOC_HEADING_LEVELS, DocumentView } from '../../src/renderer/plugins/DocumentView';
+import { DOC_HEADING_LEVELS, DocumentView, plainText } from '../../src/renderer/plugins/DocumentView';
 
-afterEach(cleanup);
+// Records each DataTable call and still draws the real table.
+const dataTable = vi.hoisted(() => ({ calls: [] as unknown[] }));
+vi.mock('../../src/renderer/components/patterns/DataTable', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/components/patterns/DataTable')>();
+  return {
+    ...actual,
+    DataTable: (props: Parameters<typeof actual.DataTable>[0]) => {
+      dataTable.calls.push(props);
+      return actual.DataTable(props);
+    },
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  dataTable.calls.length = 0;
+});
 
 // Vitest runs from the repo root. Under jsdom, import.meta.url is not a file URL.
 const DOCUMENT_VIEW = resolve('src/renderer/plugins/DocumentView.tsx');
@@ -113,6 +129,55 @@ describe('DOC_HEADING_LEVELS', () => {
     const heading = container.querySelector('h2')!;
     expect(heading.textContent).toBe('<b>x</b>');
     expect(container.querySelector('b')).toBeNull();
+  });
+});
+
+describe('Markdown tables', () => {
+  const MARKDOWN = [
+    '| Item | Cost | <img src=x> |',
+    '| - | - | - |',
+    '| **Build** | 5.65 | see [docs](https://example.com/) |',
+    '| *Test* | 1204.00 | `<img src=x>` |',
+    '| Lint |  | <img src=x> |',
+  ].join('\n');
+
+  it('renders through DataTable, with inline cells and numeric columns from their plain text', () => {
+    const { container } = render(<DocumentView markdown={MARKDOWN} openLink={vi.fn<PluginsApi['openLink']>()} />);
+    expect(dataTable.calls).toHaveLength(1);
+    const props = dataTable.calls[0] as { columns: unknown; rows: unknown[][] };
+    expect(props.columns).toEqual([
+      { id: '0', header: 'Item', numeric: false },
+      { id: '1', header: 'Cost', numeric: true },
+      { id: '2', header: '<img src=x>', numeric: false },
+    ]);
+    expect(props.rows).toHaveLength(3);
+    expect(props.rows.every((row) => row.length === 3)).toBe(true);
+
+    const cells = [...container.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')]);
+    expect(cells[0]![0]!.querySelector('strong')?.textContent).toBe('Build');
+    expect(cells[1]![0]!.querySelector('em')?.textContent).toBe('Test');
+    expect(cells[0]![2]!.querySelector('a')?.getAttribute('href')).toBe('https://example.com/');
+    expect(cells[1]![2]!.querySelector('code')?.textContent).toBe('<img src=x>');
+    expect(cells.map((row) => row.map((cell) => cell.textContent))).toEqual([
+      ['Build', '5.65', 'see docs'],
+      ['Test', '1204.00', '<img src=x>'],
+      ['Lint', '', '<img src=x>'],
+    ]);
+    expect(container.querySelector('th:nth-child(3)')!.textContent).toBe('<img src=x>');
+    expect(container.querySelector('img')).toBeNull();
+    // The third column holds the longest text: `<img src=x>`, 11 characters, once as code and once as plain text.
+    expect(container.querySelector('th[data-fill="true"]')!.textContent).toBe('<img src=x>');
+  });
+
+  it('flattens inline formatting to plain text', () => {
+    expect(
+      plainText([
+        { type: 'text', text: 'a ' },
+        { type: 'bold', content: [{ type: 'italic', content: [{ type: 'text', text: 'b' }] }] },
+        { type: 'code', text: ' c' },
+        { type: 'link', href: 'https://example.com/', content: [{ type: 'text', text: ' d' }] },
+      ]),
+    ).toBe('a b c d');
   });
 });
 

@@ -11432,7 +11432,7 @@ tasks:
     risk: medium
     estimate: S
   - id: RD-206
-    status: todo
+    status: done
     title: Add DataTable and render the plugin table primitive and Markdown tables
       through it
     description: Add `DataTable` with `DataTable.css` to

@@ -911,6 +911,93 @@ describe('findViolations: EmptyState in plugin views', () => {
   });
 });
 
+// ADR-0071 clause 6. The scanned folder is src/renderer, as in `pnpm run lint:renderer`.
+describe('findViolations: table elements in plugin views', () => {
+  const report = (text: string, file = 'src/renderer/plugins/Table.tsx'): string[] =>
+    findViolations([{ file, text }], 'src/renderer').map((v) => `${v.file}:${v.line}: ${v.message}`);
+  const hit = (line: number, what: string, file = 'src/renderer/plugins/Table.tsx'): string =>
+    `${file}:${line}: ${what} in a plugin view; render tables through components/patterns/DataTable (ADR-0071 clause 6)`;
+
+  it.each(['table', 'thead', 'tbody', 'tr', 'th', 'td'])('reports a JSX <%s> at its line', (tag) => {
+    expect(report(`x;\nconst e = <${tag}>a</${tag}>;\nconst f = <${tag} />;`)).toEqual([
+      hit(2, `<${tag}>`),
+      hit(3, `<${tag}>`),
+    ]);
+  });
+
+  it.each(['table', 'thead', 'tbody', 'tr', 'th', 'td'])('reports createElement of %s at its line', (tag) => {
+    const text = `x;\ncreateElement('${tag}');\nReact.createElement("${tag}", null);\ncreateElement(\`${tag}\`);`;
+    expect(report(text)).toEqual([2, 3, 4].map((line) => hit(line, `createElement('${tag}')`)));
+  });
+
+  it.each([
+    ['an aliased createElement from react', "import { createElement as h } from 'react';\nh('td');", "h('td')"],
+    ['jsx from react/jsx-runtime', "import { jsx } from 'react/jsx-runtime';\njsx('td', {});", "jsx('td')"],
+    ['an aliased jsxs from react/jsx-runtime', "import { jsxs as j } from 'react/jsx-runtime';\nj('td', {});", "j('td')"],
+    ['jsxDEV from react/jsx-dev-runtime', "import { jsxDEV } from 'react/jsx-dev-runtime';\njsxDEV('td', {});", "jsxDEV('td')"],
+    ['a member jsx call', "import * as R from 'react/jsx-runtime';\nR.jsx('td', {});", "jsx('td')"],
+  ])('reports %s', (_name, text, what) => {
+    expect(report(text)).toEqual([hit(2, what)]);
+  });
+
+  it.each([
+    ['a jsx name not imported from a React runtime', "import { jsx } from './mine';\njsx('td');"],
+    ['an import of another name from react', "import { useMemo as h } from 'react';\nh('td');"],
+  ])('ignores %s', (_name, text) => {
+    expect(report(text)).toEqual([]);
+  });
+
+  it('reports a createElement call in a .ts file under plugins/', () => {
+    const file = 'src/renderer/plugins/helpers.ts';
+    expect(report("x;\ncreateElement('td');", file)).toEqual([hit(2, "createElement('td')", file)]);
+  });
+
+  it.each([
+    ['DataTable', 'const e = <DataTable columns={[]} rows={[]} />;'],
+    ['another element', 'const e = <div><tbodyx /><Th /><caption /></div>;'],
+    ['the names in comments', '// <table><tr><td>\n/* createElement("td") */\nconst e = <p>{/* <th /> */}</p>;'],
+    ['the names in other strings', "const s = '<table>';\nconst t = `<td>`;\nconst e = <p title=\"<tr>\">td</p>;\nlog('td');"],
+    ['createElement of another name or a variable', "createElement('div');\ncreateElement(tag);\ncreateElement(Td, 'td');"],
+  ])('ignores %s', (_name, text) => {
+    expect(report(text)).toEqual([]);
+  });
+
+  it.each([
+    ['a .tsx test under plugins/', 'src/renderer/plugins/Table.test.tsx'],
+    ['a .ts test under plugins/', 'src/renderer/plugins/helpers.test.ts'],
+    ['a file outside plugins/', 'src/renderer/components/patterns/DataTable.tsx'],
+    ['a plugins/ folder deeper down', 'src/renderer/views/plugins/A.tsx'],
+  ])('does not apply to %s', (_name, file) => {
+    expect(report("const e = <table />;\ncreateElement('td');", file)).toEqual([]);
+  });
+
+  it('reads nested folders under plugins/', () => {
+    const file = 'src/renderer/plugins/list/Rows.tsx';
+    expect(report('const e = <tr />;', file)).toEqual([hit(1, '<tr>', file)]);
+  });
+
+  it('fails the script on a JSX element and a createElement call, naming file and line', () => {
+    const dir = fixture({
+      'plugins/Grid.tsx': "export const x = 1;\nexport const e = <table></table>;\nexport const f = createElement('td');\n",
+    });
+    const { status, output } = check(dir);
+    expect(status).toBe(1);
+    expect(output).toContain('plugins/Grid.tsx:2: <table> in a plugin view');
+    expect(output).toContain("plugins/Grid.tsx:3: createElement('td') in a plugin view");
+  });
+
+  it('passes the script on the names in a comment and a string, a plugin test and DataTable', () => {
+    const dir = fixture({
+      'plugins/Grid.tsx': "// <table><td>\nexport const s = '<td>';\nexport const t = 'td';\n",
+      'plugins/Grid.test.tsx': 'export const e = <table />;\n',
+      'components/patterns/DataTable.tsx': 'export const e = <table><tbody><tr><td /></tr></tbody></table>;\n',
+    });
+    const { status, output } = check(dir);
+    expect(output).toContain('lint:renderer');
+    expect(status).toBe(0);
+  });
+});
+
 describe('package.json wiring', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
     scripts: Record<string, string>;
