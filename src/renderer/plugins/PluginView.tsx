@@ -9,6 +9,9 @@
 // clause 1), so the view draws them only when the caller passes that job.
 // Without one, each shows an error card.
 //
+// A document primitive draws through `DocumentView`, which parses its
+// restricted Markdown (ADR-0049 clause 4) and sends link clicks to `openLink`.
+//
 // The view hands `onOpenPage` and `runTargets` to every list it draws, for
 // rows that carry a target (ADR-0068 clause 7), and to every thread, whose
 // message bodies' lists get the same. Job content with no `runTargets` of its
@@ -22,6 +25,7 @@ import { Badge } from './Badge';
 import { CodeBlock } from './CodeBlock';
 import { DecisionBlock } from './DecisionBlock';
 import { DiffView } from './DiffView';
+import { DocumentView } from './DocumentView';
 import { List, type ListRunTargets, type ListTargetHandlers } from './List';
 import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
 import { ProgressBlock } from './ProgressBlock';
@@ -39,6 +43,12 @@ const KNOWN_TYPES: ReadonlySet<string> = new Set<PluginPrimitive['type']>([
 ]);
 
 const JOB_TYPES: ReadonlySet<string> = new Set<JobPrimitive['type']>(['decision', 'progress', 'thread']);
+
+type OpenLink = PluginsApi['openLink'];
+
+// Used when the caller passes no `openLink` and no job: a link in the document
+// still draws, and pressing it opens nothing.
+const noLink: OpenLink = async () => ({ ok: false, reason: 'REFUSED' });
 
 // Fixed messages: none repeats the entry's `type` or any other plugin text.
 export const UNKNOWN_PRIMITIVE_MESSAGE = 'This part of the plugin view has a type the app cannot draw.';
@@ -119,6 +129,22 @@ function JobPrimitiveView({
   }
 }
 
+/**
+ * A document primitive: its title as a text child and its Markdown through
+ * `DocumentView`. The entry is hostile, so a non-string `markdown` throws and
+ * the entry's boundary shows the error card, and a non-string `title` is left out.
+ */
+function DocumentEntry({ entry, openLink }: { entry: object; openLink: OpenLink }) {
+  const { title, markdown } = entry as { title?: unknown; markdown?: unknown };
+  if (typeof markdown !== 'string') throw new TypeError('document markdown is not a string');
+  return (
+    <div {...stylex.props(styles.document)}>
+      {typeof title === 'string' && <h4 {...stylex.props(styles.documentTitle)}>{title}</h4>}
+      <DocumentView markdown={markdown} openLink={openLink} />
+    </div>
+  );
+}
+
 function Primitive({ primitive, targets }: { primitive: PluginPrimitive; targets: ListTargetHandlers }) {
   switch (primitive.type) {
     case 'badge':
@@ -170,6 +196,20 @@ const styles = stylex.create({
     gap: 'var(--space-6)',
     minWidth: 0,
   },
+  document: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-3)',
+    minWidth: 0,
+  },
+  documentTitle: {
+    color: 'var(--color-text)',
+    fontSize: 'var(--font-size-md)',
+    fontWeight: 'var(--font-weight-semibold)',
+    lineHeight: 'var(--line-height-tight)',
+    margin: 0,
+    overflowWrap: 'anywhere',
+  },
 });
 
 export interface PluginViewProps {
@@ -188,10 +228,24 @@ export interface PluginViewProps {
    * target.
    */
   runTargets?: ListRunTargets | undefined;
+  /**
+   * `window.repoDashboard.plugins.openLink`, for links in document
+   * primitives. Without it, the view uses the job's, and without both, a
+   * document link opens nothing.
+   */
+  openLink?: OpenLink | undefined;
 }
 
-function Entry({ entry, job, targets }: { entry: unknown; job: PluginViewJob | undefined; targets: ListTargetHandlers }) {
+interface EntryProps {
+  entry: unknown;
+  job: PluginViewJob | undefined;
+  targets: ListTargetHandlers;
+  openLink: OpenLink;
+}
+
+function Entry({ entry, job, targets, openLink }: EntryProps) {
   const type = typeOf(entry);
+  if (type === 'document') return <DocumentEntry entry={entry as object} openLink={openLink} />;
   if (type !== null && KNOWN_TYPES.has(type)) return <Primitive primitive={entry as PluginPrimitive} targets={targets} />;
   if (type !== null && JOB_TYPES.has(type)) {
     if (job === undefined) return <PluginErrorCard result={failure(NO_JOB_PRIMITIVE_MESSAGE)} />;
@@ -200,14 +254,15 @@ function Entry({ entry, job, targets }: { entry: unknown; job: PluginViewJob | u
   return <PluginErrorCard result={failure(UNKNOWN_PRIMITIVE_MESSAGE)} />;
 }
 
-export function PluginView({ primitives, job, onOpenPage, runTargets }: PluginViewProps) {
+export function PluginView({ primitives, job, onOpenPage, runTargets, openLink }: PluginViewProps) {
   const targets: ListTargetHandlers = { onOpenPage, runTargets: runTargets ?? job?.runTargets };
+  const link = openLink ?? job?.openLink ?? noLink;
   return (
     <div {...stylex.props(styles.root)}>
       {primitives.map((entry, index) => (
         // Entries have no id of their own, so the key is the position.
         <PrimitiveBoundary key={index} entry={entry}>
-          <Entry entry={entry} job={job} targets={targets} />
+          <Entry entry={entry} job={job} targets={targets} openLink={link} />
         </PrimitiveBoundary>
       ))}
     </div>

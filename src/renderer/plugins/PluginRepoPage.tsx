@@ -10,7 +10,7 @@
 
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useRef, useState } from 'react';
-import type { PluginRunResult, PluginStatus } from '../../shared/types';
+import type { PluginRunResult, PluginsApi, PluginStatus } from '../../shared/types';
 import { PluginActionRow, type PluginActionHandlers } from './PluginActionRow';
 import { PluginErrorCard } from './PluginErrorCard';
 import { PAGE_UNREACHABLE_MESSAGE } from './PluginNavPage';
@@ -72,6 +72,8 @@ export interface PluginRepoPageProps {
   repoName: string;
   /** What the status's action buttons call. Their run targets get this page's repo. */
   actionHandlers: PluginActionHandlers;
+  /** `PluginsApi.openLink`, for links in document primitives. Without it, such a link opens nothing. */
+  openLink?: PluginsApi['openLink'] | undefined;
 }
 
 interface Call {
@@ -87,6 +89,7 @@ export function PluginRepoPage({
   title,
   repoName,
   actionHandlers,
+  openLink,
 }: PluginRepoPageProps) {
   const titleId = useId();
   // `null` while the call runs.
@@ -139,6 +142,7 @@ export function PluginRepoPage({
             primitives={result.value.primitives}
             onOpenPage={(target) => void actionHandlers.openPage(target.page, target.input)}
             runTargets={{ pluginPath, repo: repoRealpath, handlers: actionHandlers }}
+            openLink={openLink}
           />
         </>
       ) : (

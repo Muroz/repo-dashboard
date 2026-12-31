@@ -11033,7 +11033,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-200
-    status: todo
+    status: done
     title: Show a task walkthrough as a document primitive on the example plugin's
       task page
     description: Make the `task` page of the example plugin return a `document`

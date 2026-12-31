@@ -92,6 +92,8 @@ const CHILD_PROCESS_ALLOWED = new Set([
   'test/e2e-safety.test.ts',
   // Runs the example plugin under protocol/examples/, never git.
   'test/unit/examplePlugin.test.ts',
+  // Runs the example plugin's task view for renderer tests, never git.
+  'test/unit/helpers/exampleTaskPage.ts',
   // Runs protocol/plugin-check, the example plugin and stub plugins, never git.
   'test/unit/pluginCheck.test.ts',
 ]);

@@ -8,7 +8,7 @@
 
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useState } from 'react';
-import type { PluginRunResult, PluginStatus } from '../../shared/types';
+import type { PluginRunResult, PluginsApi, PluginStatus } from '../../shared/types';
 import { RefreshButton } from '../components/RefreshButton';
 import { PluginActionRow, type PluginActionHandlers } from './PluginActionRow';
 import { PluginErrorCard } from './PluginErrorCard';
@@ -59,9 +59,11 @@ export interface PluginNavPageProps {
   title: string;
   /** What the status's action buttons call. Their run targets get no repo. */
   actionHandlers: PluginActionHandlers;
+  /** `PluginsApi.openLink`, for links in document primitives. Without it, such a link opens nothing. */
+  openLink?: PluginsApi['openLink'] | undefined;
 }
 
-export function PluginNavPage({ openPage, pluginPath, pageId, title, actionHandlers }: PluginNavPageProps) {
+export function PluginNavPage({ openPage, pluginPath, pageId, title, actionHandlers, openLink }: PluginNavPageProps) {
   const titleId = useId();
   const [refreshes, setRefreshes] = useState(0);
   // `null` while a call runs. A Refresh clears the last result, so the page
@@ -110,6 +112,7 @@ export function PluginNavPage({ openPage, pluginPath, pageId, title, actionHandl
             primitives={result.value.primitives}
             onOpenPage={(target) => void actionHandlers.openPage(target.page, target.input)}
             runTargets={{ pluginPath, repo: null, handlers: actionHandlers }}
+            openLink={openLink}
           />
         </>
       ) : (

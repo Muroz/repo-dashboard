@@ -368,7 +368,7 @@ describe('App page action wiring', () => {
    */
   async function renderApp(
     pages: Record<string, (PageResult | Error | Promise<PageResult>)[]>,
-    options: { plugin?: EnabledPlugin; cachedPage?: PluginsApi['cachedPage'] } = {},
+    options: { plugin?: EnabledPlugin; cachedPage?: PluginsApi['cachedPage']; openLink?: PluginsApi['openLink'] } = {},
   ) {
     const replies = new Map(Object.entries(pages).map(([key, list]) => [key, [...list]]));
     const openPage = vi.fn<PluginsApi['openPage']>(async (_path, pageId, repo, input) => {
@@ -387,6 +387,7 @@ describe('App page action wiring', () => {
       openPage,
       cachedPage,
       onCardResult: () => () => {},
+      ...(options.openLink === undefined ? {} : { openLink: options.openLink }),
     };
     const jobs: Partial<RepoDashboardApi['jobs']> = {
       runAction,
@@ -715,6 +716,47 @@ describe('App page action wiring', () => {
       expect(screen.getByRole('button', { name: 'Bug row' })).toBeTruthy();
       expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
       expect(openPage).toHaveBeenCalledTimes(2);
+    });
+
+    const doc = (text: string) => ({ type: 'document', markdown: `# ${text}\n\nSee [${text} link](https://example.com/${text.length}).` });
+
+    it('draws a document on a nav page and on the input page a row opens, and sends their link clicks to openLink', async () => {
+      const openLink = vi.fn<PluginsApi['openLink']>(async () => ({ ok: true }));
+      await renderApp(
+        {
+          board: [result([doc('Board doc'), rows({ title: 'Bug row', target: { page: 'find', input: BUG } })])],
+          [BUG_KEY]: [result([doc('Bug walkthrough')])],
+        },
+        { plugin: INPUT_PLUGIN, openLink },
+      );
+      await click(pageNav().getByRole('button', { name: 'Board' }));
+      expect(screen.getByRole('heading', { level: 1, name: 'Board doc' })).toBeTruthy();
+      await click(screen.getByRole('link', { name: 'Board doc link' }));
+      expect(openLink.mock.calls).toEqual([['https://example.com/9']]);
+
+      await click(screen.getByRole('button', { name: 'Bug row' }));
+      const inputPage = screen.getByRole('region', { name: 'Bug walkthrough' });
+      expect(within(inputPage).getByRole('heading', { level: 1 }).textContent).toBe('Bug walkthrough');
+      await click(within(inputPage).getByRole('link', { name: 'Bug walkthrough link' }));
+      expect(openLink.mock.calls).toEqual([['https://example.com/9'], ['https://example.com/15']]);
+    });
+
+    it("draws a document on a repo page tab and sends its link clicks to openLink", async () => {
+      const openLink = vi.fn<PluginsApi['openLink']>(async () => ({ ok: true }));
+      const { store } = await renderApp({ [`detail@${REPO}`]: [result([doc('Detail doc')])] }, { plugin: INPUT_PLUGIN, openLink });
+      act(() =>
+        store.applyResult({
+          scanId: 1,
+          pluginPath: PLUGIN,
+          viewId: 'card',
+          repoRealpath: REPO,
+          result: { ok: true, value: { protocolVersion: 0, primitives: [], actions: [{ label: 'Open detail', target: { page: 'detail' } }] } },
+        }),
+      );
+      await click(within(screen.getByTestId('plugin-card-slot')).getByRole('button', { name: 'Open detail' }));
+      expect(screen.getByRole('heading', { level: 1, name: 'Detail doc' })).toBeTruthy();
+      await click(screen.getByRole('link', { name: 'Detail doc link' }));
+      expect(openLink.mock.calls).toEqual([['https://example.com/10']]);
     });
 
     it("opens a repo page action's page input under Repos, the repo and the page it came from, and each crumb returns to its view", async () => {

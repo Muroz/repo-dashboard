@@ -1,12 +1,18 @@
 // @vitest-environment jsdom
 // DocumentView draws a plugin document with the app's own elements, renders
 // plugin strings only as text, and sends a link click to main's openLink
-// instead of navigating (ADR-0049 clauses 3, 4 and 6).
+// instead of navigating (ADR-0049 clauses 3, 4 and 6). It draws a document the
+// same on a plugin page opened with input as on one opened without.
 
-import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PluginsApi } from '../../src/shared/types';
 import { DocumentView } from '../../src/renderer/plugins/DocumentView';
+import type { PluginActionHandlers } from '../../src/renderer/plugins/PluginActionRow';
+import { PluginInputPage } from '../../src/renderer/plugins/PluginInputPage';
+import { PluginNavPage } from '../../src/renderer/plugins/PluginNavPage';
+import { exampleTaskStatus } from './helpers/exampleTaskPage';
 
 afterEach(() => {
   cleanup();
@@ -105,5 +111,61 @@ describe('DocumentView', () => {
     expect(container.querySelector('img, script, iframe')).toBeNull();
     expect(container.querySelector('p')!.textContent).toBe(html);
     expect(container.textContent).not.toContain('alt');
+  });
+});
+
+describe('DocumentView on plugin pages', () => {
+  const handlers = (): PluginActionHandlers => ({
+    declared: [],
+    runAction: vi.fn(),
+    onOpenJob: vi.fn(),
+    openPage: vi.fn(),
+  });
+
+  /** The markup inside the DocumentView root that holds the walkthrough heading. */
+  async function documentMarkup(page: ReactElement): Promise<string> {
+    render(page);
+    await act(async () => {});
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Task t-1' });
+    const markup = heading.parentElement!.innerHTML;
+    cleanup();
+    return markup;
+  }
+
+  it('renders the same markup for the task walkthrough on a page opened with input and on one opened without', async () => {
+    const status = exampleTaskStatus({ task: 't-1' });
+    expect(status.primitives[0]).toMatchObject({ type: 'document' });
+    const reply = { ok: true as const, value: status };
+
+    const withInput = await documentMarkup(
+      <PluginInputPage
+        openPage={async () => reply}
+        cachedPage={async () => ({ entry: null })}
+        pluginPath="/plugins/example"
+        pageId="task"
+        repoRealpath={null}
+        input={{ task: 't-1' }}
+        crumbs={[{ label: 'Example overview', onSelect: () => {} }]}
+        actionHandlers={handlers()}
+        openLink={opened()}
+      />,
+    );
+    const withoutInput = await documentMarkup(
+      <PluginNavPage
+        openPage={async () => reply}
+        pluginPath="/plugins/example"
+        pageId="task"
+        title="Example task"
+        actionHandlers={handlers()}
+        openLink={opened()}
+      />,
+    );
+
+    expect(withInput).toBe(withoutInput);
+    // The markup is the walkthrough itself: its heading, a paragraph and the list of steps.
+    const shown = document.createElement('div');
+    shown.innerHTML = withInput;
+    expect([...shown.children].map((child) => child.tagName)).toEqual(['H1', 'P', 'UL']);
+    expect(shown.querySelector('li')?.textContent).toBe('Reproduce the bug with a new test account');
   });
 });

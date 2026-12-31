@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import * as stylex from '@stylexjs/stylex';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   BadgePrimitive,
@@ -560,6 +560,72 @@ describe('PluginView', () => {
     expect(screen.getByText('Healthy')).toBeTruthy();
     expect(screen.getByText('cell')).toBeTruthy();
     expect(container.querySelector('img')).toBeNull();
+  });
+
+  describe('document entries', () => {
+    const doc = { type: 'document', title: 'About <b>it</b>', markdown: '# Heading\n\nSee [the docs](https://example.com/).' };
+    const job = (openLink: PluginViewJob['openLink']): PluginViewJob => ({
+      pluginPath: '/plugins/alpha',
+      jobId: 'job-1',
+      state: 'running',
+      done: false,
+      cancellable: false,
+      jobs: { answer: vi.fn(), cancel: vi.fn(), message: vi.fn() },
+      openLink,
+    });
+    const linkClick = () => fireEvent.click(screen.getByRole('link', { name: 'the docs' }));
+
+    it('draws the title as text and the Markdown through DocumentView, between the entries around it', () => {
+      const { container } = render(<PluginView primitives={[badge, doc, table]} openLink={vi.fn()} />);
+      expect(screen.getByRole('heading', { level: 4 }).textContent).toBe('About <b>it</b>');
+      expect(container.querySelector('b')).toBeNull();
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Heading');
+      expect(screen.getByText('Healthy')).toBeTruthy();
+      expect(screen.getByText('cell')).toBeTruthy();
+      expect(screen.queryByRole('group', { name: schemaTitle })).toBeNull();
+    });
+
+    it('draws no title for a document without a string title', () => {
+      render(<PluginView primitives={[{ type: 'document', markdown: 'Plain.' }, { type: 'document', title: 5, markdown: 'Other.' }]} />);
+      expect(screen.queryByRole('heading')).toBeNull();
+      expect(screen.getByText('Plain.')).toBeTruthy();
+      expect(screen.getByText('Other.')).toBeTruthy();
+    });
+
+    it.each([
+      ['no markdown', { type: 'document', title: 'x' }],
+      ['markdown that is not a string', { type: 'document', markdown: { html: HOSTILE } }],
+    ])('draws a document with %s as an error card and keeps the others', (_name, entry) => {
+      silenceReactErrors();
+      render(<PluginView primitives={[badge, entry, table]} />);
+      expect(within(screen.getByRole('group', { name: schemaTitle })).getByText(BROKEN_PRIMITIVE_MESSAGE)).toBeTruthy();
+      expect(screen.getByText('Healthy')).toBeTruthy();
+      expect(screen.getByText('cell')).toBeTruthy();
+    });
+
+    it("sends a link click to the view's openLink, ahead of the job's", () => {
+      const openLink = vi.fn().mockResolvedValue({ ok: true });
+      const jobLink = vi.fn().mockResolvedValue({ ok: true });
+      render(<PluginView primitives={[doc]} openLink={openLink} job={job(jobLink)} />);
+      linkClick();
+      expect(openLink).toHaveBeenCalledWith('https://example.com/');
+      expect(jobLink).not.toHaveBeenCalled();
+    });
+
+    it("sends a link click to the job's openLink when the view has none", () => {
+      const jobLink = vi.fn().mockResolvedValue({ ok: true });
+      render(<PluginView primitives={[doc]} job={job(jobLink)} />);
+      linkClick();
+      expect(jobLink).toHaveBeenCalledWith('https://example.com/');
+    });
+
+    it('still draws the link with neither, and a click on it navigates nowhere', () => {
+      render(<PluginView primitives={[doc]} />);
+      const anchor = screen.getByRole('link', { name: 'the docs' });
+      const click = createEvent.click(anchor);
+      fireEvent(anchor, click);
+      expect(click.defaultPrevented).toBe(true);
+    });
   });
 
   describe('job primitives', () => {

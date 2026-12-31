@@ -21,7 +21,14 @@
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useRef, useState } from 'react';
 import type { PageInput, PageTarget } from '../../shared/pluginViews';
-import type { PageInputCacheEntry, PluginCachedPageRequest, PluginCachedPageResult, PluginRunResult, PluginStatus } from '../../shared/types';
+import type {
+  PageInputCacheEntry,
+  PluginCachedPageRequest,
+  PluginCachedPageResult,
+  PluginRunResult,
+  PluginsApi,
+  PluginStatus,
+} from '../../shared/types';
 import { Breadcrumb, type BreadcrumbPart } from '../components/Breadcrumb';
 import { formatRelative } from '../components/repoCard/format';
 import { SkeletonRows } from '../components/skeletons/SkeletonRows';
@@ -67,6 +74,8 @@ export interface PluginInputPageProps {
   crumbs: readonly BreadcrumbPart[];
   /** What the status's action buttons and list rows call. */
   actionHandlers: PluginActionHandlers;
+  /** `PluginsApi.openLink`, for links in document primitives. Without it, such a link opens nothing. */
+  openLink?: PluginsApi['openLink'] | undefined;
 }
 
 /** What the page shows: a result, and when it came from the cache, the time main stored it. */
@@ -90,6 +99,7 @@ export function PluginInputPage({
   input,
   crumbs,
   actionHandlers,
+  openLink,
 }: PluginInputPageProps) {
   // `null` while neither call has answered, or the cache had nothing.
   const [shown, setShown] = useState<Shown | null>(null);
@@ -180,6 +190,7 @@ export function PluginInputPage({
             primitives={result.value.primitives}
             onOpenPage={openRowPage}
             runTargets={{ pluginPath, repo: repoRealpath, handlers }}
+            openLink={openLink}
           />
         </>
       ) : (

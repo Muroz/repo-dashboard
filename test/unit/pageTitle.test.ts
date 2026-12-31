@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pageTitle } from '../../src/renderer/plugins/pageTitle';
+import { exampleTaskStatus } from './helpers/exampleTaskPage';
 
 const input = { branch: 'main', env: 'prod' };
 const doc = (markdown: string) => ({ type: 'document', markdown });
@@ -74,7 +75,22 @@ describe('pageTitle', () => {
     expect(pageTitle([doc(markdown)], input)).toBe('Report');
   });
 
+  // The heading's raw text is found again by line number, so these rows split
+  // lines and expand tabs the way the parser does.
+  it.each([
+    ['CRLF line ends', 'Intro.\r\n\r\n# Report\r\n'],
+    ['CRLF line ends around a code block', '```\r\n# Not this\r\n```\r\n\r\n# Report'],
+    ['a tab after the # marker', '#\tReport'],
+    ['a tab-indented line before the heading', '\tcode\n\n# Report'],
+  ])('maps the heading back to its line with %s', (_, markdown) => {
+    expect(pageTitle([doc(markdown)], input)).toBe('Report');
+  });
+
   it('falls back to the input values for a heading with no text', () => {
     expect(pageTitle([doc('# \n\n# Later')], input)).toBe('main · prod');
+  });
+
+  it.each(['t-1', 't-2', 't-3'])("takes the heading of the example plugin's walkthrough for task %s", (id) => {
+    expect(pageTitle(exampleTaskStatus({ task: id }).primitives, { task: id })).toBe(`Task ${id}`);
   });
 });

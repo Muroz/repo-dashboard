@@ -20,7 +20,7 @@
 
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
-import type { PluginJobsApi, PluginRunResult, PluginStatus, RepoEntry } from '../../shared/types';
+import type { PluginJobsApi, PluginRunResult, PluginsApi, PluginStatus, RepoEntry } from '../../shared/types';
 import { Breadcrumb } from '../components/Breadcrumb';
 import { controlStyles } from '../components/controlStyles';
 import type { RepoPageTab } from '../components/repoCard/repoPageNav';
@@ -217,6 +217,8 @@ export interface RepoPageProps {
   onOpenJob(pluginPath: string, jobId: string): void;
   /** Changes each time an action opens a page, so the tab mounts afresh even when it is the one shown. */
   visit: number;
+  /** `PluginsApi.openLink`, for links in a plugin tab's document primitives. Without it, such a link opens nothing. */
+  openLink?: PluginsApi['openLink'] | undefined;
 }
 
 export function RepoPage(props: RepoPageProps) {
@@ -247,6 +249,7 @@ function ScannedRepo({
   runAction,
   onOpenJob,
   visit,
+  openLink,
 }: RepoPageProps & { entry: RepoEntry }) {
   const baseId = useId();
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -308,6 +311,7 @@ function ScannedRepo({
         title={shown.label}
         repoName={entry.name}
         actionHandlers={actionHandlers(shown.pluginPath, shown.pageId)}
+        openLink={openLink}
       />
     );
   }

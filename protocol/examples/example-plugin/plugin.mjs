@@ -17,7 +17,9 @@
 // The `task` nav page declares the input key `task` (ADR-0066), and the `nav`
 // view lists tasks whose rows open it with that key (ADR-0068). `status` reads
 // `--input` as JSON data only, and refuses a key that no page of the view
-// declares. Without a `task` key, the task page says that no task is selected.
+// declares. Its first primitive is a document: a walkthrough of a known task,
+// a note for an unknown id, or, without a `task` key, a prompt to choose one.
+// The walkthrough comes from fixed strings in this file.
 //
 // `jobState.mjs` keeps each job in files between calls.
 //
@@ -90,12 +92,60 @@ function baseName(path) {
   return path.split('/').filter((part) => part !== '').pop() ?? path;
 }
 
-/** The fixed tasks that the `nav` view lists and the `task` view shows. */
+/**
+ * The fixed tasks that the `nav` view lists and the `task` view shows. Each
+ * walkthrough is plain text: no line breaks and no Markdown markers.
+ */
 const TASKS = [
-  { id: 't-1', title: 'Fix the login bug' },
-  { id: 't-2', title: 'Write the release notes' },
-  { id: 't-3', title: 'Tidy the build script' },
+  {
+    id: 't-1',
+    title: 'Fix the login bug',
+    summary: 'Users who change their password can still sign in with the old one.',
+    steps: [
+      'Reproduce the bug with a new test account',
+      'Find where the session keeps the old password hash',
+      'Clear the stored hash when the password changes',
+      'Add a test that signs in after a password change',
+    ],
+  },
+  {
+    id: 't-2',
+    title: 'Write the release notes',
+    summary: 'Sum up what changed since the last release for the people who use the app.',
+    steps: [
+      'List the changes merged since the last release',
+      'Group them into features, fixes and other changes',
+      'Write one plain sentence for each change',
+      'Ask a teammate to read the draft',
+    ],
+  },
+  {
+    id: 't-3',
+    title: 'Tidy the build script',
+    summary: 'The build script has grown steps that nothing uses any more.',
+    steps: ['List each step the script runs', 'Remove the steps that no target needs', 'Run the build and check that its output is unchanged'],
+  },
 ];
+
+/**
+ * The `task` view's walkthrough Markdown for `input`. A known task id gives
+ * its heading, summary and a list of steps. An unknown id gives a paragraph
+ * and no list. No `task` key gives a prompt to pick one.
+ */
+function taskWalkthroughMarkdown(input) {
+  if (input.task === undefined) {
+    return '# Choose a task\n\nOpen a task from the Tasks list on the Example overview page.\n';
+  }
+  const known = TASKS.find((task) => task.id === input.task);
+  if (known === undefined) {
+    // The id came from another call's output, so it is only data here.
+    // JSON.stringify quotes it and turns a line break into `\n`, so it stays
+    // inside the paragraph and can't start a list or heading line.
+    return `# Unknown task\n\nThe example plugin has no task with the id ${JSON.stringify(input.task)}.\n`;
+  }
+  const steps = known.steps.map((step) => `- ${step}`).join('\n');
+  return `# Task ${known.id}\n\n${known.title}. ${known.summary}\n\n${steps}\n`;
+}
 
 const VIEWS = {
   card: () => ({
@@ -142,17 +192,7 @@ const VIEWS = {
       },
     ],
   }),
-  task: (_repo, input) => {
-    if (input.task === undefined) {
-      return { protocolVersion: 1, primitives: [{ type: 'document', markdown: '# No task selected\n\nOpen a task from the Tasks list on the Example overview page.\n' }] };
-    }
-    // The id came from another call's output, so it is only text here. Line
-    // breaks would end the heading early, so they become spaces.
-    const id = oneLine(input.task);
-    const known = TASKS.find((task) => task.id === input.task);
-    const body = known === undefined ? 'The example plugin has no task with this id.' : known.title;
-    return { protocolVersion: 1, primitives: [{ type: 'document', markdown: `# Task ${id}\n\n${body}\n` }] };
-  },
+  task: (_repo, input) => ({ protocolVersion: 1, primitives: [{ type: 'document', markdown: taskWalkthroughMarkdown(input) }] }),
   jobs: (repo) => {
     const open = repo === undefined ? [] : openDecisions(repo);
     return {

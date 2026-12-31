@@ -768,6 +768,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
               onOpenJob: (jobId) => showJob(navPage.pluginPath, jobId, 'jobs'),
               openPage: (pageId, input) => openActionPage(navPage.pluginPath, pageId, null, { input, fromViewId: navPage.id }),
             }}
+            openLink={api.plugins.openLink}
           />
         </div>
       )}
@@ -792,6 +793,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
             runAction={api.jobs.runAction}
             onOpenJob={(pluginPath, jobId) => showJob(pluginPath, jobId, 'repos')}
             visit={pageVisit}
+            openLink={api.plugins.openLink}
           />
         </div>
       )}
@@ -808,6 +810,7 @@ export function App({ api, store: givenStore, plugins: givenPlugins, jobs: given
               input={route.input}
               crumbs={inputCrumbs(index)}
               actionHandlers={inputPageHandlers(route)}
+              openLink={api.plugins.openLink}
             />
           </div>
         ))}

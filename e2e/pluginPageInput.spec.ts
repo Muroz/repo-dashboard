@@ -21,6 +21,8 @@ const ROW_TITLE = 'Fix the login bug';
 const ROW_ID = 't-1';
 // `pageTitle` takes the heading of the `task` view's document.
 const TASK_TITLE = `Task ${ROW_ID}`;
+// The first step of that task's walkthrough.
+const FIRST_STEP = 'Reproduce the bug with a new test account';
 // The `task` nav page's describe title. It declares `inputs`, so the header gives it no entry.
 const TASK_PAGE_TITLE = 'Example task';
 
@@ -66,6 +68,9 @@ test.describe('a plugin page opened with input', () => {
       };
       await expect(taskPage).toBeVisible({ timeout: TIMEOUT });
       await expectTaskBreadcrumb();
+      // The page draws the walkthrough document: its heading and its first step.
+      await expect(taskPage.getByRole('heading', { name: TASK_TITLE, exact: true })).toBeVisible();
+      await expect(taskPage.getByRole('listitem').filter({ hasText: FIRST_STEP })).toBeVisible();
       await expectNoTaskEntry();
       await expect(overview).toBeHidden();
       // The page has no in-page Back button. You go back with system back

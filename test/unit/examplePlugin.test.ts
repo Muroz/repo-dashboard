@@ -285,17 +285,56 @@ describe('example plugin task page', () => {
     expect(described.contributions.find((contribution) => contribution.id === 'task')).toEqual(TASK);
   });
 
-  it('prints a page status whose first primitive is a document headed with the task id', () => {
-    expect(firstMarkdown(status(taskView(), '--input', '{"task":"t-1"}')).split('\n')[0]).toBe('# Task t-1');
+  const lines = (markdown: string) => markdown.split('\n');
+  const listLines = (markdown: string) => lines(markdown).filter((line) => line.startsWith('- '));
+  // A line that is not blank, a heading or a list item.
+  const paragraphLines = (markdown: string) => lines(markdown).filter((line) => line.trim() !== '' && !/^(#|- )/.test(line));
+
+  it.each(['t-1', 't-2', 't-3'])('prints a walkthrough document for task %s: its heading, a paragraph and a list of steps', (id) => {
+    const markdown = firstMarkdown(status(taskView(), '--input', JSON.stringify({ task: id })));
+    expect(lines(markdown)[0]).toBe(`# Task ${id}`);
+    expect(paragraphLines(markdown).length).toBeGreaterThan(0);
+    expect(listLines(markdown).length).toBeGreaterThan(1);
+    expect(markdown).not.toContain('```');
   });
 
-  it('heads an unknown task id too, and turns a line break in it into a space', () => {
-    expect(firstMarkdown(status(taskView(), '--input', JSON.stringify({ task: 'nope' })))).toBe('# Task nope\n\nThe example plugin has no task with this id.\n');
-    expect(firstMarkdown(status(taskView(), '--input', JSON.stringify({ task: 'a\n# b' }))).split('\n')[0]).toBe('# Task a # b');
+  it('walks through t-1 with its fixed summary and steps', () => {
+    expect(firstMarkdown(status(taskView(), '--input', '{"task":"t-1"}'))).toBe(
+      [
+        '# Task t-1',
+        '',
+        'Fix the login bug. Users who change their password can still sign in with the old one.',
+        '',
+        '- Reproduce the bug with a new test account',
+        '- Find where the session keeps the old password hash',
+        '- Clear the stored hash when the password changes',
+        '- Add a test that signs in after a password change',
+        '',
+      ].join('\n'),
+    );
   });
 
-  it.each([[[]], [['--input', '{}']]])('prints a valid page status saying no task is selected for %j', (extra) => {
-    expect(firstMarkdown(status(taskView(), ...extra)).split('\n')[0]).toBe('# No task selected');
+  it.each(['nope', 'T-1', ''])('prints an Unknown task document with no list of steps for the unknown id %j', (id) => {
+    const markdown = firstMarkdown(status(taskView(), '--input', JSON.stringify({ task: id })));
+    expect(markdown).toBe(`# Unknown task\n\nThe example plugin has no task with the id ${JSON.stringify(id)}.\n`);
+    expect(listLines(markdown)).toEqual([]);
+  });
+
+  it('keeps an unknown id that holds line breaks and Markdown markers inside the one paragraph', () => {
+    const markdown = firstMarkdown(status(taskView(), '--input', JSON.stringify({ task: 'a\n- step\r\n# b' })));
+    expect(lines(markdown)).toEqual(['# Unknown task', '', 'The example plugin has no task with the id "a\\n- step\\r\\n# b".', '']);
+  });
+
+  it.each([[[]], [['--input', '{}']]])('prints a valid page status headed Choose a task for %j', (extra) => {
+    const markdown = firstMarkdown(status(taskView(), ...extra));
+    expect(lines(markdown)[0]).toBe('# Choose a task');
+    expect(listLines(markdown)).toEqual([]);
+  });
+
+  it('puts nothing but the document on the task page', () => {
+    for (const extra of [[], ['--input', '{"task":"t-1"}'], ['--input', '{"task":"nope"}']]) {
+      expect(status(taskView(), ...extra).primitives.map((primitive) => primitive.type)).toEqual(['document']);
+    }
   });
 
   it('lists tasks on the nav page whose rows open the task page with their id as input', () => {
@@ -306,7 +345,7 @@ describe('example plugin task page', () => {
     // Each row's id opens a task the task page knows.
     for (const item of items) {
       const markdown = firstMarkdown(status(taskView(), '--input', JSON.stringify({ task: item.detail })));
-      expect(markdown).toBe(`# Task ${item.detail ?? ''}\n\n${item.title}\n`);
+      expect(lines(markdown).slice(0, 3)).toEqual([`# Task ${item.detail ?? ''}`, '', expect.stringMatching(new RegExp(`^${item.title}\\. `))]);
     }
   });
 

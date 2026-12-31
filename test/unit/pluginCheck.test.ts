@@ -95,6 +95,43 @@ describe('plugin-check on the example plugin', () => {
     });
   });
 
+  it('checks the task page without and with --input, and both outputs start with a walkthrough document', () => {
+    // A wrapper that runs the example plugin and records each call's argv and stdout.
+    const log = join(tempDir(), 'calls.log');
+    const wrapper = writeStub(
+      [
+        "import { spawnSync } from 'node:child_process';",
+        "import { appendFileSync } from 'node:fs';",
+        'const argv = process.argv.slice(2);',
+        `const result = spawnSync(${JSON.stringify(EXAMPLE)}, argv, { encoding: 'utf8' });`,
+        `appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv, stdout: result.stdout }) + '\\n');`,
+        'process.stdout.write(result.stdout);',
+        'process.stderr.write(result.stderr);',
+        'process.exitCode = result.status ?? 1;',
+      ].join('\n'),
+    );
+    const result = pluginCheck([wrapper], undefined, { EXAMPLE_PLUGIN_STATE_DIR: tempDir() });
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+    expect(result.stdout).toContain('a page with inputs');
+
+    const calls = readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { argv: string[]; stdout: string });
+    const taskRuns = calls.filter(({ argv }) => argv[0] === 'status' && argv[2] === 'task');
+    expect(taskRuns.map(({ argv }) => argv)).toEqual([
+      ['status', '--view', 'task'],
+      ['status', '--view', 'task', '--input', expect.stringMatching(/^\{"task":"[^"]*"\}$/) as string],
+    ]);
+    const headings = taskRuns.map(({ stdout }) => {
+      const first = (JSON.parse(stdout) as { primitives: { type: string; markdown: string }[] }).primitives[0];
+      expect(first?.type).toBe('document');
+      return first?.markdown.split('\n')[0];
+    });
+    // plugin-check's sample value names no task in the fixed list.
+    expect(headings).toEqual(['# Choose a task', '# Unknown task']);
+  });
+
   it('exits 0 with --repo set to a path that does not exist', () => {
     const missing = join(tmpdir(), `no-such-folder-${process.pid}-${Date.now()}`, 'repo');
     expect(exampleCheck(['--repo', missing])).toMatchObject({ status: 0, stderr: '' });
