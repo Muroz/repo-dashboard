@@ -22,7 +22,8 @@
     "lint:vars": "tsx scripts/check-css-vars.mts",
     "test": "vitest run && pnpm run lint:deps && pnpm run lint:git && pnpm run lint:net && pnpm run lint:plugins && pnpm run lint:renderer && pnpm run lint:e2e && pnpm run lint:vars && pnpm run lint:styles",
     "test:e2e": "pnpm run build && playwright test -c e2e/playwright.config.ts",
-    "test:e2e:headed": "E2E_HIDDEN_WINDOW=0 pnpm run test:e2e"
+    "test:e2e:headed": "E2E_HIDDEN_WINDOW=0 pnpm run test:e2e",
+    "test:e2e:update-visual": "pnpm run build && playwright test -c e2e/playwright.config.ts e2e/visual.spec.ts --update-snapshots"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

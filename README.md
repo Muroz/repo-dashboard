@@ -115,6 +115,20 @@ pnpm exec playwright install --only-shell chromium
 
 `pnpm run test:e2e` builds the app and runs the Playwright specs in `e2e/` against it. `e2e/layoutShift.spec.ts` fails if a list entry or the Refresh control moves during a scan or a Refresh ([ADR-0019](docs/flow/adr/0019-loading-placeholders-reserve-the-loaded-size-and-o.md) clause 8, as amended by [ADR-0022](docs/flow/adr/0022-the-layout-shift-test-lives-in-the-playwright-specs.md)).
 
+### Visual baselines
+
+`e2e/visual.spec.ts` opens six main views in the Light and Dark themes: the Repos list, a repo page, a plugin page of the example plugin, a job page, the Jobs view and Settings. On every platform it checks text contrast on each view. On macOS it also compares each view with a baseline screenshot in `e2e/visual.spec.ts-snapshots/` ([ADR-0073](docs/flow/adr/0073-one-e2e-visual-spec-checks-text-contrast-and-macos.md)).
+
+- Baselines exist only for macOS. On Linux and Windows the spec skips the screenshot comparison and still checks contrast.
+- The only way to update the baselines is this command, run on a Mac with `E2E_HIDDEN_WINDOW` unset:
+
+  ```sh
+  pnpm run test:e2e:update-visual
+  ```
+
+- Commit the new PNG files in the same change as the code that changed the views. Reviewers check them there as an image diff.
+- `pnpm run test:e2e:headed` never records baselines. With the window shown, the spec fails on a missing baseline instead of writing it.
+
 ## Read-only git
 
 The app reads git state by running the system `git` binary, and only through `runGit` in `src/main/git/runGit.ts`. [ADR-0001](docs/flow/adr/0001-read-git-state-only-through-allowlisted-read-only-.md) records this decision.
