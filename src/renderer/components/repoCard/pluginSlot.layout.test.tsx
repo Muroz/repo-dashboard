@@ -5,7 +5,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { OpenersApi, PluginJobRecord, RepoEntry } from '../../../shared/types';
+import type { OpenersApi, PluginJobRecord, PluginRunErrorKind, RepoEntry } from '../../../shared/types';
+import { PLUGIN_ERROR_TITLES } from '../../plugins/PluginErrorCard';
 import { createJobsStore, JobsStoreProvider } from '../../store/jobsStore';
 import type { PluginStore } from '../../store/pluginStore';
 import { NotesProvider } from '../EntryNote';
@@ -118,14 +119,92 @@ function measure(store: PluginStore, entry: RepoEntry) {
   return sizes;
 }
 
+/** The jobs that take the slot ahead of the status badges, each with its store state. */
+const JOB_STATES: [string, () => ReturnType<typeof jobsWith>][] = [
+  [
+    'waiting',
+    () =>
+      jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], {
+        'job-1': decision(long('Review the generated diff'), long('Nightly release')),
+      }),
+  ],
+  [
+    'failed',
+    () =>
+      jobsWith([
+        jobRecord(PLUGIN_A, 'job-1', repo, {
+          state: 'failed',
+          actionId: long('ship'),
+          history: { entries: [{ actor: 'app', at: 2_000, kind: 'end', data: { outcome: 'failed' } }], dropped: 0 },
+          lastOpenedAt: 1_000,
+        }),
+      ]),
+  ],
+  ['running', () => jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { actionId: long('ship') })])],
+];
+
+/** Renders the `data` state with `jobs` in the jobs store, so the job takes the slot. */
+function renderJob(jobs: ReturnType<typeof jobsWith>) {
+  const [, data] = STATES.find(([name]) => name === 'data')!;
+  const store = createJobsStore(null, jobs);
+  renderCard(data(), fx.cleanWithUpstream, (card) => <JobsStoreProvider value={store}>{card}</JobsStoreProvider>);
+}
+
+/**
+ * Checks that every child of the slot a reader can see lies inside the slot's
+ * box, and that all of them share one row: no child starts at or below
+ * another's bottom.
+ */
+function expectOneRow(slot: HTMLElement) {
+  const box = slot.getBoundingClientRect();
+  const children = [...slot.querySelectorAll('*')]
+    .map((child) => child.getBoundingClientRect())
+    .filter(({ width, height }) => width > 0 && height > 0);
+  for (const child of children) {
+    expect(child.top).toBeGreaterThanOrEqual(box.top);
+    expect(child.bottom).toBeLessThanOrEqual(box.bottom);
+    expect(child.left).toBeGreaterThanOrEqual(box.left);
+    expect(child.right).toBeLessThanOrEqual(box.right);
+  }
+  for (const a of children) for (const b of children) expect(a.top).toBeLessThan(b.bottom);
+  return children.length;
+}
+
+/** Checks that `element` shows its whole label inside `box`, with nothing cut. */
+function expectWhole(element: HTMLElement, box: DOMRect) {
+  expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
+  const { left, right, top, bottom } = element.getBoundingClientRect();
+  expect(left).toBeGreaterThanOrEqual(box.left);
+  expect(right).toBeLessThanOrEqual(box.right);
+  expect(top).toBeGreaterThanOrEqual(box.top);
+  expect(bottom).toBeLessThanOrEqual(box.bottom);
+}
+
+/** Checks that `element` holds its text on one line, cut with an ellipsis. */
+function expectCut(element: HTMLElement) {
+  expect(element.scrollWidth).toBeGreaterThan(element.clientWidth);
+  expect(getComputedStyle(element).textOverflow).toBe('ellipsis');
+  expect(getComputedStyle(element).whiteSpace).toBe('nowrap');
+}
+
+/** Checks that every button in the slot and the card's Jobs (N) control show in full. */
+function expectButtonsWhole(slot: HTMLElement) {
+  const box = slot.getBoundingClientRect();
+  const buttons = within(slot).getAllByRole('button');
+  expect(buttons.some((button) => /^\d+ more$/.test(button.textContent ?? ''))).toBe(true);
+  for (const button of buttons) expectWhole(button, box);
+  const jobs = screen.getByTestId('repo-jobs');
+  expect(jobs.textContent).toMatch(/^Jobs \(\d+\)$/);
+  expectWhole(jobs, screen.getByTestId('repo-card').getBoundingClientRect());
+}
+
 const slotToken = () =>
   parseFloat(getComputedStyle(screen.getByTestId('plugin-card-slot')).getPropertyValue('height'));
 
 describe('the plugin card slot', () => {
-  it('reads its height from --plugin-card-slot-height', () => {
+  it('is one row high: its height is --row-height-sm', () => {
     renderCard(pluginStoreWith([enabled(PLUGIN_A)]), fx.cleanWithUpstream);
-    const root = getComputedStyle(document.documentElement);
-    const token = parseFloat(root.getPropertyValue('--row-height-sm')) * 2 + parseFloat(root.getPropertyValue('--space-2'));
+    const token = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row-height-sm'));
     expect(token).toBeGreaterThan(0);
     expect(slotToken()).toBe(token);
     expect(screen.getByTestId('plugin-card-slot').offsetHeight).toBe(token);
@@ -159,6 +238,83 @@ describe('the plugin card slot', () => {
       expect(box.bottom).toBeLessThanOrEqual(slot.bottom);
     }
   });
+
+  it.each(STATES)('draws everything in the %s state on one row inside the slot box', (name, store, entry) => {
+    renderCard(store(), entry);
+    const drawn = expectOneRow(screen.getByTestId('plugin-card-slot'));
+    // Every state has at least the slot's inner box, and all but empty draw more inside it.
+    expect(drawn).toBeGreaterThan(name === 'empty' ? 0 : 1);
+  });
+
+  it.each(JOB_STATES)('draws everything with a %s job on one row inside the slot box', (kind, jobs) => {
+    renderJob(jobs());
+    const slot = screen.getByTestId('plugin-card-slot');
+    expect(slot.getAttribute('data-slot-kind')).toBe(kind);
+    expect(expectOneRow(slot)).toBeGreaterThan(0);
+  });
+
+  it('leaves no more space below a one-line badge than above it', () => {
+    renderCard(pluginStoreWith([enabled(PLUGIN_A)], [cardResult(PLUGIN_A, repo, okStatus('Bravo'))]), fx.cleanWithUpstream);
+    const slot = screen.getByTestId('plugin-card-slot');
+    const box = slot.getBoundingClientRect();
+    const badge = (slot.querySelector('[data-tone]') as HTMLElement).getBoundingClientRect();
+    expect(badge.height).toBeGreaterThan(0);
+    expect(box.bottom - badge.bottom).toBeLessThanOrEqual(badge.top - box.top);
+  });
+
+  it('cuts a long badge beside version 1 buttons, and keeps every button, N more and Jobs (N) whole', () => {
+    const buttons = [
+      { label: 'Open', target: { page: 'detail' } },
+      { label: 'Overview', target: { page: 'overview' } },
+    ];
+    renderCard(
+      pluginStoreWith(
+        [enabled(PLUGIN_A), enabled(PLUGIN_B)],
+        [cardResult(PLUGIN_A, repo, okStatus(long('Badge'), buttons, 1)), cardResult(PLUGIN_B, repo, okStatus('Bravo'))],
+      ),
+      fx.cleanWithUpstream,
+    );
+    const slot = screen.getByTestId('plugin-card-slot');
+    expectCut(within(slot).getByTitle(long('Badge')));
+    expect(within(slot).getByRole('button', { name: 'Open' })).toBeTruthy();
+    expect(within(slot).getByRole('button', { name: 'Overview' })).toBeTruthy();
+    expectButtonsWhole(slot);
+  });
+
+  it.each(JOB_STATES)('cuts a long %s job line, and keeps its button, N more and Jobs (N) whole', (kind, jobs) => {
+    renderJob(jobs());
+    const slot = screen.getByTestId('plugin-card-slot');
+    const row = within(slot).getByTestId(`${kind}-job`);
+    const text = kind === 'running' ? within(row).getByTitle(long('ship')) : (row.querySelector('[data-tone]') as HTMLElement);
+    expectCut(text);
+    expect(within(row).getByRole('button', { name: new RegExp(`^${{ waiting: 'Answer', failed: 'Open', running: 'Watch' }[kind]} `) })).toBeTruthy();
+    expectButtonsWhole(slot);
+  });
+
+  // Every kind, because each has its own fixed title and the longest must still fit whole.
+  it.each(Object.entries(PLUGIN_ERROR_TITLES) as [PluginRunErrorKind, string][])(
+    'cuts a long %s error message on the error card row, and keeps its title, N more and Jobs (N) whole',
+    (kind, title) => {
+      renderCard(
+        pluginStoreWith(
+          [enabled(PLUGIN_A), enabled(PLUGIN_B)],
+          [cardResult(PLUGIN_A, repo, failed(kind, long('fatal: exit 1'))), cardResult(PLUGIN_B, repo, okStatus('Bravo'))],
+        ),
+        fx.cleanWithUpstream,
+      );
+      const slot = screen.getByTestId('plugin-card-slot');
+      const card = slot.querySelector(`[data-kind="${kind}"]`) as HTMLElement;
+      // NEEDS_REVIEW shows the app's own short message in place of the plugin's, so it has nothing to cut.
+      const message = card.querySelector('p[title]') as HTMLElement;
+      if (kind === 'NEEDS_REVIEW') expect(getComputedStyle(message).whiteSpace).toBe('nowrap');
+      else {
+        expect(message.title).toBe(long('fatal: exit 1'));
+        expectCut(message);
+      }
+      expectWhole(within(slot).getByText(title), slot.getBoundingClientRect());
+      expectButtonsWhole(slot);
+    },
+  );
 
   it('cuts a long badge, action and error message on one line with an ellipsis', () => {
     const [, data] = STATES.find(([name]) => name === 'data')!;

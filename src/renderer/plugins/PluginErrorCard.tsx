@@ -77,6 +77,24 @@ const styles = stylex.create({
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
+  rowCard: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 'var(--space-item)',
+    paddingBlock: 0,
+    paddingInline: 'var(--space-item)',
+  },
+  // The fixed title stays whole and the message gives way. Only a card narrower than the title cuts it.
+  rowTitle: {
+    flexShrink: 0,
+    maxWidth: '100%',
+  },
+  rowMessage: {
+    flexBasis: 'auto',
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 0,
+  },
   trigger: {
     alignSelf: 'flex-start',
     backgroundColor: {
@@ -109,24 +127,30 @@ export interface PluginErrorCardProps {
    * need more height.
    */
   oneLine?: boolean;
+  /**
+   * With `oneLine`, puts the title and the message side by side on a single
+   * row, for a box one row high such as the card's `repo.card` slot.
+   */
+  row?: boolean;
   /** Draws no border, background or padding, keeping only the error colour. */
   bare?: boolean;
 }
 
 /** The title for the error kind, the message, and the stderr behind a disclosure when there is any. */
-export function PluginErrorCard({ result, oneLine = false, bare = false }: PluginErrorCardProps) {
+export function PluginErrorCard({ result, oneLine = false, row = false, bare = false }: PluginErrorCardProps) {
   const title = PLUGIN_ERROR_TITLES[result.kind];
+  const inRow = oneLine && row;
   return (
     <div
       role="group"
       aria-label={title}
       data-kind={result.kind}
-      {...stylex.props(styles.card, oneLine && styles.oneLineCard, bare && styles.bare)}
+      {...stylex.props(styles.card, oneLine && styles.oneLineCard, inRow && styles.rowCard, bare && styles.bare)}
     >
-      <p {...stylex.props(styles.title, oneLine && styles.oneLine)}>{title}</p>
+      <p {...stylex.props(styles.title, oneLine && styles.oneLine, inRow && styles.rowTitle)}>{title}</p>
       <p
         title={oneLine ? result.message : undefined}
-        {...stylex.props(styles.message, oneLine && styles.oneLine)}
+        {...stylex.props(styles.message, oneLine && styles.oneLine, inRow && styles.rowMessage)}
       >
         {result.message}
       </p>

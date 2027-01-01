@@ -12302,7 +12302,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-217
-    status: todo
+    status: done
     title: Make the repo.card slot one badge row high
     description: Set `--plugin-card-slot-height` in `src/renderer/styles/tokens.css`
       to `var(--row-height-sm)`, so that a one-line badge leaves no empty band

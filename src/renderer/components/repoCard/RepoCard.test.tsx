@@ -1198,7 +1198,7 @@ describe('RepoCard plugin slot (ADR-0049 clauses 9 and 10)', () => {
     const age = within(slot).getByTestId('plugin-card-age');
     expect(age.textContent).toBe('Cached 3 hours ago');
     expect(age.previousElementSibling?.textContent).toBe('Alpha');
-    expect(age.previousElementSibling?.getAttribute('data-tone')).toBe('success');
+    expect(age.previousElementSibling?.firstElementChild?.getAttribute('data-tone')).toBe('success');
   });
 
   it('shows no age for a fresh result', () => {
@@ -1702,7 +1702,8 @@ describe('RepoCard slot states (ADR-0062 clauses 2 to 6 and 11)', () => {
     const [main, secondary] = buttons as [HTMLElement, HTMLElement];
     // Beside each other in one row, after the badge.
     expect(main.parentElement).toBe(secondary.parentElement);
-    expect(main.previousElementSibling?.textContent).toBe('Alpha');
+    expect(main.previousElementSibling).toBeNull();
+    expect(main.parentElement?.previousElementSibling?.textContent).toBe('Alpha');
     expect(main.className).not.toBe(secondary.className);
     cleanup();
 

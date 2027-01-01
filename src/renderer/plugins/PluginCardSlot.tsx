@@ -13,8 +13,10 @@
 // Every job button opens the job page through the provider's `openJob`. Run
 // actions go through `PluginActionButton`. The other jobs and plugins sit
 // behind one "N more" control whose list opens in a dialog, outside the card.
-// The slot's height comes from `--plugin-card-slot-height` in every state, so
-// switching states never changes the card's height (ADR-0062 clause 6).
+// The slot's height comes from `--plugin-card-slot-height`, one row, in every
+// state, so switching states never changes the card's height (ADR-0062 clause
+// 6). Each state draws on that one row: long text is cut with an ellipsis
+// before any button gives way.
 //
 // Every plugin string renders as a React text child or a `title` or
 // `aria-label` attribute, never as markup (ADR-0049 clauses 2, 3 and 16).
@@ -151,12 +153,16 @@ export function useCardSlot(repoRealpath: string): CardSlot<SlotPlugin> | null {
 }
 
 const styles = stylex.create({
+  // One row in every state (ADR-0019 clause 1). Its children centre on that
+  // row, so a one-line badge has as much space below it as above.
   slot: {
     alignItems: 'center',
     display: 'flex',
     flexShrink: 0,
-    gap: 'var(--space-4)',
+    flexWrap: 'nowrap',
+    gap: 'var(--space-item)',
     height: 'var(--plugin-card-slot-height)',
+    maxHeight: 'var(--plugin-card-slot-height)',
     minWidth: 0,
     overflow: 'hidden',
   },
@@ -165,9 +171,35 @@ const styles = stylex.create({
     flexGrow: 1,
     height: '100%',
     minWidth: 0,
+    overflow: 'hidden',
   },
   content: {
     height: '100%',
+    overflow: 'hidden',
+  },
+  // The badge, job label or job badge. A basis of 0 means it takes only the
+  // room the buttons leave, growing up to its text, so long text is cut with
+  // an ellipsis before any button gives way.
+  text: {
+    alignItems: 'center',
+    display: 'flex',
+    flexBasis: 0,
+    flexGrow: 1,
+    flexShrink: 1,
+    maxWidth: 'max-content',
+    minWidth: 0,
+    overflow: 'hidden',
+    whiteSpace: 'nowrap',
+  },
+  // The buttons keep their full width, since the text's basis is 0. They
+  // shrink only when they alone are wider than the room the row has, and each
+  // button's own style then cuts its label.
+  buttons: {
+    alignItems: 'center',
+    display: 'flex',
+    flexShrink: 1,
+    gap: 'var(--space-item)',
+    minWidth: 0,
   },
   age: {
     color: 'var(--color-text-muted)',
@@ -279,9 +311,9 @@ function SlotContent({
       break;
     case 'badge': {
       const { pluginPath, result } = slot.plugin;
-      if (result === null) content = <PluginErrorCard oneLine result={NEEDS_REVIEW_RESULT} />;
-      else if (!result.result.ok) content = <PluginErrorCard oneLine result={result.result} />;
-      else if (stale !== null && stale.source === result) content = <PluginErrorCard oneLine result={stale.failure} />;
+      if (result === null) content = <PluginErrorCard oneLine row result={NEEDS_REVIEW_RESULT} />;
+      else if (!result.result.ok) content = <PluginErrorCard oneLine row result={result.result} />;
+      else if (stale !== null && stale.source === result) content = <PluginErrorCard oneLine row result={stale.failure} />;
       else {
         content = (
           <SlotRow
@@ -344,33 +376,41 @@ function SlotRow({
   const age = result.cachedAt !== undefined && Number.isFinite(result.cachedAt) ? new Date(result.cachedAt) : null;
   return (
     <div {...stylex.props(rowStyles.row, styles.content)}>
-      {badge !== undefined && <Badge primitive={badge} oneLine />}
+      {badge !== undefined && (
+        <span data-testid="plugin-card-text" {...stylex.props(styles.text)}>
+          <Badge primitive={badge} oneLine />
+        </span>
+      )}
       {age !== null && (
         <span data-testid="plugin-card-age" title={`Cached at ${age.toLocaleString()}`} {...stylex.props(styles.age)}>
           {`Cached ${formatRelative(age.toISOString(), now)}`}
         </span>
       )}
-      {actions.map((action, index) => {
-        // In a version 1 status the first action is the main button and the
-        // second a secondary one (ADR-0062 clause 4). Every action of a
-        // version 0 status keeps the link look, so a version 0 slot looks as
-        // it did before version 1.
-        const style = status.protocolVersion !== 0 && index === 0 ? mainStyle : linkStyle;
-        const { target } = action;
-        // Labels may repeat, and the list never reorders while shown, so the index is the key.
-        if ('run' in target) return <Fragment key={index}>{runAction(action, style)}</Fragment>;
-        return (
-          <button
-            key={index}
-            type="button"
-            title={action.label}
-            onClick={() => onOpen(target.page)}
-            {...stylex.props(controlStyles.quiet, controlStyles.focusRing, style)}
-          >
-            {action.label}
-          </button>
-        );
-      })}
+      {actions.length > 0 && (
+        <span data-testid="plugin-card-buttons" {...stylex.props(styles.buttons)}>
+          {actions.map((action, index) => {
+            // In a version 1 status the first action is the main button and the
+            // second a secondary one (ADR-0062 clause 4). Every action of a
+            // version 0 status keeps the link look, so a version 0 slot looks as
+            // it did before version 1.
+            const style = status.protocolVersion !== 0 && index === 0 ? mainStyle : linkStyle;
+            const { target } = action;
+            // Labels may repeat, and the list never reorders while shown, so the index is the key.
+            if ('run' in target) return <Fragment key={index}>{runAction(action, style)}</Fragment>;
+            return (
+              <button
+                key={index}
+                type="button"
+                title={action.label}
+                onClick={() => onOpen(target.page)}
+                {...stylex.props(controlStyles.quiet, controlStyles.focusRing, style)}
+              >
+                {action.label}
+              </button>
+            );
+          })}
+        </span>
+      )}
     </div>
   );
 }
@@ -404,22 +444,26 @@ function JobRow({
   const button = JOB_BUTTON[job.kind];
   return (
     <div data-testid={`${job.kind}-job`} {...stylex.props(rowStyles.row, styles.content)}>
-      {job.kind === 'running' ? (
-        <span title={text} {...stylex.props(rowStyles.truncate, styles.jobLabel)}>
-          {text}
-        </span>
-      ) : (
-        <Badge primitive={{ type: 'badge', label: text, tone: job.kind === 'waiting' ? 'warning' : 'error' }} oneLine />
-      )}
+      <span data-testid="plugin-card-text" {...stylex.props(styles.text)}>
+        {job.kind === 'running' ? (
+          <span title={text} {...stylex.props(rowStyles.truncate, styles.jobLabel)}>
+            {text}
+          </span>
+        ) : (
+          <Badge primitive={{ type: 'badge', label: text, tone: job.kind === 'waiting' ? 'warning' : 'error' }} oneLine />
+        )}
+      </span>
       {openJob !== undefined && (
-        <button
-          type="button"
-          aria-label={`${button} ${text}`}
-          onClick={() => openJob(pluginPath, jobId)}
-          {...stylex.props(controlStyles.quiet, controlStyles.focusRing, linkStyle)}
-        >
-          {button}
-        </button>
+        <span data-testid="plugin-card-buttons" {...stylex.props(styles.buttons)}>
+          <button
+            type="button"
+            aria-label={`${button} ${text}`}
+            onClick={() => openJob(pluginPath, jobId)}
+            {...stylex.props(controlStyles.quiet, controlStyles.focusRing, linkStyle)}
+          >
+            {button}
+          </button>
+        </span>
       )}
     </div>
   );

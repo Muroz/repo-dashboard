@@ -290,10 +290,10 @@
   /* A card's issue and pull request counts, or the empty space for them (ADR-0043 clause 8). */
   --size-host-counts: 24px;
   /*
-   * A card's `repo.card` plugin slot in every state (ADR-0049 clause 9): two
-   * rows, so a one-line error card's title and message fit, with a little air.
+   * A card's `repo.card` plugin slot in every state (ADR-0049 clause 9): one
+   * row, the height of a one-line badge and its buttons.
    */
-  --plugin-card-slot-height: calc(var(--row-height-sm) * 2 + var(--space-2));
+  --plugin-card-slot-height: var(--row-height-sm);
   /*
    * A job's progress log box (ADR-0058 clause 9). It scrolls, so its height
    * never changes as lines arrive.
@@ -301,9 +301,10 @@
   --progress-log-height: calc(var(--row-height-sm) * 10);
   /*
    * A job's Cancel row in every state, from Cancel to a one-line error card,
-   * so a failed cancel keeps the block's height (ADR-0019 clause 5).
+   * so a failed cancel keeps the block's height (ADR-0019 clause 5). Two rows,
+   * so the error card's title and message fit, with a little air.
    */
-  --job-cancel-row-height: var(--plugin-card-slot-height);
+  --job-cancel-row-height: calc(var(--row-height-sm) * 2 + var(--space-2));
   /* The most space a job thread's messages take before they scroll (ADR-0058 clause 10). */
   --thread-messages-max-height: calc(var(--row-height-sm) * 24);
   /* One card in the Settings theme picker. */
