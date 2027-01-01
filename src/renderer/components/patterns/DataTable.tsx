@@ -15,8 +15,21 @@ export interface DataTableProps {
 }
 
 // The only column widths in the renderer (ADR-0071 clause 7). Under the
-// table's auto layout, `width: 0` with `nowrap` shrinks a column to its widest
-// cell, and the one `auto` column takes the width that is left.
+// table's auto layout, `width: 1%` shrinks a column to its min-content width,
+// and the one `auto` column takes the width that is left.
+//
+// Cells wrap instead of clipping. `break-word` with `wordBreak: normal` keeps a
+// wrapping column's min-content at its longest word, so a shrunk column never
+// splits a word. The fill column uses `anywhere`: it takes the spare width
+// anyway, and its min-content must not count a word wider than the table, so
+// such a word breaks inside the fill instead of widening the table.
+//
+// A non-fill column with a word longer than LONG_WORD_MAX_LENGTH, such as a
+// file path, also uses `anywhere`, with a token width instead of `1%`. Under
+// `1%`, `anywhere` would shrink it to one character and split every word.
+// Chromium takes the token width as the column's preferred width, not its
+// minimum: when several such columns, or a narrow container, leave too little
+// room, it shrinks them so the table still fits (see DataTable.layout.test.tsx).
 const styles = stylex.create({
   wrap: {
     maxWidth: '100%',
@@ -27,24 +40,33 @@ const styles = stylex.create({
     color: 'var(--color-text)',
     fontSize: 'var(--font-size-sm)',
     lineHeight: 'var(--line-height-normal)',
+    tableLayout: 'auto',
     width: '100%',
   },
   cell: {
     borderBottomColor: 'var(--color-border)',
     borderBottomStyle: 'solid',
     borderBottomWidth: 1,
+    overflowWrap: 'break-word',
     paddingBlock: 'var(--space-item)',
     paddingInline: 'var(--space-group)',
     textAlign: 'start',
     verticalAlign: 'top',
+    wordBreak: 'normal',
   },
   head: {
     color: 'var(--color-text-muted)',
     fontWeight: 'var(--font-weight-group-label)',
   },
   fit: {
+    width: '1%',
+  },
+  longWord: {
+    overflowWrap: 'anywhere',
+    width: 'var(--size-table-long-word-column)',
+  },
+  oneLine: {
     whiteSpace: 'nowrap',
-    width: 0,
   },
   fill: {
     overflowWrap: 'anywhere',
@@ -56,31 +78,98 @@ const styles = stylex.create({
   },
 });
 
+/** The text in `node`: strings and numbers, and the children of elements, at any depth. */
+function textOf(node: ReactNode): string {
+  if (typeof node === 'string') return node;
+  if (typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map((child) => textOf(child as ReactNode)).join('');
+  if (isValidElement<{ children?: ReactNode }>(node)) return textOf(node.props.children);
+  return '';
+}
+
 /** The length of the text in `node`: strings and numbers, and the children of elements, at any depth. */
 export function textLength(node: ReactNode): number {
-  if (typeof node === 'string') return node.length;
-  if (typeof node === 'number') return String(node).length;
-  if (Array.isArray(node)) return node.reduce<number>((sum, child) => sum + textLength(child as ReactNode), 0);
-  if (isValidElement<{ children?: ReactNode }>(node)) return textLength(node.props.children);
-  return 0;
+  return textOf(node).length;
+}
+
+/** Digits with only spaces and `. , : / + -` between them, such as `2026-12-30 21:29` or `5.65`. */
+const DIGIT_TEXT = /^[\d\s.,:/+-]*\d[\d\s.,:/+-]*$/;
+
+/** Whether every non-empty cell of column `index` is digit text. An empty column counts as digit text. */
+function holdsDigitText(rows: readonly ReactNode[][], index: number): boolean {
+  return rows.every((row) => {
+    const text = textOf(row[index]).trim();
+    return text === '' || DIGIT_TEXT.test(text);
+  });
 }
 
 /**
- * The index of the non-numeric column with the longest cell text, the first
- * on a tie, or -1 when every column is numeric.
+ * The index of the non-numeric column with the longest average cell text, the
+ * leftmost on a tie, or -1 when every column is numeric. A column of digit
+ * text, such as a date, fills only when every other non-numeric column does
+ * too, so a date column fits its content beside a column of short words.
  */
-function fillColumn(columns: readonly DataTableColumn[], rows: readonly ReactNode[][]): number {
+export function pickFillColumn(columns: readonly DataTableColumn[], rows: readonly ReactNode[][]): number {
+  const candidates = columns.flatMap((column, index) => (column.numeric ? [] : [index]));
+  const words = candidates.filter((index) => !holdsDigitText(rows, index));
   let best = -1;
-  let bestLength = -1;
-  columns.forEach((column, index) => {
-    if (column.numeric) return;
-    const longest = rows.reduce((max, row) => Math.max(max, textLength(row[index])), 0);
-    if (longest > bestLength) {
+  let bestAverage = -1;
+  for (const index of words.length > 0 ? words : candidates) {
+    const total = rows.reduce((sum, row) => sum + textLength(row[index]), 0);
+    const average = rows.length === 0 ? 0 : total / rows.length;
+    if (average > bestAverage) {
       best = index;
-      bestLength = longest;
+      bestAverage = average;
     }
-  });
+  }
   return best;
+}
+
+/** Text up to this length, such as `2026-12-30 21:29`, stays on one line even with a space in it. */
+const ONE_LINE_MAX_LENGTH = 20;
+
+/** A non-fill column with a word longer than this breaks it inside the word. */
+const LONG_WORD_MAX_LENGTH = 32;
+
+/** Whether every text is short, such as a date, or holds no whitespace. */
+export function keepsOnOneLine(texts: readonly string[]): boolean {
+  return texts.every((text) => !/\s/.test(text) || text.length <= ONE_LINE_MAX_LENGTH);
+}
+
+/** Whether some text holds a run of non-whitespace longer than LONG_WORD_MAX_LENGTH. */
+export function holdsLongWord(texts: readonly string[]): boolean {
+  return texts.some((text) => text.split(/\s+/).some((word) => word.length > LONG_WORD_MAX_LENGTH));
+}
+
+export interface ColumnLayout {
+  /** The one column that takes the spare width. */
+  fill: boolean;
+  /** A non-fill column that breaks its long words at the long-word token width. */
+  longWord: boolean;
+  /** The header cell stays on one line. */
+  headOneLine: boolean;
+  /** Every body cell stays on one line. */
+  bodyOneLine: boolean;
+}
+
+/**
+ * How each column sizes and wraps. The header and the body cells decide one
+ * line apart, so a long header wraps over a date column whose dates stay whole.
+ */
+export function layoutColumns(columns: readonly DataTableColumn[], rows: readonly ReactNode[][]): ColumnLayout[] {
+  const fill = pickFillColumn(columns, rows);
+  return columns.map((column, index) => {
+    const body = rows.map((row) => textOf(row[index]));
+    const isFill = index === fill;
+    const longWord = !isFill && holdsLongWord([column.header, ...body]);
+    const canKeepOneLine = !isFill && !longWord;
+    return {
+      fill: isFill,
+      longWord,
+      headOneLine: canKeepOneLine && keepsOnOneLine([column.header]),
+      bodyOneLine: canKeepOneLine && keepsOnOneLine(body),
+    };
+  });
 }
 
 /**
@@ -90,16 +179,22 @@ function fillColumn(columns: readonly DataTableColumn[], rows: readonly ReactNod
  */
 export function DataTable({ columns, rows }: DataTableProps) {
   const cut = rows.map((row) => columns.map((_, index) => row[index]));
-  const fill = fillColumn(columns, cut);
-  const cellProps = (index: number, head: boolean) => ({
-    ...stylex.props(
-      styles.cell,
-      head && styles.head,
-      index === fill ? styles.fill : styles.fit,
-      columns[index]!.numeric === true && styles.numeric,
-    ),
-    'data-numeric': columns[index]!.numeric === true ? 'true' : undefined,
-  });
+  const layout = layoutColumns(columns, cut);
+  const cellProps = (index: number, head: boolean) => {
+    const column = layout[index]!;
+    const oneLine = head ? column.headOneLine : column.bodyOneLine;
+    return {
+      ...stylex.props(
+        styles.cell,
+        head && styles.head,
+        column.fill ? styles.fill : column.longWord ? styles.longWord : styles.fit,
+        oneLine && styles.oneLine,
+        columns[index]!.numeric === true && styles.numeric,
+      ),
+      'data-numeric': columns[index]!.numeric === true ? 'true' : undefined,
+      'data-one-line': oneLine ? 'true' : undefined,
+    };
+  };
   return (
     <div {...stylex.props(styles.wrap)}>
       <table {...stylex.props(styles.table)}>
@@ -109,7 +204,8 @@ export function DataTable({ columns, rows }: DataTableProps) {
               <th
                 key={index}
                 scope="col"
-                data-fill={index === fill ? 'true' : undefined}
+                data-fill={layout[index]!.fill ? 'true' : undefined}
+                data-long-word={layout[index]!.longWord ? 'true' : undefined}
                 {...cellProps(index, true)}
               >
                 {column.header}

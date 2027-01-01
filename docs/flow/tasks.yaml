@@ -12713,7 +12713,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-224
-    status: ready
+    status: done
     title: Wrap long table cells and let the widest text column take the spare width
     description: "DataTable clips long cells mid-word, as in a task page's What
       changed table, and gives the spare width to the first fill column even when

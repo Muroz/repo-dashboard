@@ -6,7 +6,16 @@
 import { cleanup, render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DataTable, textLength, type DataTableColumn } from '../../src/renderer/components/patterns/DataTable';
+import {
+  DataTable,
+  holdsLongWord,
+  keepsOnOneLine,
+  layoutColumns,
+  pickFillColumn,
+  textLength,
+  type ColumnLayout,
+  type DataTableColumn,
+} from '../../src/renderer/components/patterns/DataTable';
 
 afterEach(cleanup);
 
@@ -109,6 +118,159 @@ describe('DataTable fill column', () => {
     const { container } = draw([col('a')], [['x']]);
     expect(container.querySelectorAll('[data-fill]')).toHaveLength(1);
     expect(container.querySelector('[data-fill]')!.tagName).toBe('TH');
+  });
+});
+
+describe('DataTable fill column by average text', () => {
+  const fills = (headers: Element[]) => headers.map((th) => th.getAttribute('data-fill'));
+  // Whether the first body row's cells stay on one line.
+  const oneLine = (bodyRows: Element[][]) => bodyRows[0]!.map((td) => td.getAttribute('data-one-line'));
+  const longWords = (headers: Element[]) => headers.map((th) => th.getAttribute('data-long-word'));
+
+  it('fills Outcome, not the Started date, in a Deliveries-shaped table and keeps Started on one line', () => {
+    const { headers, bodyRows } = draw([col('started'), col('outcome'), col('rounds', true), col('cost', true)], [
+      ['2026-12-30 21:29', 'merged after the second review round', '2', '5.65'],
+      ['2026-12-31 08:02', 'rejected: tests failed on the build step', '1', '1.20'],
+    ]);
+    expect(fills(headers)).toEqual([null, 'true', null, null]);
+    expect(oneLine(bodyRows)).toEqual(['true', null, 'true', 'true']);
+    expect(longWords(headers)).toEqual([null, null, null, null]);
+  });
+
+  it('fills What it does in a What changed-shaped table and breaks a File path longer than 32 characters', () => {
+    const { headers, bodyRows } = draw([col('file'), col('what it does'), col('change')], [
+      ['src/renderer/components/patterns/DataTable.tsx', 'Lets long cells wrap and picks the fill column by average text', 'modified'],
+      ['test/unit/dataTable.test.tsx', 'Covers the new fill rule', 'modified'],
+    ]);
+    expect(fills(headers)).toEqual([null, 'true', null]);
+    expect(longWords(headers)).toEqual(['true', null, null]);
+    expect(oneLine(bodyRows)).toEqual([null, null, 'true']);
+  });
+
+  it('picks the longest average, not the one longest cell', () => {
+    const { headers } = draw([col('a'), col('b')], [
+      ['a single very long outlier cell', 'twelve chars'],
+      ['x', 'twelve chars'],
+      ['y', 'twelve chars'],
+    ]);
+    expect(fills(headers)).toEqual([null, 'true']);
+  });
+
+  it('never keeps the fill column on one line, even when its cells are single words', () => {
+    const { headers, bodyRows } = draw([col('a'), col('b')], [['abcdef', 'xyz']]);
+    expect(fills(headers)).toEqual(['true', null]);
+    expect(oneLine(bodyRows)).toEqual([null, 'true']);
+    expect(headers.map((th) => th.getAttribute('data-one-line'))).toEqual([null, 'true']);
+  });
+
+  it('lets a non-fill column wrap when a cell holds spaces and more than 20 characters', () => {
+    const { bodyRows } = draw([col('a'), col('b'), col('c')], [
+      ['twenty chars exactly', 'a much longer description than the others here', 'twenty-one characters'],
+      ['x', 'y', 'z'],
+    ]);
+    // 'twenty-one characters' is 21 characters with a space.
+    expect(oneLine(bodyRows)).toEqual(['true', null, null]);
+  });
+
+  it('wraps a long header over a date column and keeps the dates on one line', () => {
+    const { headers, bodyRows } = draw(
+      [{ id: 'started', header: 'Started at, in local time on this machine' }, col('outcome')],
+      [['2026-12-30 21:29', 'merged after review']],
+    );
+    expect(fills(headers)).toEqual([null, 'true']);
+    expect(headers[0]!.getAttribute('data-one-line')).toBeNull();
+    expect(oneLine(bodyRows)).toEqual(['true', null]);
+  });
+});
+
+describe('layoutColumns', () => {
+  // The fill is the second column, with the longest average text.
+  const FILL = 'a description long enough to be the fill column of every row here, always';
+  const LONG_WORD = 'src/renderer/components/patterns/DataTable.tsx';
+  type Case = [string, DataTableColumn, string, Omit<ColumnLayout, 'fill'>];
+  it.each<Case>([
+    ['a short word', col('a'), 'merged', { longWord: false, headOneLine: true, bodyOneLine: true }],
+    ['a date', col('a'), '2026-12-30 21:29', { longWord: false, headOneLine: true, bodyOneLine: true }],
+    ['a 32-character word', col('a'), 'x'.repeat(32), { longWord: false, headOneLine: true, bodyOneLine: true }],
+    ['a 33-character word', col('a'), 'x'.repeat(33), { longWord: true, headOneLine: false, bodyOneLine: false }],
+    ['a long path', col('a'), LONG_WORD, { longWord: true, headOneLine: false, bodyOneLine: false }],
+    ['a long path among words', col('a'), `see ${LONG_WORD}`, { longWord: true, headOneLine: false, bodyOneLine: false }],
+    ['a long word in the header', { id: 'a', header: LONG_WORD }, 'ok', { longWord: true, headOneLine: false, bodyOneLine: false }],
+    ['a long spaced header', { id: 'a', header: 'a header with spaces past twenty' }, 'ok', { longWord: false, headOneLine: false, bodyOneLine: true }],
+    ['a short sentence', col('a'), 'a sentence that runs past twenty', { longWord: false, headOneLine: true, bodyOneLine: false }],
+    ['a numeric value', col('n', true), '1,204.00', { longWord: false, headOneLine: true, bodyOneLine: true }],
+    ['a long numeric word', col('n', true), '1'.repeat(40), { longWord: true, headOneLine: false, bodyOneLine: false }],
+  ])('lays out a non-fill column holding %s', (_name, column, cell, expected) => {
+    const layout = layoutColumns([column, col('fill')], [[cell, FILL]]);
+    expect(layout[0]).toEqual({ fill: false, ...expected });
+  });
+
+  it('never marks the fill column as a long-word or one-line column', () => {
+    const layout = layoutColumns([col('a'), col('b')], [['ok', `${LONG_WORD} and more text`]]);
+    expect(layout[1]).toEqual({ fill: true, longWord: false, headOneLine: false, bodyOneLine: false });
+  });
+});
+
+describe('pickFillColumn', () => {
+  it('returns -1 when every column is numeric', () => {
+    expect(pickFillColumn([col('n', true), col('m', true)], [['1', '22'], ['333', '4']])).toBe(-1);
+  });
+
+  it('returns the leftmost non-numeric column when there are no rows', () => {
+    expect(pickFillColumn([col('n', true), col('a'), col('b')], [])).toBe(1);
+  });
+
+  it('fills a column of short words rather than a longer date column', () => {
+    const columns = [col('started'), col('outcome'), col('rounds', true), col('cost', true)];
+    const rows = [
+      ['2026-12-30 21:29', 'merged', '2', '5.65'],
+      ['2026-12-31 08:02', 'rejected', '1', '1.20'],
+    ];
+    expect(pickFillColumn(columns, rows)).toBe(1);
+  });
+
+  it('counts a date column with an empty cell as digit text', () => {
+    expect(pickFillColumn([col('started'), col('outcome')], [['2026-12-30 21:29', 'ok'], ['', 'ok']])).toBe(1);
+  });
+
+  it('counts a column with one word among dates as text', () => {
+    expect(pickFillColumn([col('a'), col('b')], [['2026-12-30 21:29', 'ok'], ['pending', 'ok']])).toBe(0);
+  });
+
+  it('fills the longest digit column when no other text column exists', () => {
+    expect(pickFillColumn([col('n', true), col('day'), col('when')], [['1', '2026-12-30', '2026-12-30 21:29']])).toBe(2);
+  });
+
+  it('counts an empty column as digit text, so a date column fills beside it', () => {
+    expect(pickFillColumn([col('blank'), col('when')], [['', '2026-12-30 21:29'], [null, '2026-12-31 08:02']])).toBe(1);
+  });
+
+  it('averages over every row, counting a missing cell as empty', () => {
+    expect(pickFillColumn([col('a'), col('b')], [['abcd', 'abc'], ['abcd'], ['abcd', 'abcdefghij']])).toBe(1);
+  });
+});
+
+describe('keepsOnOneLine', () => {
+  it.each<[string, string[], boolean]>([
+    ['one-word cells', ['src/a/very/long/path/with/no/spaces.tsx', 'x'], true],
+    ['a date with a space', ['2026-12-30 21:29'], true],
+    ['an empty column', [''], true],
+    ['no texts', [], true],
+    ['a long spaced cell', ['2026-12-30 21:29', 'a sentence that runs past twenty'], false],
+  ])('%s', (_name, texts, expected) => {
+    expect(keepsOnOneLine(texts)).toBe(expected);
+  });
+});
+
+describe('holdsLongWord', () => {
+  it.each<[string, string[], boolean]>([
+    ['short words', ['merged', 'a sentence of short words'], false],
+    ['a 32-character word', ['y'.repeat(32)], false],
+    ['a 33-character word', ['ok', 'y'.repeat(33)], true],
+    ['a long word after a space', [`see ${'y'.repeat(33)}`], true],
+    ['no texts', [], false],
+  ])('%s', (_name, texts, expected) => {
+    expect(holdsLongWord(texts)).toBe(expected);
   });
 });
 
