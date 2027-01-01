@@ -11,9 +11,10 @@
 // declared action label goes in Open's `title` and `aria-label`.
 
 import * as stylex from '@stylexjs/stylex';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ButtonHTMLAttributes } from 'react';
 import type { PluginRunResult, PluginStatus } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
+import { SlotActionButton } from '../components/repoCard/CardSlotButtons';
 import type { FailedPluginRunResult } from './PluginErrorCard';
 import { useRunTarget, type RunTargetOptions } from './runTarget';
 
@@ -34,6 +35,8 @@ export interface PageTargetProps {
   /** Called with the `STALE` reply, or with `PAGE_REQUEST_FAILED` when `openPage` rejects. Other replies and `null` call nothing. */
   onStale(failure: FailedPluginRunResult): void;
   buttonStyle?: stylex.StyleXStyles;
+  /** Renders the button as a `SlotActionButton`, in the card slot's own look, and ignores `buttonStyle`. */
+  inCardSlot?: boolean | undefined;
 }
 
 /** A `{ run }` or `{ run, input }` target's button, which may open the confirmation and form dialog. */
@@ -54,6 +57,8 @@ export interface RunTargetProps extends RunTargetOptions {
   buttonStyle?: stylex.StyleXStyles;
   /** Goes on the trigger and on the Open control. */
   variant?: PluginActionVariant | undefined;
+  /** Renders the trigger and the Open control as `SlotActionButton`, in the card slot's own look, and ignores `buttonStyle`. */
+  inCardSlot?: boolean | undefined;
 }
 
 // Fixed text, so it never repeats what the rejection held.
@@ -68,7 +73,18 @@ export function PluginActionButton(props: PluginActionButtonProps) {
   return 'openPage' in props ? <PageTargetButton {...props} /> : <RunTargetButton {...props} />;
 }
 
-function PageTargetButton({ buttonLabel, openPage, onStale, buttonStyle, variant }: PageTargetProps) {
+type ActionControlProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'style' | 'className'> & {
+  inCardSlot: boolean | undefined;
+  buttonStyle: stylex.StyleXStyles | undefined;
+};
+
+/** The one button element each target renders: the card slot's own, or a quiet button with `buttonStyle`. */
+function ActionControl({ inCardSlot, buttonStyle, ...props }: ActionControlProps) {
+  if (inCardSlot === true) return <SlotActionButton {...props} />;
+  return <button {...props} {...stylex.props(controlStyles.quiet, controlStyles.focusRing, buttonStyle)} />;
+}
+
+function PageTargetButton({ buttonLabel, openPage, onStale, buttonStyle, variant, inCardSlot }: PageTargetProps) {
   const [opening, setOpening] = useState(false);
   // Set on the press that asks for the page, so a second press can't ask again before the reply.
   const sending = useRef(false);
@@ -88,20 +104,21 @@ function PageTargetButton({ buttonLabel, openPage, onStale, buttonStyle, variant
     }
   };
   return (
-    <button
+    <ActionControl
+      inCardSlot={inCardSlot}
+      buttonStyle={buttonStyle}
       type="button"
       title={buttonLabel}
       data-variant={variant}
       disabled={opening}
       onClick={() => void press()}
-      {...stylex.props(controlStyles.quiet, controlStyles.focusRing, buttonStyle)}
     >
       {buttonLabel}
-    </button>
+    </ActionControl>
   );
 }
 
-function RunTargetButton({ buttonLabel, buttonStyle, variant, ...options }: RunTargetProps) {
+function RunTargetButton({ buttonLabel, buttonStyle, variant, inCardSlot, ...options }: RunTargetProps) {
   const { action, onOpenJob } = options;
   const label = buttonLabel ?? action.label;
   const { press, submitting, openJobId, dialog } = useRunTarget(options);
@@ -109,27 +126,29 @@ function RunTargetButton({ buttonLabel, buttonStyle, variant, ...options }: RunT
   return (
     <>
       {openJobId !== null ? (
-        <button
+        <ActionControl
+          inCardSlot={inCardSlot}
+          buttonStyle={buttonStyle}
           type="button"
           aria-label={`Open ${action.label}`}
           title={action.label}
           data-variant={variant}
           onClick={() => onOpenJob(openJobId)}
-          {...stylex.props(controlStyles.quiet, controlStyles.focusRing, buttonStyle)}
         >
           Open
-        </button>
+        </ActionControl>
       ) : (
-        <button
+        <ActionControl
+          inCardSlot={inCardSlot}
+          buttonStyle={buttonStyle}
           type="button"
           title={label}
           data-variant={variant}
           disabled={submitting}
           onClick={press}
-          {...stylex.props(controlStyles.quiet, controlStyles.focusRing, buttonStyle)}
         >
           {label}
-        </button>
+        </ActionControl>
       )}
       {dialog}
     </>

@@ -62,6 +62,7 @@ import {
   type JobsState,
 } from '../store/jobsStore';
 import { jobRepoText } from '../views/JobRow';
+import { actionLabel } from './actionLabel';
 import { Badge } from './Badge';
 import { answerFailureCard, DecisionBlock } from './DecisionBlock';
 import { JobHistory } from './JobHistory';
@@ -114,10 +115,7 @@ const HELD_JOBS: Pick<PluginJobsApi, 'answer' | 'cancel'> = {
 };
 const heldLink: PluginsApi['openLink'] = async () => ({ ok: false, reason: 'REFUSED' });
 
-/** The label of the action that started the job, or its id when the plugin no longer declares it. */
-export function actionLabel(actions: readonly PluginAction[] | undefined, actionId: string): string {
-  return actions?.find((action) => action.id === actionId)?.label ?? actionId;
-}
+export { actionLabel };
 
 /** The app's word for a `done` event's outcome when it names a job state, or the outcome as the plugin gave it. */
 export function outcomeLabel(outcome: string): string {

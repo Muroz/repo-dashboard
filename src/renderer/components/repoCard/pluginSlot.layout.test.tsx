@@ -5,7 +5,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { OpenersApi, PluginJobRecord, PluginRunErrorKind, RepoEntry } from '../../../shared/types';
+import type { OpenersApi, PluginJobRecord, PluginJobsApi, PluginRunErrorKind, RepoEntry } from '../../../shared/types';
 import { PLUGIN_ERROR_TITLES } from '../../plugins/PluginErrorCard';
 import { createJobsStore, JobsStoreProvider } from '../../store/jobsStore';
 import type { PluginStore } from '../../store/pluginStore';
@@ -95,13 +95,18 @@ const STATES: [string, () => PluginStore, RepoEntry][] = [
   ],
 ];
 
-function renderCard(store: PluginStore, entry: RepoEntry, wrap: (card: ReactElement) => ReactElement = (card) => card) {
+function renderCard(
+  store: PluginStore,
+  entry: RepoEntry,
+  wrap: (card: ReactElement) => ReactElement = (card) => card,
+  runAction?: PluginJobsApi['runAction'],
+) {
   render(
     <FetchHelpProvider>
       <OpenersProvider value={openers}>
         <NotesProvider value={{ status: 'ready', texts: new Map(), save: vi.fn() }}>
           {wrap(
-            <PluginStoreProvider store={store} openJob={() => {}}>
+            <PluginStoreProvider store={store} openJob={() => {}} runAction={runAction}>
               <RepoCard entry={entry} now={fx.NOW} />
             </PluginStoreProvider>,
           )}
@@ -389,6 +394,116 @@ describe('the plugin card slot', () => {
       expect(top).toBeGreaterThanOrEqual(box.top);
       expect(bottom).toBeLessThanOrEqual(box.bottom);
     }
+  });
+
+  describe('slot button classes', () => {
+    // Captured from the slot before its buttons moved into CardSlotButtons.tsx,
+    // so a change to any slot button's look fails here.
+    const QUIET = 'x1717udv xv35df0 xxw9yt9 x9v5kkp xq6wne6';
+    const MAIN = `${QUIET} x1tns9um x1bkax77 x1xis9lm x1mvnd5t xhe58dl x1y0btm7 xmkeg23 x1t7la7t x1ypdohk xtgyt42 xjb2p0i x1e4wzip x1ifaezc xfqoyci x1hpxurx x13g845m xcgntbv xts7igz x1iashqr xeuugli xb3r6kr xlyipyv xuxw1ft xs83m0k x1eqnyfr x1t8xbu`;
+    const LINK =
+      'xx5vt4d x1rlbo7b x1g9rddv x1y0btm7 xmkeg23 xjb2p0i x1717udv xv35df0 xxw9yt9 x9v5kkp xq6wne6 x1sybd2c x13m15nc xjt42a x1ypdohk xujl8zx xeuugli xb3r6kr xlyipyv xuxw1ft xs83m0k x1eqnyfr x1t8xbu';
+    const MORE =
+      'xx5vt4d x1rlbo7b x1g9rddv x1y0btm7 xmkeg23 xjb2p0i x1717udv x1sybd2c x13m15nc xjt42a x1ypdohk xujl8zx xv35df0 xxw9yt9 x9v5kkp xq6wne6 x2lah0s x1eqnyfr xv2ckdy';
+    const CLOSE =
+      'x1tns9um x1bkax77 x1xis9lm x1mvnd5t xhe58dl x1y0btm7 xmkeg23 x1t7la7t x1ypdohk xtgyt42 xjb2p0i x1e4wzip x1ifaezc xfqoyci xcgntbv xts7igz x1iashqr xv35df0 xxw9yt9 x9v5kkp xq6wne6 x1gujx4r x1dk652i xb3rars';
+
+    const declared = { id: 'ship', label: 'Ship it', scope: 'repo' as const };
+    const v1Store = () =>
+      pluginStoreWith(
+        [{ ...enabled(PLUGIN_A), actions: [declared] }, enabled(PLUGIN_B)],
+        [
+          cardResult(
+            PLUGIN_A,
+            repo,
+            okStatus('Alpha', [{ label: 'Ship', target: { run: 'ship' } }, { label: 'Details', target: { page: 'detail' } }], 1),
+          ),
+          cardResult(PLUGIN_B, repo, okStatus('Bravo')),
+        ],
+      );
+    const runAction = vi.fn<PluginJobsApi['runAction']>();
+    const classesIn = (slot: HTMLElement) =>
+      Object.fromEntries(within(slot).getAllByRole('button').map((button) => [button.textContent, button.className]));
+
+    /** The name of the component that rendered `button`: the nearest function or forwardRef owner above it. */
+    function ownerName(button: HTMLElement): string | undefined {
+      const key = Object.keys(button).find((name) => name.startsWith('__reactFiber$'));
+      type Fiber = { return: Fiber | null; elementType: unknown };
+      let fiber = (button as unknown as Record<string, Fiber>)[key!]!.return;
+      while (fiber !== null && typeof fiber.elementType === 'string') fiber = fiber.return;
+      const type = fiber?.elementType as { displayName?: string; name?: string; render?: { name?: string } } | undefined;
+      return type?.displayName ?? type?.render?.name ?? type?.name;
+    }
+
+    it('keeps the main, link, N more and Close classes of a version 1 badge row', async () => {
+      renderCard(v1Store(), fx.cleanWithUpstream, undefined, runAction);
+      const slot = screen.getByTestId('plugin-card-slot');
+      expect(classesIn(slot)).toEqual({ Ship: MAIN, Details: LINK, '1 more': MORE });
+      await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: '1 more' })));
+      expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }).className).toBe(CLOSE);
+    });
+
+    it('keeps the link class on every action of a version 0 badge row', () => {
+      const v0 = okStatus('Alpha', [{ label: 'Details', target: { page: 'detail' } }, { label: 'Overview', target: { page: 'overview' } }]);
+      renderCard(pluginStoreWith([enabled(PLUGIN_A)], [cardResult(PLUGIN_A, repo, v0)]), fx.cleanWithUpstream);
+      expect(classesIn(screen.getByTestId('plugin-card-slot'))).toEqual({ Details: LINK, Overview: LINK });
+    });
+
+    it("keeps the main class on a run action's Open control", () => {
+      // A waiting job with no open decision leaves the slot to the badge, whose run action shows Open.
+      const jobs = createJobsStore(null, jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })]));
+      renderCard(v1Store(), fx.cleanWithUpstream, (card) => <JobsStoreProvider value={jobs}>{card}</JobsStoreProvider>, runAction);
+      const slot = screen.getByTestId('plugin-card-slot');
+      expect(classesIn(slot)).toEqual({ Open: MAIN, Details: LINK, '1 more': MORE });
+      expect(within(slot).getByRole('button', { name: 'Open Ship it' }).title).toBe('Ship it');
+    });
+
+    const pageAction = { label: 'Details', target: { page: 'detail' } };
+    const runTarget = { label: 'Ship', target: { run: 'ship' } };
+    const withWaiting = (card: ReactElement) => (
+      <JobsStoreProvider value={createJobsStore(null, jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })]))}>
+        {card}
+      </JobsStoreProvider>
+    );
+    // A waiting job with no open decision leaves the slot to the badge, whose run action shows Open.
+    it.each<[string, 0 | 1, boolean, string, Record<string, string>]>([
+      ['a version 1 run action second', 1, false, 'Ship', { Details: MAIN, Ship: LINK }],
+      ["a version 1 run action second's Open", 1, true, 'Open', { Details: MAIN, Open: LINK }],
+      ['a version 0 run action', 0, false, 'Ship', { Ship: LINK }],
+      ["a version 0 run action's Open", 0, true, 'Open', { Open: LINK }],
+    ])('keeps the link class on %s', (_, version, waiting, name, expected) => {
+      const status = version === 1 ? okStatus('Alpha', [pageAction, runTarget], 1) : okStatus('Alpha', [runTarget]);
+      const store = pluginStoreWith([{ ...enabled(PLUGIN_A), actions: [declared] }], [cardResult(PLUGIN_A, repo, status)]);
+      renderCard(store, fx.cleanWithUpstream, waiting ? withWaiting : undefined, runAction);
+      const slot = screen.getByTestId('plugin-card-slot');
+      expect(within(slot).getByText(name).className).toBe(LINK);
+      expect(classesIn(slot)).toEqual(expected);
+    });
+
+    it('keeps the link class on a job button', () => {
+      renderJob(jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], { 'job-1': decision('Review') }));
+      expect(classesIn(screen.getByTestId('plugin-card-slot'))).toEqual({ Answer: LINK, '3 more': MORE });
+    });
+
+    it('renders every badge action, page or run, main or Open, through SlotActionButton', () => {
+      renderCard(v1Store(), fx.cleanWithUpstream, undefined, runAction);
+      const row = within(screen.getByTestId('plugin-card-slot')).getByTestId('plugin-card-buttons');
+      const buttons = within(row).getAllByRole('button');
+      expect(buttons.map((button) => button.textContent)).toEqual(['Ship', 'Details']);
+      for (const button of buttons) expect(ownerName(button)).toBe('SlotActionButton');
+      cleanup();
+
+      const jobs = createJobsStore(null, jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })]));
+      renderCard(v1Store(), fx.cleanWithUpstream, (card) => <JobsStoreProvider value={jobs}>{card}</JobsStoreProvider>, runAction);
+      const open = within(screen.getByTestId('plugin-card-slot')).getByRole('button', { name: 'Open Ship it' });
+      expect(ownerName(open)).toBe('SlotActionButton');
+    });
+
+    it('keeps a job button a native button of JobRow, off SlotActionButton', () => {
+      renderJob(jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], { 'job-1': decision('Review') }));
+      const slot = screen.getByTestId('plugin-card-slot');
+      expect(ownerName(within(slot).getByRole('button', { name: /^Answer / }))).toBe('JobRow');
+    });
   });
 
   it('opens the "N more" dialog outside the card, so the card keeps its height', async () => {

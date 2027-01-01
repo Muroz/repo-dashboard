@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import * as stylex from '@stylexjs/stylex';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +12,8 @@ import {
   type PluginActionDescriptor,
 } from '../../src/renderer/plugins/PluginActionButton';
 import { PluginCardProvider, PluginCardSlot } from '../../src/renderer/plugins/PluginCardSlot';
+import { controlStyles } from '../../src/renderer/components/controlStyles';
+import { slotLinkClassName } from '../../src/renderer/components/repoCard/CardSlotButtons';
 import { chooseOption } from '../../src/renderer/components/selectTesting';
 import {
   createJobsStore,
@@ -895,6 +898,115 @@ describe('an action with no inputs that already has a job', () => {
     const jobs = jobsLoaded(initialJobsState, [record({ jobId: 'a', state: 'done' }), record({ jobId: 'b', state: 'waiting' })]);
     expect(activeJobFor(jobs, PLUGIN, 'ship', REPO)).toBe('b');
     expect(activeJobFor(jobs, PLUGIN, 'ship', null)).toBeNull();
+  });
+});
+
+describe('inCardSlot', () => {
+  const NO_INPUT: PluginActionDescriptor = { id: 'ship', label: 'Ship it' };
+  const quietClass = stylex.props(controlStyles.quiet, controlStyles.focusRing, controlStyles.link).className;
+  const attributes = (button: HTMLElement) => ({
+    type: button.getAttribute('type'),
+    title: button.getAttribute('title'),
+    ariaLabel: button.getAttribute('aria-label'),
+    variant: button.getAttribute('data-variant'),
+    disabled: (button as HTMLButtonElement).disabled,
+    text: button.textContent,
+  });
+
+  /** Renders `element` once with `inCardSlot` and once without, and returns each button's attributes and class. */
+  function bothWays(element: (inCardSlot: boolean | undefined) => ReactNode, name: string) {
+    return [true, undefined].map((inCardSlot) => {
+      render(element(inCardSlot));
+      const button = screen.getByRole('button', { name });
+      const shown = { ...attributes(button), className: button.className };
+      cleanup();
+      return shown;
+    });
+  }
+
+  it('renders a page target in the slot look with the same attributes, and in its buttonStyle look without it', () => {
+    const [slot, plain] = bothWays(
+      (inCardSlot) => (
+        <PluginActionButton
+          buttonLabel="Details"
+          variant="secondary"
+          openPage={async () => null}
+          onStale={() => {}}
+          buttonStyle={controlStyles.link}
+          inCardSlot={inCardSlot}
+        />
+      ),
+      'Details',
+    );
+    expect(slot).toEqual({ ...plain, className: slotLinkClassName() });
+    expect(plain!.className).toBe(quietClass);
+    expect(plain).toMatchObject({ type: 'button', title: 'Details', variant: 'secondary', disabled: false, text: 'Details' });
+  });
+
+  it('renders a run target in the slot look with the same attributes, and in its buttonStyle look without it', () => {
+    const [slot, plain] = bothWays(
+      (inCardSlot) => (
+        <PluginActionButton
+          pluginPath={PLUGIN}
+          action={NO_INPUT}
+          buttonLabel="Ship"
+          repo={REPO}
+          runAction={async () => started()}
+          onOpenJob={() => {}}
+          variant="primary"
+          buttonStyle={controlStyles.link}
+          inCardSlot={inCardSlot}
+        />
+      ),
+      'Ship',
+    );
+    expect(slot).toEqual({ ...plain, className: slotLinkClassName() });
+    expect(plain!.className).toBe(quietClass);
+    expect(plain).toMatchObject({ type: 'button', title: 'Ship', variant: 'primary', disabled: false, text: 'Ship' });
+  });
+
+  it('renders Open in the slot look with the same attributes, and in its buttonStyle look without it', async () => {
+    const store = createJobsStore(null, jobsLoaded(initialJobsState, [record()]));
+    const onOpenJob = vi.fn();
+    const [slot, plain] = bothWays(
+      (inCardSlot) => (
+        <JobsStoreProvider value={store}>
+          <PluginActionButton
+            pluginPath={PLUGIN}
+            action={NO_INPUT}
+            repo={REPO}
+            runAction={async () => started()}
+            onOpenJob={onOpenJob}
+            buttonStyle={controlStyles.link}
+            inCardSlot={inCardSlot}
+          />
+        </JobsStoreProvider>
+      ),
+      'Open Ship it',
+    );
+    expect(slot).toEqual({ ...plain, className: slotLinkClassName() });
+    expect(plain!.className).toBe(quietClass);
+    expect(plain).toMatchObject({ type: 'button', title: 'Ship it', ariaLabel: 'Open Ship it', variant: null, text: 'Open' });
+
+    render(
+      <JobsStoreProvider value={store}>
+        <PluginActionButton pluginPath={PLUGIN} action={NO_INPUT} repo={REPO} runAction={async () => started()} onOpenJob={onOpenJob} inCardSlot />
+      </JobsStoreProvider>,
+    );
+    await press('Open Ship it');
+    expect(onOpenJob).toHaveBeenCalledWith('job-1');
+  });
+
+  it('disables the slot look run button while its run is in flight, as without inCardSlot', async () => {
+    let reply!: (result: RunActionResult) => void;
+    const runAction = vi.fn(() => new Promise<RunActionResult>((resolve) => (reply = resolve)));
+    render(
+      <PluginActionButton pluginPath={PLUGIN} action={NO_INPUT} repo={REPO} runAction={runAction} onOpenJob={() => {}} inCardSlot />,
+    );
+    await press('Ship it');
+    expect(runAction).toHaveBeenCalledTimes(1);
+    expect((screen.getByRole('button', { name: 'Ship it' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => reply(started()));
   });
 });
 

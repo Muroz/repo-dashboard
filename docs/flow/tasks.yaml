@@ -13010,7 +13010,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-230
-    status: todo
+    status: done
     title: Move the repo.card slot button components and the slot button style into
       CardSlotButtons.tsx, and give SlotActionButton its own StyleX style
     description: "Move `SlotRow`, `JobRow`, `MoreItems`, `PluginSummary` and
