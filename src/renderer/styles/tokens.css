@@ -337,6 +337,14 @@
   --size-table-long-word-column: calc(var(--space-8) * 8);
 
   /*
+   * A plugin table column of prose that is not the fill, such as What it does
+   * beside a longer Change column. DataTable asks for this width so the column
+   * doesn't shrink to its longest word. In a table too narrow for it, Chromium
+   * shrinks the column below this width.
+   */
+  --size-table-prose-column: calc(var(--space-8) * 6);
+
+  /*
    * The Undo message at the bottom of the window. It floats over the list, so
    * showing or hiding it moves no card (ADR-0019 clause 5).
    */

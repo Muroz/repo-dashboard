@@ -30,6 +30,10 @@ export interface DataTableProps {
 // Chromium takes the token width as the column's preferred width, not its
 // minimum: when several such columns, or a narrow container, leave too little
 // room, it shrinks them so the table still fits (see DataTable.layout.test.tsx).
+//
+// A non-fill column of prose, whose cells wrap at spaces, asks for a token
+// width the same way, so it keeps a readable width beside the fill instead of
+// shrinking to its longest word.
 const styles = stylex.create({
   wrap: {
     maxWidth: '100%',
@@ -64,6 +68,9 @@ const styles = stylex.create({
   longWord: {
     overflowWrap: 'anywhere',
     width: 'var(--size-table-long-word-column)',
+  },
+  prose: {
+    width: 'var(--size-table-prose-column)',
   },
   oneLine: {
     whiteSpace: 'nowrap',
@@ -103,18 +110,29 @@ function holdsDigitText(rows: readonly ReactNode[][], index: number): boolean {
   });
 }
 
+/** Whether some cell of column `index` holds whitespace. */
+function holdsSpaces(rows: readonly ReactNode[][], index: number): boolean {
+  return rows.some((row) => /\s/.test(textOf(row[index])));
+}
+
 /**
  * The index of the non-numeric column with the longest average cell text, the
- * leftmost on a tie, or -1 when every column is numeric. A column of digit
- * text, such as a date, fills only when every other non-numeric column does
- * too, so a date column fits its content beside a column of short words.
+ * leftmost on a tie, or -1 when every column is numeric. The search runs over
+ * the first of these groups that has a column:
+ *
+ * 1. Text with spaces, so a prose column fills beside a column of file paths.
+ * 2. Other text, whose cells hold no spaces.
+ * 3. Digit text, such as a date, so a date column fits its content beside a
+ *    column of short words even though the date holds a space.
  */
 export function pickFillColumn(columns: readonly DataTableColumn[], rows: readonly ReactNode[][]): number {
   const candidates = columns.flatMap((column, index) => (column.numeric ? [] : [index]));
   const words = candidates.filter((index) => !holdsDigitText(rows, index));
+  const prose = words.filter((index) => holdsSpaces(rows, index));
+  const group = prose.length > 0 ? prose : words.length > 0 ? words : candidates;
   let best = -1;
   let bestAverage = -1;
-  for (const index of words.length > 0 ? words : candidates) {
+  for (const index of group) {
     const total = rows.reduce((sum, row) => sum + textLength(row[index]), 0);
     const average = rows.length === 0 ? 0 : total / rows.length;
     if (average > bestAverage) {
@@ -146,6 +164,8 @@ export interface ColumnLayout {
   fill: boolean;
   /** A non-fill column that breaks its long words at the long-word token width. */
   longWord: boolean;
+  /** A non-fill, non-numeric column whose body cells wrap at spaces, at the prose token width. */
+  prose: boolean;
   /** The header cell stays on one line. */
   headOneLine: boolean;
   /** Every body cell stays on one line. */
@@ -163,11 +183,13 @@ export function layoutColumns(columns: readonly DataTableColumn[], rows: readonl
     const isFill = index === fill;
     const longWord = !isFill && holdsLongWord([column.header, ...body]);
     const canKeepOneLine = !isFill && !longWord;
+    const bodyOneLine = canKeepOneLine && keepsOnOneLine(body);
     return {
       fill: isFill,
       longWord,
+      prose: canKeepOneLine && !bodyOneLine && column.numeric !== true,
       headOneLine: canKeepOneLine && keepsOnOneLine([column.header]),
-      bodyOneLine: canKeepOneLine && keepsOnOneLine(body),
+      bodyOneLine,
     };
   });
 }
@@ -187,7 +209,7 @@ export function DataTable({ columns, rows }: DataTableProps) {
       ...stylex.props(
         styles.cell,
         head && styles.head,
-        column.fill ? styles.fill : column.longWord ? styles.longWord : styles.fit,
+        column.fill ? styles.fill : column.longWord ? styles.longWord : column.prose ? styles.prose : styles.fit,
         oneLine && styles.oneLine,
         columns[index]!.numeric === true && styles.numeric,
       ),
@@ -206,6 +228,7 @@ export function DataTable({ columns, rows }: DataTableProps) {
                 scope="col"
                 data-fill={layout[index]!.fill ? 'true' : undefined}
                 data-long-word={layout[index]!.longWord ? 'true' : undefined}
+                data-prose={layout[index]!.prose ? 'true' : undefined}
                 {...cellProps(index, true)}
               >
                 {column.header}

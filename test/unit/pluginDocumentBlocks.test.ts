@@ -230,3 +230,27 @@ describe('parseDocumentInlines: underscore emphasis rules', () => {
     expect(parseDocumentInlines(input)).toEqual(expected);
   });
 });
+
+describe('parseDocumentInlines code spans', () => {
+  it.each<[string, DocumentInline[]]>([
+    ['(` ``` `)', [text('('), code('```'), text(')')]],
+    ['``a`b``', [code('a`b')]],
+    ['x `` ` `` y', [text('x '), code('`'), text(' y')]],
+    ['``a``b`', [code('a'), text('b`')]],
+    ['`a``b`', [code('a``b')]],
+    ['`  a  `', [code(' a ')]],
+    ['` `', [code(' ')]],
+    ['` a`', [code(' a')]],
+    ['`a\nb`', [code('a b')]],
+  ])('reads %j', (input, expected) => {
+    expect(parseDocumentInlines(input)).toEqual(expected);
+  });
+
+  it.each(['a `b c', 'a ``b` c', '``', '```a``'])('keeps the unclosed run in %j as text', (input) => {
+    expect(parseDocumentInlines(input)).toEqual([text(input)]);
+  });
+
+  it('parses emphasis after an unclosed run', () => {
+    expect(parseDocumentInlines('a ` **b**')).toEqual([text('a ` '), bold(text('b'))]);
+  });
+});

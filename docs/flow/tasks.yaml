@@ -12934,7 +12934,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-228
-    status: ready
+    status: done
     title: Give the spare table width to a prose column, and parse code spans by backtick run length
     description: "DataTable gives the spare width to the column with the longest
       average text, which in a task page's What changed table is the File column of

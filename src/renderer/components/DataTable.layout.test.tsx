@@ -212,6 +212,40 @@ describe('DataTable wrapping', () => {
     for (const head of heads.slice(0, headers.length)) expect(lines(head)).toBe(1);
   });
 
+  it('keeps both prose columns of a What changed-shaped table at least 160px wide at 960px and wraps the File paths', () => {
+    const paths = [
+      'src/renderer/components/patterns/DataTable.tsx',
+      'src/renderer/components/repoCard/pluginSlot/PluginSlotActionButtons.layout.test.tsx',
+      'test/unit/dataTable.test.tsx',
+    ];
+    const container = renderInContainer(
+      <DataTable
+        columns={[
+          { id: 'file', header: 'File' },
+          { id: 'what', header: 'What it does' },
+          { id: 'change', header: 'Change' },
+        ]}
+        rows={[
+          [paths[0]!, 'Picks the fill column', 'Gives the spare width to a prose column instead of the column of file paths'],
+          [paths[1]!, 'Measures the columns', 'Adds a case shaped like the What changed table of a task page'],
+          [paths[2]!, 'Covers the fill rule', 'Checks which column fills when only one holds spaces'],
+        ]}
+      />,
+    );
+    const [fileHead, whatHead, changeHead] = [...container.querySelectorAll('th')];
+    expect(changeHead!.getAttribute('data-fill')).toBe('true');
+    expect(whatHead!.getBoundingClientRect().width).toBeGreaterThanOrEqual(160);
+    expect(changeHead!.getBoundingClientRect().width).toBeGreaterThanOrEqual(160);
+
+    // File takes no spare width: its longest path is wider than the column, so it wraps.
+    const fileCells = [...container.querySelectorAll('tbody td:first-child')];
+    const longest = fileCells.find((td) => td.textContent === paths[1])!;
+    expect(lines(longest)).toBeGreaterThan(1);
+    expect(fileHead!.getBoundingClientRect().width).toBeLessThan(changeHead!.getBoundingClientRect().width);
+    expect(container.querySelector('table')!.getBoundingClientRect().width).toBeLessThanOrEqual(CONTAINER_WIDTH + 0.5);
+    for (const cell of container.querySelectorAll('th, td')) expect(cell.scrollWidth).toBe(cell.clientWidth);
+  });
+
   it('splits no Outcome word and keeps the Started date on one line in a roomy Deliveries-shaped table', () => {
     const container = renderInContainer(
       <DataTable

@@ -47,12 +47,18 @@ const DELIMITER_CELL = /^:?-+:?$/;
 // just inside a run, even behind more underscores as in `__ a __`, keeps it as
 // text too. A run that finds no partner stays in the surrounding text. `*` and
 // `**` keep their own rules.
+//
+// A code span, as in CommonMark, opens at a whole run of N backticks and closes
+// at the next run of exactly N, so ``a`b`` holds a`b. The lookarounds stop
+// a match from starting or ending inside a longer run. A run with no partner
+// stays text, and the scan goes on after it.
+const CODE_SPAN = String.raw`(?<!\x60)(\x60+)(?!\x60)([\s\S]*?)(?<!\x60)\1(?!\x60)`;
 const UNDERSCORE_OPEN = String.raw`(?<=^|[\s(\["'])`;
 const UNDERSCORE_CLOSE = String.raw`(?=$|[\s.,;:!?)\]"'])`;
 const UNDERSCORE_BODY = String.raw`(?!_*\s)(\S(?:.*?\S)?)(?<!\s_*)`;
 const INLINE = new RegExp(
   [
-    String.raw`(\x60+)([\s\S]*?)\1`,
+    CODE_SPAN,
     String.raw`!\[[^\]]*\]\([^)]*\)`,
     String.raw`\[([^[\]]*)\]\(([^)]*)\)`,
     String.raw`\*\*(.+?)\*\*`,
@@ -70,6 +76,18 @@ function pushText(out: DocumentInline[], text: string): void {
   else out.push({ type: 'text', text });
 }
 
+/**
+ * A code span's text as CommonMark reads it: line endings become spaces, and
+ * one space comes off each end when both ends hold one and the text is not all
+ * spaces. The padding lets a span start or end with a backtick: `` ` `` holds
+ * one backtick.
+ */
+function codeSpanText(raw: string): string {
+  const text = raw.replace(/\r\n|\r|\n/g, ' ');
+  const padded = text.length >= 2 && text.startsWith(' ') && text.endsWith(' ') && text.trim() !== '';
+  return padded ? text.slice(1, -1) : text;
+}
+
 export function parseDocumentInlines(text: string): DocumentInline[] {
   const out: DocumentInline[] = [];
   let index = 0;
@@ -78,7 +96,7 @@ export function parseDocumentInlines(text: string): DocumentInline[] {
     index = match.index + match[0].length;
     const [, ticks, code, label, target, bold1, bold2, italic1, italic2] = match;
     if (ticks !== undefined) {
-      out.push({ type: 'code', text: code!.trim() === '' ? code! : code!.trim() });
+      out.push({ type: 'code', text: codeSpanText(code!) });
     } else if (label !== undefined) {
       const content = parseDocumentInlines(label);
       const href = target!.trim().split(/\s+/)[0]!;

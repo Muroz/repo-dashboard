@@ -147,6 +147,16 @@ describe('DataTable fill column by average text', () => {
     expect(oneLine(bodyRows)).toEqual([null, null, 'true']);
   });
 
+  it('fills Change and gives What it does the prose width when both hold prose beside File paths', () => {
+    const { headers } = draw([col('file'), col('what it does'), col('change')], [
+      ['src/renderer/components/patterns/DataTable.tsx', 'Picks the fill column', 'Gives the spare width to a prose column instead of the paths'],
+      ['test/unit/dataTable.test.tsx', 'Covers the new fill rule', 'Adds a case shaped like the What changed table'],
+    ]);
+    expect(fills(headers)).toEqual([null, null, 'true']);
+    expect(longWords(headers)).toEqual(['true', null, null]);
+    expect(headers.map((th) => th.getAttribute('data-prose'))).toEqual([null, 'true', null]);
+  });
+
   it('picks the longest average, not the one longest cell', () => {
     const { headers } = draw([col('a'), col('b')], [
       ['a single very long outlier cell', 'twelve chars'],
@@ -189,25 +199,26 @@ describe('layoutColumns', () => {
   const LONG_WORD = 'src/renderer/components/patterns/DataTable.tsx';
   type Case = [string, DataTableColumn, string, Omit<ColumnLayout, 'fill'>];
   it.each<Case>([
-    ['a short word', col('a'), 'merged', { longWord: false, headOneLine: true, bodyOneLine: true }],
-    ['a date', col('a'), '2026-12-30 21:29', { longWord: false, headOneLine: true, bodyOneLine: true }],
-    ['a 32-character word', col('a'), 'x'.repeat(32), { longWord: false, headOneLine: true, bodyOneLine: true }],
-    ['a 33-character word', col('a'), 'x'.repeat(33), { longWord: true, headOneLine: false, bodyOneLine: false }],
-    ['a long path', col('a'), LONG_WORD, { longWord: true, headOneLine: false, bodyOneLine: false }],
-    ['a long path among words', col('a'), `see ${LONG_WORD}`, { longWord: true, headOneLine: false, bodyOneLine: false }],
-    ['a long word in the header', { id: 'a', header: LONG_WORD }, 'ok', { longWord: true, headOneLine: false, bodyOneLine: false }],
-    ['a long spaced header', { id: 'a', header: 'a header with spaces past twenty' }, 'ok', { longWord: false, headOneLine: false, bodyOneLine: true }],
-    ['a short sentence', col('a'), 'a sentence that runs past twenty', { longWord: false, headOneLine: true, bodyOneLine: false }],
-    ['a numeric value', col('n', true), '1,204.00', { longWord: false, headOneLine: true, bodyOneLine: true }],
-    ['a long numeric word', col('n', true), '1'.repeat(40), { longWord: true, headOneLine: false, bodyOneLine: false }],
+    ['a short word', col('a'), 'merged', { longWord: false, prose: false, headOneLine: true, bodyOneLine: true }],
+    ['a date', col('a'), '2026-12-30 21:29', { longWord: false, prose: false, headOneLine: true, bodyOneLine: true }],
+    ['a 32-character word', col('a'), 'x'.repeat(32), { longWord: false, prose: false, headOneLine: true, bodyOneLine: true }],
+    ['a 33-character word', col('a'), 'x'.repeat(33), { longWord: true, prose: false, headOneLine: false, bodyOneLine: false }],
+    ['a long path', col('a'), LONG_WORD, { longWord: true, prose: false, headOneLine: false, bodyOneLine: false }],
+    ['a long path among words', col('a'), `see ${LONG_WORD}`, { longWord: true, prose: false, headOneLine: false, bodyOneLine: false }],
+    ['a long word in the header', { id: 'a', header: LONG_WORD }, 'ok', { longWord: true, prose: false, headOneLine: false, bodyOneLine: false }],
+    ['a long spaced header', { id: 'a', header: 'a header with spaces past twenty' }, 'ok', { longWord: false, prose: false, headOneLine: false, bodyOneLine: true }],
+    ['a short sentence', col('a'), 'a sentence that runs past twenty', { longWord: false, prose: true, headOneLine: true, bodyOneLine: false }],
+    ['a numeric sentence', col('n', true), 'a sentence that runs past twenty', { longWord: false, prose: false, headOneLine: true, bodyOneLine: false }],
+    ['a numeric value', col('n', true), '1,204.00', { longWord: false, prose: false, headOneLine: true, bodyOneLine: true }],
+    ['a long numeric word', col('n', true), '1'.repeat(40), { longWord: true, prose: false, headOneLine: false, bodyOneLine: false }],
   ])('lays out a non-fill column holding %s', (_name, column, cell, expected) => {
     const layout = layoutColumns([column, col('fill')], [[cell, FILL]]);
     expect(layout[0]).toEqual({ fill: false, ...expected });
   });
 
-  it('never marks the fill column as a long-word or one-line column', () => {
+  it('never marks the fill column as a long-word, prose or one-line column', () => {
     const layout = layoutColumns([col('a'), col('b')], [['ok', `${LONG_WORD} and more text`]]);
-    expect(layout[1]).toEqual({ fill: true, longWord: false, headOneLine: false, bodyOneLine: false });
+    expect(layout[1]).toEqual({ fill: true, longWord: false, prose: false, headOneLine: false, bodyOneLine: false });
   });
 });
 
@@ -243,6 +254,32 @@ describe('pickFillColumn', () => {
 
   it('counts an empty column as digit text, so a date column fills beside it', () => {
     expect(pickFillColumn([col('blank'), col('when')], [['', '2026-12-30 21:29'], [null, '2026-12-31 08:02']])).toBe(1);
+  });
+
+  it('fills the longer prose column, Change, over longer space-free File paths in a What changed-shaped table', () => {
+    const columns = [col('file'), col('what it does'), col('change')];
+    const rows = [
+      ['src/renderer/components/patterns/DataTable.tsx', 'Picks the fill column', 'Gives the spare width to a prose column'],
+      ['test/unit/dataTable.test.tsx', 'Covers the fill rule', 'Adds a What changed-shaped case'],
+    ];
+    expect(pickFillColumn(columns, rows)).toBe(2);
+  });
+
+  it('fills a column whose spaces are in one cell only over a longer space-free column', () => {
+    expect(pickFillColumn([col('path'), col('note')], [['src/a/long/path/to/file.ts', 'ok'], ['src/b.ts', 'a b']])).toBe(1);
+  });
+
+  it('fills the longest space-free column when no column holds spaces', () => {
+    const columns = [col('n', true), col('file'), col('kind')];
+    const rows = [
+      ['1', 'src/renderer/components/patterns/DataTable.tsx', 'modified'],
+      ['2', 'test/unit/dataTable.test.tsx', 'added'],
+    ];
+    expect(pickFillColumn(columns, rows)).toBe(1);
+  });
+
+  it('ignores spaces in a numeric column', () => {
+    expect(pickFillColumn([col('n', true), col('file'), col('tag')], [['1 2 3', 'src/a/b/c.ts', 'x']])).toBe(1);
   });
 
   it('averages over every row, counting a missing cell as empty', () => {
