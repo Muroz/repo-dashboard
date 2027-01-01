@@ -172,8 +172,7 @@ const styles = stylex.create({
     transitionDuration: 'var(--motion-duration-fast)',
     transitionProperty: 'background-color',
     transitionTimingFunction: 'var(--motion-easing-standard)',
-    // Capped, so on a wide page the end-aligned chevron stays near the row text.
-    maxWidth: 'var(--size-target-row-max-width)',
+    // Full width, so the row ends at the same right edge as a table on the page.
     width: '100%',
   },
   rowText: {

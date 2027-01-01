@@ -1,8 +1,6 @@
-// The stats primitive measured in Chromium: every stat cell is
-// `--plugin-stat-column-width` wide whatever its value's length, and a value
-// wider than its column stays on one line and ends in an ellipsis (ADR-0019
-// clause 2). In a container narrower than one column, the column shrinks to
-// the container.
+// The stats primitive measured in Chromium: each stat is as wide as its text,
+// with `--space-group` between stats. Six short stats share one row at a 960px
+// content width and wrap onto more rows at 360px, and nothing scrolls sideways.
 
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
@@ -10,55 +8,77 @@ import { Stats } from '../../plugins/Stats';
 
 afterEach(cleanup);
 
-/** What `width` computes to when set to `var(token)`, so Chromium resolves the token chain. */
-function tokenWidth(token: string): number {
+/** What `column-gap` computes to when set to `var(token)`, so Chromium resolves the token chain. */
+function tokenGap(token: string): number {
   const probe = document.createElement('div');
-  probe.style.setProperty('width', `var(${token})`);
+  probe.style.setProperty('column-gap', `var(${token})`);
   document.body.append(probe);
-  const value = parseFloat(getComputedStyle(probe).width);
+  const value = parseFloat(getComputedStyle(probe).columnGap);
   probe.remove();
   expect(value).toBeGreaterThan(0);
   return value;
 }
 
-const VALUES = ['7', '1234', 'twelve chars', 'a value that runs to forty characters ok'];
+/** The width of an element's text as drawn, whatever the width of its box. */
+function textWidth(element: Element): number {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  return range.getBoundingClientRect().width;
+}
 
-it('gives each stat cell the column token width, and keeps a long value on one line with an ellipsis', () => {
-  expect(VALUES.map((value) => value.length)).toEqual([1, 4, 12, 40]);
-  render(<Stats primitive={{ type: 'stats', items: VALUES.map((value, index) => ({ label: `Stat ${index}`, value })) }} />);
-  const column = tokenWidth('--plugin-stat-column-width');
+const VALUES = ['7', '1234', '12.5 MB', 'twelve chars', 'main-branch1', '3 of 12 done'];
 
-  const values = screen.getAllByRole('definition');
-  const cells = values.map((value) => value.parentElement!);
-  for (const cell of cells) expect(cell.getBoundingClientRect().width).toBeCloseTo(column, 1);
+function renderStats(width: string, values: readonly string[] = VALUES) {
+  render(
+    <div style={{ width }}>
+      <Stats primitive={{ type: 'stats', items: values.map((value, index) => ({ label: `Stat ${index}`, value })) }} />
+    </div>,
+  );
+  return screen.getAllByRole('definition').map((value) => value.parentElement!);
+}
 
-  const long = values[3]!;
-  const style = getComputedStyle(long);
-  expect(style.whiteSpace).toBe('nowrap');
-  expect(style.overflow).toBe('hidden');
-  expect(style.textOverflow).toBe('ellipsis');
-  // The text is wider than its box, so the ellipsis shows, and the box keeps one line's height.
-  expect(long.scrollWidth).toBeGreaterThan(long.clientWidth);
-  expect(long.getBoundingClientRect().height).toBeCloseTo(values[0]!.getBoundingClientRect().height, 1);
-  expect(long.getBoundingClientRect().width).toBeCloseTo(column, 1);
-  // Each value's full text is its tooltip, so a cut-off value can still be read.
-  expect(values.map((value) => value.title)).toEqual(VALUES);
+function expectNoSidewaysScroll() {
+  const page = document.scrollingElement!;
+  expect(page.scrollWidth).toBeLessThanOrEqual(page.clientWidth);
+  const list = document.querySelector('dl')!;
+  expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+}
+
+it('puts six stats of up to 12 characters on one row at 960px, each as wide as its text, --space-group apart', () => {
+  expect(Math.max(...VALUES.map((value) => value.length))).toBe(12);
+  const cells = renderStats('960px');
+  expect(cells).toHaveLength(6);
+  const boxes = cells.map((cell) => cell.getBoundingClientRect());
+
+  expect(new Set(boxes.map((box) => box.top)).size).toBe(1);
+  for (const cell of cells) {
+    const content = Math.max(...[...cell.children].map(textWidth));
+    expect(cell.getBoundingClientRect().width).toBeCloseTo(content, 0);
+  }
+  // The stats differ in width, so no column width is shared.
+  expect(new Set(boxes.map((box) => Math.round(box.width))).size).toBeGreaterThan(1);
+  const gap = tokenGap('--space-group');
+  for (let index = 1; index < boxes.length; index += 1) {
+    expect(boxes[index]!.left - boxes[index - 1]!.right).toBeCloseTo(gap, 1);
+  }
+  expectNoSidewaysScroll();
 });
 
-it('shrinks the column to fit a container narrower than the column token, at the full width otherwise', () => {
-  const column = tokenWidth('--plugin-stat-column-width');
-  const stats = <Stats primitive={{ type: 'stats', items: VALUES.map((value, index) => ({ label: `Stat ${index}`, value })) }} />;
-  for (const [width, expected] of [
-    ['calc(var(--plugin-stat-column-width) / 2)', column / 2],
-    ['calc(var(--plugin-stat-column-width) * 2)', column],
-  ] as const) {
-    const { container, unmount } = render(<div style={{ width }}>{stats}</div>);
-    const box = (container.firstElementChild as HTMLElement).getBoundingClientRect();
-    for (const value of screen.getAllByRole('definition')) {
-      const cell = value.parentElement!.getBoundingClientRect();
-      expect(cell.width).toBeCloseTo(expected, 1);
-      expect(cell.right).toBeLessThanOrEqual(box.right + 0.5);
-    }
-    unmount();
-  }
+it('wraps the same stats onto more rows at 360px with no sideways scroll', () => {
+  const cells = renderStats('360px');
+  const tops = new Set(cells.map((cell) => cell.getBoundingClientRect().top));
+  expect(tops.size).toBeGreaterThan(1);
+  const list = document.querySelector('dl')!.getBoundingClientRect();
+  for (const cell of cells) expect(cell.getBoundingClientRect().right).toBeLessThanOrEqual(list.right + 0.5);
+  expectNoSidewaysScroll();
+});
+
+it('breaks a value longer than the container inside it, with no sideways scroll', () => {
+  const long = 'x'.repeat(200);
+  const [cell] = renderStats('360px', [long]);
+  const value = screen.getByRole('definition');
+  expect(value.textContent).toBe(long);
+  expect(cell!.getBoundingClientRect().width).toBeLessThanOrEqual(360);
+  expect(value.getBoundingClientRect().height).toBeGreaterThan(screen.getByRole('term').getBoundingClientRect().height * 2);
+  expectNoSidewaysScroll();
 });

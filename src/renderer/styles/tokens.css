@@ -329,21 +329,12 @@
   --size-plugin-control-padding-inline: var(--space-5);
 
   /*
-   * One column of a plugin stats primitive. Every stat takes this width, so
-   * values line up whatever their length, and a longer value ends in an ellipsis.
-   */
-  --plugin-stat-column-width: calc(var(--space-8) * 5);
-
-  /*
    * A plugin table column that is not the fill but holds a word too long to
    * keep whole, such as a file path. DataTable asks for this width and breaks
    * the word inside it, so the word can't widen the table. In a table too
    * narrow for it, Chromium shrinks the column below this width.
    */
   --size-table-long-word-column: calc(var(--space-8) * 8);
-
-  /* The widest a plugin list row with a target grows, so its chevron stays near the row text. */
-  --size-target-row-max-width: 560px;
 
   /*
    * The Undo message at the bottom of the window. It floats over the list, so

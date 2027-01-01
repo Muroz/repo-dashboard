@@ -1,7 +1,7 @@
 // The nav page and the repo page, measured in Chromium at the 960px viewport
 // the layout project sets: the action row and the primitives sit exactly
 // `--space-section` apart, a primitive's SectionHeading outranks every document heading, and a list
-// row with a target stops at `--size-target-row-max-width` with its chevron
+// row with a target ends at the same right edge as a table, with its chevron
 // inside it (ADR-0070 clause 4, ADR-0071 clause 4, ADR-0068 clause 4).
 
 import { act, cleanup, render, screen } from '@testing-library/react';
@@ -128,14 +128,12 @@ describe('plugin page layout', () => {
     }
   });
 
-  it('caps a target row at --size-target-row-max-width and keeps its chevron inside the row', () => {
+  it("ends a target row at the table's right edge and keeps its chevron inside the row", () => {
     const row = screen.getByRole('button', { name: /Open task/ });
     const box = row.getBoundingClientRect();
-    const cap = parseFloat(resolved('width', '--size-target-row-max-width'));
     expect(window.innerWidth).toBe(960);
-    expect(box.width).toBeLessThanOrEqual(cap);
-    // The cap is what stops the row: the list around it is wider.
-    expect(row.closest('ul')!.getBoundingClientRect().width).toBeGreaterThan(cap);
+    const table = screen.getByRole('table').getBoundingClientRect();
+    expect(Math.abs(box.right - table.right)).toBeLessThanOrEqual(1);
     const chevron = row.querySelector('svg')!.getBoundingClientRect();
     expect(chevron.right).toBeLessThanOrEqual(box.right);
     expect(chevron.left).toBeGreaterThanOrEqual(box.left);

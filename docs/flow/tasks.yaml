@@ -12823,7 +12823,7 @@ tasks:
     risk: medium
     estimate: S
   - id: RD-226
-    status: ready
+    status: done
     title: Lay stats out in one row of content-sized columns and make target rows full width
     description: "On a plugin page, six stats break into a row of five and a row of
       one, each about 184px wide. Rows with a target stop at 560px while the tables

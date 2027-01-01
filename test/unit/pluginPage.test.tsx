@@ -677,18 +677,18 @@ describe('page action button looks', () => {
     await settle();
     expect(within(actionRow()).getByRole('button').textContent).toBe('<b>x</b>');
     expect(screen.getByRole('definition').textContent).toBe('<b>x</b>');
-    expect(screen.getByRole('definition').getAttribute('title')).toBe('<b>x</b>');
     expect(screen.getByRole('region').querySelector('b')).toBeNull();
   });
 
+  // A value wraps in full, so it has no tooltip to repeat it.
   it.each<[string | number, string]>([
-    ['a value that runs well past its column', 'a value that runs well past its column'],
+    ['a value that runs well past a narrow column', 'a value that runs well past a narrow column'],
     [42, '42'],
     [0, '0'],
-  ])('gives the stat value %j a title tooltip of %j', (value, title) => {
+  ])('draws the stat value %j as the text %j with no title attribute', (value, text) => {
     render(<PluginView foldScope={FOLD_SCOPE} primitives={[{ type: 'stats', items: [{ label: 'Label', value }] }]} />);
-    expect(screen.getByRole('definition').getAttribute('title')).toBe(title);
-    expect(screen.getByRole('definition').textContent).toBe(title);
+    expect(screen.getByRole('definition').hasAttribute('title')).toBe(false);
+    expect(screen.getByRole('definition').textContent).toBe(text);
   });
 });
 
