@@ -11,6 +11,8 @@ relations:
     clauses: [7, 10]
   - kind: related-to
     adr: ADR-0065
+  - kind: related-to
+    adr: ADR-0076
 ---
 
 # Every dropdown in the renderer uses one shared Select component built on Radix Select, never a native select

@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-31
 applies-to: [src/renderer/styles/tokens.css, src/renderer/components/patterns/**, src/renderer/plugins/**, src/renderer/views/**, src/renderer/components/repoCard/**, test/unit/tokens.layout.test.ts, test/unit/documentBlock.test.tsx]
 relations:
@@ -16,6 +16,12 @@ relations:
   - kind: amended-by
     adr: ADR-0074
     clauses: [3]
+  - kind: amended-by
+    adr: ADR-0075
+    clauses: [3, 4, 5, 7, 9]
+  - kind: amended-by
+    adr: ADR-0077
+    clauses: [6]
 ---
 
 # Gaps, padding and heading sizes in the shared patterns and the layout fixes come only from four semantic layout tokens and one heading ramp in tokens.css, document headings included

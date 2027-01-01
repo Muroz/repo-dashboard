@@ -8,6 +8,10 @@ relations:
     clauses: [7]
   - kind: related-to
     adr: ADR-0023
+  - kind: related-to
+    adr: ADR-0077
+  - kind: related-to
+    adr: ADR-0074
 ---
 
 # A stylelint rule, not a unit test, refuses any outline removal that has no matching :focus-visible ring

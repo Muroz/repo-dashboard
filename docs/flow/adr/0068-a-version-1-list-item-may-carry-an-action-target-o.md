@@ -18,6 +18,8 @@ relations:
     adr: ADR-0066
   - kind: related-to
     adr: ADR-0069
+  - kind: related-to
+    adr: ADR-0076
 ---
 
 # A version 1 list item may carry an action target, outside the repo.card slot, and such a row renders as one row-sized button with text children, the token focus ring and a chevron

@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-31
 applies-to: [src/renderer/**/*.css, src/renderer/components/patterns/**, src/renderer/plugins/DecisionBlock.tsx, scripts/check-renderer-boundaries.mts, test/renderer-boundaries.test.ts]
 relations:
@@ -15,6 +15,12 @@ relations:
     adr: ADR-0070
     clauses: [3]
     note: The rules for the pattern components' stylesheets bind their stylex.create objects instead.
+  - kind: related-to
+    adr: ADR-0075
+  - kind: related-to
+    adr: ADR-0076
+  - kind: related-to
+    adr: ADR-0077
 ---
 
 # Renderer styles are StyleX objects, and only four CSS files remain under src/renderer

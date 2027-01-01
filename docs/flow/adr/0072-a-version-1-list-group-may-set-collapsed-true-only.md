@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-31
 applies-to: [protocol/**, src/renderer/plugins/**, src/renderer/store/pluginListFoldStore.ts, scripts/check-renderer-boundaries.mts, test/unit/pluginList.test.tsx]
 relations:
@@ -13,6 +13,8 @@ relations:
     adr: ADR-0065
   - kind: related-to
     adr: ADR-0071
+  - kind: related-to
+    adr: ADR-0076
 ---
 
 # A version 1 list group may set collapsed: true, only a labelled group folds, and the user's fold lives only in renderer memory for the session

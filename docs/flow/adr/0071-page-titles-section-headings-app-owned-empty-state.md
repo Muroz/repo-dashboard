@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-31
 applies-to: [src/renderer/components/patterns/**, src/renderer/views/**, src/renderer/plugins/**, src/renderer/selectors/jobList.ts, scripts/check-renderer-boundaries.mts, test/unit/pageHeader.test.tsx, test/unit/pluginPage.test.tsx, test/unit/pluginList.test.tsx, test/unit/dataTable.test.tsx]
 relations:
@@ -18,6 +18,9 @@ relations:
   - kind: amended-by
     adr: ADR-0074
     clauses: [1]
+  - kind: amended-by
+    adr: ADR-0076
+    clauses: [1, 10, 11]
 ---
 
 # Page titles, section headings, app-owned empty states and plugin tables render only through shared PageHeader, SectionHeading, EmptyState and DataTable components, and plugin pages never gain an empty state

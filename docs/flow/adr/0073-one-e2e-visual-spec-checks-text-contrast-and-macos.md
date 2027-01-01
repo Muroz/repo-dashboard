@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-31
 applies-to: [e2e/visual.spec.ts, e2e/fixtures/contrast.ts, package.json, README.md]
 relations:
@@ -13,6 +13,8 @@ relations:
     adr: ADR-0061
   - kind: related-to
     adr: ADR-0070
+  - kind: related-to
+    adr: ADR-0075
 ---
 
 # One e2e visual spec checks text contrast and macOS-only screenshot baselines for every main view in both themes, reached by page clicks and waiting only on page conditions

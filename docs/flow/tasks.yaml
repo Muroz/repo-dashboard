@@ -13009,3 +13009,980 @@ tasks:
       - The task shall not change what the plugin row shows, only where it sits.
     risk: low
     estimate: S
+  - id: RD-230
+    status: todo
+    title: Move the repo.card slot button components and the slot button style into
+      CardSlotButtons.tsx, and give SlotActionButton its own StyleX style
+    description: "Move `SlotRow`, `JobRow`, `MoreItems`, `PluginSummary` and
+      `waitingText`, with the values only they use, from
+      `src/renderer/plugins/PluginCardSlot.tsx` into a new file,
+      `src/renderer/components/repoCard/CardSlotButtons.tsx`. Add
+      `SlotActionButton`, and make every ADR-0062 clause 4 badge button render
+      through it, so the RD-232 allowlist can name one component. Give
+      `SlotActionButton` its own `stylex.create` keys: one with today's computed
+      `controlStyles.quiet` and `controlStyles.focusRing` values, and one with the
+      slot button style that `PluginCardSlot.tsx` holds today (ADR-0076 clause
+      16). After this, only `SlotActionButton` applies these keys, so the spacing
+      check exempts them, and the task changes no behaviour and no look."
+    requirementIds:
+      - R-206
+      - R-209
+    adrRefs:
+      - ADR-0076
+      - ADR-0077
+      - ADR-0062
+      - ADR-0074
+      - ADR-0017
+    dependsOn: []
+    acceptanceCriteria:
+      - "The new file `src/renderer/components/repoCard/CardSlotButtons.tsx` shall
+        declare and export `SlotRow`, `JobRow`, `MoreItems` and
+        `SlotActionButton`, and `src/renderer/plugins/PluginCardSlot.tsx` shall no
+        longer declare `SlotRow`, `JobRow`, `MoreItems`, `PluginSummary` or
+        `waitingText`. (Check: diff review; `pnpm run typecheck`.)"
+      - "The JSX and props of the moved components shall be the same as before the
+        move, except the changes in the criteria below. Only import paths, style
+        sources and the location of shared values shall change. (Check: diff
+        review.)"
+      - "The style object that `PluginCardSlot.tsx` gives today to the slot
+        buttons, as `buttonStyle` to `PluginActionButton` and as the style of the
+        `SlotRow` page target button, shall move into `CardSlotButtons.tsx` with
+        the same values, as a `stylex.create` key that only `SlotActionButton`
+        applies. `PluginCardSlot.tsx` shall no longer declare it. (Check: diff
+        review.)"
+      - "`SlotActionButton` shall be a `forwardRef` component that renders one
+        native `<button>`, spreads every native button prop it gets, takes no
+        style prop, and applies its own quiet key and then the moved slot key, so
+        the computed classes are the same as today. (Check: diff review; `pnpm run
+        typecheck`; Test:
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx`.)"
+      - "The page target button in `SlotRow` shall render `SlotActionButton` with
+        the same `key`, `type`, `title`, `onClick` and children as the native
+        `<button>` it replaces, and `SlotRow` shall hold no native `<button>`
+        element. (Check: diff review; Test:
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx`.)"
+      - "Where the moved components use a value declared in `PluginCardSlot.tsx`,
+        such as `firstBadge`, a style object or a constant, the task shall move
+        that value into `CardSlotButtons.tsx`, and `PluginCardSlot.tsx` shall
+        import it from there. `PluginCardSlot.tsx` shall re-export `firstBadge` so
+        its other importers keep working. (Check: diff review; `pnpm run
+        typecheck`.)"
+      - "The quiet style key of `SlotActionButton` in `CardSlotButtons.tsx` shall
+        hold the same padding, font, colour, `:hover` value map and
+        `:focus-visible` ring values, the ring from the `--focus-ring-*` tokens,
+        that `controlStyles.quiet` and `controlStyles.focusRing` in
+        `src/renderer/components/controlStyles.ts` resolve to before this task.
+        (Check: diff review against `controlStyles.ts`.)"
+      - "`CardSlotButtons.tsx` shall not import from
+        `src/renderer/components/controlStyles.ts` and shall hold no reference to
+        `controlStyles`. Each style that the moved `JobRow`, `MoreItems` and
+        `SlotRow` code took from `controlStyles` shall be a key in the file's own
+        `stylex.create` object with the same values. (Check: diff review.)"
+      - "Where `PluginActionButton` in
+        `src/renderer/plugins/PluginActionButton.tsx` gets the new optional prop
+        `inCardSlot` set to `true`, its page target button, its run target button
+        and its Open control shall render `SlotActionButton` with the same `type`,
+        `title`, `aria-label`, `data-variant`, `disabled`, `onClick` and children
+        as today. Without `inCardSlot`, `PluginActionButton` shall render as it
+        does today. (Test:
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx`;
+        `test/unit/pluginActions.test.tsx`.)"
+      - "`SlotContent` in `PluginCardSlot.tsx` shall pass `inCardSlot` to
+        `PluginActionButton` and shall pass no `buttonStyle` to it. (Check: diff
+        review.)"
+      - "If `src/renderer/plugins/PluginCardSlot.tsx` or
+        `src/renderer/plugins/PluginActionButton.tsx` throws when it loads, then
+        an import of `src/renderer/components/repoCard/CardSlotButtons.tsx` shall
+        still succeed and export `SlotRow`, `JobRow`, `MoreItems` and
+        `SlotActionButton`. (Test: new
+        `src/renderer/components/repoCard/cardSlotButtons.test.tsx`, which uses
+        `vi.mock` factories that throw for `../../plugins/PluginCardSlot` and
+        `../../plugins/PluginActionButton`, then imports `./CardSlotButtons`.)"
+      - "The card slot shall render the same text, the same controls, the same
+        classes on each slot button and the same one badge row height as before
+        the move. (Test:
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx` and
+        `src/renderer/components/repoCard/RepoCard.test.tsx`, run by `pnpm
+        test`.)"
+      - "When `pnpm run test:e2e` runs, `e2e/visual.spec.ts` shall pass with no
+        change to `e2e/visual.spec.ts-snapshots/`. (Check: `pnpm run test:e2e`;
+        the diff has no baseline change.)"
+    outOfScope:
+      - The task shall not change the look or the behaviour of any slot control.
+        The `JobRow` and `MoreItems` buttons move onto `Button` in RD-233.
+      - "The task shall not change `src/renderer/components/controlStyles.ts`. Its
+        move onto the layout tokens: RD-233."
+      - The task shall not move `PluginCardSlot`, `SlotContent`, `useCardSlot`,
+        `useJobsState` or `applicablePlugins` out of
+        `src/renderer/plugins/PluginCardSlot.tsx`.
+      - "The task shall not remove `buttonStyle` from `PluginActionButton` or move
+        any action onto `Button`. Those: RD-236 and RD-233."
+      - "The task shall not change spacing values. Card slot spacing: RD-233 for
+        `CardSlotButtons.tsx` and RD-238 for the slot container in
+        `PluginCardSlot.tsx`."
+      - "The task shall not add the allowlist or the check that refuses
+        `controlStyles` in `CardSlotButtons.tsx`. Those: RD-232."
+      - The task shall not add a general import-cycle lint rule. The one-file
+        check is `cardSlotButtons.test.tsx`.
+    risk: low
+    estimate: M
+  - id: RD-231
+    status: todo
+    title: Add the shared StyleX Button pattern with primary, secondary and quiet
+      variants in two sizes
+    description: Create `src/renderer/components/patterns/Button.tsx`, which exports
+      `Button` and `ButtonProps` with one `stylex.create` object. `Button`
+      forwards its ref and passes every native prop to the `<button>`, including
+      `aria-*` and `data-*` attributes and event handlers, so a Radix trigger can
+      render it through `asChild`. The default size copies today's page, dialog
+      and toolbar button values. The small size copies today's worktree-row and
+      Settings-row button values.
+    requirementIds:
+      - R-205
+    adrRefs:
+      - ADR-0076
+      - ADR-0074
+      - ADR-0071
+      - ADR-0017
+      - ADR-0027
+      - ADR-0034
+    dependsOn: []
+    acceptanceCriteria:
+      - "`src/renderer/components/patterns/Button.tsx` shall export `ButtonProps`
+        as the native button props plus `variant: 'primary' | 'secondary' |
+        'quiet'` and optional `size?: 'default' | 'small'`, and `Button` as a
+        `forwardRef` component with a ref to `HTMLButtonElement`. (Check: `pnpm
+        run typecheck`.)"
+      - "If a caller passes a `variant` or `size` value outside those unions, or
+        leaves out `variant`, then `pnpm run typecheck` shall fail. (Test: `//
+        @ts-expect-error` lines in new `test/unit/button.test.tsx`.)"
+      - 'When `Button` renders with no `type`, the native `<button>` shall have
+        `type="button"`. When it renders with `type="submit"`, the `<button>`
+        shall have `type="submit"`. (Test: `test/unit/button.test.tsx`.)'
+      - "When `Button` renders with a ref, the ref shall point to the rendered
+        `HTMLButtonElement`. (Test: `test/unit/button.test.tsx`.)"
+      - "When `Button` renders with `aria-label`, `data-state` and `onKeyDown`,
+        the `<button>` shall carry the same `aria-label` and `data-state`, and a
+        key press on it shall call `onKeyDown` once. (Test:
+        `test/unit/button.test.tsx`.)"
+      - "When `Button` renders with `disabled` and `onClick`, the `<button>` shall
+        be disabled. A click on an enabled `Button` shall call `onClick` once.
+        (Test: `test/unit/button.test.tsx`.)"
+      - "If the caller passes no `tabIndex`, then the rendered `<button>` shall
+        have no `tabIndex` attribute, and `Button.tsx` shall add no key handler of
+        its own. (Test: `test/unit/button.test.tsx`.)"
+      - "For each of the three variants, the rendered class set shall include the
+        `controlStyles.focusRing` classes and a `:hover` colour class that reads a
+        `--color-*-hover` token. (Test: `test/unit/button.test.tsx`.)"
+      - "`src/renderer/styles/tokens.css` shall declare two component-size tokens,
+        `--size-button-padding-default` and `--size-button-padding-small`, holding
+        the padding values that `controlStyles.button` in
+        `src/renderer/components/controlStyles.ts` and the worktree-row button style
+        in `src/renderer/components/WorktreeRow.tsx` use today. The `default` size
+        shall use `--size-button-padding-default` with the height and font tokens
+        of `controlStyles.button`, and the `small` size shall use
+        `--size-button-padding-small` with the worktree-row button's height and
+        font tokens, so that no button's look changes. ADR-0070 clause 3 allows
+        component-size tokens in a pattern file. (Test: a Chromium layout test
+        comparing each size's computed padding, height and font with today's
+        buttons.)"
+      - "Every style value in `Button.tsx` shall be a `var()` of a token that
+        `src/renderer/styles/tokens.css` declares. (Check: `pnpm run lint:vars`.)"
+      - "When the e2e contrast check runs on each Button variant in both themes,
+        `e2e/fixtures/contrast.ts` shall report no failure. (Check: `pnpm run
+        test:e2e`.)"
+    outOfScope:
+      - "The task shall not change any existing button or any view, so no baseline
+        in `e2e/visual.spec.ts-snapshots/` changes. Moves: RD-233 to RD-238."
+      - The task shall not add an icon-only mode, because icon-only controls stay
+        on `IconButton` under ADR-0034 clause 5.
+      - The task shall not export extra variant or size type names beyond
+        `ButtonProps`.
+      - "The task shall not add lint rules. Rules: RD-232 and RD-239."
+      - "The task shall not add tokens to `src/renderer/styles/tokens.css`.
+        Document heading weight tokens: RD-235."
+      - The task shall not write or edit ADR files, because the amendment step
+        records ADR-0076 and its relations.
+    risk: low
+    estimate: S
+  - id: RD-232
+    status: todo
+    title: Add the spacing, heading, button and card-slot checks to
+      check-renderer-boundaries.mts, with the allowlist and unit tests
+    description: Add `checkRendererSource`, `checkRendererAllowlist`,
+      `RendererViolation`, `RendererStyleAllowlist` and `RENDERER_STYLE_ALLOWLIST`
+      to `scripts/check-renderer-boundaries.mts`. The checks read syntax nodes
+      from the TypeScript compiler API only, in every `.ts` and `.tsx` file under
+      `src/renderer`, test files included, and a `<button>` with `aria-expanded`
+      or `aria-pressed` passes as a toggle. The allowlist holds only the ADR-0068
+      `RowButton` and the ADR-0062 clause 4 `SlotActionButton` that RD-230 adds.
+      During the migration, spacing, heading and button violations print as
+      warnings, and only `stale-allowlist` and `card-slot-control-styles`
+      violations fail; RD-239 makes the warnings fail.
+    requirementIds:
+      - R-207
+      - R-208
+      - R-209
+    adrRefs:
+      - ADR-0077
+      - ADR-0075
+      - ADR-0076
+      - ADR-0068
+      - ADR-0062
+      - ADR-0070
+    dependsOn:
+      - RD-230
+    acceptanceCriteria:
+      - "`scripts/check-renderer-boundaries.mts` shall export
+        `checkRendererSource(filePath: string, sourceText: string, allowlist?:
+        RendererStyleAllowlist)` that returns `RendererViolation[]`, where
+        `RendererViolation` is `{ rule: 'spacing' | 'heading' | 'button' |
+        'stale-allowlist' | 'card-slot-control-styles'; file: string; line:
+        number; message: string }`. `checkRendererSource` shall read no file and
+        start no process. (Check: `pnpm run typecheck`; diff review.)"
+      - "`RendererStyleAllowlist` shall be `{ folders: string[]; components:
+        Array<{ file: string; component: string }> }`. `RENDERER_STYLE_ALLOWLIST`
+        shall hold `folders: ['src/renderer/styles/',
+        'src/renderer/components/patterns/']` and exactly two `components`
+        entries: `src/renderer/plugins/List.tsx` `RowButton` and
+        `src/renderer/components/repoCard/CardSlotButtons.tsx` `SlotActionButton`.
+        (Test: new `test/unit/rendererBoundaries.test.ts` asserts these exact
+        contents.)"
+      - "When a `stylex.create` argument in a `.ts` or `.tsx` file outside the two
+        `folders` entries sets `gap`, `rowGap`, `columnGap`, a `padding*` key or a
+        `margin*` key to a value other than `var(--space-section)`,
+        `var(--space-group)`, `var(--space-item)`, `var(--space-panel)`, `0`,
+        `'0'` or a `var()` of a component-size token that
+        `src/renderer/styles/tokens.css` declares, `checkRendererSource` shall
+        return a `spacing` violation. The check shall also read each value in a
+        pseudo-class value map. (Test: `test/unit/rendererBoundaries.test.ts` with
+        samples `gap: '12px'`, `padding: 'var(--space-5)'` and `margin:
+        'calc(var(--space-8) * 2)'`.)"
+      - "Where a `components` entry names a file and component, the spacing check
+        shall skip a `stylex.create` key that only that component applies in that
+        file, and shall report a key that another component in the file also
+        applies. (Test: `test/unit/rendererBoundaries.test.ts`.)"
+      - 'When a file applies a style through `stylex.props` to an `h1` to `h6`
+        element or to an element with `role="heading"`, and that style sets
+        `fontSize` or `fontWeight` to a value outside the ramp pairs of ADR-0075
+        clause 5, `checkRendererSource` shall return a `heading` violation. (Test:
+        `test/unit/rendererBoundaries.test.ts`.)'
+      - "Where the file is `src/renderer/plugins/DocumentView.tsx`, the heading
+        check shall also accept `var(--font-size-doc-h1)` to
+        `var(--font-size-doc-h4)` and `var(--font-weight-doc-h1)` to
+        `var(--font-weight-doc-h4)`. In any other file, either token family shall
+        return a `heading` violation. (Test:
+        `test/unit/rendererBoundaries.test.ts` with the same sample under both
+        file paths.)"
+      - "If a heading element's `stylex.props` argument does not resolve to a
+        `stylex.create` key in the same file, then `checkRendererSource` shall
+        return a `heading` violation. (Test:
+        `test/unit/rendererBoundaries.test.ts`.)"
+      - "When a JSX `<button>` outside the two `folders` entries has a child that
+        is non-whitespace JSX text, or an expression container that holds a
+        non-whitespace string literal, a template literal, or a conditional or
+        logical expression with such a branch, `checkRendererSource` shall return
+        a `button` violation. A whitespace-only child such as `{' '}` shall not
+        return one. (Test: `test/unit/rendererBoundaries.test.ts`.)"
+      - "If a `<button>` with a text child has an `aria-expanded` or an
+        `aria-pressed` JSX attribute, then `checkRendererSource` shall return no
+        `button` violation for it, with no allowlist entry. (Test:
+        `test/unit/rendererBoundaries.test.ts` with one sample for each
+        attribute.)"
+      - "When a `DropdownMenu.Trigger`, `AlertDialog.Trigger` or
+        `AlertDialog.Cancel` has a text child and no `asChild` attribute,
+        `checkRendererSource` shall return a `button` violation. With `asChild`
+        and a `Button` child, it shall return none. (Test:
+        `test/unit/rendererBoundaries.test.ts`.)"
+      - "Where a `components` entry names a file and component,
+        `checkRendererSource` shall skip only `<button>` elements inside that
+        component's declaration in that file. A `<button>` in another component of
+        the same file, or in an unlisted file that holds a component with the same
+        name, shall still be reported. (Test:
+        `test/unit/rendererBoundaries.test.ts` with a sample `CardSlotButtons.tsx`
+        source that holds `SlotActionButton` and a `JobRow` text button.)"
+      - "When the file is `src/renderer/components/repoCard/CardSlotButtons.tsx`
+        and its source imports `controlStyles` or holds a property access `quiet`
+        on `controlStyles`, `checkRendererSource` shall return a
+        `card-slot-control-styles` violation. The same source under another file
+        path shall return none. (Test: `test/unit/rendererBoundaries.test.ts`.)"
+      - "If a violating line carries an `eslint-disable`, `@ts-ignore` or
+        `lint-renderer-ignore` comment, then `checkRendererSource` shall still
+        report it. (Test: `test/unit/rendererBoundaries.test.ts`.)"
+      - "If the text `gap: '12px'`, `<button>Save</button>` or
+        `controlStyles.quiet` appears only in a comment or a plain string literal,
+        then `checkRendererSource` shall report nothing. (Test:
+        `test/unit/rendererBoundaries.test.ts`.)"
+      - "For each of the spacing, heading and button rules,
+        `test/unit/rendererBoundaries.test.ts` shall hold one sample that returns
+        the violation and one compliant sample that returns none. (Test:
+        `test/unit/rendererBoundaries.test.ts`.)"
+      - "If an allowlist entry's file does not exist, or that file does not
+        declare the entry's component name, then
+        `checkRendererAllowlist(allowlist, readFile)` shall return a
+        `stale-allowlist` violation that names the entry, and that entry shall
+        exempt nothing in `checkRendererSource`. (Test:
+        `test/unit/rendererBoundaries.test.ts` with an in-memory `readFile` stub,
+        including an entry that names `src/renderer/plugins/PluginCardSlot.tsx`
+        `SlotRow`.)"
+      - "When `pnpm run lint:renderer` runs, it shall print each `spacing`,
+        `heading` and `button` violation as one line that starts with `warning`
+        and gives the file and line. These warnings alone shall not make it exit
+        non-zero. (Check: `pnpm run lint:renderer`.)"
+      - "If the tree gives a `stale-allowlist` or `card-slot-control-styles`
+        violation during `pnpm run lint:renderer`, then the script shall exit
+        non-zero and print the file, line and rule. (Check: `pnpm run
+        lint:renderer`.)"
+      - "When a file under `src/renderer` matches the script's existing
+        `TEST_FILE` pattern, such as
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx`, the
+        spacing, heading, button and card-slot checks shall still check it and
+        report its violations, while the existing rules keep their `TEST_FILE`
+        skip. (Test: `test/unit/rendererBoundaries.test.ts` with a violating
+        sample under a `.test.tsx` path.)"
+      - "The existing tests in `test/renderer-boundaries.test.ts` shall keep
+        passing. (Test: `pnpm test`.)"
+      - "The unit tests shall feed only in-memory strings or small fixture files
+        under `test/unit/helpers/` to the checker. They shall spawn no process and
+        walk no real source tree. (Check: diff review of
+        `test/unit/rendererBoundaries.test.ts`.)"
+    outOfScope:
+      - "The task shall not make spacing, heading or button violations fail `pnpm
+        run lint:renderer`, because unmigrated folders would break `pnpm test`.
+        Failure: RD-239."
+      - "The task shall not change any file under `src/renderer`, test files
+        included. Slot control move and `SlotActionButton` style: RD-230.
+        Migration, including the `JobRow` and `MoreItems` buttons and the test
+        files: RD-233 to RD-238."
+      - The task shall not exempt test files through the `TEST_FILE` pattern or
+        any other glob, because ADR-0077 clauses 2, 8 and 9 allow no such
+        exemption.
+      - The task shall not resolve an identifier or a property access that holds a
+        button label, so `<button>{label}</button>` is not reported.
+      - The task shall not add allowlist entries for toggles, job rows, the +N
+        control, R-189 page actions or document headings. Toggles pass by
+        attribute, job rows and +N move onto `Button` in RD-233, page actions move
+        onto `Button` in RD-236, and the heading check accepts the doc tokens in
+        `DocumentView.tsx`.
+      - The task shall not add a stylelint rule or read `.css` files with the new
+        checks, because ADR-0077 clause 1 keeps them in lint:renderer.
+        `noteContent.css` is judged by review in RD-235.
+      - The task shall not write or edit ADR files, because the amendment step
+        records ADR-0075, ADR-0076, ADR-0077 and their relations.
+    risk: medium
+    estimate: M
+  - id: RD-233
+    status: todo
+    title: Move the repo card, card slot controls, worktree rows, list toolbar and
+      shared control styles onto layout tokens and Button
+    description: Change the spacing and heading values in every file in
+      `src/renderer/components/repoCard/`, test files included, and in the
+      list-view files this task names in `src/renderer/components/` to layout
+      tokens and the heading ramp. `controlStyles.ts` moves onto the tokens like
+      any other file, because `SlotActionButton` no longer borrows from it
+      (ADR-0075 clause 13). Move the action text buttons onto `Button`, including
+      the card's Update button, the slot's job row and +N buttons, and the Radix
+      alert parts through `asChild`. Toggles with `aria-pressed` or
+      `aria-expanded` and `SlotActionButton` keep their current look.
+    requirementIds:
+      - R-203
+      - R-204
+      - R-206
+      - R-210
+    adrRefs:
+      - ADR-0075
+      - ADR-0076
+      - ADR-0074
+      - ADR-0073
+      - ADR-0034
+      - ADR-0062
+    dependsOn:
+      - RD-231
+      - RD-232
+      - RD-230
+    acceptanceCriteria:
+      - "When `pnpm run lint:renderer` runs, it shall print no `spacing`,
+        `heading` or `button` warning for any non-test file under
+        `src/renderer/components/repoCard/`, or for `controlStyles.ts`,
+        `dialogStyles.ts`, `badgeStyles.ts`, `rowLayout.ts`, `worktreeGrid.ts`,
+        `WorktreeRow.tsx`, `WorktreeSection.tsx`, `RepoDetails.tsx`,
+        `RepoList.tsx`, `ListToolbar.tsx`, `TypeFilter.tsx`, `SelectionBar.tsx`,
+        `RefreshButton.tsx`, `UpdateButton.tsx` and `OpenActions.tsx` in
+        `src/renderer/components/`. (Check: `pnpm run lint:renderer`.)"
+      - "When `pnpm run lint:renderer` runs, it shall print no `spacing`,
+        `heading` or `button` warning for a test file under
+        `src/renderer/components/repoCard/`, such as `pluginSlot.layout.test.tsx`
+        and `refresh.test.tsx`. (Check: `pnpm run lint:renderer`.)"
+      - "Each `gap`, `padding*` and `margin*` value in
+        `src/renderer/components/controlStyles.ts` shall be a layout-token
+        `var()`, `0` or a component-size token `var()`, with no exception kept for
+        the card slot. (Check: `pnpm run lint:renderer`; diff review.)"
+      - "Where an old raw spacing value has no equal layout token, the new value
+        shall be the layout token nearest to it in pixels. (Check: diff review.)"
+      - "The diff shall change no colour, size, font or layout value in these
+        files other than a spacing snap or a move onto `Button`. (Check: diff
+        review.)"
+      - "When the list view shows more than one formerly primary-styled button,
+        only the view's main action shall render `variant=\"primary\"`, and the
+        others shall render `variant=\"secondary\"`. (Check: diff review.)"
+      - 'A text action repeated on each worktree row in `WorktreeRow.tsx` shall
+        render as `variant="quiet"` with `size="small"`. (Check: diff review.)'
+      - "The `AlertDialog.Trigger` and `AlertDialog.Cancel` in `UpdateButton.tsx`
+        shall set `asChild` and have a `Button` as their only child, and when the
+        alert opens, focus shall go to Cancel. (Test:
+        `src/renderer/components/UpdateButton.test.tsx`.)"
+      - "The Select toggle in `ListToolbar.tsx`, the section toggle in
+        `WorktreeSection.tsx` and the toggles in `TypeFilter.tsx` shall stay
+        native `<button>` elements with their current style classes and their
+        `aria-pressed` or `aria-expanded` attribute. (Check: diff review; Test:
+        `src/renderer/components/TypeFilter.test.tsx`.)"
+      - "The diff shall not change the `SlotActionButton` style keys in
+        `src/renderer/components/repoCard/CardSlotButtons.tsx`, and
+        `CardSlotButtons.tsx` shall still import nothing from `controlStyles.ts`.
+        (Check: diff review; `pnpm run lint:renderer`.)"
+      - 'Every text button in `JobRow` and `MoreItems` in
+        `src/renderer/components/repoCard/CardSlotButtons.tsx`, and every text
+        button in `SlotRow` that does not render through `SlotActionButton`, shall
+        render `Button` with `variant="quiet"` and `size="small"`. The
+        `Dialog.Close` child inside the `MoreItems` dialog shall be a `Button`
+        with `variant="secondary"`. (Check: `pnpm run lint:renderer`; diff
+        review.)'
+      - "The task shall remove each style key in `CardSlotButtons.tsx` that no
+        element applies after the move onto `Button`. (Check: diff review.)"
+      - "While the repo.card slot shows a waiting, failed or running job row or
+        the +N control, the slot shall stay one badge row high. (Test:
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx`.)"
+      - "When a user clicks a job row button or the +N control, the same handler
+        as before this task shall run once. (Test:
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx`.)"
+      - "`RefreshButton.tsx` shall keep its fixed `--size-refresh-width` width and
+        its busy state. (Test:
+        `src/renderer/components/repoCard/refresh.test.tsx`, run by `pnpm test`.)"
+      - "The existing layout tests in `src/renderer/components/` and
+        `src/renderer/components/repoCard/` shall pass. (Test: `pnpm test`.)"
+      - "The task shall change a baseline under `e2e/visual.spec.ts-snapshots/`
+        only for a view that shows a changed component, and shall record it only
+        with `pnpm run test:e2e:update-visual`. The look of a card slot badge
+        button shall not change in any baseline. (Check: diff review.)"
+      - "When `pnpm run test:e2e` runs, `e2e/visual.spec.ts` and the
+        `e2e/fixtures/contrast.ts` check shall pass in both themes. (Check: `pnpm
+        run test:e2e`.)"
+    outOfScope:
+      - The task shall not change `SlotActionButton` or its style keys, because
+        ADR-0076 clause 16 keeps today's values and the allowlist exempts it.
+      - "The task shall not add or remove `RENDERER_STYLE_ALLOWLIST` entries. The
+        allowlist: RD-232."
+      - "The task shall not change `src/renderer/plugins/PluginCardSlot.tsx`. Its
+        spacing: RD-238."
+      - "The task shall not migrate the dialogs, editors, other files or other
+        test files in `src/renderer/components/`. Those: RD-234."
+      - The task shall not change `IconButton` controls, because they are not text
+        buttons under ADR-0076 clause 12.
+      - "The task shall not make the lint warnings fail. Failure: RD-239."
+    risk: low
+    estimate: M
+  - id: RD-234
+    status: todo
+    title: Move the dialogs, editors and remaining components onto layout tokens and
+      Button
+    description: Change spacing and heading values to layout tokens and the ramp in
+      every file in `src/renderer/components/` that RD-233 does not name, test
+      files and `__tests__/` and `skeletons/` included, except `patterns/` and
+      `icons/`. Move their action text buttons onto `Button`, with one primary per
+      dialog or view. A Radix trigger with a text label renders `Button` through
+      `asChild`. Toggles with `aria-expanded` keep their current look.
+    requirementIds:
+      - R-203
+      - R-204
+      - R-206
+      - R-210
+    adrRefs:
+      - ADR-0075
+      - ADR-0076
+      - ADR-0074
+      - ADR-0019
+      - ADR-0035
+      - ADR-0045
+    dependsOn:
+      - RD-231
+      - RD-232
+    acceptanceCriteria:
+      - "When `pnpm run lint:renderer` runs, it shall print no `spacing`,
+        `heading` or `button` warning for a non-test file in
+        `src/renderer/components/` or `src/renderer/components/skeletons/` that
+        RD-233 does not name. (Check: `pnpm run lint:renderer`.)"
+      - "When `pnpm run lint:renderer` runs, it shall print no `spacing`,
+        `heading` or `button` warning for a test file in
+        `src/renderer/components/`, `src/renderer/components/__tests__/` or
+        `src/renderer/components/skeletons/`, such as `UpdateButton.test.tsx` and
+        `dialogRunButton.layout.test.tsx`. (Check: `pnpm run lint:renderer`.)"
+      - "Where an old raw spacing value has no equal layout token, the new value
+        shall be the layout token nearest to it in pixels. (Check: diff review.)"
+      - "The diff shall change no colour, size, font or layout value other than a
+        spacing snap or a move onto `Button`. (Check: diff review.)"
+      - 'In `MoveToGroupDialog.tsx`, `LegendDialog.tsx`, `FetchHelpDialog.tsx` and
+        `GroupsEditor.tsx`, at most one `Button` in each dialog or view shall have
+        `variant="primary"`, and a per-group row action in `GroupsEditor.tsx`
+        shall render `variant="quiet"`. (Check: diff review.)'
+      - "Where a `Dialog.Close asChild` wraps a text button, its child shall be a
+        `Button`, and a click on it shall close the dialog. (Test:
+        `src/renderer/components/MoveToGroupDialog.test.tsx`,
+        `LegendDialog.test.tsx` and `FetchHelpDialog.test.tsx`, run by `pnpm
+        test`.)"
+      - "Where the `DropdownMenu.Trigger` in `GroupSectionMenu.tsx` has a text
+        label, it shall set `asChild` and have a `Button` as its only child. If it
+        is icon-only, it shall stay on `IconButton`. (Check: diff review; `pnpm
+        run lint:renderer`.)"
+      - "The toggles in `Disclosure.tsx` and `FolderErrors.tsx` shall stay native
+        `<button>` elements with their current style classes and their
+        `aria-expanded` attribute. (Test:
+        `src/renderer/components/Disclosure.test.tsx`, run by `pnpm test`.)"
+      - "`ThemePicker.tsx` shall keep every `--theme-preview-*` value it uses
+        today. (Test: `test/unit/themePicker.tokens.test.ts`.)"
+      - "The skeletons in `src/renderer/components/skeletons/` shall keep the size
+        of the content they reserve after the snap. (Test: the existing layout
+        tests in `src/renderer/components/skeletons/`, run by `pnpm test`.)"
+      - "The task shall change a baseline under `e2e/visual.spec.ts-snapshots/`
+        only for a view that shows a changed component, and shall record it only
+        with `pnpm run test:e2e:update-visual`. (Check: diff review.)"
+      - "When `pnpm run test:e2e` runs, `e2e/visual.spec.ts` and the
+        `e2e/fixtures/contrast.ts` check shall pass in both themes. (Check: `pnpm
+        run test:e2e`.)"
+    outOfScope:
+      - The task shall not change the files RD-233 names, the files under
+        `src/renderer/components/repoCard/`, `src/renderer/components/patterns/`
+        or `src/renderer/components/icons/`.
+      - The task shall not change `Select.tsx` behaviour or its Radix Select
+        structure under ADR-0045. Only its spacing values change.
+      - The task shall not change the `Disclosure.tsx` expand timing or its
+        `aria-controls` region.
+      - "The task shall not make the lint warnings fail. Failure: RD-239."
+    risk: low
+    estimate: M
+  - id: RD-235
+    status: todo
+    title: Move the notes folder and noteContent.css onto tokens, and give Markdown
+      headings the document heading weight tokens
+    description: Change spacing and heading values to layout tokens and the ramp in
+      every `.ts` and `.tsx` file in `src/renderer/notes/`, test files included,
+      and move the note dialog action buttons onto `Button`. Apply the same token
+      rule by hand to `src/renderer/notes/noteContent.css`, because the new checks
+      read only TSX. Add `--font-weight-doc-h1` to `--font-weight-doc-h4` to
+      `src/renderer/styles/tokens.css`, and make `DocumentView.tsx` take every
+      Markdown heading size and weight from the document heading tokens.
+    requirementIds:
+      - R-203
+      - R-204
+      - R-206
+      - R-210
+    adrRefs:
+      - ADR-0075
+      - ADR-0076
+      - ADR-0074
+      - ADR-0070
+      - ADR-0018
+    dependsOn:
+      - RD-231
+      - RD-232
+    acceptanceCriteria:
+      - "`src/renderer/styles/tokens.css` shall declare `--font-weight-doc-h1`,
+        `--font-weight-doc-h2`, `--font-weight-doc-h3` and `--font-weight-doc-h4`
+        beside the `--font-size-doc-h*` tokens. Each value shall be
+        `var(--font-weight-regular)`, `var(--font-weight-medium)` or
+        `var(--font-weight-semibold)`, and no `--font-weight-doc-h5` or
+        `--font-weight-doc-h6` shall exist. (Test:
+        `test/unit/tokens.layout.test.ts`.)"
+      - "Each `--font-weight-doc-h*` token shall keep the weight that
+        `DocumentView.tsx` gives that heading level today. (Check: diff review
+        against the old `fontWeight` in `DocumentView.tsx`.)"
+      - "In `src/renderer/plugins/DocumentView.tsx`, Markdown H1 to H4 shall take
+        `fontSize` from `var(--font-size-doc-h1)` to `var(--font-size-doc-h4)` and
+        `fontWeight` from `var(--font-weight-doc-h1)` to
+        `var(--font-weight-doc-h4)`, and H5 and H6 shall take
+        `var(--font-size-doc-h4)` and `var(--font-weight-doc-h4)`. The ADR-0070
+        clause 7 level shift shall stay. (Test:
+        `test/unit/documentBlock.test.tsx`.)"
+      - "`DocumentView.tsx` shall set no other `fontSize` or `fontWeight` on a
+        heading element, and `pnpm run lint:renderer` shall print no `heading`
+        warning for it. (Check: `pnpm run lint:renderer`; Test:
+        `test/unit/documentBlock.test.tsx`.)"
+      - "When `pnpm run lint:renderer` runs, it shall print no `spacing`,
+        `heading` or `button` warning for any non-test file in
+        `src/renderer/notes/`. (Check: `pnpm run lint:renderer`.)"
+      - "When `pnpm run lint:renderer` runs, it shall print no `spacing`,
+        `heading` or `button` warning for a test file in `src/renderer/notes/`,
+        such as `NoteEditor.test.tsx` and `NoteView.test.tsx`. (Check: `pnpm run
+        lint:renderer`.)"
+      - "Each `gap`, `padding*` and `margin*` declaration in
+        `src/renderer/notes/noteContent.css` shall use `var(--space-section)`,
+        `var(--space-group)`, `var(--space-item)`, `var(--space-panel)`, `0` or a
+        component-size token. (Check: diff review of `noteContent.css`.)"
+      - "Each heading rule in `src/renderer/notes/noteContent.css` shall take
+        `font-size` and `font-weight` from one ramp pair of ADR-0075 clause 5.
+        (Check: diff review of `noteContent.css`.)"
+      - "Where an old raw spacing value has no equal layout token, the new value
+        shall be the layout token nearest to it in pixels. (Check: diff review.)"
+      - '`NoteDialog.tsx` shall show at most one `variant="primary"` Button, and
+        its `Dialog.Close asChild` child shall be a `Button`. (Check: diff
+        review.)'
+      - "The toolbar toggles in `NoteEditor.tsx`, including Link, shall stay
+        native `<button>` elements with their current style classes, their
+        `aria-pressed` attribute and their `onMouseDown` handler. (Test:
+        `src/renderer/notes/NoteEditor.test.tsx`.)"
+      - "When `pnpm run lint:styles` and `pnpm run lint:vars` run, they shall
+        pass. (Check: `pnpm test`.)"
+      - "The existing tests `NoteEditor.test.tsx`, `NoteView.test.tsx` and
+        `roundTrip.test.ts` in `src/renderer/notes/` and
+        `test/unit/documentView.test.tsx` shall pass. (Test: `pnpm test`.)"
+      - "The task shall change a baseline under `e2e/visual.spec.ts-snapshots/`
+        only for a view that shows a note or a document, and shall record it only
+        with `pnpm run test:e2e:update-visual`. (Check: diff review.)"
+      - "When `pnpm run test:e2e` runs, `e2e/visual.spec.ts` and the
+        `e2e/fixtures/contrast.ts` check shall pass in both themes. (Check: `pnpm
+        run test:e2e`.)"
+    outOfScope:
+      - "The task shall not change spacing, code blocks, tables or Mermaid in
+        `DocumentView.tsx`. Its spacing: RD-238."
+      - The task shall not remove or rename `noteContent.css`, because ADR-0074
+        clause 2 keeps it.
+      - The task shall not change the Markdown storage or the editor extensions in
+        `src/renderer/notes/extensions.ts`.
+      - The task shall not add a CSS lint rule for the token rule, because
+        ADR-0075 clause 12 leaves it to review.
+      - "The task shall not make the lint warnings fail. Failure: RD-239."
+    risk: low
+    estimate: M
+  - id: RD-236
+    status: todo
+    title: Move the plugin action buttons, job blocks and job pages onto layout
+      tokens, the heading ramp and Button
+    description: Make `PluginActionButton` render `Button` with a required `variant`
+      for every action where `inCardSlot` is not true, in place of its
+      `buttonStyle` prop. Page actions then show the first action as primary and
+      later ones as secondary (ADR-0076 clause 10). Change spacing and heading
+      values to layout tokens and the ramp in the plugin action and job files this
+      task names, and move their action text buttons onto `Button`. The card-slot
+      path, `inCardSlot` to `SlotActionButton` from RD-230, stays as it is, and
+      the task adds no `slotStyle` prop.
+    requirementIds:
+      - R-203
+      - R-204
+      - R-206
+      - R-210
+    adrRefs:
+      - ADR-0075
+      - ADR-0076
+      - ADR-0058
+      - ADR-0062
+      - ADR-0049
+    dependsOn:
+      - RD-231
+      - RD-232
+      - RD-230
+    acceptanceCriteria:
+      - "The props of `PluginActionButton` in
+        `src/renderer/plugins/PluginActionButton.tsx` shall hold no `buttonStyle`,
+        no `slotStyle` and no other card-slot style prop. The only card-slot prop
+        shall be the optional boolean `inCardSlot`, and `variant:
+        ButtonProps['variant']` shall be required whenever `inCardSlot` is not
+        `true`, with optional `size?: ButtonProps['size']`. (Check: `pnpm run
+        typecheck`; Test: `// @ts-expect-error` lines in
+        `test/unit/pluginPage.test.tsx` for a missing `variant` without
+        `inCardSlot` and for a `slotStyle` prop.)"
+      - "While `inCardSlot` is not `true`, the page target button, run target
+        button and Open control of `PluginActionButton` shall render `Button` with
+        the given `variant` and `size`, and shall pass `title`, `aria-label`,
+        `data-variant`, `disabled` and `onClick` as they are today. (Test:
+        `test/unit/pluginPage.test.tsx`; `test/unit/pluginActions.test.tsx`.)"
+      - "While `inCardSlot` is `true`, `PluginActionButton` shall render
+        `SlotActionButton` with the same classes as before this task. (Test:
+        `src/renderer/components/repoCard/RepoCard.test.tsx`;
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx`.)"
+      - 'When a page status has actions, `PluginActionRow` shall render the first
+        action as a `Button` with `variant="primary"` and every later action with
+        `variant="secondary"`. (Test: `test/unit/pluginPage.test.tsx`.)'
+      - "`ACTION_BUTTON_STYLES` shall be removed from
+        `src/renderer/plugins/PluginActionRow.tsx`, and its importers
+        `JobListPage.tsx` and
+        `src/renderer/components/dialogRunButton.layout.test.tsx` shall pass
+        `variant` in its place. (Check: `pnpm run typecheck`.)"
+      - 'The `PluginActionButton` call in `src/renderer/views/JobsView.tsx` shall
+        pass `variant="secondary"` in place of
+        `buttonStyle={controlStyles.button}`, and the task shall change nothing
+        else in that file. (Check: diff review.)'
+      - "When `pnpm run lint:renderer` runs, it shall print no `spacing`,
+        `heading` or `button` warning for `PluginActionButton.tsx`,
+        `PluginActionRow.tsx`, `runTarget.tsx`, `DecisionBlock.tsx`,
+        `ProgressBlock.tsx`, `ThreadBlock.tsx`, `CancelControl.tsx`,
+        `JobHistory.tsx`, `JobListPage.tsx` or `JobThreadPage.tsx` in
+        `src/renderer/plugins/`. (Check: `pnpm run lint:renderer`.)"
+      - "Where an old raw spacing value has no equal layout token, the new value
+        shall be the layout token nearest to it in pixels. (Check: diff review.)"
+      - "The diff shall change no colour, size, font or layout value other than a
+        spacing snap or a move onto `Button`. (Check: diff review.)"
+      - '`DecisionBlock.tsx` shall render only its main option as
+        `variant="primary"`, and the action dialog in `runTarget.tsx` shall render
+        only its Run button as `variant="primary"`. (Test:
+        `test/unit/decisionBlock.test.tsx`; diff review.)'
+      - "The `Dialog.Close asChild` child in `runTarget.tsx` shall be a `Button`,
+        and a click on it shall close the dialog. (Test:
+        `src/renderer/components/dialogRunButton.layout.test.tsx`.)"
+      - "The `ProgressBlock.tsx` log box shall keep its fixed height. (Test:
+        `test/unit/progressBlock.test.tsx`; `e2e/pluginJobs.spec.ts`, run by `pnpm
+        run test:e2e`.)"
+      - "The existing tests `src/renderer/plugins/decisionBlock.layout.test.tsx`,
+        `test/unit/jobPages.test.tsx` and `test/unit/threadBlock.test.tsx` shall
+        pass. (Test: `pnpm test`.)"
+      - "The task shall change a baseline under `e2e/visual.spec.ts-snapshots/`
+        only for a changed view, and shall record it only with `pnpm run
+        test:e2e:update-visual`. (Check: diff review.)"
+      - "When `pnpm run test:e2e` runs, `e2e/visual.spec.ts` and the
+        `e2e/fixtures/contrast.ts` check shall pass in both themes. (Check: `pnpm
+        run test:e2e`.)"
+    outOfScope:
+      - "The task shall not change the card slot's look or
+        `src/renderer/components/repoCard/CardSlotButtons.tsx`. Its job row and +N
+        buttons: RD-233."
+      - "The task shall not change `src/renderer/plugins/PluginCardSlot.tsx`. Its
+        spacing: RD-238."
+      - The task shall not add a `slotStyle` prop or any other card-slot prop
+        beside `inCardSlot`, because ADR-0076 clause 17 allows only `inCardSlot`.
+      - The task shall not change one-shot answer or discard behaviour in
+        `DecisionBlock.tsx`, or the request flow in `runTarget.tsx`.
+      - "The task shall not restyle `src/renderer/views/JobsView.tsx` beyond its
+        `PluginActionButton` call. Its styles: RD-237."
+      - "The task shall not change the other files or the test files in
+        `src/renderer/plugins/`. Those: RD-238."
+      - "The task shall not make the lint warnings fail. Failure: RD-239."
+    risk: low
+    estimate: M
+  - id: RD-237
+    status: todo
+    title: Move App.tsx, views, Settings views and the other top-level renderer
+      folders onto layout tokens, the heading ramp and Button
+    description: Change spacing and heading values to layout tokens and the ramp in
+      `src/renderer/App.tsx`, the other root files of `src/renderer/`, every file
+      in `src/renderer/views/` and `src/renderer/views/settings/`, and the
+      `__tests__/`, `hooks/`, `repo/`, `selectors/`, `store/` and `theme/`
+      folders, test files included. Move their action text buttons onto `Button`,
+      with one primary per view and each plugin's Remove in Settings as quiet and
+      small. A Radix `AlertDialog.Cancel` or `AlertDialog.Trigger` with a text
+      label renders `Button` through `asChild`, and `Button` forwards the ref that
+      Radix needs for focus.
+    requirementIds:
+      - R-203
+      - R-204
+      - R-206
+      - R-210
+    adrRefs:
+      - ADR-0075
+      - ADR-0076
+      - ADR-0064
+      - ADR-0071
+      - ADR-0035
+    dependsOn:
+      - RD-231
+      - RD-232
+      - RD-236
+    acceptanceCriteria:
+      - "When `pnpm run lint:renderer` runs, it shall print no `spacing`,
+        `heading` or `button` warning for `src/renderer/App.tsx` or for a file in
+        `src/renderer/views/` or `src/renderer/views/settings/`, test files
+        included. (Check: `pnpm run lint:renderer`.)"
+      - "When `pnpm run lint:renderer` runs, it shall print no `spacing`,
+        `heading` or `button` warning for a root `.ts` or `.tsx` file of
+        `src/renderer/`, such as `App.test.tsx` and `glossary.ts`, or for a file
+        in `src/renderer/__tests__/`, `hooks/`, `repo/`, `selectors/`, `store/` or
+        `theme/`. (Check: `pnpm run lint:renderer`.)"
+      - "Where an old raw spacing value has no equal layout token, the new value
+        shall be the layout token nearest to it in pixels. (Check: diff review.)"
+      - "The diff shall change no colour, size, font or layout value other than a
+        spacing snap or a move onto `Button`. (Check: diff review.)"
+      - "Each plugin row's Remove action in
+        `src/renderer/views/settings/PluginsSection.tsx` or `PluginRow.tsx` shall
+        render `variant=\"quiet\"` with `size=\"small\"`. (Test:
+        `src/renderer/views/Settings.test.tsx`.)"
+      - '`Settings.tsx`, `OrphanedNotes.tsx`, `JobsView.tsx` and `RepoPage.tsx`
+        shall each show at most one `variant="primary"` Button. (Check: diff
+        review.)'
+      - 'The per-note reattach and delete actions in `OrphanedNotes.tsx` and the
+        per-row action in `src/renderer/views/JobRow.tsx` shall render
+        `variant="quiet"`. (Check: diff review.)'
+      - "In `OrphanedNotes.tsx`, each `Dialog.Close asChild` child shall be a
+        `Button`, and each `AlertDialog.Trigger` and `AlertDialog.Cancel` with a
+        text label shall set `asChild` with a `Button` as its only child. When the
+        alert opens, focus shall go to Cancel. (Test:
+        `src/renderer/views/OrphanedNotes.test.tsx`.)"
+      - "The existing tests `src/renderer/views/Settings.test.tsx`,
+        `OrphanedNotes.test.tsx`, `RepoPage.test.tsx` and
+        `src/renderer/App.test.tsx` shall pass. (Test: `pnpm test`.)"
+      - "The task shall change a baseline under `e2e/visual.spec.ts-snapshots/`
+        only for a changed view, and shall record it only with `pnpm run
+        test:e2e:update-visual`. (Check: diff review.)"
+      - "When `pnpm run test:e2e` runs, `e2e/visual.spec.ts` and the
+        `e2e/fixtures/contrast.ts` check shall pass in both themes. (Check: `pnpm
+        run test:e2e`.)"
+    outOfScope:
+      - The task shall not change `--theme-preview-*` token use in `Settings.tsx`,
+        because ADR-0035 fixes it.
+      - "The task shall not change the `PluginActionButton` call in
+        `JobsView.tsx`. That call: RD-236."
+      - "The task shall not change files in `src/renderer/components/`,
+        `src/renderer/notes/` or `src/renderer/plugins/`. Those: RD-233, RD-234,
+        RD-235, RD-236 and RD-238."
+      - The task shall not change `src/renderer/styles/` or
+        `src/renderer/assets/`, because `styles/` is an exempt folder and
+        `assets/` holds no TSX.
+      - "The task shall not make the lint warnings fail. Failure: RD-239."
+    risk: low
+    estimate: M
+  - id: RD-238
+    status: todo
+    title: Move the plugin primitives, pages and card slot container styles onto
+      layout tokens, the heading ramp and Button
+    description: Change spacing and heading values to layout tokens and the ramp in
+      every file in `src/renderer/plugins/` that RD-236 does not name, test files
+      included, and move their action text buttons onto `Button`. In
+      `PluginCardSlot.tsx` only the slot container spacing changes, because RD-230
+      already moved the slot button style into `CardSlotButtons.tsx` and
+      `SlotContent` passes `inCardSlot` (ADR-0076 clauses 9 and 17). `RowButton`
+      keeps its ADR-0068 look, and the list group fold toggle stays native because
+      it has `aria-expanded`. `DocumentView.tsx` keeps the heading tokens that
+      RD-235 gives it.
+    requirementIds:
+      - R-203
+      - R-204
+      - R-206
+      - R-210
+    adrRefs:
+      - ADR-0075
+      - ADR-0076
+      - ADR-0077
+      - ADR-0068
+      - ADR-0062
+      - ADR-0070
+      - ADR-0071
+      - ADR-0072
+    dependsOn:
+      - RD-231
+      - RD-232
+      - RD-233
+      - RD-235
+      - RD-236
+      - RD-230
+    acceptanceCriteria:
+      - "When `pnpm run lint:renderer` runs, it shall print no `spacing`,
+        `heading` or `button` warning for a file in `src/renderer/plugins/` that
+        RD-236 does not name, test files such as `decisionBlock.layout.test.tsx`
+        and `MermaidBlock.test.tsx` included. (Check: `pnpm run lint:renderer`.)"
+      - "`src/renderer/plugins/PluginCardSlot.tsx` shall create no slot button
+        style, and `SlotContent` shall keep passing `inCardSlot` to
+        `PluginActionButton` with no other card-slot prop. (Check: diff review;
+        `pnpm run typecheck`.)"
+      - "The diff shall change no padding, font or colour value that a repo.card
+        slot badge button shows, and no baseline under
+        `e2e/visual.spec.ts-snapshots/` shall show a changed card slot badge
+        button. (Test:
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx`; Check: diff
+        review.)"
+      - "`DocumentView.tsx` shall keep the `--font-size-doc-h*` and
+        `--font-weight-doc-h*` heading values that RD-235 sets. (Test:
+        `test/unit/documentBlock.test.tsx`.)"
+      - "Where an old raw spacing value has no equal layout token, the new value
+        shall be the layout token nearest to it in pixels. (Check: diff review.)"
+      - "The diff shall change no colour, size, font or layout value other than a
+        spacing snap or a move onto `Button`. (Check: diff review.)"
+      - "The `<button>` in `RowButton` in `List.tsx` shall keep its current style
+        classes. (Check: diff review.)"
+      - "The list group fold toggle in `List.tsx` shall stay a native `<button>`
+        with its current style classes and its `aria-expanded` attribute. (Test:
+        `test/unit/pluginList.test.tsx`, run by `pnpm test`.)"
+      - "The task shall add no entry to `RENDERER_STYLE_ALLOWLIST`. (Check: diff
+        of `scripts/check-renderer-boundaries.mts`.)"
+      - "The repo.card slot shall stay one badge row high. (Test:
+        `src/renderer/components/repoCard/pluginSlot.layout.test.tsx`.)"
+      - "The existing tests `test/unit/pluginPrimitives.test.tsx`,
+        `test/unit/dataTable.test.tsx`, `test/unit/mermaidBlock.test.tsx` and
+        `src/renderer/plugins/MermaidBlock.test.tsx` shall pass. (Test: `pnpm
+        test`.)"
+      - "The task shall change a baseline under `e2e/visual.spec.ts-snapshots/`
+        only for a changed view, and shall record it only with `pnpm run
+        test:e2e:update-visual`. (Check: diff review.)"
+      - "When `pnpm run test:e2e` runs, `e2e/visual.spec.ts` and the
+        `e2e/fixtures/contrast.ts` check shall pass in both themes. (Check: `pnpm
+        run test:e2e`.)"
+    outOfScope:
+      - The task shall not change the look of the ADR-0068 row button or of the
+        ADR-0062 clause 4 `SlotActionButton`.
+      - "The task shall not change
+        `src/renderer/components/repoCard/CardSlotButtons.tsx`. Its slot button
+        style: RD-230. Its spacing and its job row and +N buttons: RD-233."
+      - "The task shall not change `PluginActionButton.tsx`, `PluginActionRow.tsx`
+        or the job files. Those: RD-236."
+      - "The task shall not change document heading sizes or weights. Those:
+        RD-235."
+      - The task shall not change the Mermaid SVG colours or label measurement in
+        `MermaidBlock.tsx`. Only its StyleX spacing changes.
+      - The task shall not change the protocol or how plugin data is handled.
+      - "The task shall not make the lint warnings fail. Failure: RD-239."
+    risk: low
+    estimate: M
+  - id: RD-239
+    status: todo
+    title: Make the spacing, heading and button violations fail pnpm run lint:renderer
+    description: Send the `checkRendererSource` spacing, heading and button results
+      into the script's existing violation path, so that `pnpm run lint:renderer`
+      and `pnpm test` fail on any of them. The task trusts that RD-233 to RD-238
+      leave no warning in the tree, test files included. It removes the
+      warning-only output that RD-232 added.
+    requirementIds:
+      - R-207
+      - R-208
+      - R-209
+    adrRefs:
+      - ADR-0077
+      - ADR-0075
+      - ADR-0076
+    dependsOn:
+      - RD-232
+      - RD-233
+      - RD-234
+      - RD-235
+      - RD-237
+      - RD-236
+      - RD-238
+    acceptanceCriteria:
+      - "When `findViolations` in `scripts/check-renderer-boundaries.mts` gets an
+        in-memory source that holds a `spacing`, `heading` or `button` violation,
+        it shall return that violation. (Test:
+        `test/unit/rendererBoundaries.test.ts`.)"
+      - "When `findViolations` gets an in-memory source under a path that matches
+        the `TEST_FILE` pattern, such as
+        `src/renderer/components/sample.test.tsx`, and the source holds a
+        `spacing`, `heading` or `button` violation, it shall return that
+        violation. (Test: `test/unit/rendererBoundaries.test.ts`.)"
+      - "If the renderer tree holds a `spacing`, `heading` or `button` violation,
+        then `pnpm run lint:renderer` shall exit non-zero and print the file, line
+        and rule. (Check: `pnpm run lint:renderer`; Test:
+        `test/unit/rendererBoundaries.test.ts` through `findViolations`.)"
+      - "The script shall print no `warning` lines for the new rules. (Check: diff
+        of `scripts/check-renderer-boundaries.mts`.)"
+      - "The `stale-allowlist` and `card-slot-control-styles` violations shall
+        still make `pnpm run lint:renderer` exit non-zero. (Test:
+        `test/unit/rendererBoundaries.test.ts`.)"
+      - "When `pnpm test` runs on the merged tree, `pnpm run lint:renderer` shall
+        pass. (Check: `pnpm test`.)"
+      - "The unit tests shall spawn no process and walk no real source tree.
+        (Check: diff review of `test/unit/rendererBoundaries.test.ts`.)"
+    outOfScope:
+      - "The task shall not change `src/renderer` files. If a violation remains,
+        it belongs to the folder task for that file: RD-233 to RD-238."
+      - The task shall not change `RENDERER_STYLE_ALLOWLIST`, the toggle
+        exemption, the card-slot `controlStyles` check or the `DocumentView.tsx`
+        heading acceptance.
+      - The task shall not add a `TEST_FILE` or other glob exemption to the new
+        rules, because ADR-0077 clause 9 allows none.
+      - The task shall not change `lint:styles` or add rules under
+        `tools/stylelint/`.
+    risk: low
+    estimate: S
