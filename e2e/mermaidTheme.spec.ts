@@ -1,6 +1,7 @@
-// Opens the example plugin's t-2 task page and checks the walkthrough's
-// sequence diagram: the colour Chromium computes for every label in dark mode,
-// the frame around the diagram, and that each actor label fits its box. The
+// Opens the example plugin's t-2 and t-3 task pages and checks the
+// walkthroughs' diagrams: the colour Chromium computes for every label in dark
+// mode, the frame around the diagram, and, in both themes, that each actor or
+// node label fits its shape and every label fits the SVG. The
 // app's CSP blocks Mermaid's own `<style>`, so colours, fonts and the SVG's
 // size come only from the attributes MermaidBlock sets. The tests reach the
 // page only by clicking, with networking blocked (ADR-0061 clause 11).
@@ -126,8 +127,15 @@ test.describe("the t-2 task page's Mermaid diagram", () => {
         }),
       );
 
-      // Two actors, each drawn at the top and the bottom.
-      expect(pairs.map((pair) => pair.label).sort()).toEqual(['Author', 'Author', 'Teammate', 'Teammate']);
+      // Three actors, each drawn at the top and the bottom.
+      expect(pairs.map((pair) => pair.label).sort()).toEqual([
+        'Author',
+        'Author',
+        'Main (runs plugins)',
+        'Main (runs plugins)',
+        'Teammate',
+        'Teammate',
+      ]);
       for (const { label, text, rect } of pairs) {
         expect(rect, label!).not.toBeNull();
         expect(text.left, label!).toBeGreaterThanOrEqual(rect!.left);
@@ -143,13 +151,117 @@ test.describe("the t-2 task page's Mermaid diagram", () => {
   });
 });
 
-/** Opens the t-2 task page by clicks and returns its drawn sequence diagram. */
-async function openTaskDiagram(page: Page) {
+// Each walkthrough diagram: the overview row that opens it, its page title,
+// the SVG's role description, and how to find each label and its shape.
+const DIAGRAMS = [
+  {
+    name: 'the t-2 sequence diagram',
+    row: ROW_TITLE,
+    title: TASK_TITLE,
+    role: 'sequence',
+    // Mermaid draws each actor box and its label in one group.
+    label: 'text.actor',
+    shape: 'rect.actor',
+    count: 6,
+  },
+  {
+    name: 'the t-3 flowchart',
+    row: 'Tidy the build script',
+    title: 'Task t-3',
+    role: 'flowchart-v2',
+    // Each node group holds its shape, marked `label-container`, and its label.
+    label: 'g.node text',
+    shape: '.label-container',
+    count: 5,
+  },
+] as const;
+
+for (const scheme of ['light', 'dark'] as const) {
+  for (const diagramCase of DIAGRAMS) {
+    test.describe(`${diagramCase.name} in the ${scheme} theme`, () => {
+      let base: string;
+      let fixture: PluginJobsFixture;
+
+      test.beforeEach(async () => {
+        base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'repo-dashboard-mermaid-fit-')));
+        fixture = await buildPluginJobsFixture(base);
+      });
+
+      test.afterEach(() => {
+        rmSync(base, { recursive: true, force: true });
+      });
+
+      test('keeps every label inside its shape and the SVG, and frames the content box', async () => {
+        const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home'));
+        try {
+          await page.emulateMedia({ colorScheme: scheme });
+          const diagram = await openTaskDiagram(page, diagramCase);
+          const drawn = await diagram.evaluate(
+            (svg, { label, shape }) => {
+              const box = (element: Element) => {
+                const { left, top, right, bottom } = element.getBoundingClientRect();
+                return { left, top, right, bottom };
+              };
+              const probe = document.createElement('div');
+              probe.style.paddingTop = 'var(--space-panel)';
+              document.body.append(probe);
+              const panel = parseFloat(getComputedStyle(probe).paddingTop);
+              probe.remove();
+              return {
+                pairs: [...svg.querySelectorAll(label)].map((text) => {
+                  const group = text.closest('g.node') ?? text.parentElement!;
+                  const own = group.querySelector(shape);
+                  return { label: text.textContent, text: box(text), shape: own && box(own) };
+                }),
+                texts: [...svg.querySelectorAll('text')].map((text) => ({ label: text.textContent, rect: box(text) })),
+                svg: box(svg),
+                contentHeight: (svg as unknown as SVGSVGElement).getBBox().height,
+                frameHeight: svg.parentElement!.getBoundingClientRect().height,
+                panel,
+                hasStyle: svg.querySelector('style') !== null || svg.querySelector('[style]') !== null || svg.hasAttribute('style'),
+              };
+            },
+            { label: diagramCase.label, shape: diagramCase.shape },
+          );
+
+          expect(drawn.pairs).toHaveLength(diagramCase.count);
+          for (const { label, text, shape } of drawn.pairs) {
+            expect(shape, label!).not.toBeNull();
+            expect(text.left, label!).toBeGreaterThanOrEqual(shape!.left);
+            expect(text.top, label!).toBeGreaterThanOrEqual(shape!.top);
+            expect(text.right, label!).toBeLessThanOrEqual(shape!.right);
+            expect(text.bottom, label!).toBeLessThanOrEqual(shape!.bottom);
+          }
+          expect(drawn.texts.length).toBeGreaterThanOrEqual(diagramCase.count);
+          for (const { label, rect } of drawn.texts) {
+            expect(rect.left, label!).toBeGreaterThanOrEqual(drawn.svg.left);
+            expect(rect.top, label!).toBeGreaterThanOrEqual(drawn.svg.top);
+            expect(rect.right, label!).toBeLessThanOrEqual(drawn.svg.right);
+            expect(rect.bottom, label!).toBeLessThanOrEqual(drawn.svg.bottom);
+          }
+          expect(drawn.panel).toBeGreaterThan(0);
+          expect(drawn.contentHeight).toBeGreaterThan(0);
+          expect(drawn.frameHeight).toBeLessThanOrEqual(drawn.contentHeight + 2 * drawn.panel + 4);
+          expect(drawn.hasStyle).toBe(false);
+          expect(networkUrls).toEqual([]);
+        } finally {
+          await app.close();
+        }
+        expect(readNetLog(fixture)).toEqual([]);
+      });
+    });
+  }
+}
+
+/** Opens a task page by clicks and returns its drawn diagram, the t-2 sequence diagram by default. */
+async function openTaskDiagram(page: Page, diagramCase: { row: string; title: string; role: string } = DIAGRAMS[0]) {
   await page.getByRole('navigation', { name: 'Plugin pages' }).getByRole('button', { name: OVERVIEW, exact: true }).click({ timeout: TIMEOUT });
   const overview = page.getByRole('region', { name: OVERVIEW, exact: true });
-  await overview.getByRole('button', { name: new RegExp(`^${ROW_TITLE}`) }).click({ timeout: TIMEOUT });
+  await overview.getByRole('button', { name: new RegExp(`^${diagramCase.row}`) }).click({ timeout: TIMEOUT });
 
-  const diagram = page.getByRole('region', { name: TASK_TITLE, exact: true }).locator('svg[aria-roledescription="sequence"]');
+  const diagram = page
+    .getByRole('region', { name: diagramCase.title, exact: true })
+    .locator(`svg[aria-roledescription="${diagramCase.role}"]`);
   await expect(diagram).toBeVisible({ timeout: TIMEOUT });
   return diagram;
 }

@@ -298,8 +298,25 @@ describe('example plugin task page', () => {
     expect(listLines(markdown).length).toBeGreaterThan(1);
   });
 
-  it.each(['t-1', 't-3'])('puts no code fence in the walkthrough for task %s', (id) => {
-    expect(firstMarkdown(status(taskView(), '--input', JSON.stringify({ task: id })))).not.toContain('```');
+  it('puts no code fence in the walkthrough for task t-1', () => {
+    expect(firstMarkdown(status(taskView(), '--input', JSON.stringify({ task: 't-1' })))).not.toContain('```');
+  });
+
+  it('gives a t-2 participant a label of 19 or more characters', () => {
+    const markdown = firstMarkdown(status(taskView(), '--input', '{"task":"t-2"}'));
+    const labels = [...markdown.matchAll(/^ {2}participant \S+ as (.+)$/gm)].map((match) => match[1]!);
+    expect(labels).toContain('Main (runs plugins)');
+    expect(labels.some((label) => label.length >= 19)).toBe(true);
+  });
+
+  it('ends the t-3 walkthrough with a mermaid flowchart with two or more node labels of 20 or more characters', () => {
+    const markdown = firstMarkdown(status(taskView(), '--input', '{"task":"t-3"}'));
+    const fence = /\n```mermaid\nflowchart [^`]+\n```\n$/.exec(markdown);
+    expect(fence).not.toBeNull();
+    expect(markdown.indexOf('- Run the build and check that its output is unchanged')).toBeLessThan(fence!.index);
+    // A node label sits in [..], {..} or (..) after the node id.
+    const labels = [...fence![0].matchAll(/\b\w+[[{(]([^\]})]+)[\]})]/g)].map((match) => match[1]!);
+    expect(labels.filter((label) => label.length >= 20).length).toBeGreaterThanOrEqual(2);
   });
 
   it('ends the t-2 walkthrough with a mermaid sequence diagram after its steps', () => {

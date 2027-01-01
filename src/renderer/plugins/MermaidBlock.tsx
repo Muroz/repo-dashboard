@@ -17,11 +17,16 @@
 // the token colours as `fill` and `stroke` presentation attributes instead,
 // which the policy allows.
 //
-// The removed styles also held each label's font and the SVG's size. Mermaid
-// sizes boxes by measuring text in the font it is given, so the block passes
-// the token font to Mermaid and sets the same font on every `text` element as
-// attributes. It sets the SVG's `width` and `height` from its `viewBox`, so the
-// frame around the diagram fits its height.
+// The removed styles also held each label's font, its `text-anchor` and the
+// SVG's size. The block sets the anchor again as an attribute. Mermaid
+// sizes each shape by measuring its label, so the label must be measured in
+// the font it is drawn in. Sequence diagrams measure in their own `sequence`
+// font keys, so the block passes the token font as those keys too. Flowchart
+// labels carry no font of their own while Mermaid measures them, and the CSP
+// blocks Mermaid's stylesheet, so they take the font of the element Mermaid
+// draws into. The block draws into a hidden element set to the token font.
+// It then sets the same font on every `text` element as attributes, and sizes
+// the SVG to the box its content covers, so the frame fits the diagram.
 
 import * as stylex from '@stylexjs/stylex';
 import mermaid from 'mermaid';
@@ -141,6 +146,40 @@ export function applyTokenColours(svg: SVGSVGElement, tokens: Pick<MermaidThemeV
   }
 }
 
+const TEXT_ANCHORS = new Set(['start', 'middle', 'end']);
+
+/**
+ * The labels that Mermaid's stylesheet centres with `text-anchor: middle`:
+ * flowchart node labels. Mermaid places them by their centre, so without this
+ * a label starts at its node's centre and runs past the node's right edge.
+ */
+const MIDDLE_ANCHORED_TEXT = '.node .label text, .rough-node .label text';
+
+/**
+ * The `text-anchor` that each element's `style` attribute gives, when it is
+ * one of `start`, `middle` or `end`. Mermaid centres sequence labels this way.
+ */
+function inlineTextAnchors(svg: SVGSVGElement): Map<Element, string> {
+  const anchors = new Map<Element, string>();
+  for (const element of svg.querySelectorAll('[style]')) {
+    for (const declaration of (element.getAttribute('style') ?? '').split(';')) {
+      const [property, value = '', ...rest] = declaration.split(':').map((part) => part.trim().toLowerCase());
+      if (property === 'text-anchor' && rest.length === 0 && TEXT_ANCHORS.has(value)) anchors.set(element, value);
+    }
+  }
+  return anchors;
+}
+
+/**
+ * Sets as attributes the `text-anchor` values that the removed styles held:
+ * first the stylesheet's, then each `style` attribute's, which win over the
+ * stylesheet as they did in CSS.
+ */
+function applyTextAnchors(svg: SVGSVGElement, inline: Map<Element, string>): void {
+  for (const text of svg.querySelectorAll(MIDDLE_ANCHORED_TEXT)) text.setAttribute('text-anchor', 'middle');
+  for (const [element, anchor] of inline) element.setAttribute('text-anchor', anchor);
+}
+
 /** Removes every `<style>` element and `style` attribute from `svg`, which the CSP would block anyway. */
 function removeStyles(svg: SVGSVGElement): void {
   for (const style of svg.querySelectorAll('style')) style.remove();
@@ -178,11 +217,79 @@ function sizeFromViewBox(svg: SVGSVGElement): void {
   svg.setAttribute('height', String(size.height));
 }
 
+/**
+ * Space kept around the content box, in SVG units. `getBBox` leaves out
+ * strokes, and a stroke drawn at the default width of 1 reaches half a unit
+ * past its shape's edge.
+ */
+const STROKE_MARGIN = 0.5;
+
+/**
+ * Sets the SVG's `viewBox`, `width` and `height` to the box its drawn content
+ * covers, plus `STROKE_MARGIN` on each side. Mermaid's own `viewBox` was
+ * worked out from the labels it measured, so it can cut off a label that is
+ * drawn wider, or leave space that nothing fills. When `getBBox` is missing or
+ * gives no area, as in jsdom, the block falls back to `sizeFromViewBox`.
+ */
+function sizeToContent(svg: SVGSVGElement): void {
+  const box = typeof svg.getBBox === 'function' ? svg.getBBox() : null;
+  if (box === null || !(box.width > 0 && box.height > 0)) {
+    sizeFromViewBox(svg);
+    return;
+  }
+  const width = box.width + 2 * STROKE_MARGIN;
+  const height = box.height + 2 * STROKE_MARGIN;
+  svg.setAttribute('viewBox', `${box.x - STROKE_MARGIN} ${box.y - STROKE_MARGIN} ${width} ${height}`);
+  svg.setAttribute('width', String(width));
+  svg.setAttribute('height', String(height));
+}
+
+/** The token font as the block passes it to Mermaid and draws it. */
+interface TokenFont {
+  family: string;
+  /** The size in px, or null when the size token is not a px length. */
+  size: number | null;
+  /** The size token's value, which the block writes as the `font-size` attribute. */
+  cssSize: string;
+}
+
+/**
+ * The token font, with the size also as a number of px. Mermaid's sequence
+ * diagrams do sums with their font sizes, so the block passes them a number.
+ * `tokens.css` sets the size token in px; any other value gives a null size.
+ */
+export function tokenFont(tokens: Pick<MermaidThemeVariables, 'fontFamily' | 'fontSize'>): TokenFont {
+  const match = /^(\d+(?:\.\d+)?)px$/.exec(tokens.fontSize);
+  return { family: tokens.fontFamily, size: match === null ? null : Number(match[1]), cssSize: tokens.fontSize };
+}
+
+/**
+ * The font keys of Mermaid's config: the top-level keys and the `sequence`
+ * keys, which sequence diagrams measure their labels in. With a null size
+ * only the family keys are set, and Mermaid measures in its default size.
+ */
+export function mermaidFontConfig(font: TokenFont) {
+  const sizes =
+    font.size === null
+      ? {}
+      : { actorFontSize: font.size, noteFontSize: font.size, messageFontSize: font.size };
+  return {
+    fontFamily: font.family,
+    ...(font.size === null ? {} : { fontSize: font.size }),
+    sequence: {
+      actorFontFamily: font.family,
+      noteFontFamily: font.family,
+      messageFontFamily: font.family,
+      ...sizes,
+    },
+  };
+}
+
 /** Sets the font Mermaid measured the labels with on every `text` element, as attributes. */
-function applyTokenFont(svg: SVGSVGElement, tokens: Pick<MermaidThemeVariables, 'fontFamily' | 'fontSize'>): void {
+function applyTokenFont(svg: SVGSVGElement, font: TokenFont): void {
   for (const text of svg.querySelectorAll('text')) {
-    text.setAttribute('font-family', tokens.fontFamily);
-    text.setAttribute('font-size', tokens.fontSize);
+    text.setAttribute('font-family', font.family);
+    text.setAttribute('font-size', font.cssSize);
   }
 }
 
@@ -193,7 +300,8 @@ let drawCount = 0;
 // Mermaid merges config from the source itself: an `%%{init: ...}%%` directive
 // or a front-matter `config:` block. It drops every key named here, at any
 // depth, so hostile source can't turn HTML labels back on, add its own CSS or
-// replace the token colours and font.
+// replace the token colours and font. The `actor`, `note` and `message` keys
+// sit under `sequence`.
 export const LOCKED_CONFIG_KEYS = [
   'secure',
   'securityLevel',
@@ -212,16 +320,27 @@ export const LOCKED_CONFIG_KEYS = [
   'altFontFamily',
   'darkMode',
   'dompurifyConfig',
+  'actorFontFamily',
+  'actorFontSize',
+  'actorFontWeight',
+  'noteFontFamily',
+  'noteFontSize',
+  'noteFontWeight',
+  'messageFontFamily',
+  'messageFontSize',
+  'messageFontWeight',
 ] as const;
 
 /** The SVG Mermaid drew, and the token values it drew with. */
 interface Drawing {
   svg: string;
   tokens: MermaidThemeVariables;
+  font: TokenFont;
 }
 
 async function draw(source: string): Promise<Drawing> {
   const tokens = readMermaidThemeVariables();
+  const font = tokenFont(tokens);
   mermaid.initialize({
     secure: [...LOCKED_CONFIG_KEYS],
     startOnLoad: false,
@@ -229,10 +348,7 @@ async function draw(source: string): Promise<Drawing> {
     htmlLabels: false,
     flowchart: { htmlLabels: false },
     // Mermaid measures labels in this font; `applyTokenFont` draws them in it.
-    fontFamily: tokens.fontFamily,
-    // Mermaid types this as a number, but its text measurement reads the size
-    // through `parseFontSize`, which also takes a CSS size such as `13px`.
-    fontSize: tokens.fontSize as unknown as number,
+    ...mermaidFontConfig(font),
     // Without this, a failed render leaves Mermaid's own error diagram in the page.
     suppressErrorRendering: true,
     theme: 'base',
@@ -241,11 +357,37 @@ async function draw(source: string): Promise<Drawing> {
   // `parse` rejects source Mermaid can't read, so `render` only sees valid diagrams.
   await mermaid.parse(source);
   drawCount += 1;
-  const { svg } = await mermaid.render(`mermaid-block-${drawCount}`, source);
-  return { svg, tokens };
+  // Flowchart labels inherit their font from this element while Mermaid measures them.
+  const host = document.createElement('div');
+  const hostProps = stylex.props(styles.measure);
+  if (hostProps.className !== undefined) host.className = hostProps.className;
+  document.body.append(host);
+  try {
+    const { svg } = await mermaid.render(`mermaid-block-${drawCount}`, source, host);
+    return { svg, tokens, font };
+  } finally {
+    host.remove();
+  }
 }
 
 const styles = stylex.create({
+  // The element Mermaid draws into. It sets the same tokens as
+  // `MERMAID_THEME_TOKENS.fontFamily` and `.fontSize`. It keeps layout, so
+  // `getBBox` can measure, and the page's width, which some diagram types read
+  // from the parent, as when Mermaid drew into the body. Nothing in it shows
+  // or scrolls the page.
+  measure: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: '100%',
+    height: 0,
+    overflow: 'hidden',
+    visibility: 'hidden',
+    pointerEvents: 'none',
+    fontFamily: 'var(--font-family-sans)',
+    fontSize: 'var(--font-size-md)',
+  },
   diagram: {
     color: 'var(--color-text)',
     maxWidth: '100%',
@@ -305,10 +447,12 @@ export function MermaidBlock({ source }: MermaidBlockProps) {
   useLayoutEffect(() => {
     const svg = diagramRef.current?.querySelector('svg');
     if (drawing === null || !svg) return;
+    const anchors = inlineTextAnchors(svg);
     removeStyles(svg);
+    applyTextAnchors(svg, anchors);
     applyTokenColours(svg, drawing.tokens);
-    applyTokenFont(svg, drawing.tokens);
-    sizeFromViewBox(svg);
+    applyTokenFont(svg, drawing.font);
+    sizeToContent(svg);
   }, [drawing]);
 
   // Until the draw for this source finishes, show an empty box rather than an

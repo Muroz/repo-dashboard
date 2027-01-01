@@ -21,7 +21,7 @@ import {
 const mermaid = vi.hoisted(() => ({
   initialize: vi.fn(),
   parse: vi.fn<(source: string) => Promise<unknown>>(),
-  render: vi.fn<(id: string, source: string) => Promise<{ svg: string }>>(),
+  render: vi.fn<(id: string, source: string, container?: Element) => Promise<{ svg: string }>>(),
 }));
 vi.mock('mermaid', () => ({ default: mermaid }));
 
@@ -141,7 +141,7 @@ describe('MermaidBlock', () => {
     const { container } = await renderSettled(<MermaidBlock source={source} />);
 
     expect(mermaid.parse).toHaveBeenCalledWith(source);
-    expect(mermaid.render).toHaveBeenCalledWith(expect.stringMatching(/^mermaid-block-\d+$/), source);
+    expect(mermaid.render).toHaveBeenCalledWith(expect.stringMatching(/^mermaid-block-\d+$/), source, expect.any(HTMLDivElement));
     expect(diagram(container)!.getAttribute('data-source')).toBe(source);
     expect(container.querySelector('pre')).toBeNull();
   });
@@ -280,6 +280,16 @@ describe('config from the diagram source', () => {
     altFontFamily: '{"altFontFamily": "Comic Sans MS"}',
     darkMode: '{"darkMode": true}',
     dompurifyConfig: '{"dompurifyConfig": {"ADD_TAGS": ["script"]}}',
+    // Mermaid reads these keys only under `sequence`.
+    actorFontFamily: '{"sequence": {"actorFontFamily": "Comic Sans MS"}}',
+    actorFontSize: '{"sequence": {"actorFontSize": 40}}',
+    actorFontWeight: '{"sequence": {"actorFontWeight": 900}}',
+    noteFontFamily: '{"sequence": {"noteFontFamily": "Comic Sans MS"}}',
+    noteFontSize: '{"sequence": {"noteFontSize": 40}}',
+    noteFontWeight: '{"sequence": {"noteFontWeight": 900}}',
+    messageFontFamily: '{"sequence": {"messageFontFamily": "Comic Sans MS"}}',
+    messageFontSize: '{"sequence": {"messageFontSize": 40}}',
+    messageFontWeight: '{"sequence": {"messageFontWeight": 900}}',
   };
 
   // JSON is YAML flow syntax, so each override also works as a front-matter `config:` value.
@@ -296,7 +306,18 @@ describe('config from the diagram source', () => {
     // The rows' keys, not LOCKED_CONFIG_KEYS, so a key dropped from that list fails here.
     for (const key of Object.keys(hostileOverrides)) {
       expect((config as Record<string, unknown>)[key], key).toEqual((baseline as Record<string, unknown>)[key]);
+      expect((config.sequence as Record<string, unknown>)[key], `sequence.${key}`).toEqual(
+        (baseline.sequence as Record<string, unknown>)[key],
+      );
     }
+  });
+
+  it('keeps the token size in every sequence font key against an actorFontSize 40 init directive', async () => {
+    const config = await mergedConfig('%%{init: {"sequence": {"actorFontSize": 40}}}%%\nsequenceDiagram\n  A->>B: hi');
+    const size = Number.parseFloat(tokenValue(MERMAID_THEME_TOKENS.fontSize));
+
+    expect(size).toBeGreaterThan(0);
+    expect(config.sequence).toMatchObject({ actorFontSize: size, noteFontSize: size, messageFontSize: size });
   });
 
   it.each([
@@ -341,7 +362,7 @@ describe('config from the diagram source', () => {
 
     expect(tokenValue(MERMAID_THEME_TOKENS.fontFamily)).not.toBe('');
     expect(config.fontFamily).toBe(tokenValue(MERMAID_THEME_TOKENS.fontFamily));
-    expect(config.fontSize).toBe(tokenValue(MERMAID_THEME_TOKENS.fontSize));
+    expect(`${config.fontSize}px`).toBe(tokenValue(MERMAID_THEME_TOKENS.fontSize));
   });
 });
 
@@ -413,18 +434,94 @@ describe('the size, font and frame of a drawn diagram', () => {
     expect(diagram(container)!.hasAttribute('height')).toBe(false);
   });
 
-  it('passes the token font family and size to Mermaid as top-level config', async () => {
+  it('passes the token font family and px size to Mermaid at the top level and for every sequence label kind', async () => {
     root.style.setProperty('--font-family-sans', 'Token Sans, sans-serif');
-    root.style.setProperty('--font-size-md', '13px');
+    root.style.setProperty('--font-size-md', '13.5px');
     await renderSettled(<MermaidBlock source="graph TD; A-->B" />);
 
     const { fontFamily, fontSize } = readMermaidThemeVariables();
     expect(fontFamily).toBe('Token Sans, sans-serif');
-    expect(fontSize).toBe('13px');
+    expect(fontSize).toBe('13.5px');
     const config = mermaid.initialize.mock.calls[0]![0];
     expect(config.fontFamily).toBe(fontFamily);
-    expect(config.fontSize).toBe(fontSize);
-    expect(config).toMatchObject({ securityLevel: 'strict', htmlLabels: false });
+    expect(config.fontSize).toBe(13.5);
+    expect(config.themeVariables).toMatchObject({ fontFamily, fontSize });
+    expect(config.sequence).toEqual({
+      actorFontFamily: fontFamily,
+      noteFontFamily: fontFamily,
+      messageFontFamily: fontFamily,
+      actorFontSize: 13.5,
+      noteFontSize: 13.5,
+      messageFontSize: 13.5,
+    });
+    expect(config).toMatchObject({ securityLevel: 'strict', htmlLabels: false, flowchart: { htmlLabels: false } });
+  });
+
+  it.each(['1rem', '13', 'px', '', 'calc(13px)', '-13px'])(
+    'passes Mermaid only the font family when the size token is %j, not a px length',
+    async (size) => {
+      root.style.setProperty('--font-family-sans', 'Token Sans, sans-serif');
+      root.style.setProperty('--font-size-md', size);
+      const svg = await drawnSvg(svgWith('viewBox="0 0 10 10"', '<text>A</text>'));
+
+      const config = mermaid.initialize.mock.calls[0]![0];
+      expect(config).not.toHaveProperty('fontSize');
+      expect(config.fontFamily).toBe('Token Sans, sans-serif');
+      expect(config.sequence).toEqual({
+        actorFontFamily: 'Token Sans, sans-serif',
+        noteFontFamily: 'Token Sans, sans-serif',
+        messageFontFamily: 'Token Sans, sans-serif',
+      });
+      expect(config.themeVariables.fontSize).toBe(size);
+      const text = svg.querySelector('text')!;
+      expect(text.getAttribute('font-family')).toBe('Token Sans, sans-serif');
+      expect(text.getAttribute('font-size')).toBe(size);
+    },
+  );
+
+  it.each([
+    ['middle', 'text-anchor: middle; font-size: 16px', 'middle'],
+    ['end, in capitals with spaces', 'font-weight: 400;  TEXT-ANCHOR :  End ', 'end'],
+    ['start', 'text-anchor:start', 'start'],
+  ])('keeps a %s text-anchor from a style attribute as an attribute', async (_kind, style, anchor) => {
+    const svg = await drawnSvg(svgWith('viewBox="0 0 10 10"', `<text style="${style}">A</text>`));
+
+    const text = svg.querySelector('text')!;
+    expect(text.hasAttribute('style')).toBe(false);
+    expect(text.getAttribute('text-anchor')).toBe(anchor);
+  });
+
+  it.each([
+    ['an unknown value', 'text-anchor: left'],
+    ['a value holding a colon', 'text-anchor: middle:end'],
+    ['another property with an anchor value', 'dominant-baseline: middle'],
+    ['an empty value', 'text-anchor:'],
+  ])('sets no text-anchor from a style attribute with %s', async (_kind, style) => {
+    const svg = await drawnSvg(svgWith('viewBox="0 0 10 10"', `<text style="${style}">A</text>`));
+
+    expect(svg.querySelector('text')!.hasAttribute('text-anchor')).toBe(false);
+  });
+
+  it('centres flowchart node labels as Mermaid stylesheet did, and lets a style attribute win', async () => {
+    const svg = await drawnSvg(
+      svgWith(
+        'viewBox="0 0 10 10"',
+        '<g class="node"><g class="label"><text id="plain">A</text><text id="inline" style="text-anchor: end">B</text></g></g>' +
+          '<g class="rough-node"><g class="label"><text id="rough">C</text></g></g>' +
+          '<g class="edgeLabel"><g class="label"><text id="edge">D</text></g></g>',
+      ),
+    );
+
+    expect(svg.querySelector('#plain')!.getAttribute('text-anchor')).toBe('middle');
+    expect(svg.querySelector('#rough')!.getAttribute('text-anchor')).toBe('middle');
+    expect(svg.querySelector('#inline')!.getAttribute('text-anchor')).toBe('end');
+    expect(svg.querySelector('#edge')!.hasAttribute('text-anchor')).toBe(false);
+  });
+
+  it('reads a px size from tokens.css', () => {
+    const css = readFileSync('src/renderer/styles/tokens.css', 'utf8');
+    const size = new RegExp(`${MERMAID_THEME_TOKENS.fontSize}:\\s*([^;]+);`).exec(css)?.[1];
+    expect(size).toMatch(/^\d+(\.\d+)?px$/);
   });
 
   it('sets the font it passed to Mermaid on every text element as attributes', async () => {
@@ -439,8 +536,117 @@ describe('the size, font and frame of a drawn diagram', () => {
     expect(texts).toHaveLength(2);
     for (const text of texts) {
       expect(text.getAttribute('font-family')).toBe(fontFamily);
-      expect(text.getAttribute('font-size')).toBe(fontSize);
+      expect(text.getAttribute('font-size')).toBe(`${fontSize}px`);
     }
+  });
+
+  // A copy of the block's `measure` style, as the frame classes below are copied.
+  const expectedMeasure = stylex.create({
+    measure: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      width: '100%',
+      height: 0,
+      overflow: 'hidden',
+      visibility: 'hidden',
+      pointerEvents: 'none',
+      fontFamily: 'var(--font-family-sans)',
+      fontSize: 'var(--font-size-md)',
+    },
+  });
+
+  it('draws into a hidden element in the page set to the token font, and removes it after', async () => {
+    let host: Element | undefined;
+    let attached = false;
+    mermaid.render.mockImplementation(async (_id, source, container) => {
+      host = container;
+      attached = container?.isConnected === true;
+      return { svg: svgFor(source) };
+    });
+    await renderSettled(<MermaidBlock source="graph TD; A-->B" />);
+
+    expect(`var(${MERMAID_THEME_TOKENS.fontFamily})`).toBe('var(--font-family-sans)');
+    expect(`var(${MERMAID_THEME_TOKENS.fontSize})`).toBe('var(--font-size-md)');
+    expect(host).toBeInstanceOf(HTMLDivElement);
+    expect(attached).toBe(true);
+    expect(host!.className).toBe(stylex.props(expectedMeasure.measure).className);
+    expect(host!.isConnected).toBe(false);
+  });
+
+  it('removes the element it drew into when Mermaid fails to draw', async () => {
+    let host: Element | undefined;
+    mermaid.render.mockImplementation(async (_id, _source, container) => {
+      host = container;
+      throw new Error('draw failed');
+    });
+    const { container } = await renderSettled(<MermaidBlock source="graph TD; A-->B" />);
+
+    expect(host).toBeInstanceOf(HTMLDivElement);
+    expect(host!.isConnected).toBe(false);
+    expect(container.querySelector('pre code')).not.toBeNull();
+  });
+
+  describe('with getBBox', () => {
+    const prototype = SVGSVGElement.prototype as { getBBox?: () => DOMRect };
+    const original = prototype.getBBox;
+    const stubBBox = (box: { x: number; y: number; width: number; height: number }) => {
+      prototype.getBBox = () => box as DOMRect;
+    };
+    afterEach(() => {
+      if (original === undefined) delete prototype.getBBox;
+      else prototype.getBBox = original;
+    });
+
+    it('sets viewBox, width and height to the content box plus half a unit on each side', async () => {
+      stubBBox({ x: -3, y: 4, width: 100, height: 50 });
+      const svg = await drawnSvg(svgWith('viewBox="0 0 80 40" width="100%"'));
+
+      expect(svg.getAttribute('viewBox')).toBe('-3.5 3.5 101 51');
+      expect(svg.getAttribute('width')).toBe('101');
+      expect(svg.getAttribute('height')).toBe('51');
+    });
+
+    it('measures after it removes the styles and sets the font', async () => {
+      prototype.getBBox = function (this: SVGSVGElement) {
+        const text = this.querySelector('text')!;
+        const ready = this.querySelector('style') === null && !this.hasAttribute('style') && text.getAttribute('font-size') === '13px';
+        return { x: 0, y: 0, width: ready ? 30 : 999, height: 20 } as DOMRect;
+      };
+      root.style.setProperty('--font-size-md', '13px');
+      const svg = await drawnSvg(
+        svgWith('viewBox="0 0 10 10" style="max-width: 10px"', '<style>text{font-size:40px}</style><text>A</text>'),
+      );
+
+      expect(svg.getAttribute('width')).toBe('31');
+    });
+
+    it.each([
+      ['a zero width', 0, 50],
+      ['a zero height', 100, 0],
+      ['a negative width', -1, 50],
+      ['a NaN height', 100, Number.NaN],
+    ])('falls back to the viewBox for %s', async (_kind, width, height) => {
+      stubBBox({ x: 0, y: 0, width, height });
+      const svg = await drawnSvg(svgWith('viewBox="0 0 80 40" width="100%"'));
+
+      expect(svg.getAttribute('viewBox')).toBe('0 0 80 40');
+      expect(svg.getAttribute('width')).toBe('80');
+      expect(svg.getAttribute('height')).toBe('40');
+    });
+
+    it("keeps Mermaid's attributes when getBBox gives no area and the viewBox does not parse", async () => {
+      stubBBox({ x: 0, y: 0, width: 0, height: 0 });
+      const svg = await drawnSvg(svgWith('viewBox="0 0 abc 50" width="100%" height="77"'));
+
+      expect(svg.getAttribute('viewBox')).toBe('0 0 abc 50');
+      expect(svg.getAttribute('width')).toBe('100%');
+      expect(svg.getAttribute('height')).toBe('77');
+    });
+  });
+
+  it('has no getBBox in jsdom, so the viewBox rows outside "with getBBox" test the missing-getBBox path', () => {
+    expect((SVGSVGElement.prototype as { getBBox?: unknown }).getBBox).toBeUndefined();
   });
 
   it('draws the token font when the source asks for serif at size 40', async () => {
@@ -453,15 +659,24 @@ describe('the size, font and frame of a drawn diagram', () => {
       source,
     );
 
-    expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), source);
+    expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), source, expect.any(HTMLDivElement));
     const text = svg.querySelector('text')!;
     expect(text.getAttribute('font-family')).toBe('Token Sans, sans-serif');
     expect(text.getAttribute('font-size')).toBe('13px');
   });
 
-  it('locks fontSize besides every key it locked before', () => {
+  it('locks the sequence font keys besides every key it locked before', () => {
     expect([...LOCKED_CONFIG_KEYS]).toEqual(
       expect.arrayContaining([
+        'actorFontFamily',
+        'actorFontSize',
+        'actorFontWeight',
+        'noteFontFamily',
+        'noteFontSize',
+        'noteFontWeight',
+        'messageFontFamily',
+        'messageFontSize',
+        'messageFontWeight',
         'secure',
         'securityLevel',
         'startOnLoad',

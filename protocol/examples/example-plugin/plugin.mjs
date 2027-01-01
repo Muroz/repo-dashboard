@@ -127,6 +127,7 @@ const TASKS = [
       'sequenceDiagram',
       '  participant Author',
       '  participant Teammate',
+      '  participant Main as Main (runs plugins)',
       '  Author->>Teammate: Send the draft',
       '  activate Teammate',
       '  Note right of Teammate: Reads each change',
@@ -134,6 +135,7 @@ const TASKS = [
       '  deactivate Teammate',
       '  Author-)Teammate: Final notes',
       '  Teammate-xAuthor: Approved',
+      '  Author->>Main: Publish',
     ].join('\n'),
   },
   {
@@ -141,6 +143,14 @@ const TASKS = [
     title: 'Tidy the build script',
     summary: 'The build script has grown steps that nothing uses any more.',
     steps: ['List each step the script runs', 'Remove the steps that no target needs', 'Run the build and check that its output is unchanged'],
+    diagram: [
+      'flowchart TD',
+      '  list[List each build step] --> check{Does any target need it?}',
+      '  check -->|yes| keep[Keep the step as it is]',
+      '  check -->|no| remove[Remove the unused step]',
+      '  keep --> build(Run the build and compare)',
+      '  remove --> build',
+    ].join('\n'),
   },
 ];
 

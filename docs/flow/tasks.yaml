@@ -12746,35 +12746,80 @@ tasks:
     risk: medium
     estimate: S
   - id: RD-225
-    status: ready
-    title: Keep every Mermaid label inside its shape and trim the space below a diagram
-    description: "Mermaid labels still spill out of their boxes, such as \"Main
-      (runs plugins)\" in a sequence diagram and \"Reading time function\" in a
-      flowchart, and about 100px of empty space sits under a sequence diagram. The
-      label size Mermaid measures and the size the block draws still differ. Make
-      them the same, and size the SVG to what it draws."
+    status: done
+    title: Measure Mermaid labels in the drawn font and size SVG to content
+    description: "`src/renderer/plugins/MermaidBlock.tsx` draws labels in the token
+      font, but Mermaid measures sequence labels in its own `sequence` font
+      defaults, so long labels leave their shapes. Give Mermaid the token font and
+      size for every sequence font key, lock those keys, and make sure flowchart
+      labels are measured in the same font and size that the block draws. After
+      the block removes styles and sets the font, set the SVG's viewBox, `width`
+      and `height` from the `getBBox` of its content. Keep the viewBox sizing when
+      `getBBox` is missing or gives zero."
     requirementIds: []
     adrRefs:
       - ADR-0049
     dependsOn:
       - RD-224
     acceptanceCriteria:
-      - "For each node or actor shape in a drawn diagram, the bounding box of its
-        label text shall lie inside the shape's bounding box. (Test: an e2e case in
-        `e2e/mermaidTheme.spec.ts` on the example plugin's sequence diagram and a
-        flowchart whose labels hold at least 20 characters, in both themes.)"
-      - "The diagram's frame shall be no taller than the SVG's drawn content plus
-        the frame padding plus 4px. (Test: the same file, with `getBBox` of the
-        SVG's content.)"
-      - "The block shall keep `securityLevel: 'strict'`, `htmlLabels: false`, the
-        locked config keys, and colours set only through presentation attributes.
-        (Test: the existing MermaidBlock tests pass.)"
-      - "The visual baselines that this change alters shall be updated with `pnpm
+      - "When `MermaidBlock` draws, the block shall pass the token font family and
+        size to `mermaid.initialize` as `sequence.actorFontFamily`,
+        `sequence.noteFontFamily`, `sequence.messageFontFamily`,
+        `sequence.actorFontSize`, `sequence.noteFontSize` and
+        `sequence.messageFontSize`, besides the top-level `fontFamily` and
+        `fontSize`. (Test: `test/unit/mermaidBlock.test.tsx`.)"
+      - "The `LOCKED_CONFIG_KEYS` list in `src/renderer/plugins/MermaidBlock.tsx`
+        shall hold `actorFontFamily`, `actorFontSize`, `actorFontWeight`,
+        `noteFontFamily`, `noteFontSize`, `noteFontWeight`, `messageFontFamily`,
+        `messageFontSize` and `messageFontWeight`, besides every key it holds
+        today. (Test: `test/unit/mermaidBlock.test.tsx`, with an `%%{init}%%`
+        directive that sets `sequence.actorFontSize` to 40 and a check that the
+        passed config keeps the token size.)"
+      - "The example plugin's t-3 walkthrough in
+        `protocol/examples/example-plugin/plugin.mjs` shall end with a `flowchart`
+        mermaid fence in which at least two node labels hold 20 or more
+        characters. The t-2 sequence diagram shall have a participant whose label
+        holds 19 or more characters, such as `Main (runs plugins)`. (Test:
+        `test/unit/examplePlugin.test.ts`, with its t-3 and t-2 assertions
+        updated.)"
+      - "When the t-2 sequence diagram and the t-3 flowchart are drawn in the
+        light theme and in the dark theme, the bounding client rect of every actor
+        label `text` and every flowchart node label `text` shall lie inside the
+        bounding client rect of its own shape. (Test: new cases in
+        `e2e/mermaidTheme.spec.ts`, reached by page clicks only.)"
+      - "When a diagram is drawn, the height of the `MermaidBlock` frame shall be
+        no more than the SVG content's `getBBox` height plus twice
+        `var(--space-panel)` plus 4px, for the t-2 sequence diagram and the t-3
+        flowchart. (Test: `e2e/mermaidTheme.spec.ts`.)"
+      - "When a diagram is drawn, the SVG's `viewBox` shall hold every label and
+        shape that the SVG draws, so no label is clipped. (Test:
+        `e2e/mermaidTheme.spec.ts`, checking that every `text` rect lies inside
+        the SVG's bounding client rect.)"
+      - "If `getBBox` is missing or gives a zero width or height, then
+        `MermaidBlock` shall set `width` and `height` from the viewBox as it does
+        today, and keep Mermaid's attributes when the viewBox does not parse.
+        (Test: the existing viewBox cases in `test/unit/mermaidBlock.test.tsx`
+        pass.)"
+      - "`MermaidBlock` shall keep `securityLevel: 'strict'` and `htmlLabels:
+        false`, shall leave no `<style>` element or `style` attribute in the SVG,
+        and shall set colours and fonts only as presentation attributes. (Test:
+        the existing tests in `test/unit/mermaidBlock.test.tsx`,
+        `src/renderer/plugins/MermaidBlock.test.tsx` and
+        `e2e/mermaidTheme.spec.ts` pass.)"
+      - "If this change alters a visual baseline under
+        `e2e/visual.spec.ts-snapshots/`, then the task shall update it with `pnpm
         run test:e2e:update-visual`. (Check: `pnpm run test:e2e`.)"
       - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
         (Check: the delivery checks.)"
     outOfScope:
-      - The task shall not loosen the Content-Security-Policy.
+      - The task shall not loosen the Content-Security-Policy in
+        `src/renderer/index.html`.
+      - The task shall not turn on HTML labels or lower `securityLevel`, because
+        ADR-0049 clause 7 requires strict mode and SVG text labels.
+      - The task shall not import Mermaid outside
+        `src/renderer/plugins/MermaidBlock.tsx`, because ADR-0049 clause 7 forbids
+        it.
+      - The task shall not change the frame's padding, border or centring tokens.
     risk: medium
     estimate: S
   - id: RD-226
