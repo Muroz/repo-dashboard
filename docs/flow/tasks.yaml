@@ -12933,3 +12933,79 @@ tasks:
       - The task shall not change the stats schema or any other protocol schema.
     risk: low
     estimate: S
+  - id: RD-228
+    status: ready
+    title: Give the spare table width to a prose column, and parse code spans by backtick run length
+    description: "DataTable gives the spare width to the column with the longest
+      average text, which in a task page's What changed table is the File column of
+      long paths, so the What it does and Change columns shrink to about 70px. A
+      column of unbroken code-like text should fit its content and let a prose
+      column fill. The document parser also mishandles a code span that holds
+      backticks: the walkthrough text ``(` ``` `)`` renders as `( \\`)`, where
+      CommonMark gives a code span holding three backticks."
+    requirementIds: []
+    adrRefs:
+      - ADR-0071
+      - ADR-0049
+    dependsOn:
+      - RD-227
+    acceptanceCriteria:
+      - "`pickFillColumn` in `src/renderer/components/patterns/DataTable.tsx` shall
+        choose, among non-numeric columns, the one with the longest average text
+        among columns whose cells contain spaces, and shall choose a column of
+        space-free text only when no column contains spaces. (Test:
+        `test/unit/dataTable.test.tsx`, with a What changed-shaped table of File
+        paths, What it does and Change, where Change fills, and a table whose only
+        text column is space-free.)"
+      - "In a What changed-shaped table at 960px, every prose column shall be at
+        least 160px wide and the File column shall wrap its paths at the slashes
+        or inside them rather than take the spare width. (Test: a Chromium layout
+        test.)"
+      - "`parseDocumentInlines` in `src/renderer/plugins/documentBlocks.ts` shall
+        open a code span with a run of N backticks and close it only at the next run
+        of exactly N backticks, and shall strip one space from each end when both
+        ends hold a space, as CommonMark does. (Test:
+        `test/unit/pluginDocumentBlocks.test.ts`, where `` (` ``` `) `` gives a code
+        inline holding three backticks, `` ``a`b`` `` gives a code inline holding
+        a`b, and an unclosed backtick stays literal text.)"
+      - "The visual baselines that this change alters shall be updated with `pnpm
+        run test:e2e:update-visual`. (Check: `pnpm run test:e2e`.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change numeric column alignment.
+    risk: low
+    estimate: S
+  - id: RD-229
+    status: ready
+    title: Make disabled primary buttons readable and put the plugin's claims in the facts grid
+    description: "A disabled primary button, such as the action dialog's Run before
+      its field is filled, draws white text on pale lavender in light mode, too
+      faint to read. In the open Settings plugin row, the \"What the plugin says it
+      does\" block builds its own third column instead of using the row's shared
+      label column. Give disabled buttons readable text and put each claim in the
+      facts grid."
+    requirementIds: []
+    adrRefs:
+      - ADR-0017
+      - ADR-0071
+    dependsOn:
+      - RD-228
+    acceptanceCriteria:
+      - "A disabled primary button shall have text contrast of at least 4.5:1 with
+        its own background in both themes, while still looking disabled through its
+        colours and cursor, not through opacity alone. (Test: a Chromium layout
+        test on the action dialog's Run button with an empty field, in light and
+        dark, using the e2e contrast helper's formula.)"
+      - "In the open Settings plugin row, each claim under \"What the plugin says it
+        does\" shall sit in the shared facts grid: its label in the label column
+        and its value in the value column, with no third column. (Test: a Chromium
+        layout test asserting every value in the row starts at the same x.)"
+      - "The visual baselines that this change alters shall be updated with `pnpm
+        run test:e2e:update-visual`. (Check: `pnpm run test:e2e`.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change what the plugin row shows, only where it sits.
+    risk: low
+    estimate: S
