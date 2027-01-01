@@ -7,8 +7,9 @@
 //
 // The body is one grid. Every label sits in its first column and every value
 // in its second, and each group is a subgrid row of it, so all values start at
-// the same x. Gaps and padding come from the ADR-0070 layout tokens, and
-// group labels from the heading ramp. The row's list item is the only box:
+// the same x. The claims group's own label spans both columns on a row above
+// its claims, whose labels take the first column. Gaps and padding come from
+// the ADR-0070 layout tokens, and group labels from the heading ramp. The row's list item is the only box:
 // apart from its buttons, no part of the body has a border or background of
 // its own, and an error after a failed call shows as a bare error card.
 //
@@ -105,12 +106,6 @@ const styles = stylex.create({
     // Room for the browser's own bullets, which stay as they were (R-200 sets one bullet style later).
     paddingInlineStart: 'var(--space-panel)',
   },
-  capabilities: {
-    columnGap: 'var(--space-group)',
-    display: 'grid',
-    gridTemplateColumns: 'max-content minmax(0, 1fr)',
-    rowGap: 'var(--space-item)',
-  },
   footer: {
     display: 'flex',
     flexDirection: 'column',
@@ -197,6 +192,30 @@ function Fact({ term, testId, mono = false, children }: { term: string; testId: 
   );
 }
 
+const CLAIMS_LABEL = 'What the plugin says it does';
+
+/**
+ * The declared capabilities. Each claim's label needs the first column, so the
+ * group label takes a row of its own above them.
+ */
+function ClaimsGroup({ describe }: { describe: Record<string, unknown> }) {
+  const id = useId();
+  return (
+    <div role="group" aria-labelledby={id} data-testid="plugin-group" {...stylex.props(styles.group)}>
+      <h3 id={id} {...stylex.props(styles.groupLabel, rowBodyStyles.wide)}>
+        {CLAIMS_LABEL}
+      </h3>
+      <dl aria-label={CLAIMS_LABEL} {...stylex.props(styles.group)}>
+        {CAPABILITIES.map(({ key, label }) => (
+          <Fact key={key} term={label} testId={`plugin-capability-${key}`}>
+            {capabilityOf(describe, key)}
+          </Fact>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 export interface PluginDetailsProps {
   /** The body's accessible name, such as "Plugin details" or "Review plugin". */
   title: string;
@@ -280,15 +299,7 @@ export function PluginDetails({ title, path, describe, status, children }: Plugi
               )}
             </Group>
           )}
-          <Group label="What the plugin says it does">
-            <dl aria-label="What the plugin says it does" {...stylex.props(styles.capabilities)}>
-              {CAPABILITIES.map(({ key, label }) => (
-                <Fact key={key} term={label} testId={`plugin-capability-${key}`}>
-                  {capabilityOf(describe, key)}
-                </Fact>
-              ))}
-            </dl>
-          </Group>
+          <ClaimsGroup describe={describe} />
         </>
       )}
       <div data-testid="plugin-group" {...stylex.props(rowBodyStyles.wide, styles.footer)}>

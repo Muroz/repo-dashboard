@@ -51,6 +51,7 @@ const pairs: Pair[] = [
   ['--color-text', '--color-control-bg-hover'],
   ['--color-on-accent', '--color-accent'],
   ['--color-on-accent', '--color-accent-hover'],
+  ['--color-button-primary-disabled-fg', '--color-button-primary-disabled-bg'],
   ['--color-link', '--color-surface-raised'],
   ['--color-link-hover', '--color-surface-raised'],
   ['--color-link', '--color-surface-hover'],

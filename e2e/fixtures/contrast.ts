@@ -13,7 +13,7 @@ export const MIN_TEXT_CONTRAST = 4.5;
 /** How much of an element's text a failure line shows. */
 const TEXT_LIMIT = 80;
 
-interface Failure {
+export interface Failure {
   text: string;
   ratio: number;
 }
@@ -44,9 +44,11 @@ export async function expectTextContrast(page: Page): Promise<void> {
 
 /**
  * Runs in the page, so it may use nothing from this module's scope. Returns
- * the visible text elements whose ratio is under `min`.
+ * the visible text elements whose ratio is under `min`. Layout tests, which
+ * run in Chromium already, call it directly; with `min` set to `Infinity` it
+ * returns the ratio of every visible text element.
  */
-function findLowContrast(min: number): Failure[] {
+export function findLowContrast(min: number): Failure[] {
   type Rgba = [number, number, number, number];
   const RGB = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+))?\s*\)$/;
   let canvas: CanvasRenderingContext2D | null | undefined;

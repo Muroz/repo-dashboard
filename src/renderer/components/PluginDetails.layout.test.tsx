@@ -196,17 +196,49 @@ describe('the open plugin row', () => {
     const { body } = await openRow();
     const facts = [...body.querySelectorAll(':scope > dl > dd')];
     expect(facts.map((value) => value.textContent)).toEqual([PLUGIN.status, LONG_PATH, 'Flows', '1.0.0', '1']);
-    const groupValues = [...body.querySelectorAll(':scope > [role="group"] > h3 + *')];
-    expect(groupValues).toHaveLength(3);
+    const groupValues = [...body.querySelectorAll(':scope > [role="group"] > h3 + div')];
+    expect(groupValues).toHaveLength(2);
     expect(groupValues[0]!.textContent).toContain(LONG_LABEL);
     expect(groupValues[1]!.textContent).toContain(LONG_LABEL);
+    const claims = screen.getByRole('group', { name: 'What the plugin says it does' });
+    const claimValues = [...claims.querySelectorAll('dd')];
+    expect(claimValues.map((value) => value.textContent)).toEqual(['No', 'Yes', 'Yes']);
 
-    const lefts = [...facts, ...groupValues].map((value) => value.getBoundingClientRect().left);
+    const values = [...facts, ...groupValues, ...claimValues];
+    const lefts = values.map((value) => value.getBoundingClientRect().left);
     for (const left of lefts) expect(Math.abs(left - lefts[0]!)).toBeLessThanOrEqual(0.5);
     // The long values wrap inside the body rather than push past it.
     const right = body.getBoundingClientRect().right - parseFloat(getComputedStyle(body).paddingRight);
-    for (const value of [...facts, ...groupValues]) {
+    for (const value of values) {
       expect(value.getBoundingClientRect().right).toBeLessThanOrEqual(right + 0.5);
+    }
+  });
+
+  it('puts each claim in the shared label and value columns, with no third column', async () => {
+    const { body } = await openRow();
+    const labelLeft = body.querySelector(':scope > dl > dt')!.getBoundingClientRect().left;
+    const valueLeft = body.querySelector(':scope > dl > dd')!.getBoundingClientRect().left;
+    expect(valueLeft).toBeGreaterThan(labelLeft);
+
+    const claims = screen.getByRole('group', { name: 'What the plugin says it does' });
+    const terms = [...claims.querySelectorAll('dt')];
+    expect(terms.map((term) => term.textContent)).toEqual(['Writes files', 'Uses the network', 'Runs commands in your repos']);
+    for (const term of terms) expect(Math.abs(term.getBoundingClientRect().left - labelLeft)).toBeLessThanOrEqual(0.5);
+    for (const value of claims.querySelectorAll('dd')) {
+      expect(Math.abs(value.getBoundingClientRect().left - valueLeft)).toBeLessThanOrEqual(0.5);
+    }
+
+    // Every grid item in the body starts in the label or the value column.
+    const items = [...body.querySelectorAll('*')].filter(
+      (element) => element.parentElement !== null && getComputedStyle(element.parentElement).display === 'grid',
+    );
+    expect(items.length).toBeGreaterThan(10);
+    for (const item of items) {
+      const left = item.getBoundingClientRect().left;
+      expect(
+        Math.min(Math.abs(left - labelLeft), Math.abs(left - valueLeft)),
+        item.outerHTML.slice(0, 80),
+      ).toBeLessThanOrEqual(0.5);
     }
   });
 

@@ -12977,7 +12977,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-229
-    status: ready
+    status: done
     title: Make disabled primary buttons readable and put the plugin's claims in the facts grid
     description: "A disabled primary button, such as the action dialog's Run before
       its field is filled, draws white text on pale lavender in light mode, too

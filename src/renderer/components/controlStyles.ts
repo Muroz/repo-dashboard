@@ -57,17 +57,39 @@ export const controlStyles = stylex.create({
     transitionProperty: 'background-color, border-color',
     transitionTimingFunction: 'var(--motion-easing-standard)',
   },
-  /** The one main action in a group, filled with the accent. */
+  /**
+   * The one main action in a group, filled with the accent. Disabled, it
+   * turns grey through its own colour tokens rather than `button`'s opacity,
+   * which would fade its text below 4.5:1.
+   */
   primary: {
+    // StyleX ranks `:hover` above `:disabled`, so each disabled colour also
+    // sets `:disabled:hover`, or hovering a disabled button would fill it with the accent again.
     backgroundColor: {
       default: 'var(--color-accent)',
       ':hover': 'var(--color-accent-hover)',
+      ':disabled': {
+        default: 'var(--color-button-primary-disabled-bg)',
+        ':hover': 'var(--color-button-primary-disabled-bg)',
+      },
     },
     borderColor: {
       default: 'var(--color-accent)',
       ':hover': 'var(--color-accent-hover)',
+      ':disabled': {
+        default: 'var(--color-button-primary-disabled-bg)',
+        ':hover': 'var(--color-button-primary-disabled-bg)',
+      },
     },
-    color: 'var(--color-on-accent)',
+    color: {
+      default: 'var(--color-on-accent)',
+      ':disabled': 'var(--color-button-primary-disabled-fg)',
+    },
+    cursor: {
+      default: 'pointer',
+      ':disabled': 'not-allowed',
+    },
+    opacity: null,
   },
   /** A button that reads as text in a row until hovered. */
   quiet: {

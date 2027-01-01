@@ -125,6 +125,9 @@
   --color-accent-hover: var(--palette-indigo-700);
   --color-accent-subtle: var(--palette-indigo-100);
   --color-on-accent: var(--palette-white);
+  /* A disabled primary button: greyed, but its text still reaches 4.5:1. */
+  --color-button-primary-disabled-bg: var(--palette-slate-200);
+  --color-button-primary-disabled-fg: var(--palette-slate-600);
   --color-link: var(--palette-indigo-700);
   --color-link-hover: var(--palette-indigo-900);
 
@@ -370,6 +373,8 @@
     --color-accent-hover: var(--palette-indigo-300);
     --color-accent-subtle: var(--palette-indigo-950);
     --color-on-accent: var(--palette-slate-950);
+    --color-button-primary-disabled-bg: var(--palette-slate-700);
+    --color-button-primary-disabled-fg: var(--palette-slate-300);
     --color-link: var(--palette-indigo-300);
     --color-link-hover: var(--palette-indigo-200);
 
