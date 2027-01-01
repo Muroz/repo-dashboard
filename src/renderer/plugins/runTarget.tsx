@@ -350,7 +350,7 @@ export function useRunTarget({
                   type="button"
                   disabled={submitting || !formReady}
                   onClick={run}
-                  {...stylex.props(controlStyles.primary, controlStyles.focusRing, dialogStyles.button)}
+                  {...stylex.props(controlStyles.primary, controlStyles.focusRing)}
                 >
                   Run
                 </button>

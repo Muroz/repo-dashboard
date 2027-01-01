@@ -12359,7 +12359,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-218
-    status: todo
+    status: done
     title: "Fix three small styles: Settings checkbox labels, the action dialog Run
       border and the dark Up to date chip"
     description: Add a required `label` prop to `SettingSwitch` in

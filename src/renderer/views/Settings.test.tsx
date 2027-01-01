@@ -598,7 +598,7 @@ describe('Settings view', () => {
   });
 
   describe('Fetch on refresh', () => {
-    const fetchSwitch = () => screen.getByRole<HTMLInputElement>('switch', { name: 'Fetch on refresh' });
+    const fetchSwitch = () => screen.getByRole<HTMLInputElement>('switch', { name: 'Fetch every repo on Refresh' });
 
     it('shows the saved value, off by default, with a line saying it contacts each remote', async () => {
       await renderView(fakeApi().api);
@@ -615,7 +615,7 @@ describe('Settings view', () => {
       api.getFetchOnRefresh.mockRejectedValueOnce(new Error('ipc down'));
       await renderView(api);
       expect(screen.getByRole('alert').textContent).toBe('Could not read settings.');
-      expect(screen.queryByRole('switch', { name: 'Fetch on refresh' })).toBeNull();
+      expect(screen.queryByRole('switch')).toBeNull();
       error.mockRestore();
     });
 
@@ -685,7 +685,8 @@ describe('Settings view', () => {
   });
 
   describe('Allow fast-forward (ADR-0009 clause 1)', () => {
-    const fastForwardSwitch = () => screen.getByRole<HTMLInputElement>('switch', { name: 'Allow fast-forward' });
+    const fastForwardSwitch = () =>
+      screen.getByRole<HTMLInputElement>('switch', { name: 'Let me fast-forward a branch that is only behind' });
 
     it('shows the saved value, off by default, with the line saying it changes files', async () => {
       await renderView(fakeApi().api);
@@ -740,7 +741,7 @@ describe('Settings view', () => {
 
   describe('Show issue and pull request counts (ADR-0043 clause 1)', () => {
     const TITLE = 'Show issue and pull request counts';
-    const countsBox = () => screen.getByRole<HTMLInputElement>('switch', { name: TITLE });
+    const countsBox = () => screen.getByRole<HTMLInputElement>('switch', { name: 'Show counts on repo cards' });
 
     it('shows an unchecked checkbox by default, with the line saying it contacts each host', async () => {
       await renderView(fakeApi().api);
@@ -794,7 +795,53 @@ describe('Settings view', () => {
       api.getShowHostCounts.mockRejectedValueOnce(new Error('ipc down'));
       await renderView(api);
       expect(screen.getByRole('alert').textContent).toBe('Could not read settings.');
-      expect(screen.queryByRole('switch', { name: TITLE })).toBeNull();
+      expect(screen.queryByRole('switch')).toBeNull();
+      error.mockRestore();
+    });
+  });
+
+  describe('switch labels', () => {
+    const SWITCHES = [
+      {
+        title: 'Fetch on refresh',
+        label: 'Fetch every repo on Refresh',
+        help: "Contacts each repo's remote on every Refresh. Automatic scans fetch too.",
+        setter: 'setFetchOnRefresh',
+      },
+      {
+        title: 'Allow fast-forward',
+        label: 'Let me fast-forward a branch that is only behind',
+        help: 'Lets you fast-forward a branch that is only behind. This changes files in the repo.',
+        setter: 'setAllowFastForward',
+      },
+      {
+        title: 'Show issue and pull request counts',
+        label: 'Show counts on repo cards',
+        help: 'Contacts github.com and gitlab.com for each repo hosted there, using your own git credentials without prompting.',
+        setter: 'setShowHostCounts',
+      },
+    ] as const;
+    const normal = (text: string | null) => (text ?? '').trim().toLowerCase();
+
+    it.each(SWITCHES)('labels the $title switch "$label", unlike its heading', async ({ title, label, help }) => {
+      await renderView(fakeApi().api);
+      const region = section(title);
+      const toggle = within(region).getByRole<HTMLInputElement>('switch', { name: label });
+      const heading = within(region).getByRole('heading', { level: 2 });
+      expect(normal(heading.textContent)).toBe(normal(title));
+      expect(normal(toggle.closest('label')!.textContent)).toBe(normal(label));
+      expect(normal(toggle.closest('label')!.textContent)).not.toBe(normal(heading.textContent));
+      expect(toggle.getAttribute('aria-describedby')).toBe(within(region).getByText(help).id);
+    });
+
+    it.each(SWITCHES)('names $title in the error when its save fails', async ({ title, label, setter }) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { api } = fakeApi();
+      api[setter].mockRejectedValueOnce(new Error('disk full'));
+      await renderView(api);
+      fireEvent.click(screen.getByRole('switch', { name: label }));
+      await settle();
+      expect(within(section(title)).getByRole('alert').textContent).toBe(`Could not save ${title}. Try again.`);
       error.mockRestore();
     });
   });

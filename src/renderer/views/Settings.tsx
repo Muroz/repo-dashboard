@@ -220,7 +220,10 @@ export interface SettingsViewProps {
 interface SettingSwitchProps {
   /** The heading's element id. */
   id: string;
+  /** The section heading, also used to name the setting in a save error. */
   title: string;
+  /** The checkbox label. It must not repeat `title`, so a screen reader doesn't read the same words twice. */
+  label: string;
   help: string;
   on: boolean;
   /** Saves the value and resolves to the one main saved. */
@@ -231,7 +234,7 @@ interface SettingSwitchProps {
 }
 
 /** A switch for one boolean setting. It shows the value main saved. */
-function SettingSwitch({ id, title, help, on, save, onSaved, children }: SettingSwitchProps) {
+function SettingSwitch({ id, title, label, help, on, save, onSaved, children }: SettingSwitchProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const helpId = useId();
@@ -246,7 +249,8 @@ function SettingSwitch({ id, title, help, on, save, onSaved, children }: Setting
       },
       (failure: unknown) => {
         setBusy(false);
-        setError(logged(`Could not save ${title}`, failure));
+        console.error(`Could not save ${title}`, failure);
+        setError(`Could not save ${title}. Try again.`);
       },
     );
   };
@@ -264,7 +268,7 @@ function SettingSwitch({ id, title, help, on, save, onSaved, children }: Setting
           onChange={(event) => toggle(event.target.checked)}
           {...stylex.props(controlStyles.checkbox, controlStyles.focusRing)}
         />
-        {title}
+        {label}
       </label>
       <p id={helpId} {...stylex.props(styles.help)}>
         {help}
@@ -518,6 +522,7 @@ export function SettingsView({
       <SettingSwitch
         id="settings-fetch"
         title="Fetch on refresh"
+        label="Fetch every repo on Refresh"
         help="Contacts each repo's remote on every Refresh. Automatic scans fetch too."
         on={fetchOnRefresh}
         save={(on) => api.setFetchOnRefresh(on)}
@@ -534,6 +539,7 @@ export function SettingsView({
       <SettingSwitch
         id="settings-fast-forward"
         title="Allow fast-forward"
+        label="Let me fast-forward a branch that is only behind"
         help="Lets you fast-forward a branch that is only behind. This changes files in the repo."
         on={allowFastForward}
         save={(on) => api.setAllowFastForward(on)}
@@ -547,6 +553,7 @@ export function SettingsView({
       <SettingSwitch
         id="settings-host-counts"
         title="Show issue and pull request counts"
+        label="Show counts on repo cards"
         help="Contacts github.com and gitlab.com for each repo hosted there, using your own git credentials without prompting."
         on={showHostCounts}
         save={(on) => api.setShowHostCounts(on)}

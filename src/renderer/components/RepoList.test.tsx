@@ -350,7 +350,7 @@ describe('App with the Update button (ADR-0009)', () => {
     expect(screen.queryByTestId('update-button')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    fireEvent.click(screen.getByRole('switch', { name: 'Allow fast-forward' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Let me fast-forward a branch that is only behind' }));
     await settle();
     expect(api.setAllowFastForward).toHaveBeenCalledWith(true);
     fireEvent.click(screen.getByRole('button', { name: 'Repos' }));

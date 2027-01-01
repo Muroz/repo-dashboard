@@ -336,7 +336,7 @@ describe('App issue and pull request counts', () => {
     expect(slot()).toBeNull();
     const nav = within(screen.getByRole('navigation', { name: 'Views' }));
     fireEvent.click(nav.getByRole('button', { name: 'Settings' }));
-    const toggle = screen.getByRole('switch', { name: 'Show issue and pull request counts' });
+    const toggle = screen.getByRole('switch', { name: 'Show counts on repo cards' });
     await act(async () => void fireEvent.click(toggle));
     expect(slot()).not.toBeNull();
     await act(async () => void fireEvent.click(toggle));
