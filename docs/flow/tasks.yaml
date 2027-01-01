@@ -13986,3 +13986,106 @@ tasks:
         `tools/stylelint/`.
     risk: low
     estimate: S
+  - id: RD-240
+    status: ready
+    title: Close the gaps the review found in the renderer boundary checks
+    description: "Earlier reviews left five gaps in `scripts/check-renderer-boundaries.mts`.
+      The EmptyState import rule misses specifiers that leave the scanned folder or
+      start at a root path, and two of its resolveRelative branches have no test.
+      The table rule misses DataTable factory aliases made outside import
+      statements. The fold-store rule misses some bridge reads and refuses only
+      localStorage and sessionStorage. Close each gap with a test that fails today."
+    requirementIds: []
+    adrRefs:
+      - ADR-0071
+      - ADR-0072
+    dependsOn:
+      - RD-239
+    acceptanceCriteria:
+      - "The EmptyState import check shall resolve a specifier that leaves the
+        scanned folder (`../../components/patterns/EmptyState`) and a root-path
+        specifier, and shall report an import of EmptyState under
+        `src/renderer/plugins/` through either. (Test:
+        `test/renderer-boundaries.test.ts`, including the trailing-slash and `#`
+        branches of `resolveRelative`.)"
+      - "The table check shall report a DataTable factory alias made by assignment
+        or destructuring outside an import statement. (Test: the same file.)"
+      - "The fold-store check shall refuse every browser storage API, including
+        `indexedDB`, `caches` and `document.cookie`, and every read of the preload
+        bridge, including a destructured or aliased `window.api`. (Test: the same
+        file.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run lint:renderer` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change app behaviour, only the checks.
+    risk: low
+    estimate: S
+  - id: RD-241
+    status: ready
+    title: Fix three small renderer correctness gaps the reviews left open
+    description: "In the Settings plugin row, focus handling treats focus on the page
+      body as proof that the pressed button left the page, and could take focus
+      back after the user moved it during a call. MermaidBlock overwrites fill and
+      stroke colours that a diagram sets itself, such as pie slices, on shapes
+      other than paths. DataTable leaves a column of spaced digit text, such as
+      dates, out of its prose check without saying so."
+    requirementIds: []
+    adrRefs:
+      - ADR-0049
+      - ADR-0071
+    dependsOn:
+      - RD-240
+    acceptanceCriteria:
+      - "`src/renderer/views/settings/PluginsSection.tsx` shall return focus to a
+        row's header only when the pressed button left the page and focus is still
+        on the body, and never when the user moved focus to another element while
+        the call was in flight. (Test: `src/renderer/views/Settings.test.tsx`, with
+        deferred promises.)"
+      - "`MermaidBlock` shall keep every fill and stroke colour that the diagram's
+        own source sets on a shape, and set token colours only where the diagram
+        sets none. (Test: `test/unit/mermaidBlock.test.tsx`, with a recorded pie
+        chart SVG whose slice colours stay as drawn.)"
+      - "`pickFillColumn` shall treat a column whose every cell is digits, spaces
+        and date punctuation as not prose, and a comment shall say why. (Test:
+        `test/unit/dataTable.test.tsx`.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change the look of any view.
+    risk: low
+    estimate: S
+  - id: RD-242
+    status: ready
+    title: Fill the test gaps the reviews left open
+    description: "Reviews of T-186 to RD-220 named tests that the work never got.
+      Add each, and make the visual spec refuse to write a missing baseline outside
+      the update command."
+    requirementIds: []
+    adrRefs: []
+    dependsOn:
+      - RD-241
+    acceptanceCriteria:
+      - "`src/renderer/selectors/repoList.test.ts` shall test that a read failing
+        after unmount starts no retry."
+      - "`test/unit/protocolValidate.test.ts` shall test the page-input size limits
+        through `actionTargetErrors`, not only `checkPageInput`."
+      - "`test/unit/pageTitle.test.ts` shall test the line-mapping inputs the marker
+        approach relies on."
+      - "`test/unit/jobPages.test.tsx` shall test that the Needs review badge renders
+        inside the PageHeader actions slot."
+      - "The collapsed-group fixtures under `protocol/fixtures/v1/` shall carry the
+        names the RD-215 criteria give, and `test/unit/protocolSchemas.test.ts` shall
+        test number, null, object and array values of `collapsed`."
+      - "A test shall check the fold scope each page passes to its lists
+        (`PluginRepoPage`, `PluginNavPage`, `PluginInputPage`)."
+      - "`e2e/fixtures/contrast.ts` shall ignore `opacity` on `tspan` and
+        `textPath`, with a test."
+      - "`e2e/visual.spec.ts` shall fail when a baseline is missing, unless it runs
+        under `pnpm run test:e2e:update-visual`. (Check: the spec's update mode.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change app behaviour beyond the contrast helper and the
+        visual spec's baseline mode.
+    risk: low
+    estimate: M
