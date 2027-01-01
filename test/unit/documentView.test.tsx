@@ -132,22 +132,22 @@ describe('DocumentView on plugin pages', () => {
     openPage: vi.fn(),
   });
 
-  /** The markup inside the DocumentView root that holds the walkthrough heading. */
-  async function documentMarkup(page: ReactElement): Promise<string> {
+  /** The DocumentView root that holds the walkthrough summary, detached from the page. */
+  async function documentRoot(page: ReactElement): Promise<Element> {
     render(page);
     await act(async () => {});
-    const heading = await screen.findByRole('heading', { level: 2, name: 'Task t-1' });
-    const markup = heading.parentElement!.innerHTML;
+    const summary = await screen.findByText(/^Fix the login bug\./);
+    const root = summary.parentElement!.cloneNode(true) as Element;
     cleanup();
-    return markup;
+    return root;
   }
 
-  it('renders the same markup for the task walkthrough on a page opened with input and on one opened without', async () => {
+  it("renders the task walkthrough the same on a page opened with input, less the leading heading its PageHeader shows", async () => {
     const status = exampleTaskStatus({ task: 't-1' });
     expect(status.primitives[0]).toMatchObject({ type: 'document' });
     const reply = { ok: true as const, value: status };
 
-    const withInput = await documentMarkup(
+    const withInput = await documentRoot(
       <PluginInputPage
         openPage={async () => reply}
         cachedPage={async () => ({ entry: null })}
@@ -160,7 +160,7 @@ describe('DocumentView on plugin pages', () => {
         openLink={opened()}
       />,
     );
-    const withoutInput = await documentMarkup(
+    const withoutInput = await documentRoot(
       <PluginNavPage
         openPage={async () => reply}
         pluginPath="/plugins/example"
@@ -171,11 +171,13 @@ describe('DocumentView on plugin pages', () => {
       />,
     );
 
-    expect(withInput).toBe(withoutInput);
-    // The markup is the walkthrough itself: its heading, the summary and files paragraphs and the list of steps.
-    const shown = document.createElement('div');
-    shown.innerHTML = withInput;
-    expect([...shown.children].map((child) => child.tagName)).toEqual(['H2', 'P', 'P', 'UL']);
-    expect(shown.querySelector('li')?.textContent).toBe('Reproduce the bug with a new test account');
+    // Without input the walkthrough is its heading, the summary and files paragraphs and the list of steps.
+    expect([...withoutInput.children].map((child) => child.tagName)).toEqual(['H2', 'P', 'P', 'UL']);
+    expect(withoutInput.firstElementChild!.textContent).toBe('Task t-1');
+    expect(withoutInput.querySelector('li')?.textContent).toBe('Reproduce the bug with a new test account');
+    // With input the PageHeader shows `Task t-1`, so only the heading goes and the rest is the same markup.
+    withoutInput.firstElementChild!.remove();
+    expect(withInput.innerHTML).toBe(withoutInput.innerHTML);
+    expect([...withInput.children].map((child) => child.tagName)).toEqual(['P', 'P', 'UL']);
   });
 });

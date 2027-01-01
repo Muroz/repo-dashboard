@@ -6,8 +6,11 @@
 // declares `inputs`, so the header shows no nav entry for it. Every step is a page
 // click with networking blocked. Cmd+[, the mouse back button and the back
 // swipe have emulated-event unit tests instead. A second case checks that the
-// task page draws its files paragraph with unbroken inline code and no
-// emphasis from the underscores in paths and names.
+// task page's `PageHeader` title has the same computed font size as the Jobs
+// view's title, and that a long title stays on one line, cut with an ellipsis.
+// A third checks that the task page draws its files paragraph
+// with unbroken inline code and no emphasis from the underscores in paths and
+// names.
 
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -90,6 +93,53 @@ test.describe('a plugin page opened with input', () => {
       await row.click();
       await expect(taskPage).toBeVisible({ timeout: TIMEOUT });
       await expectTaskBreadcrumb();
+
+      expect(networkUrls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+    expect(readNetLog(fixture)).toEqual([]);
+  });
+
+  test('draws the task page title in a PageHeader at the same font size as the Jobs view title, and its heading once', async () => {
+    const { app, page, networkUrls } = await launchPluginJobsApp(fixture, path.join(base, 'home'));
+    try {
+      const fontSize = (locator: ReturnType<typeof page.getByTestId>) =>
+        locator.evaluate((element) => getComputedStyle(element).fontSize);
+      const pluginNav = page.getByRole('navigation', { name: 'Plugin pages' });
+      await pluginNav.getByRole('button', { name: OVERVIEW, exact: true }).click({ timeout: TIMEOUT });
+      const overview = page.getByRole('region', { name: OVERVIEW, exact: true });
+      await overview.getByRole('button', { name: new RegExp(`^${ROW_TITLE}`) }).click({ timeout: TIMEOUT });
+
+      const taskPage = page.getByRole('region', { name: TASK_TITLE, exact: true });
+      await expect(taskPage).toBeVisible({ timeout: TIMEOUT });
+      const taskTitle = taskPage.getByTestId('page-header-title');
+      await expect(taskTitle).toHaveText(TASK_TITLE);
+      // The document's leading heading repeats the title, so the page draws the title once.
+      await expect(taskPage.getByRole('heading', { name: TASK_TITLE, exact: true })).toHaveCount(1);
+      const taskSize = await fontSize(taskTitle);
+
+      // The example plugin's titles are short, so the check swaps a long one
+      // into the title's own text node. It then stays one line high and cuts
+      // off with an ellipsis (ADR-0069 clause 4).
+      const oneLine = await taskTitle.evaluate((element) => {
+        const before = element.getBoundingClientRect().height;
+        element.firstChild!.textContent = 'A task title long enough to run past the window '.repeat(12);
+        const style = getComputedStyle(element);
+        return {
+          whiteSpace: style.whiteSpace,
+          textOverflow: style.textOverflow,
+          overflowX: style.overflowX,
+          sameHeight: element.getBoundingClientRect().height === before,
+          cut: element.scrollWidth > element.clientWidth,
+        };
+      });
+      expect(oneLine).toEqual({ whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflowX: 'hidden', sameHeight: true, cut: true });
+
+      await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Jobs', exact: true }).click();
+      const jobsTitle = page.getByRole('region', { name: 'Jobs', exact: true }).getByTestId('page-header-title');
+      await expect(jobsTitle).toHaveText('Jobs', { timeout: TIMEOUT });
+      expect(await fontSize(jobsTitle)).toBe(taskSize);
 
       expect(networkUrls).toEqual([]);
     } finally {

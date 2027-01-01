@@ -20,12 +20,17 @@ const styles = stylex.create({
     gap: 'var(--space-item)',
     minWidth: 0,
   },
+  // One line, cut with an ellipsis, since a plugin may give a long title
+  // (ADR-0069 clause 4).
   title: {
     color: 'var(--color-text)',
     fontSize: 'var(--font-size-page-title)',
     fontWeight: 'var(--font-weight-page-title)',
     lineHeight: 'var(--line-height-tight)',
     margin: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
   },
   // One line only, so a long context never grows the header (ADR-0019 clause 2).
   context: {

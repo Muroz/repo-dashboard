@@ -30,11 +30,12 @@ import { controlStyles } from '../../src/renderer/components/controlStyles';
 import { PAGE_REQUEST_FAILED } from '../../src/renderer/plugins/PluginActionButton';
 import { ACTION_NOT_DECLARED, type PluginActionHandlers } from '../../src/renderer/plugins/PluginActionRow';
 import { PLUGIN_ERROR_TITLES } from '../../src/renderer/plugins/PluginErrorCard';
-import { PluginInputPage } from '../../src/renderer/plugins/PluginInputPage';
+import { leadingHeadingRepeatsTitle, PluginInputPage } from '../../src/renderer/plugins/PluginInputPage';
+import { pageTitle } from '../../src/renderer/plugins/pageTitle';
 import { PAGE_UNREACHABLE_MESSAGE, PluginNavPage } from '../../src/renderer/plugins/PluginNavPage';
 import { PluginRepoPage } from '../../src/renderer/plugins/PluginRepoPage';
 import { PluginView } from '../../src/renderer/plugins/PluginView';
-import { DOC_HEADING_LEVELS } from '../../src/renderer/plugins/DocumentView';
+import { DOC_HEADING_LEVELS, DocumentView } from '../../src/renderer/plugins/DocumentView';
 import { JobThreadPage } from '../../src/renderer/plugins/JobThreadPage';
 import { applyPush, createJobsStore, initialJobsState, jobsLoaded, JobsStoreProvider } from '../../src/renderer/store/jobsStore';
 import { createPluginStore, type EnabledPlugin } from '../../src/renderer/store/pluginStore';
@@ -115,8 +116,8 @@ function renderNavPage(result: PageResult, actionHandlers = handlers()) {
   return { openPage, actionHandlers };
 }
 
-function renderInputPage(result: PageResult, actionHandlers = handlers()) {
-  const openPage = vi.fn().mockResolvedValue(result);
+function renderInputPage(result: PageResult | Promise<PageResult>, actionHandlers = handlers(), input: PageInput = { q: 'bug' }) {
+  const openPage = vi.fn(async () => result);
   render(
     <PluginInputPage
       openPage={openPage}
@@ -124,7 +125,7 @@ function renderInputPage(result: PageResult, actionHandlers = handlers()) {
       pluginPath={PLUGIN}
       pageId="find"
       repoRealpath={null}
-      input={{ q: 'bug' }}
+      input={input}
       crumbs={[{ label: 'Board', onSelect: () => {} }]}
       actionHandlers={actionHandlers}
     />,
@@ -229,6 +230,174 @@ describe('plugin page titles', () => {
     const region = screen.getByRole('region', { name: HOSTILE });
     expect(screen.getByTestId('page-header-title').textContent).toBe(HOSTILE);
     expect(region.querySelector('b')).toBeNull();
+  });
+});
+
+describe("the page header of a page opened with input", () => {
+  const INPUT = { q: 'bug' };
+  const page = (primitives: unknown[]): PageResult => ({ ok: true, value: { protocolVersion: 1, primitives } }) as PageResult;
+  const markdownDoc = (markdown: string) => ({ type: 'document', markdown });
+  const badge = (label: string) => ({ type: 'badge', label, tone: 'neutral' });
+  const region = () => screen.getByRole('region');
+  const headers = () => screen.getAllByTestId('page-header');
+  /** Every heading element in the page, as tag and text, in order. */
+  const headings = () => [...region().querySelectorAll('h1, h2, h3, h4, h5, h6')].map((element) => [element.tagName, element.textContent]);
+  const tag = (level: keyof typeof DOC_HEADING_LEVELS) => DOC_HEADING_LEVELS[level].toUpperCase();
+
+  it.each<[string, unknown[], PageInput]>([
+    ['a document with a heading', [markdownDoc('# Bug walkthrough\n\nIntro.')], INPUT],
+    ['a badge first', [badge('Bug 12'), markdownDoc('# Later')], INPUT],
+    ['no primitives, from the input values joined', [], { q: 'bug', id: '12' }],
+  ])('draws one PageHeader titled by pageTitle, as the first element after the breadcrumb, for %s', async (_case, primitives, input) => {
+    renderInputPage(page(primitives), handlers(), input);
+    await settle();
+    const title = pageTitle(primitives, input);
+    const [breadcrumb, header] = region().children;
+    expect(breadcrumb!.getAttribute('aria-label')).toBe('Breadcrumb');
+    expect(header!.getAttribute('data-testid')).toBe('page-header');
+    expect(headers()).toHaveLength(1);
+    expect(within(header as HTMLElement).getByRole('heading', { level: 1 }).textContent).toBe(title);
+    expect([...screen.getByTestId('page-header-title').childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+  });
+
+  it('shows the input title in the PageHeader while the page is still loading', async () => {
+    renderInputPage(pending());
+    await settle();
+    expect(screen.getByTestId('plugin-page-placeholder')).toBeTruthy();
+    expect(headers()).toHaveLength(1);
+    expect(screen.getByTestId('page-header-title').textContent).toBe('bug');
+  });
+
+  it("leaves out the first document's leading heading that repeats the title, and draws every later heading at its shifted level", async () => {
+    renderInputPage(page([markdownDoc('# Bug walkthrough\n\nIntro.\n\n## Steps\n\n# Bug walkthrough\n\n### Detail')]));
+    await settle();
+    expect(headings()).toEqual([
+      ['H1', 'Bug walkthrough'],
+      [tag(2), 'Steps'],
+      // A later heading with the title's text is not the leading one, so it stays.
+      [tag(1), 'Bug walkthrough'],
+      [tag(3), 'Detail'],
+    ]);
+    expect(screen.getByText('Intro.')).toBeTruthy();
+  });
+
+  it('leaves out a leading heading whose raw Markdown is the title, and draws the title as literal text', async () => {
+    renderInputPage(page([markdownDoc('# **Bold** <b>x</b>\n\nBody.')]));
+    await settle();
+    expect(screen.getByTestId('page-header-title').textContent).toBe('**Bold** <b>x</b>');
+    expect(headings()).toEqual([['H1', '**Bold** <b>x</b>']]);
+    expect(region().querySelector('b, strong')).toBeNull();
+  });
+
+  it.each<[string, unknown[], string, [string, string][]]>([
+    [
+      'a document whose first block is a paragraph',
+      [markdownDoc('Intro.\n\n# Bug walkthrough')],
+      'Bug walkthrough',
+      [['H1', 'Bug walkthrough'], [tag(1), 'Bug walkthrough']],
+    ],
+    [
+      'a document after a badge that gives the same title',
+      [badge('Bug walkthrough'), markdownDoc('# Bug walkthrough')],
+      'Bug walkthrough',
+      [['H1', 'Bug walkthrough'], [tag(1), 'Bug walkthrough']],
+    ],
+    [
+      'a leading heading with no text to show, so the title is the input',
+      [markdownDoc('# ![logo](logo.png)\n\n## Steps')],
+      'bug',
+      [['H1', 'bug'], [tag(1), ''], [tag(2), 'Steps']],
+    ],
+  ])('keeps every document heading for %s', async (_case, primitives, title, expected) => {
+    renderInputPage(page(primitives));
+    await settle();
+    expect(screen.getByTestId('page-header-title').textContent).toBe(title);
+    expect(headings()).toEqual(expected);
+  });
+
+  it.each<[string, unknown[], string, boolean]>([
+    ['a matching leading heading', [markdownDoc('# Alpha')], 'Alpha', true],
+    ['a match once both are trimmed', [markdownDoc('#   Alpha  ')], ' Alpha ', true],
+    ['a leading heading with other text', [markdownDoc('# Alpha')], 'Beta', false],
+    ['a leading heading that only starts with the title', [markdownDoc('# Alpha two')], 'Alpha', false],
+    ['an empty title and an empty heading', [markdownDoc('# ![x](y)')], '', false],
+    ['a first block that is not a heading', [markdownDoc('Alpha\n\n# Alpha')], 'Alpha', false],
+    ['a badge first', [badge('Alpha')], 'Alpha', false],
+    ['a document with non-string markdown', [{ type: 'document', markdown: 7 }], 'Alpha', false],
+    ['a first primitive that is not an object', ['# Alpha'], 'Alpha', false],
+    ['no primitives', [], 'Alpha', false],
+  ])('leadingHeadingRepeatsTitle answers right for %s', (_case, primitives, title, repeats) => {
+    expect(leadingHeadingRepeatsTitle(primitives, title)).toBe(repeats);
+  });
+
+  it('DocumentView leaves out only a leading heading, and draws a document that starts with a paragraph in full', () => {
+    const { rerender, container } = render(<DocumentView markdown={'# One\n\n## Two'} openLink={pending} omitLeadingHeading />);
+    const shown = () => [...container.querySelectorAll('h2, h3, p')].map((element) => element.textContent);
+    expect(shown()).toEqual(['Two']);
+    rerender(<DocumentView markdown={'Lead.\n\n# One'} openLink={pending} omitLeadingHeading />);
+    expect(shown()).toEqual(['Lead.', 'One']);
+    rerender(<DocumentView markdown={'# One\n\n## Two'} openLink={pending} />);
+    expect(shown()).toEqual(['One', 'Two']);
+  });
+
+  it('PluginView leaves out the leading heading only for the first primitive', () => {
+    const { container } = render(
+      <PluginView foldScope={FOLD_SCOPE} primitives={[badge('B'), markdownDoc('# Kept')]} omitLeadingDocumentHeading />,
+    );
+    expect([...container.querySelectorAll('h2')].map((element) => element.textContent)).toEqual(['Kept']);
+  });
+
+  it.each<[string, Record<string, unknown>, boolean, [string, string][]]>([
+    ['a string title, omitting', { title: 'Doc' }, true, [['H2', 'Doc'], [tag(2), 'Two']]],
+    ['a string title, not omitting', { title: 'Doc' }, false, [['H2', 'Doc'], [tag(1), 'Lead'], [tag(2), 'Two']]],
+    ['a title that matches the leading heading, omitting', { title: 'Lead' }, true, [['H2', 'Lead'], [tag(2), 'Two']]],
+    ['no title, omitting', {}, true, [[tag(2), 'Two']]],
+    ['a non-string title, omitting', { title: 7 }, true, [[tag(2), 'Two']]],
+  ])("PluginView keeps a document's own title for %s, and leaves out only its leading heading", (_case, extra, omit, expected) => {
+    const { container } = render(
+      <PluginView foldScope={FOLD_SCOPE} primitives={[{ type: 'document', markdown: '# Lead\n\n## Two', ...extra }]} omitLeadingDocumentHeading={omit} />,
+    );
+    const shown = [...container.querySelectorAll('h1, h2, h3, h4, h5, h6')].map((element) => [element.tagName, element.textContent]);
+    expect(shown).toEqual(expected);
+    const titles = screen.queryAllByTestId('section-heading').map((heading) => heading.textContent);
+    expect(titles).toEqual(typeof extra.title === 'string' ? [extra.title] : []);
+  });
+
+  const handledRejection = () => {
+    const rejected = Promise.reject(new Error('<b>ipc</b>'));
+    rejected.catch(() => {});
+    return rejected;
+  };
+  it.each<[string, () => PageResult | Promise<PageResult>, string]>([
+    ['returns a failure', () => ({ ok: false, kind: 'EXIT', message: 'exit 1', stderr: '' }), PLUGIN_ERROR_TITLES.EXIT],
+    ['returns STALE', () => ({ ok: false, kind: 'STALE', message: 'Gone.', stderr: '' }), PLUGIN_ERROR_TITLES.STALE],
+    ['rejects', handledRejection, PLUGIN_ERROR_TITLES.SPAWN],
+  ])('draws one PageHeader titled from the input, right after the breadcrumb, when openPage %s', async (_case, reply, cardTitle) => {
+    renderInputPage(reply());
+    await settle();
+    const [breadcrumb, header] = region().children;
+    expect(breadcrumb!.getAttribute('aria-label')).toBe('Breadcrumb');
+    expect(header!.getAttribute('data-testid')).toBe('page-header');
+    expect(headers()).toHaveLength(1);
+    expect(headings()).toEqual([['H1', 'bug']]);
+    expect(screen.getByRole('group', { name: cardTitle })).toBeTruthy();
+  });
+
+  it.each<[string, Partial<MockHandlers>, string]>([
+    ['returns a failure', { openPage: vi.fn(async () => ({ ok: false, kind: 'EXIT', message: 'exit 1', stderr: '' }) as PageResult) }, PLUGIN_ERROR_TITLES.EXIT],
+    ['rejects', { openPage: vi.fn(async () => Promise.reject(new Error('ipc'))) }, PLUGIN_ERROR_TITLES[PAGE_REQUEST_FAILED.kind]],
+  ])("keeps the shown result's PageHeader after the breadcrumb when a row's page %s", async (_case, over, cardTitle) => {
+    const rowList = { type: 'list', groups: [{ items: [{ title: 'Other row', target: { page: 'other' } }] }] };
+    renderInputPage(page([markdownDoc('# Bug walkthrough\n\nIntro.'), rowList]), handlers(over));
+    await settle();
+    await click(screen.getByRole('button', { name: /^Other row/ }));
+    const [breadcrumb, header] = region().children;
+    expect(breadcrumb!.getAttribute('aria-label')).toBe('Breadcrumb');
+    expect(header!.getAttribute('data-testid')).toBe('page-header');
+    expect(headers()).toHaveLength(1);
+    // The error card replaces the document, so the title shows once, in the PageHeader.
+    expect(headings()).toEqual([['H1', 'Bug walkthrough']]);
+    expect(screen.getByRole('group', { name: cardTitle })).toBeTruthy();
   });
 });
 
@@ -974,7 +1143,9 @@ describe('App page action wiring', () => {
 
       await click(screen.getByRole('button', { name: 'Bug row' }));
       const inputPage = screen.getByRole('region', { name: 'Bug walkthrough' });
-      expect(within(inputPage).getByRole('heading', { level: 2 }).textContent).toBe('Bug walkthrough');
+      // The page header shows the document's heading, so the document leaves it out.
+      expect(within(inputPage).getByTestId('page-header-title').textContent).toBe('Bug walkthrough');
+      expect(within(inputPage).queryByRole('heading', { level: 2 })).toBeNull();
       await click(within(inputPage).getByRole('link', { name: 'Bug walkthrough link' }));
       expect(openLink.mock.calls).toEqual([['https://example.com/9'], ['https://example.com/15']]);
     });
@@ -1082,15 +1253,15 @@ describe('App page action wiring', () => {
       const cachedAt = Date.now() - 3 * 60 * 60 * 1000;
       const cachedResult = result([badge('Old bug')]) as PageInputCacheEntry['result'];
       await act(async () => cache.resolve({ entry: { result: cachedResult, cachedAt, hashes: { command: 'c1' }, inputKeys: ['q'] } }));
-      // The badge, and the title taken from it.
-      expect(screen.getAllByText('Old bug')).toHaveLength(2);
+      // The badge, and the title taken from it in the breadcrumb and the page header.
+      expect(screen.getAllByText('Old bug')).toHaveLength(3);
       expect(screen.getByTestId('plugin-page-age').textContent).toBe('Cached 3 hours ago');
       expect(screen.queryByRole('status', { name: 'Loading page' })).toBeNull();
       expect(crumbs()).toEqual(['Board', 'Old bug']);
       expect(openPage.mock.calls.at(-1)).toEqual([PLUGIN, 'find', undefined, BUG]);
 
       await act(async () => fresh.resolve(result([badge('New bug')])));
-      expect(screen.getAllByText('New bug')).toHaveLength(2);
+      expect(screen.getAllByText('New bug')).toHaveLength(3);
       expect(screen.queryByText('Old bug')).toBeNull();
       expect(screen.queryByTestId('plugin-page-age')).toBeNull();
       expect(crumbs()).toEqual(['Board', 'New bug']);
@@ -1105,7 +1276,8 @@ describe('App page action wiring', () => {
       const placeholder = screen.getByTestId('plugin-page-placeholder');
       expect(placeholder.getAttribute('role')).toBe('status');
       expect(screen.queryByTestId('plugin-page-age')).toBeNull();
-      expect(screen.getByRole('region', { name: 'bug' }).textContent).toBe('Board›bug');
+      // The breadcrumb, then the page header with the same title.
+      expect(screen.getByRole('region', { name: 'bug' }).textContent).toBe('Board›bugbug');
 
       await act(async () => fresh.resolve(result([badge('Bug 12')])));
       expect(screen.queryByTestId('plugin-page-placeholder')).toBeNull();

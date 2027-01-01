@@ -210,10 +210,18 @@ export interface DocumentViewProps {
   markdown: string;
   /** `window.repoDashboard.plugins.openLink`; takes the link's href as the document wrote it. */
   openLink: OpenLink;
+  /**
+   * Leaves out the first block when it is a heading, for a page whose own
+   * header already shows that heading's text. Every other block draws as usual.
+   */
+  omitLeadingHeading?: boolean | undefined;
 }
 
-export function DocumentView({ markdown, openLink }: DocumentViewProps) {
-  const blocks = useMemo(() => parseDocumentBlocks(markdown), [markdown]);
+export function DocumentView({ markdown, openLink, omitLeadingHeading = false }: DocumentViewProps) {
+  const blocks = useMemo(() => {
+    const all = parseDocumentBlocks(markdown);
+    return omitLeadingHeading && all[0]?.type === 'heading' ? all.slice(1) : all;
+  }, [markdown, omitLeadingHeading]);
   return (
     <div {...stylex.props(styles.root)}>
       <Blocks blocks={blocks} openLink={openLink} />

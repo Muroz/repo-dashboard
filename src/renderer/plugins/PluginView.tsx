@@ -142,13 +142,13 @@ function JobPrimitiveView({
  * `markdown` throws and the entry's boundary shows the error card, and a
  * non-string `title` is left out.
  */
-function DocumentEntry({ entry, openLink }: { entry: object; openLink: OpenLink }) {
+function DocumentEntry({ entry, openLink, omitLeadingHeading }: { entry: object; openLink: OpenLink; omitLeadingHeading: boolean }) {
   const { title, markdown } = entry as { title?: unknown; markdown?: unknown };
   if (typeof markdown !== 'string') throw new TypeError('document markdown is not a string');
   return (
     <div {...stylex.props(styles.document)}>
       {typeof title === 'string' && <SectionHeading>{title}</SectionHeading>}
-      <DocumentView markdown={markdown} openLink={openLink} />
+      <DocumentView markdown={markdown} openLink={openLink} omitLeadingHeading={omitLeadingHeading} />
     </div>
   );
 }
@@ -279,6 +279,12 @@ interface PluginViewBaseProps {
    * gap as between two primitives (ADR-0062 clause 7).
    */
   actions?: ReactNode;
+  /**
+   * When the first primitive is a document whose first block is a heading,
+   * leaves that heading out. A page sets it when its `PageHeader` already
+   * shows the heading's text. Other primitives and headings draw as usual.
+   */
+  omitLeadingDocumentHeading?: boolean | undefined;
 }
 
 interface EntryProps {
@@ -287,11 +293,12 @@ interface EntryProps {
   targets: ListTargetHandlers;
   foldScope: ListFoldScope;
   openLink: OpenLink;
+  omitLeadingHeading: boolean;
 }
 
-function Entry({ entry, job, targets, foldScope, openLink }: EntryProps) {
+function Entry({ entry, job, targets, foldScope, openLink, omitLeadingHeading }: EntryProps) {
   const type = typeOf(entry);
-  if (type === 'document') return <DocumentEntry entry={entry as object} openLink={openLink} />;
+  if (type === 'document') return <DocumentEntry entry={entry as object} openLink={openLink} omitLeadingHeading={omitLeadingHeading} />;
   if (type !== null && KNOWN_TYPES.has(type)) {
     return <Primitive primitive={entry as PluginPrimitive} targets={targets} foldScope={foldScope} />;
   }
@@ -302,7 +309,16 @@ function Entry({ entry, job, targets, foldScope, openLink }: EntryProps) {
   return <PluginErrorCard result={failure(UNKNOWN_PRIMITIVE_MESSAGE)} />;
 }
 
-export function PluginView({ primitives, job, foldScope, onOpenPage, runTargets, openLink, actions }: PluginViewProps) {
+export function PluginView({
+  primitives,
+  job,
+  foldScope,
+  onOpenPage,
+  runTargets,
+  openLink,
+  actions,
+  omitLeadingDocumentHeading = false,
+}: PluginViewProps) {
   const targets: ListTargetHandlers = { onOpenPage, runTargets: runTargets ?? job?.runTargets };
   const link = openLink ?? job?.openLink ?? noLink;
   const folds = job === undefined ? foldScope : jobFoldScope(job);
@@ -312,7 +328,14 @@ export function PluginView({ primitives, job, foldScope, onOpenPage, runTargets,
       {primitives.map((entry, index) => (
         // Entries have no id of their own, so the key is the position.
         <PrimitiveBoundary key={index} entry={entry}>
-          <Entry entry={entry} job={job} targets={targets} foldScope={folds} openLink={link} />
+          <Entry
+            entry={entry}
+            job={job}
+            targets={targets}
+            foldScope={folds}
+            openLink={link}
+            omitLeadingHeading={index === 0 && omitLeadingDocumentHeading}
+          />
         </PrimitiveBoundary>
       ))}
     </div>

@@ -12680,7 +12680,7 @@ tasks:
     risk: medium
     estimate: S
   - id: RD-223
-    status: ready
+    status: done
     title: Give a page opened with input its own page header, and drop the heading that repeats it
     description: "A page opened with input, such as a plugin's task page, shows its
       title only through the plugin's first document heading. Since RD-205 moved
