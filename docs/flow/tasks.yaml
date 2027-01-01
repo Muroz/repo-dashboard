@@ -12195,7 +12195,7 @@ tasks:
     risk: medium
     estimate: S
   - id: RD-216
-    status: todo
+    status: done
     title: Draw a collapsed labelled list group folded, keep the user's fold in
       memory only, and test it offline
     description: Create `src/renderer/store/pluginListFoldStore.ts` with

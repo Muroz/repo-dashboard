@@ -17,7 +17,9 @@
 // `components/patterns/EmptyState`, so a plugin page draws only what the plugin
 // returns. No `.ts` or `.tsx` file under `plugins/` but a test may render a `table`,
 // `thead`, `tbody`, `tr`, `th` or `td` element itself; tables go through
-// `components/patterns/DataTable`. The only `.css` files allowed are
+// `components/patterns/DataTable`. `store/pluginListFoldStore.ts` may not
+// touch `localStorage`, `sessionStorage`, the preload bridge or IPC, or import
+// `electron` or the preload script. The only `.css` files allowed are
 // `styles/tokens.css`, `styles/base.css`, `assets/fonts/fonts.css` and
 // `notes/noteContent.css`; every other style is StyleX. The rules are in:
 // - ADR-0025, docs/flow/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md
@@ -30,6 +32,7 @@
 // - ADR-0045 clauses 1 and 2
 // - ADR-0049 clauses 2 and 7
 // - ADR-0071 clauses 6 and 9
+// - ADR-0072 clause 5
 // - ADR-0074 clause 2
 //
 // Usage: tsx scripts/check-renderer-boundaries.mts [folder]   (default: src/renderer)
@@ -44,7 +47,8 @@
 // included. The markup rule parses every .ts/.tsx file under `plugins/`, and the
 // Mermaid and URL import rules every .ts/.tsx file, tests included. The
 // EmptyState rule parses every .ts/.tsx file under `plugins/` except tests, and
-// the table rule every .ts/.tsx file under `plugins/` except tests. None of
+// the table rule every .ts/.tsx file under `plugins/` except tests. The fold
+// store rule parses only `store/pluginListFoldStore.ts`. None of
 // these parsing rules reads comments.
 //
 // The main process picks the theme by setting `nativeTheme.themeSource`, and
@@ -544,6 +548,53 @@ function tableElementHits(text: string, file: string): Hit[] {
   return hits;
 }
 
+/** The plugin list fold store, relative to the scanned folder. */
+const FOLD_STORE_FILE = 'store/pluginListFoldStore.ts';
+const STORAGE_NAMES = new Set(['localStorage', 'sessionStorage']);
+const IPC_NAMES = new Set(['ipcRenderer']);
+// `window.repoDashboard` is the bridge `src/preload/preload.ts` exposes.
+const BRIDGE_NAMES = new Set(['api', 'repoDashboard']);
+// The preload script, relative to a scanned folder that is `src/renderer`.
+const PRELOAD_MODULE = '../preload/preload';
+const foldStoreMessage = (what: string): string =>
+  `${what} in ${FOLD_STORE_FILE}; list folds live only in renderer memory (ADR-0072 clause 5)`;
+
+/**
+ * ADR-0072 clause 5, for `store/pluginListFoldStore.ts`: the identifiers
+ * `localStorage`, `sessionStorage` and `ipcRenderer`, alone or as a member such
+ * as `window.localStorage` or `window['sessionStorage']`; a `window.api` or
+ * `window.repoDashboard` access, also through `globalThis`; and an import,
+ * re-export, import type or `import()` of `electron`, `electron/…` or the
+ * preload script. Only identifiers, member names and import specifiers are
+ * read, so the names in a comment or an ordinary string never count.
+ */
+function foldStoreHits(text: string, file: string): Hit[] {
+  const source = parseScript(text, file);
+  const hits: Hit[] = [];
+  const add = (node: ts.Node, what: string): void => {
+    hits.push({ offset: node.getStart(source), message: foldStoreMessage(what) });
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && (STORAGE_NAMES.has(node.text) || IPC_NAMES.has(node.text))) add(node, node.text);
+    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+      const name = node.argumentExpression.text;
+      if (STORAGE_NAMES.has(name) || IPC_NAMES.has(name)) add(node, name);
+    }
+    const access = member(node);
+    if (access && BRIDGE_NAMES.has(access.name) && ts.isIdentifier(access.owner) && OPEN_GLOBALS.has(access.owner.text)) {
+      add(node, `${access.owner.text}.${access.name}`);
+    }
+    const module = importedModule(node);
+    if (module && ts.isStringLiteralLike(module)) {
+      if (module.text === 'electron' || module.text.startsWith('electron/')) add(node, `import of ${module.text}`);
+      if (resolveRelative(module.text, file)?.toLowerCase() === PRELOAD_MODULE) add(node, 'import of the preload script');
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return hits;
+}
+
 const previewTokenMessage =`${PREVIEW_TOKEN}* token outside the theme picker (ADR-0035)`;
 
 /** ADR-0035 clause 3, for one .css file. */
@@ -699,6 +750,10 @@ export const RULES: readonly Rule[] = [
         ? tableElementHits(text, file)
         : [],
   },
+  {
+    // ADR-0072 clause 5.
+    find: (text, file) => (file === FOLD_STORE_FILE ? foldStoreHits(text, file) : []),
+  },
 ];
 
 /**
@@ -793,14 +848,14 @@ function main(): void {
   ];
   if (violations.length > 0) {
     console.error(
-      `Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035, ADR-0038, ADR-0041, ADR-0042, ADR-0045, ADR-0049, ADR-0071 and ADR-0074):`,
+      `Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035, ADR-0038, ADR-0041, ADR-0042, ADR-0045, ADR-0049, ADR-0071, ADR-0072 and ADR-0074):`,
     );
     for (const { file, line, message } of violations) console.error(`${file}:${line}: ${message}`);
     process.exitCode = 1;
     return;
   }
   console.log(
-    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell, ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE}, ${SELECT_PACKAGE} and native <select> only in ${SELECT_FILE}, no markup sinks in ${PLUGINS_FOLDER}, mermaid only in ${MERMAID_FILE}, no URL imports, no ${EMPTY_STATE_MODULE} in ${PLUGINS_FOLDER}, tables in ${PLUGINS_FOLDER} only through ${DATA_TABLE_MODULE}, no stylesheets but ${[...ALLOWED_STYLESHEETS].join(', ')}, under ${folder}.`,
+    `lint:renderer: no theme detection, @font-face only in ${FONTS_FOLDER}, inline currentColor icons, preview tokens only in the theme picker, no window.open or shell, ${PROJECT_TYPES_NAME} only in ${PROJECT_TYPES_FILE}, ${SELECT_PACKAGE} and native <select> only in ${SELECT_FILE}, no markup sinks in ${PLUGINS_FOLDER}, mermaid only in ${MERMAID_FILE}, no URL imports, no ${EMPTY_STATE_MODULE} in ${PLUGINS_FOLDER}, tables in ${PLUGINS_FOLDER} only through ${DATA_TABLE_MODULE}, no storage or IPC in ${FOLD_STORE_FILE}, no stylesheets but ${[...ALLOWED_STYLESHEETS].join(', ')}, under ${folder}.`,
   );
 }
 

@@ -64,6 +64,7 @@ function waitingStore(): JobsStore {
 function makeJob(message: PluginJobsApi['message'] = vi.fn().mockResolvedValue({ ok: true })): PluginViewJob {
   return {
     ...KEY,
+    repo: null,
     state: 'waiting',
     done: false,
     cancellable: false,

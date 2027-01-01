@@ -33,6 +33,8 @@ import { createJobsStore, JobsStoreProvider, type JobsStore } from '../../src/re
 import type { PluginDecision, PluginJobUpdate } from '../../src/shared/types';
 import { readTokenBlocks } from './helpers/parseTokens';
 
+const FOLD_SCOPE = { pluginPath: '/plugins/alpha', viewId: 'overview', repoRealpath: null };
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -115,7 +117,7 @@ describe('List', () => {
   };
 
   it('shows the title, each group title and each item with its tone, detail and meta', () => {
-    const { container } = render(<List primitive={list} />);
+    const { container } = render(<List foldScope={FOLD_SCOPE} primitive={list} />);
     expect(screen.getByText('Tasks')).toBeTruthy();
     expect(screen.getByText('Running')).toBeTruthy();
 
@@ -137,16 +139,16 @@ describe('List', () => {
     ['only meta', { title: 'T', meta: 'M' }, ['T', 'M']],
     ['neither', { title: 'T' }, ['T']],
   ])('draws an item with %s as one span per field it has', (_name, item, texts) => {
-    const { container } = render(<List primitive={{ type: 'list', groups: [{ items: [item] }] }} />);
+    const { container } = render(<List foldScope={FOLD_SCOPE} primitive={{ type: 'list', groups: [{ items: [item] }] }} />);
     const spans = [...container.querySelector('li')!.querySelectorAll('span')];
     expect(spans.map((span) => span.textContent)).toEqual(texts);
   });
 
   it('puts each group in its own list, and a group with no title draws none', () => {
-    const { container } = render(<List primitive={list} />);
+    const { container } = render(<List foldScope={FOLD_SCOPE} primitive={list} />);
     expect(container.querySelectorAll('ul')).toHaveLength(2);
     expect(screen.getByTestId('section-heading').textContent).toBe('Tasks');
-    expect([...container.querySelectorAll('[role="heading"][aria-level="3"]')].map((label) => label.textContent)).toEqual(['Running']);
+    expect([...container.querySelectorAll('[role="heading"][aria-level="3"]')].map((label) => label.textContent)).toEqual(['Running 1']);
   });
 });
 
@@ -573,14 +575,14 @@ describe('hostile plugin strings render as text', () => {
     ['a stats title', <Stats primitive={{ type: 'stats', title: HOSTILE, items: [] }} />],
     ['a stats label', <Stats primitive={{ type: 'stats', items: [{ label: HOSTILE, value: 1 }] }} />],
     ['a stats value', <Stats primitive={{ type: 'stats', items: [{ label: 'x', value: HOSTILE }] }} />],
-    ['a list title', <List primitive={{ type: 'list', title: HOSTILE, groups: [] }} />],
-    ['a list group title', <List primitive={{ type: 'list', groups: [{ title: HOSTILE, items: [] }] }} />],
-    ['a list item title', <List primitive={{ type: 'list', groups: [{ items: [{ title: HOSTILE }] }] }} />],
+    ['a list title', <List foldScope={FOLD_SCOPE} primitive={{ type: 'list', title: HOSTILE, groups: [] }} />],
+    ['a list group title', <List foldScope={FOLD_SCOPE} primitive={{ type: 'list', groups: [{ title: HOSTILE, items: [] }] }} />],
+    ['a list item title', <List foldScope={FOLD_SCOPE} primitive={{ type: 'list', groups: [{ items: [{ title: HOSTILE }] }] }} />],
     [
       'a list item detail',
-      <List primitive={{ type: 'list', groups: [{ items: [{ title: 'x', detail: HOSTILE }] }] }} />,
+      <List foldScope={FOLD_SCOPE} primitive={{ type: 'list', groups: [{ items: [{ title: 'x', detail: HOSTILE }] }] }} />,
     ],
-    ['a list item meta', <List primitive={{ type: 'list', groups: [{ items: [{ title: 'x', meta: HOSTILE }] }] }} />],
+    ['a list item meta', <List foldScope={FOLD_SCOPE} primitive={{ type: 'list', groups: [{ items: [{ title: 'x', meta: HOSTILE }] }] }} />],
     ['a table title', <Table primitive={{ type: 'table', title: HOSTILE, columns: ['x'], rows: [] }} />],
     ['a table column heading', <Table primitive={{ type: 'table', columns: [HOSTILE], rows: [] }} />],
     ['a table cell', <Table primitive={{ type: 'table', columns: ['x'], rows: [[HOSTILE]] }} />],
@@ -606,7 +608,7 @@ describe('PluginView', () => {
   const schemaTitle = PLUGIN_ERROR_TITLES.SCHEMA;
 
   it('draws an unknown type as an error card and still draws the entries around it', () => {
-    render(<PluginView primitives={[badge, { type: 'bogus' }, table]} />);
+    render(<PluginView foldScope={FOLD_SCOPE} primitives={[badge, { type: 'bogus' }, table]} />);
     expect(screen.getByText('Healthy')).toBeTruthy();
     expect(screen.getByText('cell')).toBeTruthy();
     const card = screen.getByRole('group', { name: schemaTitle });
@@ -623,7 +625,7 @@ describe('PluginView', () => {
     ['a non-string type', { type: 1 }],
     ['an inherited key as type', { type: 'toString' }],
   ])('draws %s as an unknown entry', (_name, entry) => {
-    render(<PluginView primitives={[entry, badge]} />);
+    render(<PluginView foldScope={FOLD_SCOPE} primitives={[entry, badge]} />);
     expect(screen.getByText(UNKNOWN_PRIMITIVE_MESSAGE)).toBeTruthy();
     expect(screen.getByText('Healthy')).toBeTruthy();
   });
@@ -631,6 +633,7 @@ describe('PluginView', () => {
   it('draws each known type with its own component', () => {
     const { container } = render(
       <PluginView
+        foldScope={FOLD_SCOPE}
         primitives={[
           badge,
           { type: 'stats', items: [{ label: 'Count', value: 2 }] },
@@ -662,7 +665,7 @@ describe('PluginView', () => {
   it('copies the text of a code entry exactly as the plugin gave it', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     mockClipboard(writeText);
-    render(<PluginView primitives={[{ type: 'code', text: '  a\r\n\tb\n' }]} />);
+    render(<PluginView foldScope={FOLD_SCOPE} primitives={[{ type: 'code', text: '  a\r\n\tb\n' }]} />);
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: COPY_LABEL }));
     });
@@ -679,7 +682,7 @@ describe('PluginView', () => {
     ['a diff entry whose text is not a string', { type: 'diff', text: 5 }],
   ])('draws %s as an error card and keeps the others', (_name, entry) => {
     silenceReactErrors();
-    const { container } = render(<PluginView primitives={[badge, entry, table]} />);
+    const { container } = render(<PluginView foldScope={FOLD_SCOPE} primitives={[badge, entry, table]} />);
     const card = screen.getByRole('group', { name: schemaTitle });
     expect(within(card).getByText(BROKEN_PRIMITIVE_MESSAGE)).toBeTruthy();
     expect(screen.getByText('Healthy')).toBeTruthy();
@@ -692,6 +695,7 @@ describe('PluginView', () => {
     const job = (openLink: PluginViewJob['openLink']): PluginViewJob => ({
       pluginPath: '/plugins/alpha',
       jobId: 'job-1',
+      repo: null,
       state: 'running',
       done: false,
       cancellable: false,
@@ -701,7 +705,7 @@ describe('PluginView', () => {
     const linkClick = () => fireEvent.click(screen.getByRole('link', { name: 'the docs' }));
 
     it('draws the title as text and the Markdown through DocumentView, between the entries around it', () => {
-      const { container } = render(<PluginView primitives={[badge, doc, table]} openLink={vi.fn()} />);
+      const { container } = render(<PluginView foldScope={FOLD_SCOPE} primitives={[badge, doc, table]} openLink={vi.fn()} />);
       expect(screen.getByTestId('section-heading').textContent).toBe('About <b>it</b>');
       expect(container.querySelector('b')).toBeNull();
       expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['About <b>it</b>', 'Heading']);
@@ -711,7 +715,7 @@ describe('PluginView', () => {
     });
 
     it('draws no title for a document without a string title', () => {
-      render(<PluginView primitives={[{ type: 'document', markdown: 'Plain.' }, { type: 'document', title: 5, markdown: 'Other.' }]} />);
+      render(<PluginView foldScope={FOLD_SCOPE} primitives={[{ type: 'document', markdown: 'Plain.' }, { type: 'document', title: 5, markdown: 'Other.' }]} />);
       expect(screen.queryByRole('heading')).toBeNull();
       expect(screen.getByText('Plain.')).toBeTruthy();
       expect(screen.getByText('Other.')).toBeTruthy();
@@ -722,7 +726,7 @@ describe('PluginView', () => {
       ['markdown that is not a string', { type: 'document', markdown: { html: HOSTILE } }],
     ])('draws a document with %s as an error card and keeps the others', (_name, entry) => {
       silenceReactErrors();
-      render(<PluginView primitives={[badge, entry, table]} />);
+      render(<PluginView foldScope={FOLD_SCOPE} primitives={[badge, entry, table]} />);
       expect(within(screen.getByRole('group', { name: schemaTitle })).getByText(BROKEN_PRIMITIVE_MESSAGE)).toBeTruthy();
       expect(screen.getByText('Healthy')).toBeTruthy();
       expect(screen.getByText('cell')).toBeTruthy();
@@ -745,7 +749,7 @@ describe('PluginView', () => {
     });
 
     it('still draws the link with neither, and a click on it navigates nowhere', () => {
-      render(<PluginView primitives={[doc]} />);
+      render(<PluginView foldScope={FOLD_SCOPE} primitives={[doc]} />);
       const anchor = screen.getByRole('link', { name: 'the docs' });
       const click = createEvent.click(anchor);
       fireEvent(anchor, click);
@@ -757,6 +761,7 @@ describe('PluginView', () => {
     const job: PluginViewJob = {
       pluginPath: '/plugins/alpha',
       jobId: 'job-1',
+      repo: '/code/app',
       state: 'running',
       done: false,
       cancellable: true,
@@ -866,7 +871,7 @@ describe('PluginView', () => {
       ['progress', progress],
       ['a thread', thread],
     ])('draws %s as an error card when the view has no job', (_name, entry) => {
-      render(<PluginView primitives={[badge, entry]} />);
+      render(<PluginView foldScope={FOLD_SCOPE} primitives={[badge, entry]} />);
       const card = screen.getByRole('group', { name: schemaTitle });
       expect(within(card).getByText(NO_JOB_PRIMITIVE_MESSAGE)).toBeTruthy();
       expect(screen.getByText('Healthy')).toBeTruthy();
@@ -875,10 +880,10 @@ describe('PluginView', () => {
 
   it('draws an entry again once a later run fixes it', () => {
     silenceReactErrors();
-    const { rerender } = render(<PluginView primitives={[{ type: 'list', groups: 5 }]} />);
+    const { rerender } = render(<PluginView foldScope={FOLD_SCOPE} primitives={[{ type: 'list', groups: 5 }]} />);
     expect(screen.getByText(BROKEN_PRIMITIVE_MESSAGE)).toBeTruthy();
 
-    rerender(<PluginView primitives={[{ type: 'list', groups: [{ items: [{ title: 'Fixed' }] }] }]} />);
+    rerender(<PluginView foldScope={FOLD_SCOPE} primitives={[{ type: 'list', groups: [{ items: [{ title: 'Fixed' }] }] }]} />);
     expect(screen.queryByText(BROKEN_PRIMITIVE_MESSAGE)).toBeNull();
     expect(screen.getByText('Fixed')).toBeTruthy();
   });

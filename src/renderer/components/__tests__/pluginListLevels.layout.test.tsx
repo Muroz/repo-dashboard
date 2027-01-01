@@ -31,10 +31,12 @@ it('draws the list title larger than a group label, and a group label apart from
           { title: 'Merged', items: [{ title: 'old' }] },
         ],
       }}
+      foldScope={{ pluginPath: '/plugins/alpha', viewId: 'overview', repoRealpath: null }}
     />,
   );
   const title = getComputedStyle(screen.getByTestId('section-heading'));
-  const labels = screen.getAllByRole('heading', { level: 3 }).map((label) => getComputedStyle(label));
+  const headings = screen.getAllByRole('heading', { level: 3 });
+  const labels = headings.map((label) => getComputedStyle(label));
   const row = getComputedStyle(screen.getByText('main'));
   expect(labels).toHaveLength(2);
 
@@ -43,5 +45,11 @@ it('draws the list title larger than a group label, and a group label apart from
     expect(label.fontSize !== row.fontSize || label.fontWeight !== row.fontWeight).toBe(true);
     expect(label.fontSize).toBe(resolved('font-size', '--font-size-group-label'));
     expect(label.fontWeight).toBe(resolved('font-weight', '--font-weight-group-label'));
+  }
+  // The fold button inside each label keeps the label's size and weight, not the native button's.
+  for (const heading of headings) {
+    const button = getComputedStyle(heading.querySelector('button')!);
+    expect(button.fontSize).toBe(resolved('font-size', '--font-size-group-label'));
+    expect(button.fontWeight).toBe(resolved('font-weight', '--font-weight-group-label'));
   }
 });

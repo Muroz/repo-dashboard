@@ -191,6 +191,8 @@ export function PluginInputPage({
             primitives={result.value.primitives}
             onOpenPage={openRowPage}
             runTargets={{ pluginPath, repo: repoRealpath, handlers }}
+            // A page opened with input shares its page's folds, whatever the input.
+            foldScope={{ pluginPath, viewId: pageId, repoRealpath }}
             openLink={openLink}
           />
         </>

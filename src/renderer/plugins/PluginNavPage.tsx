@@ -94,6 +94,7 @@ export function PluginNavPage({ openPage, pluginPath, pageId, title, actionHandl
           primitives={result.value.primitives}
           onOpenPage={(target) => void actionHandlers.openPage(target.page, target.input)}
           runTargets={{ pluginPath, repo: null, handlers: actionHandlers }}
+          foldScope={{ pluginPath, viewId: pageId, repoRealpath: null }}
           openLink={openLink}
           actions={
             <PluginActionRow

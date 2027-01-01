@@ -1,6 +1,13 @@
 // A plugin's grouped list, under its title drawn by `SectionHeading` (ADR-0071
 // clause 4). A group's label is one `div` with `role="heading"` and
 // `aria-level="3"`, and no other component draws that element (clause 5).
+// Inside it, one native button folds the group (ADR-0072 clause 3). It holds
+// the fold arrow, the label and the number of items received, and takes Tab
+// focus and Enter or Space with no `tabIndex` or key handler of its own. The
+// fold lives in `store/pluginListFoldStore.ts`, keyed by the caller's
+// `foldScope` and the label. A group with no label has no button and always
+// shows open.
+//
 // Each item shows its title, detail and meta text,
 // and a tone, when it has one, colours the item's leading edge. Every string
 // is hostile plugin output (ADR-0049 clause 16). The titles, detail and meta
@@ -17,11 +24,17 @@
 // kind of target has no handler from the caller renders as a row without one.
 
 import * as stylex from '@stylexjs/stylex';
-import { useState, type ReactNode } from 'react';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { ListItem, ListPrimitive, PageTarget, RunActionTarget } from '../../shared/pluginViews';
 import { controlStyles } from '../components/controlStyles';
-import { ChevronRightIcon } from '../components/icons';
+import { ChevronDownIcon, ChevronRightIcon } from '../components/icons';
 import { SectionHeading } from '../components/patterns/SectionHeading';
+import {
+  getListGroupFold,
+  listFoldsVersion,
+  setListGroupFold,
+  subscribeListFolds,
+} from '../store/pluginListFoldStore';
 import { ACTION_NOT_DECLARED, type PluginActionHandlers } from './PluginActionRow';
 import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
 import { useRunTarget, type RunTargetOptions } from './runTarget';
@@ -47,6 +60,56 @@ const styles = stylex.create({
     lineHeight: 'var(--line-height-tight)',
     margin: 0,
     overflowWrap: 'anywhere',
+  },
+  // A native button with its own look reset, so it reads as the label it holds.
+  foldButton: {
+    alignItems: 'center',
+    backgroundColor: {
+      default: 'var(--color-transparent)',
+      ':hover': 'var(--color-surface-hover)',
+    },
+    borderRadius: 'var(--radius-sm)',
+    borderStyle: 'none',
+    borderWidth: 0,
+    color: 'inherit',
+    cursor: 'pointer',
+    display: 'inline-flex',
+    fontFamily: 'inherit',
+    fontSize: 'inherit',
+    fontWeight: 'inherit',
+    gap: 'var(--space-item)',
+    lineHeight: 'inherit',
+    margin: 0,
+    maxWidth: '100%',
+    minWidth: 0,
+    paddingBlock: 0,
+    paddingInline: 'var(--space-item)',
+    textAlign: 'start',
+    transitionDuration: 'var(--motion-duration-fast)',
+    transitionProperty: 'background-color',
+    transitionTimingFunction: 'var(--motion-easing-standard)',
+  },
+  groupTitle: {
+    minWidth: 0,
+    overflowWrap: 'anywhere',
+  },
+  groupCount: {
+    color: 'var(--color-text-muted)',
+    flexShrink: 0,
+    fontVariantNumeric: 'tabular-nums',
+  },
+  // The same arrow as a Repos list section header: down while open, turned
+  // to point right while folded.
+  foldArrow: {
+    color: 'var(--color-text-muted)',
+    display: 'flex',
+    flexShrink: 0,
+    transitionDuration: 'var(--motion-duration-fast)',
+    transitionProperty: 'transform',
+    transitionTimingFunction: 'var(--motion-easing-standard)',
+  },
+  folded: {
+    transform: 'rotate(-90deg)',
   },
   items: {
     display: 'flex',
@@ -234,29 +297,101 @@ function itemKey(item: ListItem, index: number): string {
   return item.target === undefined ? String(index) : `${index}:${JSON.stringify(item.target)}`;
 }
 
-export interface ListProps extends ListTargetHandlers {
-  primitive: ListPrimitive;
+/**
+ * Where a list's folds belong: the plugin, the view that drew the list and its
+ * repo. A page passes its page id as `viewId`, and a job passes `job:<jobId>`.
+ */
+export interface ListFoldScope {
+  pluginPath: string;
+  viewId: string;
+  /** The repo's realpath, or `null` for a view with no repo. */
+  repoRealpath: string | null;
 }
 
-export function List({ primitive, onOpenPage, runTargets }: ListProps) {
+function Items({ items, handlers }: { items: readonly ListItem[]; handlers: ListTargetHandlers }) {
+  return (
+    <ul {...stylex.props(styles.items)}>
+      {items.map((item, index) => (
+        <Item key={itemKey(item, index)} item={item} handlers={handlers} />
+      ))}
+    </ul>
+  );
+}
+
+interface LabelledGroupProps {
+  title: string;
+  collapsed: boolean | undefined;
+  items: readonly ListItem[];
+  foldScope: ListFoldScope;
+  handlers: ListTargetHandlers;
+}
+
+/**
+ * A labelled group (ADR-0072 clauses 3 and 6). The user's last fold in the
+ * store wins; with none, the plugin's `collapsed` picks the start. The store
+ * is read only under a label in the current result, so an entry for a label
+ * the plugin no longer returns is ignored, and counts again if it comes back
+ * (clause 7). The count is the number of items received, never a plugin field
+ * (clause 10). Folding calls nothing but the store (clause 8).
+ */
+function LabelledGroup({ title, collapsed, items, foldScope, handlers }: LabelledGroupProps) {
+  useSyncExternalStore(subscribeListFolds, listFoldsVersion);
+  const key = { ...foldScope, groupLabel: title };
+  const folded = getListGroupFold(key) ?? collapsed === true;
+  return (
+    <div {...stylex.props(styles.group)}>
+      <div role="heading" aria-level={3} {...stylex.props(styles.groupLabel)}>
+        <button
+          type="button"
+          aria-expanded={!folded}
+          onClick={() => setListGroupFold(key, !folded)}
+          {...stylex.props(styles.foldButton, controlStyles.focusRing)}
+        >
+          <span data-testid="fold-arrow" {...stylex.props(styles.foldArrow, folded && styles.folded)}>
+            <ChevronDownIcon />
+          </span>
+          <span {...stylex.props(styles.groupTitle)}>{title}</span>
+          {/* Flex layout drops this space, but it keeps the title and count
+              apart in the button's accessible name. */}
+          {' '}
+          <span data-testid="group-count" {...stylex.props(styles.groupCount)}>
+            {items.length}
+          </span>
+        </button>
+      </div>
+      {!folded && <Items items={items} handlers={handlers} />}
+    </div>
+  );
+}
+
+export interface ListProps extends ListTargetHandlers {
+  primitive: ListPrimitive;
+  /** Required, so every view that draws a list names where its folds belong. */
+  foldScope: ListFoldScope;
+}
+
+export function List({ primitive, onOpenPage, runTargets, foldScope }: ListProps) {
   const handlers: ListTargetHandlers = { onOpenPage, runTargets };
   return (
     <div {...stylex.props(styles.root)}>
       {primitive.title !== undefined && <SectionHeading>{primitive.title}</SectionHeading>}
-      {primitive.groups.map((group, groupIndex) => (
-        <div key={groupIndex} {...stylex.props(styles.group)}>
-          {group.title !== undefined && (
-            <div role="heading" aria-level={3} {...stylex.props(styles.groupLabel)}>
-              {group.title}
-            </div>
-          )}
-          <ul {...stylex.props(styles.items)}>
-            {group.items.map((item, index) => (
-              <Item key={itemKey(item, index)} item={item} handlers={handlers} />
-            ))}
-          </ul>
-        </div>
-      ))}
+      {primitive.groups.map((group, groupIndex) =>
+        group.title === undefined ? (
+          // An unlabelled group always shows open, whatever its `collapsed` (ADR-0072 clause 6).
+          <div key={groupIndex} {...stylex.props(styles.group)}>
+            <Items items={group.items} handlers={handlers} />
+          </div>
+        ) : (
+          <LabelledGroup
+            key={groupIndex}
+            title={group.title}
+            collapsed={group.collapsed}
+            items={group.items}
+            foldScope={foldScope}
+            handlers={handlers}
+          />
+        ),
+      )}
     </div>
   );
 }

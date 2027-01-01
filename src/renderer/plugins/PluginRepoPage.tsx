@@ -113,6 +113,7 @@ export function PluginRepoPage({
             primitives={result.value.primitives}
             onOpenPage={(target) => void actionHandlers.openPage(target.page, target.input)}
             runTargets={{ pluginPath, repo: repoRealpath, handlers: actionHandlers }}
+            foldScope={{ pluginPath, viewId: pageId, repoRealpath }}
             openLink={openLink}
           />
         </>

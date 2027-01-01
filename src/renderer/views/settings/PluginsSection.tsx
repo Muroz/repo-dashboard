@@ -16,6 +16,7 @@ import { controlStyles } from '../../components/controlStyles';
 import { SectionHeading } from '../../components/patterns/SectionHeading';
 import { FULL_RIGHTS_WARNING, PluginDetails, PluginWarning, rowBodyStyles } from '../../components/PluginDetails';
 import { PluginErrorCard, type FailedPluginRunResult } from '../../plugins/PluginErrorCard';
+import { deletePluginListFolds } from '../../store/pluginListFoldStore';
 import { PluginRow } from './PluginRow';
 
 /** Says what the approval hashes cover, as `protocol/SPEC.md` does under "What the approval hashes cover". */
@@ -306,11 +307,18 @@ export function PluginsSection({ api, onPluginsChanged, onPluginApproving, onPlu
     else patchRow(path, (row) => ({ ...row, error: refusalCard(result.error, result.message) }));
   };
 
+  /** What a successful disable or remove changes in the renderer at once. */
+  const disabled = (path: string) => {
+    // A plugin turned off forgets its list folds (ADR-0072 clause 7).
+    deletePluginListFolds(path);
+    onPluginDisabled?.(path);
+  };
+
   const disable = (path: string) =>
     run(path, 'error', async () => {
       const result = await api.disable(path);
       // The slots empty at once, even if the contributions reload fails.
-      if (result.ok) onPluginDisabled?.(path);
+      if (result.ok) disabled(path);
       const list = await reload();
       onPluginsChanged?.();
       if (!result.ok) refused(path, result, list);
@@ -320,7 +328,7 @@ export function PluginsSection({ api, onPluginsChanged, onPluginApproving, onPlu
     const index = summaries?.findIndex((summary) => summary.path === path) ?? -1;
     return run(path, 'error', async () => {
       const result = await api.remove(path);
-      if (result.ok) onPluginDisabled?.(path);
+      if (result.ok) disabled(path);
       const list = await reload();
       onPluginsChanged?.();
       if (!result.ok) {

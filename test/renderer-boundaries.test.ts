@@ -1003,6 +1003,81 @@ describe('findViolations: table elements in plugin views', () => {
   });
 });
 
+// ADR-0072 clause 5. The scanned folder is src/renderer, as in `pnpm run lint:renderer`.
+describe('findViolations: storage and IPC in the plugin list fold store', () => {
+  const STORE = 'src/renderer/store/pluginListFoldStore.ts';
+  const report = (text: string, file = STORE): string[] =>
+    findViolations([{ file, text }], 'src/renderer').map((v) => `${v.file}:${v.line}: ${v.message}`);
+  const hit = (line: number, what: string): string =>
+    `${STORE}:${line}: ${what} in store/pluginListFoldStore.ts; list folds live only in renderer memory (ADR-0072 clause 5)`;
+
+  it.each([
+    ['localStorage', "x;\nlocalStorage.setItem('k', 'v');", 'localStorage'],
+    ['sessionStorage', "x;\nsessionStorage.getItem('k');", 'sessionStorage'],
+    ['window.localStorage', "x;\nwindow.localStorage.setItem('k', 'v');", 'localStorage'],
+    ["window['sessionStorage']", "x;\nwindow['sessionStorage'].clear();", 'sessionStorage'],
+    ['a destructured localStorage', 'x;\nconst { localStorage: s } = window;', 'localStorage'],
+    ['window.api', 'x;\nvoid window.api.plugins;', 'window.api'],
+    ['window.repoDashboard', 'x;\nvoid window.repoDashboard.plugins;', 'window.repoDashboard'],
+    ["globalThis['repoDashboard']", "x;\nvoid globalThis['repoDashboard'];", 'globalThis.repoDashboard'],
+    ['ipcRenderer', "x;\nipcRenderer.send('fold');", 'ipcRenderer'],
+    ['an electron import', "x;\nimport { contextBridge as c } from 'electron';", 'import of electron'],
+    ['an electron subpath import', "x;\nimport e from 'electron/renderer';", 'import of electron/renderer'],
+    ['a preload import', "x;\nimport { api } from '../../preload/preload';", 'import of the preload script'],
+    ['a preload import with an extension', "x;\nimport type { Api } from '../../preload/preload.ts';", 'import of the preload script'],
+    ['a dynamic preload import', "x;\nconst p = () => import('../../preload/preload');", 'import of the preload script'],
+    ['an electron re-export', "x;\nexport { contextBridge } from 'electron';", 'import of electron'],
+  ])('reports %s at its line', (_name, text, what) => {
+    expect(report(text)).toEqual([hit(2, what)]);
+  });
+
+  it.each([
+    ['the names in comments', "// localStorage, sessionStorage, window.localStorage, window.api\n/* import 'electron'; import '../../preload/preload' */\nexport const a = 1;"],
+    ['the names in strings', "export const a = 'localStorage';\nexport const b = `window.api sessionStorage`;\nexport const c = 'electron';\nexport const d = '../../preload/preload';"],
+    ['another member named api', 'export const a = store.api;\nexport const b = window.other;'],
+    ['an in-memory map', 'const folds = new Map<string, boolean>();\nexport const get = (k: string) => folds.get(k);'],
+  ])('ignores %s', (_name, text) => {
+    expect(report(text)).toEqual([]);
+  });
+
+  it.each([
+    ['another store', 'src/renderer/store/jobsStore.ts'],
+    ['the store’s test', 'src/renderer/store/pluginListFoldStore.test.ts'],
+  ])('does not apply to %s', (_name, file) => {
+    expect(report("window.localStorage.clear();\nimport 'electron';", file)).toEqual([]);
+  });
+
+  it.each([
+    ['localStorage', 'localStorage.clear();'],
+    ['sessionStorage', 'sessionStorage.clear();'],
+    ['window.localStorage', 'window.localStorage.clear();'],
+    ['window.api', 'void window.api;'],
+    ['an electron import', "import 'electron';"],
+    ['a preload import', "import '../../preload/preload';"],
+  ])('fails the script on %s, naming file and line', (_name, line) => {
+    const dir = fixture({ 'store/pluginListFoldStore.ts': `export const x = 1;\n${line}\n` });
+    const { status, output } = check(dir);
+    expect(status).toBe(1);
+    expect(output).toContain('store/pluginListFoldStore.ts:2: ');
+    expect(output).toContain('(ADR-0072 clause 5)');
+  });
+
+  it('passes the script on the names only in a comment and a string', () => {
+    const dir = fixture({
+      'store/pluginListFoldStore.ts':
+        "// localStorage sessionStorage window.localStorage window.api 'electron' '../../preload/preload'\nexport const s = 'window.localStorage sessionStorage window.api electron ../../preload/preload';\n",
+    });
+    const { status, output } = check(dir);
+    expect(output).toContain('lint:renderer');
+    expect(status).toBe(0);
+  });
+
+  it('passes on the real store', () => {
+    const file = path.join(root, STORE);
+    expect(findViolations([{ file: STORE, text: readFileSync(file, 'utf8') }], 'src/renderer')).toEqual([]);
+  });
+});
+
 // ADR-0074 clause 2. Paths are relative to the scanned folder, which stands in for src/renderer.
 describe('stylesheets under the renderer', () => {
   const ALLOWED = ['styles/tokens.css', 'styles/base.css', 'assets/fonts/fonts.css', 'notes/noteContent.css'];

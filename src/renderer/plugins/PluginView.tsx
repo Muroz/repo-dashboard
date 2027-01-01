@@ -18,7 +18,8 @@
 // The view hands `onOpenPage` and `runTargets` to every list it draws, for
 // rows that carry a target (ADR-0068 clause 7), and to every thread, whose
 // message bodies' lists get the same. Job content with no `runTargets` of its
-// own takes the job's.
+// own takes the job's. Lists keep their group folds under the caller's
+// `foldScope`, or for a job's content under `jobFoldScope`.
 
 import * as stylex from '@stylexjs/stylex';
 import { Component, type ReactNode } from 'react';
@@ -30,7 +31,7 @@ import { CodeBlock } from './CodeBlock';
 import { DecisionBlock } from './DecisionBlock';
 import { DiffView } from './DiffView';
 import { DocumentView } from './DocumentView';
-import { List, type ListRunTargets, type ListTargetHandlers } from './List';
+import { List, type ListFoldScope, type ListRunTargets, type ListTargetHandlers } from './List';
 import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
 import { ProgressBlock } from './ProgressBlock';
 import { Stats } from './Stats';
@@ -65,6 +66,8 @@ const failure = (message: string): FailedPluginRunResult => ({ ok: false, kind: 
 export interface PluginViewJob {
   pluginPath: string;
   jobId: string;
+  /** The job's repo realpath, or `null` for a no-repo job. */
+  repo: string | null;
   /** The job's state as the app last saw it. */
   state: PluginJobState;
   /** Whether the job's `done` event has arrived. */
@@ -150,14 +153,27 @@ function DocumentEntry({ entry, openLink }: { entry: object; openLink: OpenLink 
   );
 }
 
-function Primitive({ primitive, targets }: { primitive: PluginPrimitive; targets: ListTargetHandlers }) {
+interface PrimitiveProps {
+  primitive: PluginPrimitive;
+  targets: ListTargetHandlers;
+  foldScope: ListFoldScope;
+}
+
+function Primitive({ primitive, targets, foldScope }: PrimitiveProps) {
   switch (primitive.type) {
     case 'badge':
       return <Badge primitive={primitive} />;
     case 'stats':
       return <Stats primitive={primitive} />;
     case 'list':
-      return <List primitive={primitive} onOpenPage={targets.onOpenPage} runTargets={targets.runTargets} />;
+      return (
+        <List
+          primitive={primitive}
+          onOpenPage={targets.onOpenPage}
+          runTargets={targets.runTargets}
+          foldScope={foldScope}
+        />
+      );
     case 'table':
       return <Table primitive={primitive} />;
     case 'code':
@@ -212,11 +228,35 @@ const styles = stylex.create({
   },
 });
 
-export interface PluginViewProps {
+/**
+ * A job's content keeps its folds under the view id `job:<jobId>`, with the
+ * job's repo (ADR-0072 clause 4).
+ */
+export function jobFoldScope(job: Pick<PluginViewJob, 'pluginPath' | 'jobId' | 'repo'>): ListFoldScope {
+  return { pluginPath: job.pluginPath, viewId: `job:${job.jobId}`, repoRealpath: job.repo };
+}
+
+/**
+ * A job's view takes its list fold scope from the job. Any other view must
+ * name its own, so a caller that gives neither fails the type check.
+ */
+type FoldScopeProps =
+  | {
+      /** The job the primitives belong to. */
+      job: PluginViewJob;
+      foldScope?: undefined;
+    }
+  | {
+      job?: undefined;
+      /** Where the lists' folds belong: the page's plugin path, page id and repo. */
+      foldScope: ListFoldScope;
+    };
+
+export type PluginViewProps = PluginViewBaseProps & FoldScopeProps;
+
+interface PluginViewBaseProps {
   /** A plugin's `primitives` array, as the plugin returned it. */
   primitives: readonly unknown[];
-  /** The job the primitives belong to. Leave it out for a plugin page. */
-  job?: PluginViewJob | undefined;
   /**
    * Called with a list row's page target, as the plugin gave it. Without it,
    * a row with a page target draws as a row without one.
@@ -245,13 +285,16 @@ interface EntryProps {
   entry: unknown;
   job: PluginViewJob | undefined;
   targets: ListTargetHandlers;
+  foldScope: ListFoldScope;
   openLink: OpenLink;
 }
 
-function Entry({ entry, job, targets, openLink }: EntryProps) {
+function Entry({ entry, job, targets, foldScope, openLink }: EntryProps) {
   const type = typeOf(entry);
   if (type === 'document') return <DocumentEntry entry={entry as object} openLink={openLink} />;
-  if (type !== null && KNOWN_TYPES.has(type)) return <Primitive primitive={entry as PluginPrimitive} targets={targets} />;
+  if (type !== null && KNOWN_TYPES.has(type)) {
+    return <Primitive primitive={entry as PluginPrimitive} targets={targets} foldScope={foldScope} />;
+  }
   if (type !== null && JOB_TYPES.has(type)) {
     if (job === undefined) return <PluginErrorCard result={failure(NO_JOB_PRIMITIVE_MESSAGE)} />;
     return <JobPrimitiveView primitive={entry as JobPrimitive} job={job} targets={targets} />;
@@ -259,16 +302,17 @@ function Entry({ entry, job, targets, openLink }: EntryProps) {
   return <PluginErrorCard result={failure(UNKNOWN_PRIMITIVE_MESSAGE)} />;
 }
 
-export function PluginView({ primitives, job, onOpenPage, runTargets, openLink, actions }: PluginViewProps) {
+export function PluginView({ primitives, job, foldScope, onOpenPage, runTargets, openLink, actions }: PluginViewProps) {
   const targets: ListTargetHandlers = { onOpenPage, runTargets: runTargets ?? job?.runTargets };
   const link = openLink ?? job?.openLink ?? noLink;
+  const folds = job === undefined ? foldScope : jobFoldScope(job);
   return (
     <div {...stylex.props(styles.root)}>
       {actions}
       {primitives.map((entry, index) => (
         // Entries have no id of their own, so the key is the position.
         <PrimitiveBoundary key={index} entry={entry}>
-          <Entry entry={entry} job={job} targets={targets} openLink={link} />
+          <Entry entry={entry} job={job} targets={targets} foldScope={folds} openLink={link} />
         </PrimitiveBoundary>
       ))}
     </div>

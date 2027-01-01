@@ -46,6 +46,7 @@ afterEach(() => {
 
 const PLUGIN = '/plugins/alpha';
 const REPO = '/code/app';
+const FOLD_SCOPE = { pluginPath: PLUGIN, viewId: 'overview', repoRealpath: REPO };
 type PageResult = PluginRunResult<PluginStatus>;
 
 const EMPTY: PageResult = { ok: true, value: { protocolVersion: 0, primitives: [] } };
@@ -189,7 +190,7 @@ describe('plugin page titles', () => {
   const sectionHeadings = () => screen.getAllByTestId('section-heading');
 
   it('draws the title of a list, a table and a document as a SectionHeading whose only child is the title text', () => {
-    render(<PluginView primitives={[titled('Tasks')[0], titled('Branches')[1], titled('Guide')[2]]} />);
+    render(<PluginView foldScope={FOLD_SCOPE} primitives={[titled('Tasks')[0], titled('Branches')[1], titled('Guide')[2]]} />);
     expect(sectionHeadings().map((heading) => heading.textContent)).toEqual(['Tasks', 'Branches', 'Guide']);
     for (const heading of sectionHeadings()) {
       expect([...heading.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
@@ -197,7 +198,7 @@ describe('plugin page titles', () => {
   });
 
   it("keeps the document's DOC_HEADING_LEVELS headings, and draws no h3 or h4 outside the document content", () => {
-    const { container } = render(<PluginView primitives={titled('Guide')} />);
+    const { container } = render(<PluginView foldScope={FOLD_SCOPE} primitives={titled('Guide')} />);
     // The third SectionHeading is the document's, and the document content follows it.
     const content = sectionHeadings()[2]!.nextElementSibling!;
     expect(within(content as HTMLElement).getByText('a').tagName).toBe(DOC_HEADING_LEVELS[1].toUpperCase());
@@ -208,7 +209,7 @@ describe('plugin page titles', () => {
   });
 
   it('shows a primitive title of <b>x</b> as literal text', () => {
-    const { container } = render(<PluginView primitives={titled(HOSTILE)} />);
+    const { container } = render(<PluginView foldScope={FOLD_SCOPE} primitives={titled(HOSTILE)} />);
     expect(sectionHeadings().map((heading) => heading.textContent)).toEqual([HOSTILE, HOSTILE, HOSTILE]);
     expect(container.querySelector('b')).toBeNull();
   });
@@ -516,7 +517,7 @@ describe('page action button looks', () => {
     [42, '42'],
     [0, '0'],
   ])('gives the stat value %j a title tooltip of %j', (value, title) => {
-    render(<PluginView primitives={[{ type: 'stats', items: [{ label: 'Label', value }] }]} />);
+    render(<PluginView foldScope={FOLD_SCOPE} primitives={[{ type: 'stats', items: [{ label: 'Label', value }] }]} />);
     expect(screen.getByRole('definition').getAttribute('title')).toBe(title);
     expect(screen.getByRole('definition').textContent).toBe(title);
   });
