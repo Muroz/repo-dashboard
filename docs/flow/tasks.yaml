@@ -12882,6 +12882,12 @@ tasks:
         run test:e2e:update-visual`. (Check: `pnpm run test:e2e`.)"
       - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
         (Check: the delivery checks.)"
+      - "`e2e/visual.spec.ts` shall also open, by clicks, the example plugin's
+        overview page, which holds stats and list rows with a target, and the
+        example plugin's t-2 task page, which holds a Mermaid diagram, and check
+        their contrast and baselines in both themes. The new baselines shall be
+        recorded with `pnpm run test:e2e:update-visual`. (Check: `pnpm run
+        test:e2e`.)"
     outOfScope:
       - The task shall not change the card slot's buttons (ADR-0062 clause 4).
     risk: low
