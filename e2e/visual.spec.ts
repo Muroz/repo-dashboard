@@ -1,4 +1,4 @@
-// Opens six main views in the Light and the Dark theme and checks each one
+// Opens eight main views in the Light and the Dark theme and checks each one
 // (ADR-0073). On every platform it runs the text contrast check of
 // `e2e/fixtures/contrast.ts`. On macOS it also compares a screenshot with the
 // committed baseline in `visual.spec.ts-snapshots/`. Update the baselines only
@@ -40,6 +40,10 @@ const PAGE_TAB = 'Example detail';
 const SAMPLE_ACTION = 'Run sample job';
 const DECISION_TITLE = 'Finish the sample job';
 const SAMPLE_LABEL = 'demo';
+const OVERVIEW = 'Example overview';
+const TASK_ROW = 'Write the release notes';
+// The task page's title, from the heading of the t-2 walkthrough.
+const TASK_TITLE = 'Task t-2';
 
 const THEMES = ['Light', 'Dark'] as const;
 type Theme = (typeof THEMES)[number];
@@ -261,6 +265,18 @@ test.describe('visual check of the main views', () => {
         await expect(page.getByRole('radiogroup', { name: 'Theme' }).getByRole('radio', { name: theme, exact: true })).toBeChecked();
         await expect(page.getByRole('list', { name: 'Plugins', exact: true }).locator(':scope > li')).toHaveCount(1, { timeout: STEP_TIMEOUT });
         await checkView(page, 'settings', theme, paths);
+
+        // The example plugin's nav page, with its diff, document, stats and Tasks list.
+        await page.getByRole('navigation', { name: 'Plugin pages' }).getByRole('button', { name: OVERVIEW, exact: true }).click();
+        const overview = page.getByRole('region', { name: OVERVIEW, exact: true });
+        await expect(overview.getByRole('button', { name: new RegExp(`^${TASK_ROW}`) })).toBeVisible({ timeout: STEP_TIMEOUT });
+        await checkView(page, 'overview', theme, paths);
+
+        // The task page that the row opens with input, which ends with a sequence diagram.
+        await overview.getByRole('button', { name: new RegExp(`^${TASK_ROW}`) }).click();
+        const taskPage = page.getByRole('region', { name: TASK_TITLE, exact: true });
+        await expect(taskPage.locator('svg')).not.toHaveCount(0, { timeout: STEP_TIMEOUT });
+        await checkView(page, 'task-page', theme, paths);
       }
 
       expect(networkUrls).toEqual([]);

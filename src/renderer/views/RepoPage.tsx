@@ -304,7 +304,6 @@ function ScannedRepo({
     panel = (
       <JobListPage
         scope={{ repo: realpath }}
-        repoName={entry.name}
         plugins={plugins}
         runAction={runAction}
         onOpenJob={onOpenJob}

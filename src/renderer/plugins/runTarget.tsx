@@ -350,7 +350,9 @@ export function useRunTarget({
                   type="button"
                   disabled={submitting || !formReady}
                   onClick={run}
-                  {...stylex.props(controlStyles.primary, controlStyles.focusRing)}
+                  // `primary` sets only colours; `button` gives the border its
+                  // width and style on every side.
+                  {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing, dialogStyles.button)}
                 >
                   Run
                 </button>

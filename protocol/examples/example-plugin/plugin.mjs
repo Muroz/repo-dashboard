@@ -231,6 +231,19 @@ const VIEWS = {
     primitives: [
       { type: 'diff', title: 'Change', text: '--- a/example\n+++ b/example\n@@ -1 +1 @@\n-old\n+new\n' },
       { type: 'document', title: 'About', markdown: '# Example\n\nA plugin that returns **fixed** data.\n' },
+      // Six short values, so the visual spec shows the stats row with several columns.
+      {
+        type: 'stats',
+        title: 'Summary',
+        items: [
+          { label: 'Tasks', value: TASKS.length },
+          { label: 'Open', value: 2 },
+          { label: 'Done', value: 1 },
+          { label: 'Runs', value: 14 },
+          { label: 'Tokens', value: '18.4k' },
+          { label: 'Last run', value: '2 days ago' },
+        ],
+      },
       // Each row opens the `task` page with its id as input (ADR-0068).
       {
         type: 'list',

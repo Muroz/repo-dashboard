@@ -131,6 +131,14 @@ const provide = (store: JobsStore, children: ReactNode) => <JobsStoreProvider va
 
 const rowTexts = () => screen.queryAllByTestId('job-row').map((row) => row.textContent);
 
+/** The trimmed value of every text node under `root`. */
+function textNodes(root: Node): string[] {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts: string[] = [];
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) texts.push(node.nodeValue?.trim() ?? '');
+  return texts;
+}
+
 describe('JobListPage', () => {
   it("lists a repo's jobs in jobList.ts order, each with action label, state and start time, and its repo actions", () => {
     const api = jobsApi();
@@ -227,21 +235,23 @@ describe('JobListPage', () => {
         <JobListPage scope={{ repo: null }} plugins={pluginState([])} runAction={api.runAction} onOpenJob={vi.fn()} />,
       ),
     );
-    expect(container.textContent).toBe('Jobs');
+    expect(container.textContent).toBe('');
   });
 
-  it('draws its Jobs title through SectionHeading and keeps the region name Jobs', () => {
+  it("draws no heading and no repo name or realpath, and keeps the region and list names Jobs", () => {
     const api = jobsApi();
     render(
       provide(
         storeWith(api, jobsLoaded(initialJobsState, RECORDS)),
-        <JobListPage scope={{ repo: REPO }} repoName="app" plugins={pluginState()} runAction={api.runAction} onOpenJob={vi.fn()} />,
+        <JobListPage scope={{ repo: REPO }} plugins={pluginState()} runAction={api.runAction} onOpenJob={vi.fn()} />,
       ),
     );
-    const heading = screen.getByRole('heading', { name: 'Jobs' });
-    expect(heading.dataset.testid).toBe('section-heading');
-    expect(heading.textContent).toBe('Jobs');
-    expect(within(screen.getByRole('region', { name: 'Jobs' })).getByText('app')).toBeTruthy();
+    const region = screen.getByRole('region', { name: 'Jobs' });
+    expect(region.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"], [data-testid="section-heading"]')).toHaveLength(0);
+    const texts = textNodes(region);
+    expect(texts).not.toContain(REPO);
+    expect(texts).not.toContain('app');
+    expect(within(region).getByRole('list', { name: 'Jobs' })).toBeTruthy();
   });
 
   it.each<[string, PluginJobRecord[], number]>([

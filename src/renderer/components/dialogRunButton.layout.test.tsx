@@ -1,27 +1,32 @@
-// The action dialog's Run button, measured in Chromium: its border matches a
-// button styled only as a primary control, in both themes.
+// The action dialog's Run button, measured in Chromium: its border is the same
+// on all four sides and matches a page's primary action button, in both themes.
 
 import * as stylex from '@stylexjs/stylex';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { emulateColorScheme } from '../../../test/layout/emulateTheme';
 import { PluginActionButton } from '../plugins/PluginActionButton';
+import { ACTION_BUTTON_STYLES } from '../plugins/PluginActionRow';
 import { controlStyles } from './controlStyles';
 
 afterEach(cleanup);
 
-const BORDER = ['border-top-width', 'border-top-style', 'border-top-color', 'border-radius'] as const;
+const SIDES = ['top', 'right', 'bottom', 'left'] as const;
+const PARTS = ['width', 'style', 'color'] as const;
 
-function border(element: HTMLElement): Record<string, string> {
+/** Each side's computed border width, style and colour, keyed by side. */
+function border(element: HTMLElement): Record<(typeof SIDES)[number], string[]> {
   const style = getComputedStyle(element);
-  return Object.fromEntries(BORDER.map((property) => [property, style.getPropertyValue(property)]));
+  return Object.fromEntries(
+    SIDES.map((side) => [side, PARTS.map((part) => style.getPropertyValue(`border-${side}-${part}`))]),
+  ) as Record<(typeof SIDES)[number], string[]>;
 }
 
 describe.each(['light', 'dark'] as const)('the Run button in the %s theme', (scheme) => {
   beforeAll(() => emulateColorScheme(scheme));
   afterAll(() => emulateColorScheme(''));
 
-  it('has the border of a plain primary button', async () => {
+  it('has one border on all four sides, the same as a primary action button', async () => {
     render(
       <>
         <PluginActionButton
@@ -31,14 +36,18 @@ describe.each(['light', 'dark'] as const)('the Run button in the %s theme', (sch
           runAction={vi.fn()}
           onOpenJob={vi.fn()}
         />
-        <button type="button" {...stylex.props(controlStyles.primary, controlStyles.focusRing)}>
+        <button type="button" {...stylex.props(ACTION_BUTTON_STYLES.primary, controlStyles.focusRing)}>
           Reference
         </button>
       </>,
     );
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Ship it' })));
-    const run = screen.getByRole('button', { name: 'Run' });
-    const reference = screen.getByRole('button', { name: 'Reference', hidden: true });
-    expect(border(run)).toEqual(border(reference));
+    const run = border(screen.getByRole('button', { name: 'Run' }));
+    const reference = border(screen.getByRole('button', { name: 'Reference', hidden: true }));
+    for (const side of SIDES) expect(run[side]).toEqual(run.top);
+    expect(run).toEqual(reference);
+    // A `none` style would also be equal on every side, so check the border draws.
+    expect(run.top[1]).toBe('solid');
+    expect(run.top[0]).not.toBe('0px');
   });
 });

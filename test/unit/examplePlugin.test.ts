@@ -58,7 +58,12 @@ interface Action {
 }
 
 interface StatusOutput {
-  primitives: { type: string; title?: string; markdown?: string; groups?: { items: { title: string; detail?: string; target?: unknown }[] }[] }[];
+  primitives: {
+    type: string;
+    title?: string;
+    markdown?: string;
+    items?: { label: string; value: string | number }[];
+    groups?:{ items: { title: string; detail?: string; target?: unknown }[] }[] }[];
   actions?: { label: string; target: { page?: string; run?: string } }[];
 }
 
@@ -202,6 +207,14 @@ describe('example plugin status', () => {
     const used = new Set(views.flatMap((view) => status(view).primitives.map((primitive) => primitive.type)));
     expect(PRIMITIVE_TYPES).toHaveLength(7);
     expect([...used].sort()).toEqual(PRIMITIVE_TYPES);
+  });
+
+  it('returns a diff, a document, six short stats and a list on the nav view, in that order', () => {
+    const nav = status(contributionOf('nav.page', 'example-nav').view ?? '');
+    expect(nav.primitives.map((primitive) => primitive.type)).toEqual(['diff', 'document', 'stats', 'list']);
+    const items = nav.primitives[2]?.items ?? [];
+    expect(items).toHaveLength(6);
+    for (const { value } of items) expect(String(value).length).toBeLessThanOrEqual(12);
   });
 
   it('keeps the two page actions of the first repo card', () => {

@@ -5,10 +5,12 @@
 // (ADR-0071 clauses 2, 4, 8 and 9).
 
 import '../../src/renderer/notes/testDom';
+import * as stylex from '@stylexjs/stylex';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PluginAction, PluginJobRecord, RepoDetails, RepoEntry } from '../../src/shared/types';
 import { JobThreadPage, NEEDS_REVIEW_LABEL } from '../../src/renderer/plugins/JobThreadPage';
+import { ACTION_BUTTON_STYLES } from '../../src/renderer/plugins/PluginActionRow';
 import { JOB_EMPTY_MESSAGES, type JobGroupId } from '../../src/renderer/selectors/jobList';
 import { createJobsStore, initialJobsState, jobsLoaded, JobsStoreProvider, type JobsState } from '../../src/renderer/store/jobsStore';
 import { initialPluginState, setContributions, type EnabledPlugin } from '../../src/renderer/store/pluginStore';
@@ -30,6 +32,10 @@ const settle = () => act(async () => {});
 const SHIP: PluginAction = { id: 'ship', label: 'Ship', scope: 'repo' };
 const SYNC: PluginAction = { id: 'sync', label: 'Sync all', scope: 'none' };
 const FLOW: EnabledPlugin = { path: PLUGIN, contributions: [], actions: [SHIP, SYNC] };
+const LINT: PluginAction = { id: 'lint', label: 'Lint', scope: 'repo' };
+const DEPLOY: PluginAction = { id: 'deploy', label: 'Deploy', scope: 'repo' };
+// A second enabled plugin, so the Jobs tab's actions come from more than one plugin.
+const SECOND: EnabledPlugin = { path: '/plugins/second', contributions: [], actions: [LINT, DEPLOY] };
 
 const record = (jobId: string, over: Partial<PluginJobRecord> = {}): PluginJobRecord => ({
   pluginPath: PLUGIN,
@@ -66,6 +72,26 @@ const GROUPS: [JobGroupId, string][] = [
 
 /** One state, of those `groupOf` in jobList.ts maps to each group, that puts a record there. */
 const STATE_IN: Record<JobGroupId, PluginJobRecord['state']> = { waiting: 'waiting', running: 'running', finished: 'done' };
+
+/** The trimmed value of every text node under `root`. */
+function textNodes(root: Node): string[] {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts: string[] = [];
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) texts.push(node.nodeValue?.trim() ?? '');
+  return texts;
+}
+
+/**
+ * Which `ACTION_BUTTON_STYLES` look a button carries: every class of the
+ * primary look makes it primary, and every class of the secondary look
+ * without those makes it secondary.
+ */
+function lookOf(button: HTMLElement): 'primary' | 'secondary' | 'other' {
+  const has = (style: stylex.StyleXStyles) =>
+    (stylex.props(style).className ?? '').split(' ').every((name) => name !== '' && button.classList.contains(name));
+  if (has(ACTION_BUTTON_STYLES.primary)) return 'primary';
+  return has(ACTION_BUTTON_STYLES.secondary) ? 'secondary' : 'other';
+}
 
 const pageHeaders = () => document.querySelectorAll('[data-testid="page-header"]');
 const emptyStates = (scope: ParentNode = document) =>
@@ -250,6 +276,42 @@ describe('the repo page', () => {
   it('keeps the accessible name of the page root', async () => {
     await showRepoPage();
     expect(screen.getByRole('region', { name: 'Repo app' })).toBeTruthy();
+  });
+
+  it.each<[string, PluginJobRecord[]]>([
+    ['no job', []],
+    ['jobs', [record('job-a'), record('job-b', { state: 'running' })]],
+  ])('draws no heading and no repo name or realpath in the Jobs tab panel when the repo has %s', async (_name, records) => {
+    await showRepoPage({ enabled: [FLOW, SECOND], records });
+    const panel = jobsPanel();
+    expect(panel.querySelectorAll('h1, h2, h3, h4, h5, h6')).toHaveLength(0);
+    expect(panel.querySelectorAll('[data-testid="section-heading"]')).toHaveLength(0);
+    const texts = textNodes(panel);
+    expect(texts).not.toContain(ENTRY.name);
+    expect(texts).not.toContain(REPO);
+    // The job rows still sit under the names that specs find them by.
+    expect(within(panel).getByRole('region', { name: 'Jobs' })).toBeTruthy();
+    if (records.length > 0) expect(within(panel).getByRole('list', { name: 'Jobs' })).toBeTruthy();
+  });
+
+  it("draws the Jobs tab's first repo action as primary and every later one as secondary", async () => {
+    await showRepoPage({ enabled: [FLOW, SECOND] });
+    const buttons = within(within(jobsPanel()).getByRole('group', { name: 'Actions' })).getAllByRole('button');
+    expect(buttons.map((button) => button.title)).toEqual(['Ship', 'Lint', 'Deploy']);
+    expect(buttons.map(lookOf)).toEqual(['primary', 'secondary', 'secondary']);
+    expect(buttons.map((button) => button.dataset.variant)).toEqual(['primary', 'secondary', 'secondary']);
+  });
+
+  it('draws a lone repo action as primary', async () => {
+    await showRepoPage({ enabled: [FLOW] });
+    const buttons = within(within(jobsPanel()).getByRole('group', { name: 'Actions' })).getAllByRole('button');
+    expect(buttons.map(lookOf)).toEqual(['primary']);
+  });
+
+  it('keeps the Actions group and one EmptyState line on the Jobs tab when the repo has no job', async () => {
+    await showRepoPage({ enabled: [FLOW, SECOND] });
+    expect(within(jobsPanel()).getAllByRole('group', { name: 'Actions' })).toHaveLength(1);
+    expect(emptyStates(jobsPanel())).toEqual([JOB_EMPTY_MESSAGES.repo]);
   });
 });
 

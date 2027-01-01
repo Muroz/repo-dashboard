@@ -12856,39 +12856,80 @@ tasks:
     risk: low
     estimate: S
   - id: RD-227
-    status: ready
-    title: Drop the repeated title from the repo Jobs tab, draw its first action as primary, and fix the dialog Run border
-    description: "The repo page's Jobs tab repeats \"Jobs\" and the repo name under
-      the page header, and its action buttons all have the same weight. The action
-      dialog's Run button still has a darker right and bottom edge that looks
-      pressed. Remove the repeated title, draw the tab's first action as the
-      primary button and the rest as secondary, and give Run the same border on
-      every side as other primary buttons."
+    status: done
+    title: Clean up repo Jobs tab, fix Run border, add visual views
+    description: Remove the Jobs heading and the repo name line from
+      `src/renderer/plugins/JobListPage.tsx`, because the repo page's PageHeader
+      already shows them. Draw the tab's first action as the primary button and
+      the other actions as secondary, with `ACTION_BUTTON_STYLES` from
+      `PluginActionRow.tsx`. Add `controlStyles.button` and `dialogStyles.button`
+      to the dialog Run button in `src/renderer/plugins/runTarget.tsx`, so that
+      its border is the same on all four sides. Add a six-item stats primitive to
+      the example plugin's overview, and add the overview and the t-2 task page to
+      `e2e/visual.spec.ts` in both themes.
     requirementIds: []
     adrRefs:
       - ADR-0071
     dependsOn:
       - RD-226
     acceptanceCriteria:
-      - "The repo page's Jobs tab panel shall contain no heading and no text that
-        repeats the page header's title or the repo name. (Test: the repo page's
-        unit tests.)"
-      - "The Jobs tab's first action button shall render as primary and every other
-        action as secondary. (Test: the same tests.)"
-      - "In the action dialog, the Run button's four computed border colours and
-        widths shall be equal, and equal to those of the page's primary action
-        button. (Test: a Chromium layout test.)"
-      - "The visual baselines that this change alters shall be updated with `pnpm
-        run test:e2e:update-visual`. (Check: `pnpm run test:e2e`.)"
-      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
-        (Check: the delivery checks.)"
-      - "`e2e/visual.spec.ts` shall also open, by clicks, the example plugin's
-        overview page, which holds stats and list rows with a target, and the
-        example plugin's t-2 task page, which holds a Mermaid diagram, and check
-        their contrast and baselines in both themes. The new baselines shall be
-        recorded with `pnpm run test:e2e:update-visual`. (Check: `pnpm run
+      - "While the repo page shows its Jobs tab, the tab panel shall contain no
+        h1–h6 element, no element with `data-testid=\"section-heading\"` and no
+        text node equal to the repo's name or realpath. (Test:
+        `test/unit/pageHeader.test.tsx` and `test/unit/jobPages.test.tsx`.)"
+      - "Where a repo has two or more enabled `repo`-scope actions, the Jobs tab's
+        'Actions' group shall render the first button with the
+        `ACTION_BUTTON_STYLES.primary` class names and every later button with the
+        `ACTION_BUTTON_STYLES.secondary` class names from
+        `src/renderer/plugins/PluginActionRow.tsx`. (Test:
+        `test/unit/pageHeader.test.tsx`.)"
+      - "If the repo has no job, then the Jobs tab shall still show its 'Actions'
+        group and one `EmptyState` line with `JOB_EMPTY_MESSAGES.repo`. (Test:
+        `test/unit/pageHeader.test.tsx`.)"
+      - "The `JobListPage` component shall not accept a `repoName` prop and shall
+        not import `SectionHeading`. (Check: `pnpm run typecheck`.)"
+      - "When the action dialog is open, the Run button's computed
+        `border-{top,right,bottom,left}-{width,style,color}` values shall be equal
+        on all four sides. Each value shall equal the same side's value on a
+        button styled with `ACTION_BUTTON_STYLES.primary`, in the light and the
+        dark theme. (Test:
+        `src/renderer/components/dialogRunButton.layout.test.tsx`, run in the
+        Chromium `layout` project by `pnpm test`.)"
+      - "The example plugin's `nav` view shall return the primitive types `diff`,
+        `document`, `stats`, `list`, in that order. The `stats` primitive shall
+        hold six items, and each item's value shall have at most 12 characters
+        when converted to a string. (Test: `test/unit/examplePlugin.test.ts`.)"
+      - "When `e2e/visual.spec.ts` runs, it shall, in each theme, reach the
+        'Example overview' page by a click on its button in the 'Plugin pages'
+        navigation. It shall then open the t-2 task page by a click on the 'Write
+        the release notes' row. It shall run `checkView` on both pages with the
+        view names `overview` and `task-page`. (Check: `pnpm run test:e2e`.)"
+      - "The task shall add
+        `e2e/visual.spec.ts-snapshots/overview-{light,dark}-darwin.png` and
+        `task-page-{light,dark}-darwin.png`. It shall update every existing
+        baseline that the change alters, including
+        `repo-page-{light,dark}-darwin.png`, and record all of them with `pnpm run
+        test:e2e:update-visual`. (Check: `pnpm run test:e2e`.)"
+      - "The changes shall add no literal colour, size or spacing value to any
+        StyleX object. Each new style value shall be a `var(--…)` token or a reuse
+        of `controlStyles`, `dialogStyles` or `ACTION_BUTTON_STYLES` (ADR-0074
+        clause 3). (Check: `pnpm test`.)"
+      - "The `pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` commands
+        shall pass. (Check: `pnpm run typecheck`, `pnpm test`, `pnpm run
         test:e2e`.)"
     outOfScope:
-      - The task shall not change the card slot's buttons (ADR-0062 clause 4).
+      - The task shall not change the `repo.card` slot buttons or the Update
+        button, because ADR-0062 clause 4 and ADR-0071 clause 11 keep their
+        styles.
+      - The task shall not change the action buttons of the Jobs view in
+        `src/renderer/views/JobsView.tsx`, because the request names only the repo
+        page's Jobs tab.
+      - The task shall not change `controlStyles.primary` or
+        `controlStyles.button` in `src/renderer/components/controlStyles.ts`,
+        because other buttons use them unchanged.
+      - The task shall not change the `aria-label="Jobs"` of the Jobs tab's
+        section or list, because e2e specs and unit tests find the rows by these
+        names.
+      - The task shall not change the stats schema or any other protocol schema.
     risk: low
     estimate: S
