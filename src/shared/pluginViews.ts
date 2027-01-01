@@ -41,6 +41,11 @@ export interface ListItem {
 export interface ListGroup {
   title?: string;
   items: ListItem[];
+  /**
+   * Only in version 1 page and job content (ADR-0072 clause 1). Absent means
+   * false. A group with no title ignores it.
+   */
+  collapsed?: boolean;
 }
 
 export interface ListPrimitive {

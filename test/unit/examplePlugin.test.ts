@@ -58,7 +58,7 @@ interface Action {
 }
 
 interface StatusOutput {
-  primitives: { type: string; markdown?: string; groups?: { items: { title: string; detail?: string; target?: unknown }[] }[] }[];
+  primitives: { type: string; title?: string; markdown?: string; groups?: { items: { title: string; detail?: string; target?: unknown }[] }[] }[];
   actions?: { label: string; target: { page?: string; run?: string } }[];
 }
 
@@ -98,9 +98,10 @@ function status(view: string, ...extra: string[]): StatusOutput {
   return output as StatusOutput;
 }
 
+/** The item titles of the page's lists, leaving out the fixed Checks list. */
 function listTitles(output: StatusOutput): string[] {
   return output.primitives
-    .filter((primitive) => primitive.type === 'list')
+    .filter((primitive) => primitive.type === 'list' && primitive.title !== 'Checks')
     .flatMap((list) => list.groups ?? [])
     .flatMap((group) => group.items.map((item) => item.title));
 }

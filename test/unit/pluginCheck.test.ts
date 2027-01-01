@@ -223,6 +223,27 @@ describe('plugin-check on the example plugin', () => {
     });
   });
 
+  it('returns exactly one collapsed list group from its repo.page view, labelled Done with at least 2 items', () => {
+    const runExample = (...args: string[]): unknown => {
+      const result = spawnSync(EXAMPLE, args, { encoding: 'utf8' });
+      expect(result.status).toBe(0);
+      return JSON.parse(result.stdout);
+    };
+    type Group = { title?: string; collapsed?: unknown; items: unknown[] };
+    const description = runExample('describe') as { contributions: { kind: string; view?: string }[] };
+    const page = description.contributions.find((contribution) => contribution.kind === 'repo.page');
+    const { primitives } = runExample('status', '--view', page!.view!, '--repo', '/tmp/example-name') as {
+      primitives: { type: string; groups?: Group[] }[];
+    };
+    const collapsed = primitives
+      .filter((primitive) => primitive.type === 'list')
+      .flatMap((list) => list.groups ?? [])
+      .filter((group) => group.collapsed === true);
+    expect(collapsed).toHaveLength(1);
+    expect(collapsed[0]?.title).toBe('Done');
+    expect(collapsed[0]?.items.length).toBeGreaterThanOrEqual(2);
+  });
+
   it('uses every primitive schema and every contribution kind across its outputs', () => {
     const runExample = (...args: string[]): unknown => {
       const result = spawnSync(EXAMPLE, args, { encoding: 'utf8' });

@@ -1,0 +1,20 @@
+{
+  "protocolVersion": 1,
+  "primitives": [
+    {
+      "type": "list",
+      "title": "Tasks",
+      "groups": [
+        {
+          "title": "Open",
+          "items": [{ "title": "Fix the login bug" }]
+        },
+        {
+          "title": "Done",
+          "collapsed": true,
+          "items": [{ "title": "Write the README" }, { "title": "Set up CI" }]
+        }
+      ]
+    }
+  ]
+}

@@ -585,6 +585,9 @@ const expectedV1ErrorPaths: Record<string, string[]> = {
   'events.two-kinds.json': [''],
   'list.page-number.json': ['/groups/0/items/0/target/page', '/groups/0/items/0/target'],
   'message.extra-key.json': ['/reply'],
+  // A primitive that matches no branch reports only its own path. The
+  // collapsed test below checks the list schema fails at `collapsed` itself.
+  'page-status.list-group-collapsed-not-boolean.json': ['/primitives/0'],
   'page-status.nine-actions.json': ['/actions'],
   'page-status.page-and-run.json': ['/actions/0/target'],
   'pageInput.bad-key.json': ['/input/Task'],
@@ -717,6 +720,36 @@ describe('protocol version 1 fixtures', () => {
     expect(readV1Fixture('invalid', 'status.target-url.json')).toMatchObject({
       actions: [{ target: { url: 'https://example.com' } }],
     });
+  });
+
+  it('holds the fixtures ADR-0072 clause 2 names: a labelled group with collapsed true, and a string value', () => {
+    const groupOf = (kind: 'valid' | 'invalid', file: string) =>
+      (readV1Fixture(kind, file) as { primitives: { groups: Record<string, unknown>[] }[] }).primitives[0]?.groups[1];
+    expect(groupOf('valid', 'page-status.list-group-collapsed.json')).toMatchObject({ title: 'Done', collapsed: true });
+    const invalid = readV1Fixture('invalid', 'page-status.list-group-collapsed-not-boolean.json') as {
+      primitives: unknown[];
+    };
+    expect(groupOf('invalid', 'page-status.list-group-collapsed-not-boolean.json')).toMatchObject({
+      title: 'Done',
+      collapsed: 'true',
+    });
+    expect(validateV1('list.schema.json', invalid.primitives[0]).map((error) => error.path)).toEqual([
+      '/groups/1/collapsed',
+    ]);
+  });
+
+  it('accepts a list group with collapsed false or with no title, since absent means false and an untitled group ignores it', () => {
+    const list = (group: Record<string, unknown>) => ({
+      type: 'list',
+      groups: [{ items: [{ title: 'One' }], ...group }],
+    });
+    expect(validateV1('list.schema.json', list({ title: 'Done', collapsed: false }))).toEqual([]);
+    expect(validateV1('list.schema.json', list({ collapsed: true }))).toEqual([]);
+  });
+
+  it('keeps collapsed out of the version 0 list', () => {
+    const value = { type: 'list', groups: [{ title: 'Done', collapsed: true, items: [{ title: 'One' }] }] };
+    expect(validate('list.schema.json', value)).not.toEqual([]);
   });
 
   it('holds the fixtures ADR-0061 clause 2 names, one item over or at each limit', () => {

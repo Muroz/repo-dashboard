@@ -12135,7 +12135,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-215
-    status: todo
+    status: done
     title: Add the optional collapsed flag to version 1 list groups, and use it in
       the example plugin
     description: 'Add an optional boolean `collapsed` to a list group in

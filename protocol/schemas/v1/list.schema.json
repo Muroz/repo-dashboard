@@ -13,7 +13,11 @@
         "type": "object",
         "properties": {
           "title": { "$ref": "v0/list.schema.json#/properties/groups/items/properties/title" },
-          "items": { "type": "array", "items": { "$ref": "list.schema.json#/$defs/item" } }
+          "items": { "type": "array", "items": { "$ref": "list.schema.json#/$defs/item" } },
+          "collapsed": {
+            "type": "boolean",
+            "description": "Optional. Absent means false. When true, a labelled group starts folded (ADR-0072). The flag is ignored on a group with no title."
+          }
         },
         "required": ["items"],
         "additionalProperties": false

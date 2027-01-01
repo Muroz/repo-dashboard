@@ -188,6 +188,22 @@ const VIEWS = {
         title: 'Repo',
         groups: [{ items: [repo === undefined || repo === '' ? { title: 'No repo given' } : { title: baseName(repo), detail: repo }] }],
       },
+      // The Done group asks the app to start it folded (ADR-0072).
+      {
+        type: 'list',
+        title: 'Checks',
+        groups: [
+          { title: 'Open', items: [{ title: 'Review the release notes', tone: 'warning' }] },
+          {
+            title: 'Done',
+            collapsed: true,
+            items: [
+              { title: 'Run the unit tests', tone: 'success' },
+              { title: 'Build the app', tone: 'success' },
+            ],
+          },
+        ],
+      },
       { type: 'table', title: 'Runs', columns: ['Run', 'Tokens'], rows: [['first', 1200], ['second', 'n/a']] },
       { type: 'code', title: 'Log', language: 'text', text: 'ok 1 - example\n' },
     ],
