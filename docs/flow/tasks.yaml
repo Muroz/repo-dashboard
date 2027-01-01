@@ -12679,3 +12679,165 @@ tasks:
         `noteContent.css`.
     risk: medium
     estimate: S
+  - id: RD-223
+    status: ready
+    title: Give a page opened with input its own page header, and drop the heading that repeats it
+    description: "A page opened with input, such as a plugin's task page, shows its
+      title only through the plugin's first document heading. Since RD-205 moved
+      document headings down a level, that title draws at about 15px, smaller than
+      the page's own sections. Draw the page title from `pageTitle` in a
+      `PageHeader`, as the other views do, and leave out the document heading that
+      repeats it."
+    requirementIds: []
+    adrRefs:
+      - ADR-0069
+      - ADR-0071
+    dependsOn:
+      - RD-220
+    acceptanceCriteria:
+      - "`src/renderer/plugins/PluginInputPage.tsx` shall render one `PageHeader`
+        whose title is the `pageTitle` result, as the first element after the
+        breadcrumb. (Test: `test/unit/pluginPage.test.tsx`.)"
+      - "When the first primitive is a document whose first block is a heading with
+        the same text as the page title, the page shall not render that heading
+        again. Every other heading shall render as before. (Test: the same file.)"
+      - "The page title on a task page shall have the same computed font size as
+        the page title of the Jobs view. (Test: a Chromium layout test.)"
+      - "The visual baselines that this change alters shall be updated with `pnpm
+        run test:e2e:update-visual`, and `e2e/visual.spec.ts` shall pass. (Check:
+        `pnpm run test:e2e`.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change how `pageTitle` computes the title.
+    risk: low
+    estimate: S
+  - id: RD-224
+    status: ready
+    title: Wrap long table cells and let the widest text column take the spare width
+    description: "DataTable clips long cells mid-word, as in a task page's What
+      changed table, and gives the spare width to the first fill column even when
+      that is a date, as in the Deliveries table. Let cells wrap, and give the
+      spare width to the column whose text is longest."
+    requirementIds: []
+    adrRefs:
+      - ADR-0071
+    dependsOn:
+      - RD-223
+    acceptanceCriteria:
+      - "`src/renderer/components/patterns/DataTable.tsx` shall never clip a cell:
+        a cell wider than its column shall wrap onto more lines, breaking inside a
+        word only when the word alone is wider than the column. (Test: a Chromium
+        layout test with a 60-character unbroken word and a long sentence in a
+        three-column table at 720px; each cell's scrollWidth equals its
+        clientWidth.)"
+      - "The fill column shall be the non-numeric column with the longest average
+        text. A date column such as `2026-12-30 21:29` shall fit its content.
+        (Test: a Deliveries-shaped table of Started, Outcome, Rounds and Cost, and a
+        What changed-shaped table of File, What it does and Change.)"
+      - "Numeric columns shall stay right-aligned with tabular figures. (Test: the
+        existing DataTable tests pass.)"
+      - "The visual baselines that this change alters shall be updated with `pnpm
+        run test:e2e:update-visual`. (Check: `pnpm run test:e2e`.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change the table primitive's schema.
+    risk: medium
+    estimate: S
+  - id: RD-225
+    status: ready
+    title: Keep every Mermaid label inside its shape and trim the space below a diagram
+    description: "Mermaid labels still spill out of their boxes, such as \"Main
+      (runs plugins)\" in a sequence diagram and \"Reading time function\" in a
+      flowchart, and about 100px of empty space sits under a sequence diagram. The
+      label size Mermaid measures and the size the block draws still differ. Make
+      them the same, and size the SVG to what it draws."
+    requirementIds: []
+    adrRefs:
+      - ADR-0049
+    dependsOn:
+      - RD-224
+    acceptanceCriteria:
+      - "For each node or actor shape in a drawn diagram, the bounding box of its
+        label text shall lie inside the shape's bounding box. (Test: an e2e case in
+        `e2e/mermaidTheme.spec.ts` on the example plugin's sequence diagram and a
+        flowchart whose labels hold at least 20 characters, in both themes.)"
+      - "The diagram's frame shall be no taller than the SVG's drawn content plus
+        the frame padding plus 4px. (Test: the same file, with `getBBox` of the
+        SVG's content.)"
+      - "The block shall keep `securityLevel: 'strict'`, `htmlLabels: false`, the
+        locked config keys, and colours set only through presentation attributes.
+        (Test: the existing MermaidBlock tests pass.)"
+      - "The visual baselines that this change alters shall be updated with `pnpm
+        run test:e2e:update-visual`. (Check: `pnpm run test:e2e`.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not loosen the Content-Security-Policy.
+    risk: medium
+    estimate: S
+  - id: RD-226
+    status: ready
+    title: Lay stats out in one row of content-sized columns and make target rows full width
+    description: "On a plugin page, six stats break into a row of five and a row of
+      one, each about 184px wide. Rows with a target stop at 560px while the tables
+      under them run the full width, so the page has two right edges. Size stat
+      columns to their content with the item gap between them, wrapping only when
+      the row is too narrow, and let target rows run the full width of the
+      content column."
+    requirementIds: []
+    adrRefs:
+      - ADR-0070
+      - ADR-0071
+    dependsOn:
+      - RD-225
+    acceptanceCriteria:
+      - "`src/renderer/plugins/Stats.tsx` shall place six stats with values of up to
+        12 characters on one row at a 960px content width, each column as wide as
+        its content, with `var(--space-group)` between columns. (Test: a Chromium
+        layout test.)"
+      - "At a content width narrower than the stats need, the stats shall wrap onto
+        more rows with no horizontal scroll. (Test: the same test at 360px.)"
+      - "A list row with a target shall be as wide as a table primitive on the same
+        page. (Test: a Chromium layout test comparing the two right edges.)"
+      - "The visual baselines that this change alters shall be updated with `pnpm
+        run test:e2e:update-visual`. (Check: `pnpm run test:e2e`.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change document prose width, which stays at the
+        document measure.
+    risk: low
+    estimate: S
+  - id: RD-227
+    status: ready
+    title: Drop the repeated title from the repo Jobs tab, draw its first action as primary, and fix the dialog Run border
+    description: "The repo page's Jobs tab repeats \"Jobs\" and the repo name under
+      the page header, and its action buttons all have the same weight. The action
+      dialog's Run button still has a darker right and bottom edge that looks
+      pressed. Remove the repeated title, draw the tab's first action as the
+      primary button and the rest as secondary, and give Run the same border on
+      every side as other primary buttons."
+    requirementIds: []
+    adrRefs:
+      - ADR-0071
+    dependsOn:
+      - RD-226
+    acceptanceCriteria:
+      - "The repo page's Jobs tab panel shall contain no heading and no text that
+        repeats the page header's title or the repo name. (Test: the repo page's
+        unit tests.)"
+      - "The Jobs tab's first action button shall render as primary and every other
+        action as secondary. (Test: the same tests.)"
+      - "In the action dialog, the Run button's four computed border colours and
+        widths shall be equal, and equal to those of the page's primary action
+        button. (Test: a Chromium layout test.)"
+      - "The visual baselines that this change alters shall be updated with `pnpm
+        run test:e2e:update-visual`. (Check: `pnpm run test:e2e`.)"
+      - "`pnpm run typecheck`, `pnpm test` and `pnpm run test:e2e` shall pass.
+        (Check: the delivery checks.)"
+    outOfScope:
+      - The task shall not change the card slot's buttons (ADR-0062 clause 4).
+    risk: low
+    estimate: S
