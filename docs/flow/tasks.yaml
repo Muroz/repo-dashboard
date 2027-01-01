@@ -12442,7 +12442,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-219
-    status: todo
+    status: done
     title: Add the e2e text contrast helper and a spec that shows it fails on low
       contrast
     description: Add `e2e/fixtures/contrast.ts` with `MIN_TEXT_CONTRAST` and
