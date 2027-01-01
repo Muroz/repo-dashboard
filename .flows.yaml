@@ -18,6 +18,14 @@ review:
     - protocol/**
 
 delivery:
+  refusedFiles:
+    - glob: src/renderer/**/*.css
+      except:
+        - src/renderer/styles/tokens.css
+        - src/renderer/styles/base.css
+        - src/renderer/assets/fonts/fonts.css
+        - src/renderer/notes/noteContent.css
+      reason: "StyleX only: style components with stylex.create, see ADR-0074"
   agent: claude-code
   autoApproveRisk: low
   maxAttempts: 3
