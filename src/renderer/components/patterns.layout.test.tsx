@@ -5,6 +5,7 @@
 
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { Button } from './patterns/Button';
 import { EmptyState } from './patterns/EmptyState';
 import { PageHeader } from './patterns/PageHeader';
 import { SectionHeading } from './patterns/SectionHeading';
@@ -71,7 +72,7 @@ describe('SectionHeading layout', () => {
 
 describe('EmptyState layout', () => {
   it('puts --space-item between the message and the action', () => {
-    render(<EmptyState message="No jobs yet." action={<button type="button">Start one</button>} />);
+    render(<EmptyState message="No jobs yet." action={<Button variant="secondary">Start one</Button>} />);
     const line = screen.getByText('No jobs yet.').getBoundingClientRect();
     const action = screen.getByRole('button', { name: 'Start one' }).getBoundingClientRect();
     const space = parseFloat(resolved('row-gap', '--space-item'));
@@ -82,7 +83,7 @@ describe('EmptyState layout', () => {
 
 describe('PageHeader layout', () => {
   it('puts --space-group between the text and the actions', () => {
-    render(<PageHeader title="Repo" actions={<button type="button">Refresh</button>} />);
+    render(<PageHeader title="Repo" actions={<Button variant="secondary">Refresh</Button>} />);
     const text = screen.getByRole('heading', { level: 1 }).parentElement!.getBoundingClientRect();
     const actions = screen.getByTestId('page-header-actions').getBoundingClientRect();
     const space = parseFloat(resolved('column-gap', '--space-group'));

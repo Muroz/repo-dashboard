@@ -14,7 +14,7 @@ const styles = stylex.create({
     color: 'var(--color-text-muted)',
     fontSize: 'var(--font-size-xs)',
     fontWeight: 'var(--font-weight-medium)',
-    paddingInline: 'var(--space-2)',
+    paddingInline: 'var(--space-item)',
   },
   mono: {
     color: 'var(--color-text-muted)',

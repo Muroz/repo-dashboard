@@ -5,8 +5,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FETCH_HELP_TITLE } from '../fetchHelpSection';
 import { FetchHelpProvider } from './FetchHelpDialog';
 import { FetchHelpLink } from './FetchHelpLink';
+import { Button, type ButtonProps } from './patterns/Button';
 
 afterEach(cleanup);
+
+/** The class list a lone `Button` of `variant` and `size` renders with. */
+function buttonClasses(variant: ButtonProps['variant'], size: ButtonProps['size'] = 'default'): string {
+  const { container, unmount } = render(
+    <Button variant={variant} size={size}>
+      Sample
+    </Button>,
+  );
+  const name = container.querySelector('button')!.className;
+  unmount();
+  return name;
+}
 
 function renderTwoLinks() {
   render(
@@ -42,6 +55,21 @@ describe('FetchHelpDialog', () => {
     const fromSecond = open(second);
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(fromSecond.textContent).toBe(fromFirst.textContent);
+  });
+
+  it('renders Close and the link as Button elements, and Close shuts the dialog', () => {
+    const secondary = buttonClasses('secondary');
+    const quiet = buttonClasses('quiet', 'small');
+    const { first } = renderTwoLinks();
+    expect(first.className).toBe(quiet);
+    const dialog = open(first);
+    const close = within(dialog).getByRole('button', { name: 'Close' });
+    // The Dialog.Close rendered its Button child, not a button of its own.
+    expect(close.tagName).toBe('BUTTON');
+    expect(close.className).toBe(secondary);
+    expect(within(close).queryAllByRole('button')).toEqual([]);
+    fireEvent.click(close);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('shows the help title', () => {

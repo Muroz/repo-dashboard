@@ -4,8 +4,8 @@
 // when it shows or goes (ADR-0019 clause 5).
 
 import * as stylex from '@stylexjs/stylex';
-import { controlStyles } from './controlStyles';
 import { useUndoMessage } from './GroupsProvider';
+import { Button } from './patterns/Button';
 
 const styles = stylex.create({
   message: {
@@ -21,12 +21,12 @@ const styles = stylex.create({
     display: 'flex',
     fontFamily: 'var(--font-family-sans)',
     fontSize: 'var(--font-size-md)',
-    gap: 'var(--space-5)',
+    gap: 'var(--space-group)',
     left: '50%',
     lineHeight: 'var(--line-height-normal)',
     maxWidth: 'var(--size-undo-message-max-width)',
-    paddingBlock: 'var(--space-4)',
-    paddingInline: 'var(--space-6)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-panel)',
     position: 'fixed',
     transform: 'translateX(-50%)',
     zIndex: 'var(--z-index-undo-message)',
@@ -48,14 +48,14 @@ export function UndoMessage() {
     <div role="status" aria-live="polite" data-testid="undo-message" {...stylex.props(styles.message)}>
       <span {...stylex.props(styles.text)}>{undo.text}</span>
       {undo.status !== 'stale' && (
-        <button
-          type="button"
+        <Button
+          variant="secondary"
           disabled={undo.status === 'pending'}
           onClick={undoLast}
-          {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.button)}
+          {...stylex.props(styles.button)}
         >
           Undo
-        </button>
+        </Button>
       )}
     </div>
   );

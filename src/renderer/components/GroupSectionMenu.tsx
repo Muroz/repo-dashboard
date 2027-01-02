@@ -24,7 +24,7 @@ const styles = stylex.create({
     fontFamily: 'var(--font-family-sans)',
     fontSize: 'var(--font-size-sm)',
     lineHeight: 'var(--line-height-normal)',
-    padding: 'var(--space-2)',
+    padding: 'var(--space-item)',
     // Level with the tooltips, which come earlier in the page, so the list covers them.
     zIndex: 10,
   },
@@ -36,8 +36,8 @@ const styles = stylex.create({
     },
     borderRadius: 'var(--radius-sm)',
     cursor: 'pointer',
-    paddingBlock: 'var(--space-2)',
-    paddingInline: 'var(--space-4)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-item)',
     userSelect: 'none',
   },
   disabled: {

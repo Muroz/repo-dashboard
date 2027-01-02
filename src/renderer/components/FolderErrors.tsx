@@ -7,20 +7,20 @@ const styles = stylex.create({
   groups: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-4)',
-    marginBottom: 'var(--space-5)',
+    gap: 'var(--space-item)',
+    marginBottom: 'var(--space-group)',
   },
   group: {
     backgroundColor: 'var(--color-status-warning-bg)',
     borderRadius: 'var(--radius-md)',
     color: 'var(--color-status-warning-fg)',
     fontSize: 'var(--font-size-md)',
-    paddingBlock: 'var(--space-3)',
-    paddingInline: 'var(--space-5)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-group)',
   },
   heading: {
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-semibold)',
+    fontSize: 'var(--font-size-group-label)',
+    fontWeight: 'var(--font-weight-group-label)',
     margin: 0,
   },
   toggle: {
@@ -38,8 +38,8 @@ const styles = stylex.create({
     textDecorationLine: 'underline',
   },
   list: {
-    marginBlock: 'var(--space-2)',
-    paddingInlineStart: 'var(--space-7)',
+    marginBlock: 'var(--space-item)',
+    paddingInlineStart: 'var(--space-section)',
   },
   path: {
     fontFamily: 'var(--font-family-mono)',

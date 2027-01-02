@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it } from 'vitest';
 import { glossary, TERMS } from '../glossary';
 import { LegendDialog } from './LegendDialog';
+import { Button } from './patterns/Button';
 import { TermLabel } from './TermLabel';
 
 afterEach(cleanup);
@@ -16,6 +17,14 @@ function openLegend() {
 }
 
 const classes = (element: Element) => new Set(element.className.split(/\s+/).filter(Boolean));
+
+/** The class list a lone `Button` of `variant` renders with. */
+function buttonClasses(variant: 'primary' | 'secondary'): string {
+  const { container, unmount } = render(<Button variant={variant}>Sample</Button>);
+  const name = container.querySelector('button')!.className;
+  unmount();
+  return name;
+}
 
 describe('LegendDialog', () => {
   it('lists every term with its sample and explanation', () => {
@@ -66,9 +75,14 @@ describe('LegendDialog', () => {
   });
 
   it('closes with the Close button and returns focus to the Legend button', async () => {
+    const secondary = buttonClasses('secondary');
     render(<LegendDialog />);
     const { button, dialog } = openLegend();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    const close = within(dialog).getByRole('button', { name: 'Close' });
+    // The Dialog.Close rendered its Button child, not a button of its own.
+    expect(close.className).toBe(secondary);
+    expect(within(close).queryAllByRole('button')).toEqual([]);
+    fireEvent.click(close);
     expect(screen.queryByRole('dialog')).toBeNull();
     // Radix moves focus back after the close finishes.
     await waitFor(() => expect(document.activeElement).toBe(button));

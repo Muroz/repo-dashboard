@@ -13,27 +13,27 @@ import { upstreamPillStyle, upstreamTone } from '../repo/upstreamColors';
 import { upstreamLabel, type UpstreamInput, type UpstreamState } from '../repo/upstreamState';
 import { typeColorStyle } from '../theme/projectTypeColors';
 import { badgeStyles } from './badgeStyles';
-import { controlStyles } from './controlStyles';
 import { dialogStyles } from './dialogStyles';
 import { IconButton } from './IconButton';
 import { InfoCircleIcon } from './icons';
+import { Button } from './patterns/Button';
 import { termLookStyle } from './termLook';
 
 const styles = stylex.create({
   body: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-6)',
+    gap: 'var(--space-panel)',
     minHeight: 0,
     overflowY: 'auto',
   },
   list: {
-    columnGap: 'var(--space-5)',
+    columnGap: 'var(--space-group)',
     display: 'grid',
     fontSize: 'var(--font-size-md)',
     gridTemplateColumns: 'max-content max-content 1fr',
     margin: 0,
-    rowGap: 'var(--space-4)',
+    rowGap: 'var(--space-item)',
   },
   entry: {
     display: 'contents',
@@ -52,7 +52,7 @@ const styles = stylex.create({
   swatches: {
     display: 'flex',
     flexWrap: 'wrap',
-    gap: 'var(--space-3)',
+    gap: 'var(--space-item)',
     listStyle: 'none',
     margin: 0,
     padding: 0,
@@ -132,12 +132,7 @@ export function LegendDialog() {
           </div>
           <div {...stylex.props(dialogStyles.actions)}>
             <Dialog.Close asChild>
-              <button
-                type="button"
-                {...stylex.props(controlStyles.button, controlStyles.focusRing, dialogStyles.button)}
-              >
-                Close
-              </button>
+              <Button variant="secondary">Close</Button>
             </Dialog.Close>
           </div>
         </Dialog.Content>

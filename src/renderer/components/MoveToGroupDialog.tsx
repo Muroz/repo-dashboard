@@ -10,6 +10,7 @@ import { MAX_GROUP_NAME_LENGTH, MAX_GROUPS, type GroupChangeResult, type GroupRe
 import { controlStyles } from './controlStyles';
 import { dialogStyles } from './dialogStyles';
 import { useRepoGroups } from './GroupsProvider';
+import { Button } from './patterns/Button';
 
 const styles = stylex.create({
   list: {
@@ -19,23 +20,23 @@ const styles = stylex.create({
     borderWidth: 1,
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
     margin: 0,
     minHeight: 0,
     overflowY: 'auto',
-    paddingBlock: 'var(--space-3)',
-    paddingInline: 'var(--space-5)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-group)',
   },
   legend: {
     color: 'var(--color-text-muted)',
     fontSize: 'var(--font-size-sm)',
-    paddingInline: 'var(--space-2)',
+    paddingInline: 'var(--space-item)',
   },
   option: {
     alignItems: 'center',
     cursor: 'pointer',
     display: 'flex',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     minHeight: 'var(--row-height-md)',
   },
   name: {
@@ -45,12 +46,12 @@ const styles = stylex.create({
   newGroup: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
   },
   row: {
     alignItems: 'center',
     display: 'flex',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
   },
   field: {
     flexGrow: 1,
@@ -62,8 +63,6 @@ const styles = stylex.create({
     margin: 0,
   },
 });
-
-const button = [controlStyles.button, controlStyles.focusRing, dialogStyles.button] as const;
 
 const FAILED_MESSAGE = 'Could not change the group. Try again.';
 
@@ -272,9 +271,9 @@ function MoveToGroupForm({
             }}
             {...stylex.props(controlStyles.field, controlStyles.focusRing, styles.field)}
           />
-          <button type="submit" disabled={busy || name.trim() === ''} {...stylex.props(...button)}>
+          <Button variant="secondary" type="submit" disabled={busy || name.trim() === ''}>
             Create and move
-          </button>
+          </Button>
         </div>
         {nameError !== null && (
           <p id={nameErrorId} role="alert" data-testid="new-group-error" {...stylex.props(styles.error)}>
@@ -289,18 +288,11 @@ function MoveToGroupForm({
       )}
       <div {...stylex.props(dialogStyles.actions)}>
         <Dialog.Close asChild>
-          <button type="button" {...stylex.props(...button)}>
-            Cancel
-          </button>
+          <Button variant="secondary">Cancel</Button>
         </Dialog.Close>
-        <button
-          type="submit"
-          form={moveFormId}
-          disabled={busy || picked === null}
-          {...stylex.props(...button, controlStyles.primary)}
-        >
+        <Button variant="primary" type="submit" form={moveFormId} disabled={busy || picked === null}>
           Move
-        </button>
+        </Button>
       </div>
     </>
   );

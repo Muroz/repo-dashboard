@@ -12,7 +12,7 @@ const styles = stylex.create({
   list: {
     alignItems: 'center',
     display: 'flex',
-    gap: 'var(--space-3)',
+    gap: 'var(--space-item)',
     listStyle: 'none',
     margin: 0,
     minWidth: 0,
@@ -21,7 +21,7 @@ const styles = stylex.create({
   item: {
     alignItems: 'center',
     display: 'flex',
-    gap: 'var(--space-3)',
+    gap: 'var(--space-item)',
     minWidth: 0,
   },
   // Only the last part shrinks, so a longer or shorter title never moves the parts before it.

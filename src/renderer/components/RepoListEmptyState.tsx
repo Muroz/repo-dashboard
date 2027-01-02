@@ -5,6 +5,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import { controlStyles } from './controlStyles';
+import { Button } from './patterns/Button';
 
 const styles = stylex.create({
   box: {
@@ -16,12 +17,12 @@ const styles = stylex.create({
     borderWidth: 1,
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-5)',
-    padding: 'var(--space-7)',
+    gap: 'var(--space-group)',
+    padding: 'var(--space-section)',
   },
   heading: {
-    fontSize: 'var(--font-size-lg)',
-    fontWeight: 'var(--font-weight-semibold)',
+    fontSize: 'var(--font-size-group-label)',
+    fontWeight: 'var(--font-weight-group-label)',
     margin: 0,
   },
   text: {
@@ -37,12 +38,7 @@ const styles = stylex.create({
   actions: {
     alignItems: 'center',
     display: 'flex',
-    gap: 'var(--space-5)',
-  },
-  button: {
-    fontSize: 'var(--font-size-md)',
-    paddingBlock: 'var(--space-3)',
-    paddingInline: 'var(--space-5)',
+    gap: 'var(--space-group)',
   },
   error: {
     color: 'var(--color-status-error-fg)',
@@ -117,9 +113,9 @@ export function RepoListEmptyState({ kind, roots, onAddRoot, onOpenSettings }: R
         </p>
       )}
       <div {...stylex.props(styles.actions)}>
-        <button type="button" disabled={picking} onClick={() => void addRoot()} {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing, styles.button)}>
+        <Button variant="primary" disabled={picking} onClick={() => void addRoot()}>
           Add root folder
-        </button>
+        </Button>
         {settingsLink}
       </div>
       {failed && <p role="alert" {...stylex.props(styles.error)}>Could not add the folder. Try again.</p>}

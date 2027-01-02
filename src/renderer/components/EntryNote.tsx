@@ -8,6 +8,7 @@ import { NoteDialog } from '../notes/NoteDialog';
 import { NoteEditor } from '../notes/NoteEditor';
 import { controlStyles } from './controlStyles';
 import { Disclosure } from './Disclosure';
+import { Button } from './patterns/Button';
 import { rowStyles } from './rowLayout';
 import { NotePreviewSkeleton } from './skeletons/NotePreviewSkeleton';
 
@@ -15,7 +16,7 @@ const styles = stylex.create({
   note: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
   },
   skeleton: {
     flexGrow: 1,
@@ -29,7 +30,7 @@ const styles = stylex.create({
     color: 'var(--color-text-muted)',
     display: 'flex',
     fontSize: 'var(--font-size-sm)',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
     minWidth: 0,
   },
   icon: {
@@ -154,14 +155,14 @@ export function EntryNote({ realpath, label }: EntryNoteProps) {
         </Disclosure>
         <span {...stylex.props(rowStyles.shrink, rowStyles.fill, rowStyles.lineHeight)}>
           {!open && saved.trim() !== '' && (
-            <button
-              type="button"
+            <Button
+              variant="secondary"
               aria-label={`View note for ${label}`}
               onClick={() => setViewing(true)}
-              {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.toggle)}
+              {...stylex.props(styles.toggle)}
             >
               View note
-            </button>
+            </Button>
           )}
           {status === 'loading' && (
             <span {...stylex.props(styles.skeleton)}>

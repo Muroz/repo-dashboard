@@ -4,6 +4,7 @@ import { MAX_GROUP_NAME_LENGTH, MAX_GROUPS, type GroupResult, type RepoGroup } f
 import type { GroupsState } from '../hooks/useGroups';
 import { controlStyles } from './controlStyles';
 import { useRepoGroups } from './GroupsProvider';
+import { Button } from './patterns/Button';
 
 const styles = stylex.create({
   list: {
@@ -14,16 +15,16 @@ const styles = stylex.create({
     borderWidth: 1,
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
     listStyle: 'none',
     margin: 0,
-    paddingBlock: 'var(--space-3)',
-    paddingInline: 'var(--space-5)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-group)',
   },
   row: {
     alignItems: 'center',
     display: 'flex',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     minHeight: 'var(--row-height-md)',
   },
   grow: {
@@ -33,9 +34,6 @@ const styles = stylex.create({
   },
   button: {
     flexShrink: 0,
-    fontSize: 'var(--font-size-md)',
-    paddingBlock: 'var(--space-2)',
-    paddingInline: 'var(--space-5)',
   },
   empty: {
     color: 'var(--color-text-muted)',
@@ -50,7 +48,6 @@ const styles = stylex.create({
   },
 });
 
-const button = [controlStyles.button, controlStyles.focusRing, styles.button] as const;
 const field = [controlStyles.field, controlStyles.focusRing, styles.grow] as const;
 
 const SAVE_FAILED = 'Could not save the change. Try again.';
@@ -128,32 +125,34 @@ export function GroupsEditor({ groups }: { groups: GroupsState }) {
                     onChange={(event) => edit({ id: group.id, name: event.target.value })}
                     {...stylex.props(...field)}
                   />
-                  <button type="submit" {...stylex.props(...button)}>
+                  <Button variant="quiet" size="small" type="submit" {...stylex.props(styles.button)}>
                     Save
-                  </button>
-                  <button type="button" onClick={() => edit(null)} {...stylex.props(...button)}>
+                  </Button>
+                  <Button variant="quiet" size="small" onClick={() => edit(null)} {...stylex.props(styles.button)}>
                     Cancel
-                  </button>
+                  </Button>
                 </form>
               ) : (
                 <div {...stylex.props(styles.row)}>
                   <span {...stylex.props(styles.grow)}>{group.name}</span>
-                  <button
-                    type="button"
+                  <Button
+                    variant="quiet"
+                    size="small"
                     aria-label={`Rename ${group.name}`}
                     onClick={() => edit(group)}
-                    {...stylex.props(...button)}
+                    {...stylex.props(styles.button)}
                   >
                     Rename
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    variant="quiet"
+                    size="small"
                     aria-label={`Delete ${group.name}`}
                     onClick={() => remove(group.id)}
-                    {...stylex.props(...button)}
+                    {...stylex.props(styles.button)}
                   >
                     Delete
-                  </button>
+                  </Button>
                 </div>
               )}
             </li>
@@ -171,9 +170,9 @@ export function GroupsEditor({ groups }: { groups: GroupsState }) {
           }}
           {...stylex.props(...field)}
         />
-        <button type="submit" {...stylex.props(...button)}>
+        <Button variant="secondary" type="submit" {...stylex.props(styles.button)}>
           Add group
-        </button>
+        </Button>
       </form>
       {message !== null && (
         <p role="alert" {...stylex.props(styles.error)}>

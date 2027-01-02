@@ -1,12 +1,11 @@
 // The shared dropdown, measured in Chromium: the trigger matches the app's
 // buttons, and the open list is themed, stays in the window and scrolls.
 
-import * as stylex from '@stylexjs/stylex';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { emulateColorScheme } from '../../../test/layout/emulateTheme';
-import { controlStyles } from './controlStyles';
+import { Button } from './patterns/Button';
 import { Select } from './Select';
 
 afterEach(cleanup);
@@ -44,13 +43,11 @@ async function open(chosen: string): Promise<HTMLElement> {
 }
 
 describe('the trigger', () => {
-  it('has the height, border, radius and background of a plain shared button', () => {
+  it('has the height, border, radius and background of a secondary Button', () => {
     renderSelect();
     render(
       <div style={{ fontFamily: 'var(--font-family-sans)' }}>
-        <button type="button" {...stylex.props(controlStyles.button)}>
-          Alpha
-        </button>
+        <Button variant="secondary">Alpha</Button>
       </div>,
     );
     const look = (element: HTMLElement) => {

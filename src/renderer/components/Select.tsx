@@ -12,7 +12,7 @@ const styles = stylex.create({
   trigger: {
     alignItems: 'center',
     display: 'flex',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
     textAlign: 'start',
     width: '100%',
   },
@@ -44,7 +44,7 @@ const styles = stylex.create({
   // The padding, and the options' scroll margin, leave room for the focus ring,
   // which the scrolling box would cut off.
   viewport: {
-    padding: 'var(--space-2)',
+    padding: 'var(--space-item)',
   },
   option: {
     alignItems: 'center',
@@ -55,9 +55,9 @@ const styles = stylex.create({
     borderRadius: 'var(--radius-sm)',
     cursor: 'pointer',
     display: 'flex',
-    gap: 'var(--space-4)',
-    paddingBlock: 'var(--space-2)',
-    paddingInline: 'var(--space-4)',
+    gap: 'var(--space-item)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-item)',
     scrollMarginBlock: 'var(--space-2)',
     userSelect: 'none',
   },

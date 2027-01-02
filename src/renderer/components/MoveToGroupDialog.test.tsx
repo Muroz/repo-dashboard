@@ -6,8 +6,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GroupChangeResult, GroupList } from '../../shared/types';
 import { GroupsProvider, type GroupsProviderProps } from './GroupsProvider';
 import { MoveToGroupDialog, type RepoRef } from './MoveToGroupDialog';
+import { Button } from './patterns/Button';
 
 afterEach(cleanup);
+
+/** The class list a lone `Button` of `variant` renders with. */
+function buttonClasses(variant: 'primary' | 'secondary'): string {
+  const { container, unmount } = render(<Button variant={variant}>Sample</Button>);
+  const name = container.querySelector('button')!.className;
+  unmount();
+  return name;
+}
 
 const WORK = { id: 'g-work', name: 'Work' };
 const SIDE = { id: 'g-side', name: 'A side project' };
@@ -331,6 +340,21 @@ describe('MoveToGroupDialog', () => {
     expect(dialog()).toBeNull();
     expect(onOpenChange.mock.calls).toEqual([[false]]);
     noGroupsCall(calls);
+  });
+
+  it('renders its buttons through Button, with Move the one primary, and Cancel closes it', async () => {
+    const primary = buttonClasses('primary');
+    const secondary = buttonClasses('secondary');
+    const { onOpenChange } = renderDialog();
+    const buttons = within(screen.getByRole('dialog')).getAllByRole('button');
+    expect(buttons.map((button) => button.textContent)).toEqual(['Create and move', 'Cancel', 'Move']);
+    expect(buttons.map((button) => button.className)).toEqual([secondary, secondary, primary]);
+    // The Dialog.Close rendered its Button child, not a button of its own.
+    const cancel = buttons[1]!;
+    expect(within(cancel).queryAllByRole('button')).toEqual([]);
+    await act(async () => void fireEvent.click(cancel));
+    expect(dialog()).toBeNull();
+    expect(onOpenChange.mock.calls).toEqual([[false]]);
   });
 
   it('ignores a reply that arrives after Cancel', async () => {

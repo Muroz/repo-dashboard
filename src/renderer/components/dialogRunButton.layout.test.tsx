@@ -3,15 +3,13 @@
 // button, and while disabled its text reaches 4.5:1 by the e2e contrast
 // check's own formula.
 
-import * as stylex from '@stylexjs/stylex';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { MIN_TEXT_CONTRAST, findLowContrast } from '../../../e2e/fixtures/contrast';
 import { emulateColorScheme } from '../../../test/layout/emulateTheme';
 import { PluginActionButton } from '../plugins/PluginActionButton';
-import { ACTION_BUTTON_STYLES } from '../plugins/PluginActionRow';
-import { controlStyles } from './controlStyles';
+import { Button } from './patterns/Button';
 
 afterEach(cleanup);
 
@@ -40,9 +38,7 @@ describe.each(['light', 'dark'] as const)('the Run button in the %s theme', (sch
           runAction={vi.fn()}
           onOpenJob={vi.fn()}
         />
-        <button type="button" {...stylex.props(ACTION_BUTTON_STYLES.primary, controlStyles.focusRing)}>
-          Reference
-        </button>
+        <Button variant="primary">Reference</Button>
       </>,
     );
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Ship it' })));
@@ -65,9 +61,7 @@ describe.each(['light', 'dark'] as const)('the Run button in the %s theme', (sch
           runAction={vi.fn()}
           onOpenJob={vi.fn()}
         />
-        <button type="button" {...stylex.props(ACTION_BUTTON_STYLES.primary, controlStyles.focusRing)}>
-          Reference
-        </button>
+        <Button variant="primary">Reference</Button>
       </>,
     );
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Ship it' })));

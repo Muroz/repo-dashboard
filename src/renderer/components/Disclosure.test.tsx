@@ -1,11 +1,22 @@
 // @vitest-environment jsdom
 
+import * as stylex from '@stylexjs/stylex';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Disclosure } from './Disclosure';
+import { Button } from './patterns/Button';
 
 afterEach(cleanup);
+
+const probe = stylex.create({
+  extra: {
+    order: 2,
+  },
+});
+
+const classesOf = (target: { className?: string | undefined }) =>
+  (target.className ?? '').split(' ').filter(Boolean);
 
 const trigger = () => screen.getByRole('button', { name: 'Details' });
 const region = () => screen.getByTestId('region');
@@ -123,6 +134,27 @@ describe('Disclosure', () => {
     expect(trigger().textContent).toBe('Open');
     expect(trigger().title).toBe('More about it');
     expect((trigger() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('keeps its trigger a native toggle button with its own classes, not a Button', () => {
+    const variants = (['primary', 'secondary', 'quiet'] as const).map((variant) => {
+      const { container, unmount } = render(<Button variant={variant}>Sample</Button>);
+      const name = container.querySelector('button')!.className;
+      unmount();
+      return name;
+    });
+    const extra = classesOf(stylex.props(probe.extra));
+    render(
+      <Disclosure label="Details" triggerStyle={probe.extra}>
+        <p>Body</p>
+      </Disclosure>,
+    );
+    expect(trigger().tagName).toBe('BUTTON');
+    expect(trigger().getAttribute('aria-expanded')).toBe('false');
+    const own = classesOf(trigger());
+    expect(own.length).toBeGreaterThan(extra.length);
+    for (const name of extra) expect(own).toContain(name);
+    for (const name of variants) expect(trigger().className).not.toBe(name);
   });
 
   it('gives each instance its own region id', () => {

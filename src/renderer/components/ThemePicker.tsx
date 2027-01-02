@@ -14,7 +14,7 @@ const styles = stylex.create({
   group: {
     borderWidth: 0,
     display: 'flex',
-    gap: 'var(--space-5)',
+    gap: 'var(--space-group)',
     margin: 0,
     padding: 0,
   },
@@ -31,8 +31,8 @@ const styles = stylex.create({
     cursor: 'pointer',
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-4)',
-    padding: 'var(--space-4)',
+    gap: 'var(--space-item)',
+    padding: 'var(--space-item)',
     width: 'var(--size-theme-card)',
   },
   checked: {
@@ -43,7 +43,7 @@ const styles = stylex.create({
     color: 'var(--color-text)',
     display: 'flex',
     fontSize: 'var(--font-size-md)',
-    gap: 'var(--space-3)',
+    gap: 'var(--space-item)',
   },
   swatch: {
     borderRadius: 'var(--radius-sm)',
@@ -52,8 +52,8 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     flexGrow: 1,
-    gap: 'var(--space-2)',
-    padding: 'var(--space-4)',
+    gap: 'var(--space-item)',
+    padding: 'var(--space-item)',
   },
   // The System card's two halves meet in the middle with square inner corners.
   split: {

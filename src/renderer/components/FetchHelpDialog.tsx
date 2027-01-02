@@ -8,33 +8,33 @@ import * as Dialog from '@radix-ui/react-dialog';
 import * as stylex from '@stylexjs/stylex';
 import { createContext, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FETCH_HELP_MARKDOWN, FETCH_HELP_TITLE } from '../fetchHelpSection';
-import { controlStyles } from './controlStyles';
 import { dialogStyles } from './dialogStyles';
 import { toFetchHelpBlocks, type FetchHelpBlock, type FetchHelpInline } from './fetchHelpBlocks';
+import { Button } from './patterns/Button';
 
 const styles = stylex.create({
   body: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-5)',
+    gap: 'var(--space-group)',
     minHeight: 0,
     overflowY: 'auto',
   },
   item: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
   },
   list: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-5)',
+    gap: 'var(--space-group)',
     margin: 0,
-    paddingInlineStart: 'var(--space-7)',
+    paddingInlineStart: 'var(--space-section)',
   },
   heading: {
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-semibold)',
+    fontSize: 'var(--font-size-group-label)',
+    fontWeight: 'var(--font-weight-group-label)',
     lineHeight: 'var(--line-height-tight)',
     margin: 0,
   },
@@ -50,8 +50,8 @@ const styles = stylex.create({
     borderWidth: 1,
     margin: 0,
     overflowX: 'auto',
-    paddingBlock: 'var(--space-4)',
-    paddingInline: 'var(--space-5)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-group)',
   },
 });
 
@@ -143,12 +143,7 @@ export function FetchHelpDialog({ open, onClose, restoreFocus }: FetchHelpDialog
           </div>
           <div {...stylex.props(dialogStyles.actions)}>
             <Dialog.Close asChild>
-              <button
-                type="button"
-                {...stylex.props(controlStyles.button, controlStyles.focusRing, dialogStyles.button)}
-              >
-                Close
-              </button>
+              <Button variant="secondary">Close</Button>
             </Dialog.Close>
           </div>
         </Dialog.Content>
