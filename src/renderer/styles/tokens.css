@@ -327,6 +327,15 @@
    */
   --size-select-checkbox: 16px;
 
+  /*
+   * The padding of the shared Button's two sizes (ADR-0076 clause 3). Both
+   * hold the padding of `controlStyles.button`: the default size copies the
+   * toolbar buttons, and the small size copies the worktree row's Open button,
+   * which uses `controlStyles.button` unchanged.
+   */
+  --size-button-padding-default: var(--space-1) var(--space-4);
+  --size-button-padding-small: var(--space-1) var(--space-4);
+
   /* The text inset of the Settings plugin row's header and buttons (ADR-0070 clause 4). */
   --size-plugin-control-padding-block: var(--space-2);
   --size-plugin-control-padding-inline: var(--space-5);

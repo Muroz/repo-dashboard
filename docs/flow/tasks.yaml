@@ -13127,7 +13127,7 @@ tasks:
     risk: low
     estimate: M
   - id: RD-231
-    status: todo
+    status: done
     title: Add the shared StyleX Button pattern with primary, secondary and quiet
       variants in two sizes
     description: Create `src/renderer/components/patterns/Button.tsx`, which exports
