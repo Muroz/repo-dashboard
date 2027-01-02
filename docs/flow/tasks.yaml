@@ -13206,7 +13206,7 @@ tasks:
     risk: low
     estimate: S
   - id: RD-232
-    status: todo
+    status: done
     title: Add the spacing, heading, button and card-slot checks to
       check-renderer-boundaries.mts, with the allowlist and unit tests
     description: Add `checkRendererSource`, `checkRendererAllowlist`,

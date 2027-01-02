@@ -21,7 +21,12 @@
 // touch `localStorage`, `sessionStorage`, the preload bridge or IPC, or import
 // `electron` or the preload script. The only `.css` files allowed are
 // `styles/tokens.css`, `styles/base.css`, `assets/fonts/fonts.css` and
-// `notes/noteContent.css`; every other style is StyleX. The rules are in:
+// `notes/noteContent.css`; every other style is StyleX.
+//
+// The style rules check StyleX spacing and heading values and text buttons
+// (see `checkRendererSource`). Their spacing, heading and button violations
+// print as warnings and don't fail the script yet. A stale allowlist entry or
+// `controlStyles` in `CardSlotButtons.tsx` fails it. The rules are in:
 // - ADR-0025, docs/flow/adr/0025-a-lint-check-keeps-theme-detection-out-of-the-rend.md
 // - ADR-0024 clause 2, docs/flow/adr/0024-font-face-rules-live-only-in-src-renderer-assets-f.md
 // - ADR-0034 clauses 1, 2 and 4, docs/flow/adr/0034-icon-buttons-use-vendored-inline-svg-icons-drawn-i.md
@@ -34,6 +39,9 @@
 // - ADR-0071 clauses 6 and 9
 // - ADR-0072 clause 5
 // - ADR-0074 clause 2
+// - ADR-0075 clauses 1, 2, 5, 6 and 7, docs/flow/adr/0075-every-renderer-stylex-gap-padding-and-margin-comes.md
+// - ADR-0076 clauses 6 to 8 and 16, docs/flow/adr/0076-every-action-text-button-renders-through-one-share.md
+// - ADR-0077 clauses 2 to 10 and 13, docs/flow/adr/0077-the-spacing-heading-and-action-button-rules-run-in.md
 //
 // Usage: tsx scripts/check-renderer-boundaries.mts [folder]   (default: src/renderer)
 //
@@ -815,6 +823,655 @@ export function findViolations(
   return violations;
 }
 
+// ---------------------------------------------------------------------------
+// Style rules: spacing, heading, button and card slot (ADR-0075, ADR-0076 and
+// ADR-0077). They judge only syntax nodes, in every .ts/.tsx file under
+// `src/renderer`, tests included (ADR-0077 clauses 2 and 9). Paths here are
+// relative to the repo root, as `src/renderer/...`.
+// ---------------------------------------------------------------------------
+
+export type RendererRule = 'spacing' | 'heading' | 'button' | 'stale-allowlist' | 'card-slot-control-styles';
+
+export interface RendererViolation {
+  rule: RendererRule;
+  file: string;
+  line: number;
+  message: string;
+}
+
+export interface RendererStyleAllowlist {
+  /** Folders, each ending in `/`, whose files the spacing, heading and button rules skip. */
+  folders: string[];
+  /** Components whose own `<button>` elements and own style keys the button and spacing rules skip. */
+  components: Array<{ file: string; component: string }>;
+}
+
+/**
+ * The only exceptions to the style rules other than toggles (ADR-0077 clause
+ * 8). A new entry needs an ADR that names the control (clause 9).
+ */
+export const RENDERER_STYLE_ALLOWLIST: RendererStyleAllowlist = {
+  folders: ['src/renderer/styles/', 'src/renderer/components/patterns/'],
+  components: [
+    // The row-sized list target button (ADR-0068 clause 3).
+    { file: 'src/renderer/plugins/List.tsx', component: 'RowButton' },
+    // The `repo.card` slot action (ADR-0062 clause 4, ADR-0076 clause 16).
+    { file: 'src/renderer/components/repoCard/CardSlotButtons.tsx', component: 'SlotActionButton' },
+  ],
+};
+
+/**
+ * Only these rules fail `pnpm run lint:renderer`. The spacing, heading and
+ * button rules print warnings while the views move onto the tokens and
+ * `Button`.
+ */
+export const FAILING_RENDERER_RULES: ReadonlySet<RendererRule> = new Set(['stale-allowlist', 'card-slot-control-styles']);
+
+export const TOKENS_FILE = 'src/renderer/styles/tokens.css';
+const DOCUMENT_VIEW_FILE = 'src/renderer/plugins/DocumentView.tsx';
+const CARD_SLOT_FILE = 'src/renderer/components/repoCard/CardSlotButtons.tsx';
+const STYLEX_MODULE = '@stylexjs/stylex';
+// `controlStyles`, `controlStyles.ts`, `../controlStyles/index.js` and the like.
+const CONTROL_STYLES_MODULE = /(?:^|\/)controlStyles(?:\/index)?(?:\.[cm]?[jt]sx?)?$/;
+
+/** The module a `require('x')` call names, or undefined for any other node. */
+function requiredModule(node: ts.Node): ts.Node | undefined {
+  return ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require'
+    ? node.arguments[0]
+    : undefined;
+}
+
+const LAYOUT_TOKENS = new Set(['--space-section', '--space-group', '--space-item', '--space-panel']);
+const SPACING_PROPERTY = /^(?:gap|rowGap|columnGap|padding.*|margin.*)$/;
+
+/**
+ * Heading ramp levels (ADR-0075 clause 5). Each level names a
+ * `--font-size-<level>` token and its paired `--font-weight-<level>` token.
+ */
+const RAMP_LEVELS = ['page-title', 'section-heading', 'group-label'];
+// Markdown heading levels, allowed only in DocumentView.tsx (ADR-0075 clauses 6 and 7).
+const DOC_LEVELS = ['doc-h1', 'doc-h2', 'doc-h3', 'doc-h4'];
+const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+const HEADING_PROPERTIES: Record<string, string> = { fontSize: '--font-size-', fontWeight: '--font-weight-' };
+
+const TOGGLE_ATTRIBUTES = new Set(['aria-expanded', 'aria-pressed']);
+const RADIX_TEXT_TRIGGERS = new Set(['DropdownMenu.Trigger', 'AlertDialog.Trigger', 'AlertDialog.Cancel']);
+
+/**
+ * The custom properties that `tokens.css` declares with a `--size-` name.
+ * These are the component-size tokens of ADR-0070 clause 3, such as
+ * `--size-button-padding-default`.
+ */
+export function componentSizeTokens(tokensCss: string): Set<string> {
+  const names = new Set<string>();
+  postcss.parse(tokensCss).walkDecls((decl) => {
+    if (decl.prop.startsWith('--size-')) names.add(decl.prop);
+  });
+  return names;
+}
+
+/**
+ * The component-size tokens `tokens.css` declares today, so that
+ * {@link checkRendererSource} can accept them without reading the file. A unit
+ * test compares this list with {@link componentSizeTokens} run on `tokens.css`.
+ */
+export const COMPONENT_SIZE_TOKENS: ReadonlySet<string> = new Set([
+  '--size-refresh-width',
+  '--size-icon-sm',
+  '--size-host-counts',
+  '--size-theme-card',
+  '--size-select-list-max-height',
+  '--size-select-list-max-width',
+  '--size-icon-button-md',
+  '--size-icon-button-sm',
+  '--size-icon-glyph',
+  '--size-select-checkbox',
+  '--size-button-padding-default',
+  '--size-button-padding-small',
+  '--size-plugin-control-padding-block',
+  '--size-plugin-control-padding-inline',
+  '--size-table-long-word-column',
+  '--size-table-prose-column',
+  '--size-undo-message-max-width',
+]);
+
+/** The custom property `value` names when it is exactly `var(--name)`, else undefined. */
+function varName(value: string): string | undefined {
+  return /^var\(\s*(--[\w-]+)\s*\)$/.exec(value.trim())?.[1];
+}
+
+function unwrap(node: ts.Expression): ts.Expression {
+  let current = node;
+  while (ts.isParenthesizedExpression(current) || ts.isAsExpression(current) || ts.isSatisfiesExpression(current)) {
+    current = current.expression;
+  }
+  return current;
+}
+
+/** The text of a literal StyleX value, `null` for a `null` literal, or undefined for anything else. */
+function literalValue(node: ts.Expression): string | null | undefined {
+  const value = unwrap(node);
+  if (ts.isStringLiteralLike(value) || ts.isNumericLiteral(value)) return value.text;
+  if (value.kind === ts.SyntaxKind.NullKeyword) return null;
+  return undefined;
+}
+
+/**
+ * Each leaf value of one StyleX property: the value itself, or each value of a
+ * pseudo-class or at-rule map such as `{ default: 0, ':hover': … }`, at any
+ * depth. A shorthand member such as `{ default }` gives its name and a spread
+ * gives its expression, so the caller sees a value it can't read.
+ */
+function leafValues(node: ts.Expression): ts.Expression[] {
+  const value = unwrap(node);
+  if (!ts.isObjectLiteralExpression(value)) return [value];
+  return value.properties.flatMap((property) => {
+    if (ts.isPropertyAssignment(property)) return leafValues(property.initializer);
+    if (ts.isShorthandPropertyAssignment(property)) return [property.name];
+    if (ts.isSpreadAssignment(property)) return [property.expression];
+    return [];
+  });
+}
+
+/**
+ * A member of a style object whose value the rules can't read but whose name
+ * may be one of `names`: a shorthand such as `gap,` with a matching name, or a
+ * spread such as `...base`, whose contents are unknown.
+ */
+function unreadableMember(property: ts.ObjectLiteralElementLike, names: (name: string) => boolean): boolean {
+  return ts.isSpreadAssignment(property) || (ts.isShorthandPropertyAssignment(property) && names(property.name.text));
+}
+
+interface StyleKey {
+  name: string;
+  /** The key's style object, or undefined when the key holds anything else. */
+  body: ts.ObjectLiteralExpression | undefined;
+}
+
+interface StyleObject {
+  /** The variable the `stylex.create` result is bound to, if any. */
+  binding: string | undefined;
+  keys: Map<string, StyleKey>;
+}
+
+/** The style object a `stylex.create` key holds, also through a dynamic style's arrow function. */
+function styleBody(node: ts.Expression): ts.ObjectLiteralExpression | undefined {
+  let value = unwrap(node);
+  if (ts.isArrowFunction(value) && !ts.isBlock(value.body)) value = unwrap(value.body);
+  return ts.isObjectLiteralExpression(value) ? value : undefined;
+}
+
+/** The local names under which `source` can call `stylex.create` and `stylex.props`. */
+function stylexNames(source: ts.SourceFile): { namespaces: Set<string>; create: Set<string>; props: Set<string> } {
+  // Samples and files that use the usual `stylex` name count even without the import.
+  const names = { namespaces: new Set(['stylex']), create: new Set<string>(), props: new Set<string>() };
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    if (statement.moduleSpecifier.text !== STYLEX_MODULE) continue;
+    const clause = statement.importClause;
+    if (clause?.name) names.namespaces.add(clause.name.text);
+    const bindings = clause?.namedBindings;
+    if (bindings && ts.isNamespaceImport(bindings)) names.namespaces.add(bindings.name.text);
+    if (bindings && ts.isNamedImports(bindings)) {
+      for (const element of bindings.elements) {
+        const imported = (element.propertyName ?? element.name).text;
+        if (imported === 'create') names.create.add(element.name.text);
+        if (imported === 'props') names.props.add(element.name.text);
+      }
+    }
+  }
+  return names;
+}
+
+function isStylexCall(node: ts.Node, method: 'create' | 'props', names: ReturnType<typeof stylexNames>): node is ts.CallExpression {
+  if (!ts.isCallExpression(node)) return false;
+  const callee = node.expression;
+  if (ts.isIdentifier(callee)) return names[method].has(callee.text);
+  return (
+    ts.isPropertyAccessExpression(callee) &&
+    callee.name.text === method &&
+    ts.isIdentifier(callee.expression) &&
+    names.namespaces.has(callee.expression.text)
+  );
+}
+
+/** The names of the declarations that enclose `node`, innermost first. */
+function enclosingDeclarations(node: ts.Node): string[] {
+  const names: string[] = [];
+  for (let current = node.parent; current !== undefined; current = current.parent) {
+    if (
+      (ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current) || ts.isClassDeclaration(current)) &&
+      current.name
+    ) {
+      names.push(current.name.text);
+    } else if (ts.isVariableDeclaration(current) && ts.isIdentifier(current.name)) {
+      names.push(current.name.text);
+    }
+  }
+  return names;
+}
+
+/**
+ * True for an identifier that only names something, such as the `styles` in
+ * `const styles = …`, `x.styles` or `{ styles: 1 }`, and so never reads a
+ * variable of that name.
+ */
+function isNameOnly(node: ts.Identifier): boolean {
+  const parent = node.parent;
+  return (
+    ((ts.isVariableDeclaration(parent) ||
+      ts.isPropertyAssignment(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isMethodDeclaration(parent) ||
+      ts.isJsxAttribute(parent)) &&
+      parent.name === node) ||
+    (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+    ((ts.isBindingElement(parent) || ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) &&
+      parent.propertyName === node)
+  );
+}
+
+/** Every name that a function, class or variable declaration in `source` binds. */
+function declaredNames(source: ts.SourceFile): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) names.add(node.name.text);
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) names.add(node.name.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return names;
+}
+
+function jsxTagName(node: ts.JsxOpeningLikeElement, source: ts.SourceFile): string {
+  return node.tagName.getText(source);
+}
+
+function jsxAttribute(node: ts.JsxOpeningLikeElement, name: string): ts.JsxAttribute | undefined {
+  for (const property of node.attributes.properties) {
+    if (ts.isJsxAttribute(property) && property.name.getText() === name) return property;
+  }
+  return undefined;
+}
+
+/** True for a string expression that a button shows as its label (ADR-0077 clause 6). */
+function isTextExpression(node: ts.Expression): boolean {
+  const value = unwrap(node);
+  if (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) return value.text.trim() !== '';
+  if (ts.isTemplateExpression(value)) return true;
+  if (ts.isConditionalExpression(value)) return isTextExpression(value.whenTrue) || isTextExpression(value.whenFalse);
+  if (ts.isBinaryExpression(value)) {
+    const operator = value.operatorToken.kind;
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken) return isTextExpression(value.right);
+    if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken) {
+      return isTextExpression(value.left) || isTextExpression(value.right);
+    }
+  }
+  // An identifier or property access may hold a label, but the rule doesn't resolve it.
+  return false;
+}
+
+function hasTextChild(children: ts.NodeArray<ts.JsxChild>): boolean {
+  return children.some((child) => {
+    if (ts.isJsxText(child)) return child.text.trim() !== '';
+    if (ts.isJsxExpression(child)) return child.expression !== undefined && isTextExpression(child.expression);
+    if (ts.isJsxFragment(child)) return hasTextChild(child.children);
+    return false;
+  });
+}
+
+/**
+ * Every violation of the spacing, heading, button and card slot rules in one
+ * file. `filePath` is relative to the repo root, as `src/renderer/...`. It
+ * reads no file. `componentSizes` defaults to {@link COMPONENT_SIZE_TOKENS};
+ * pass the names {@link componentSizeTokens} finds in another `tokens.css` to
+ * override it.
+ */
+export function checkRendererSource(
+  filePath: string,
+  sourceText: string,
+  allowlist: RendererStyleAllowlist = RENDERER_STYLE_ALLOWLIST,
+  componentSizes: ReadonlySet<string> = COMPONENT_SIZE_TOKENS,
+): RendererViolation[] {
+  const source = parseScript(sourceText, filePath);
+  const violations: RendererViolation[] = [];
+  const report = (rule: RendererRule, node: ts.Node, message: string): void => {
+    const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+    violations.push({ rule, file: filePath, line, message });
+  };
+  const inExemptFolder = allowlist.folders.some((folder) => filePath.startsWith(folder));
+  const exemptComponents = new Set(
+    allowlist.components.filter((entry) => entry.file === filePath).map((entry) => entry.component),
+  );
+  const names = stylexNames(source);
+
+  // Every `stylex.create` object, and every reference to one of its keys with
+  // the names of the declarations around that reference.
+  const styleObjects: StyleObject[] = [];
+  const objectsByBinding = new Map<string, StyleObject>();
+  const visitCreate = (node: ts.Node): void => {
+    if (isStylexCall(node, 'create', names)) {
+      const [argument] = node.arguments;
+      const keys = new Map<string, StyleKey>();
+      if (argument && ts.isObjectLiteralExpression(unwrap(argument))) {
+        for (const property of (unwrap(argument) as ts.ObjectLiteralExpression).properties) {
+          const name = property.name && propertyNameText(property.name);
+          if (name === undefined || !ts.isPropertyAssignment(property)) continue;
+          keys.set(name, { name, body: styleBody(property.initializer) });
+        }
+      }
+      const binding = ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name) ? node.parent.name.text : undefined;
+      const object = { binding, keys };
+      styleObjects.push(object);
+      if (binding !== undefined) objectsByBinding.set(binding, object);
+    }
+    ts.forEachChild(node, visitCreate);
+  };
+  visitCreate(source);
+
+  // For each style object, key name to the declaration name lists of its references.
+  const references = new Map<StyleObject, Map<string, string[][]>>();
+  const addReference = (object: StyleObject, key: string, node: ts.Node): void => {
+    const byKey = references.get(object) ?? new Map<string, string[][]>();
+    references.set(object, byKey);
+    byKey.set(key, [...(byKey.get(key) ?? []), enclosingDeclarations(node)]);
+  };
+  const visitReferences = (node: ts.Node): void => {
+    const object = ts.isIdentifier(node) && !isNameOnly(node) ? objectsByBinding.get(node.text) : undefined;
+    if (object !== undefined) {
+      const parent = node.parent;
+      const access =
+        (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === node
+          ? parent
+          : undefined;
+      const key = access === undefined ? undefined : member(access)?.name;
+      // A computed key such as `styles[look]`, or the object passed on whole as
+      // in `export { styles }` or `use(styles)`, may reach any of its keys.
+      for (const name of key === undefined ? object.keys.keys() : [key]) addReference(object, name, access ?? node);
+    }
+    ts.forEachChild(node, visitReferences);
+  };
+  visitReferences(source);
+
+  /** True when every reference to the key sits inside one allowlisted component. */
+  const keyIsExempt = (object: StyleObject, key: string): boolean => {
+    const uses = references.get(object)?.get(key) ?? [];
+    return [...exemptComponents].some(
+      (component) => uses.length > 0 && uses.every((declarations) => declarations.includes(component)),
+    );
+  };
+
+  // ADR-0075 clauses 1 and 2, ADR-0077 clause 3.
+  if (!inExemptFolder) {
+    for (const object of styleObjects) {
+      for (const key of object.keys.values()) {
+        if (key.body === undefined || keyIsExempt(object, key.name)) continue;
+        for (const property of key.body.properties) {
+          if (unreadableMember(property, (name) => SPACING_PROPERTY.test(name))) {
+            report(
+              'spacing',
+              property,
+              `${property.getText(source)} in style key ${key.name} hides its spacing value from the check; write each spacing property as a literal (ADR-0077 clause 3)`,
+            );
+            continue;
+          }
+          if (!ts.isPropertyAssignment(property)) continue;
+          const name = propertyNameText(property.name);
+          if (name === undefined || !SPACING_PROPERTY.test(name)) continue;
+          for (const leaf of leafValues(property.initializer)) {
+            const value = literalValue(leaf);
+            if (value === null || isSpacingValue(value, componentSizes)) continue;
+            report(
+              'spacing',
+              leaf,
+              `${name}: ${leaf.getText(source)} in style key ${key.name}; use var(--space-section), var(--space-group), var(--space-item), var(--space-panel), 0 or a component-size token (ADR-0075 clauses 1 and 2)`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  const headingValueHits = (key: StyleKey, at: ts.Node): void => {
+    if (key.body === undefined) {
+      report('heading', at, `heading style key ${key.name} is not a style object the check can read (ADR-0077 clause 4)`);
+      return;
+    }
+    for (const property of key.body.properties) {
+      if (unreadableMember(property, (name) => Object.hasOwn(HEADING_PROPERTIES, name))) {
+        report(
+          'heading',
+          property,
+          `${property.getText(source)} in heading style key ${key.name} hides its font value from the check; write fontSize and fontWeight as literals (ADR-0077 clause 4)`,
+        );
+        continue;
+      }
+      if (!ts.isPropertyAssignment(property)) continue;
+      const name = propertyNameText(property.name);
+      const prefix = name === undefined ? undefined : HEADING_PROPERTIES[name];
+      if (prefix === undefined) continue;
+      for (const leaf of leafValues(property.initializer)) {
+        const value = literalValue(leaf);
+        if (value === null) continue;
+        const token = value === undefined ? undefined : varName(value);
+        const level = token?.startsWith(prefix) ? token.slice(prefix.length) : undefined;
+        const isRamp = level !== undefined && RAMP_LEVELS.includes(level);
+        const isDoc = level !== undefined && DOC_LEVELS.includes(level);
+        if (isRamp || (isDoc && filePath === DOCUMENT_VIEW_FILE)) continue;
+        const where = isDoc ? `; document heading tokens belong only in ${DOCUMENT_VIEW_FILE} (ADR-0075 clause 6)` : ' (ADR-0075 clause 5)';
+        report(
+          'heading',
+          leaf,
+          `${name}: ${leaf.getText(source)} in heading style key ${key.name}; use a heading ramp token${where}`,
+        );
+      }
+    }
+  };
+
+  /**
+   * Checks each style key one `stylex.props` argument of a heading may apply,
+   * and reports the argument when it is not a key of a `stylex.create` object
+   * in this file.
+   */
+  const headingArgument = (argument: ts.Expression): void => {
+    const value = unwrap(argument);
+    if (value.kind === ts.SyntaxKind.NullKeyword || value.kind === ts.SyntaxKind.FalseKeyword) return;
+    if (ts.isIdentifier(value) && value.text === 'undefined') return;
+    if (ts.isArrayLiteralExpression(value)) {
+      for (const element of value.elements) headingArgument(element);
+      return;
+    }
+    if (ts.isConditionalExpression(value)) {
+      headingArgument(value.whenTrue);
+      headingArgument(value.whenFalse);
+      return;
+    }
+    if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+      headingArgument(value.right);
+      return;
+    }
+    if (
+      ts.isBinaryExpression(value) &&
+      (value.operatorToken.kind === ts.SyntaxKind.BarBarToken || value.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+    ) {
+      headingArgument(value.left);
+      headingArgument(value.right);
+      return;
+    }
+    const access = member(value);
+    const object = access && ts.isIdentifier(access.owner) ? objectsByBinding.get(access.owner.text) : undefined;
+    const key = access ? object?.keys.get(access.name) : undefined;
+    if (key === undefined) {
+      report(
+        'heading',
+        value,
+        `heading style ${value.getText(source)} does not resolve to a stylex.create key in this file (ADR-0077 clause 4)`,
+      );
+      return;
+    }
+    headingValueHits(key, value);
+  };
+
+  const visitJsx = (node: ts.Node): void => {
+    const opening = ts.isJsxElement(node) ? node.openingElement : ts.isJsxSelfClosingElement(node) ? node : undefined;
+    if (opening !== undefined) {
+      const tag = jsxTagName(opening, source);
+      const children = ts.isJsxElement(node) ? node.children : undefined;
+
+      // ADR-0075 clause 5, ADR-0077 clauses 4 and 5.
+      const role = jsxAttribute(opening, 'role')?.initializer;
+      const isHeading =
+        HEADING_TAGS.has(tag) ||
+        (role !== undefined &&
+          ((ts.isStringLiteral(role) && role.text === 'heading') ||
+            (ts.isJsxExpression(role) && role.expression !== undefined && literalValue(role.expression) === 'heading')));
+      if (isHeading && !inExemptFolder) {
+        let styled = false;
+        for (const property of opening.attributes.properties) {
+          if (ts.isJsxSpreadAttribute(property) && isStylexCall(unwrap(property.expression), 'props', names)) {
+            styled = true;
+            for (const argument of (unwrap(property.expression) as ts.CallExpression).arguments) headingArgument(argument);
+          }
+        }
+        const other = jsxAttribute(opening, 'className') ?? jsxAttribute(opening, 'style');
+        if (!styled && other !== undefined) {
+          report('heading', other, `heading <${tag}> takes its style from outside stylex.props (ADR-0077 clause 4)`);
+        }
+      }
+
+      // ADR-0076 clauses 6 to 8, ADR-0077 clauses 6 to 8.
+      if (children !== undefined && !inExemptFolder && hasTextChild(children)) {
+        if (tag === 'button') {
+          const isToggle = [...TOGGLE_ATTRIBUTES].some((name) => jsxAttribute(opening, name) !== undefined);
+          const declarations = enclosingDeclarations(node);
+          const isExempt = [...exemptComponents].some((component) => declarations.includes(component));
+          if (!isToggle && !isExempt) {
+            report('button', opening, 'text <button> outside Button; render it through components/patterns/Button (ADR-0076 clause 6)');
+          }
+        } else if (RADIX_TEXT_TRIGGERS.has(tag) && jsxAttribute(opening, 'asChild') === undefined) {
+          report('button', opening, `${tag} with a text label and no asChild; give it asChild and a Button child (ADR-0076 clause 7)`);
+        }
+      }
+    }
+    ts.forEachChild(node, visitJsx);
+  };
+  visitJsx(source);
+
+  // ADR-0076 clause 16, ADR-0077 clause 13.
+  if (filePath === CARD_SLOT_FILE) {
+    const visitCardSlot = (node: ts.Node): void => {
+      const imported: string[] = [];
+      if (ts.isImportDeclaration(node)) {
+        const clause = node.importClause;
+        const bindings = clause?.namedBindings;
+        if (clause?.name) imported.push(clause.name.text);
+        if (bindings && ts.isNamespaceImport(bindings)) imported.push(bindings.name.text);
+        if (bindings && ts.isNamedImports(bindings)) imported.push(...bindings.elements.map((e) => (e.propertyName ?? e.name).text));
+      }
+      if (ts.isExportDeclaration(node) && node.exportClause && ts.isNamedExports(node.exportClause)) {
+        imported.push(...node.exportClause.elements.map((e) => (e.propertyName ?? e.name).text));
+      }
+      const module = importedModule(node) ?? requiredModule(node);
+      const fromControlStyles = module !== undefined && ts.isStringLiteralLike(module) && CONTROL_STYLES_MODULE.test(module.text);
+      if (imported.includes('controlStyles') || fromControlStyles) {
+        report('card-slot-control-styles', node, `import or re-export of controlStyles in ${CARD_SLOT_FILE}; SlotActionButton keeps its own style (ADR-0076 clause 16)`);
+      }
+      const access = member(node);
+      if (access?.name === 'quiet' && ts.isIdentifier(access.owner) && access.owner.text === 'controlStyles') {
+        report('card-slot-control-styles', node, `controlStyles.quiet in ${CARD_SLOT_FILE}; SlotActionButton keeps its own style (ADR-0076 clause 16)`);
+      }
+      ts.forEachChild(node, visitCardSlot);
+    };
+    visitCardSlot(source);
+  }
+
+  return violations.sort((a, b) => a.line - b.line);
+}
+
+/**
+ * True for a spacing value ADR-0075 clauses 1 and 2 allow: `0`, a layout
+ * token `var()` or a component-size token `var()`. A shorthand such as
+ * `'0 var(--space-item)'` passes when each of its parts does.
+ */
+function isSpacingValue(value: string | undefined, componentSizes: ReadonlySet<string>): boolean {
+  if (value === undefined) return false;
+  const parts = value.trim().split(/\s+(?![^(]*\))/);
+  return parts.every((part) => {
+    if (part === '0') return true;
+    const name = varName(part);
+    return name !== undefined && (LAYOUT_TOKENS.has(name) || componentSizes.has(name));
+  });
+}
+
+/** Why a component entry is stale, or undefined when its file declares the component. */
+function staleProblem(
+  { file, component }: RendererStyleAllowlist['components'][number],
+  readFile: (file: string) => string | undefined,
+): string | undefined {
+  const text = readFile(file);
+  if (text === undefined) return 'its file does not exist';
+  return declaredNames(parseScript(text, file)).has(component) ? undefined : `${file} declares no ${component}`;
+}
+
+/**
+ * One `stale-allowlist` violation for each component entry whose file
+ * `readFile` can't read, or whose file declares no function, class or
+ * variable with the entry's name (ADR-0077 clause 10). `readFile` returns
+ * undefined for a missing file.
+ */
+export function checkRendererAllowlist(
+  allowlist: RendererStyleAllowlist,
+  readFile: (file: string) => string | undefined,
+): RendererViolation[] {
+  return allowlist.components.flatMap(({ file, component }) => {
+    const problem = staleProblem({ file, component }, readFile);
+    return problem === undefined
+      ? []
+      : [
+          {
+            rule: 'stale-allowlist' as const,
+            file,
+            line: 1,
+            message: `allowlist entry ${file} ${component} is stale: ${problem}; it exempts nothing (ADR-0077 clause 10)`,
+          },
+        ];
+  });
+}
+
+/**
+ * Every style rule violation in the .ts/.tsx files of `sources`, with the
+ * stale allowlist entries first. `folder` is the scanned folder, whose files the rules judge as if
+ * they sat under `src/renderer`. `readFile` reads a repo-relative path, or
+ * returns undefined when there is no such file; it supplies `tokens.css` and
+ * the allowlisted files. Each violation's `file` is the source's own path.
+ */
+export function checkRendererStyles(
+  sources: readonly Source[],
+  folder: string,
+  readFile: (file: string) => string | undefined,
+  allowlist: RendererStyleAllowlist = RENDERER_STYLE_ALLOWLIST,
+): RendererViolation[] {
+  const stale = checkRendererAllowlist(allowlist, readFile);
+  const live: RendererStyleAllowlist = {
+    folders: allowlist.folders,
+    components: allowlist.components.filter((entry) => staleProblem(entry, readFile) === undefined),
+  };
+  const tokensCss = readFile(TOKENS_FILE);
+  const sizes = tokensCss === undefined ? new Set<string>() : componentSizeTokens(tokensCss);
+  const found = sources
+    .filter(({ file }) => SCRIPT_FILE.test(file))
+    .flatMap(({ file, text }) => {
+      const inFolder = path.relative(folder, file).split(path.sep).join('/');
+      return checkRendererSource(`src/renderer/${inFolder}`, text, live, sizes).map((violation) => ({ ...violation, file }));
+    });
+  return [...stale, ...found];
+}
+
+/** One output line: `warning` or `error`, then the file, line, rule and message. */
+export function formatRendererViolation({ rule, file, line, message }: RendererViolation): string {
+  return `${FAILING_RENDERER_RULES.has(rule) ? 'error' : 'warning'} ${file}:${line} ${rule}: ${message}`;
+}
+
 /**
  * Every file under `folder`, sorted, paths relative to the working directory.
  * A symlink to a file counts as a file. The walk doesn't follow symlinked
@@ -836,9 +1493,32 @@ export function readSources(folder: string): Source[] {
   return listFiles(folder).map((file) => ({ file, text: readFileSync(file, 'utf8') }));
 }
 
+/** The repo root: the folder above this script's own folder. */
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** The absolute path of a repo-relative file, whatever the working directory. */
+export function repoFilePath(file: string): string {
+  return path.resolve(REPO_ROOT, file);
+}
+
+/** The text of a repo-relative file, or undefined when it is not a file. */
+function readRepoFile(file: string): string | undefined {
+  const absolute = repoFilePath(file);
+  return statSync(absolute, { throwIfNoEntry: false })?.isFile() === true ? readFileSync(absolute, 'utf8') : undefined;
+}
+
 function main(): void {
   const folder = process.argv[2] ?? 'src/renderer';
   const sources = readSources(folder);
+  // `readRepoFile` reads `tokens.css` and the files the in-code allowlist names
+  // from the repo root, also when a test scans a fixture folder.
+  const styleViolations = checkRendererStyles(sources, folder, readRepoFile);
+  for (const violation of styleViolations) {
+    if (!FAILING_RENDERER_RULES.has(violation.rule)) console.warn(formatRendererViolation(violation));
+  }
+  const styleErrors = styleViolations.filter((violation) => FAILING_RENDERER_RULES.has(violation.rule));
+  for (const violation of styleErrors) console.error(formatRendererViolation(violation));
+  if (styleErrors.length > 0) process.exitCode = 1;
   const violations = [
     ...findStrayStylesheets(
       sources.map(({ file }) => file),
@@ -846,6 +1526,10 @@ function main(): void {
     ),
     ...findViolations(sources, folder),
   ];
+  if (styleErrors.length > 0 && violations.length === 0) {
+    console.error(`Renderer style allowlist or card slot violations under ${folder} (see ADR-0076 and ADR-0077).`);
+    return;
+  }
   if (violations.length > 0) {
     console.error(
       `Renderer boundary violations under ${folder} (see ADR-0024, ADR-0025, ADR-0034, ADR-0035, ADR-0038, ADR-0041, ADR-0042, ADR-0045, ADR-0049, ADR-0071, ADR-0072 and ADR-0074):`,

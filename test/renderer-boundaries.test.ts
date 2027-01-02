@@ -104,6 +104,32 @@ describe('check-renderer-boundaries script', () => {
     expect(run.status).toBe(0);
   });
 
+  it('prints spacing, heading and button violations as warnings and still passes', () => {
+    const dir = fixture({
+      'views/View.tsx': [
+        "const styles = stylex.create({ box: { gap: '12px' }, title: { fontSize: '40px' } });",
+        'export const V = () => <h2 {...stylex.props(styles.title)}>T</h2>;',
+        'export const B = () => <button {...stylex.props(styles.box)}>Save</button>;',
+        '',
+      ].join('\n'),
+    });
+    const { status, output } = check(dir);
+    expect(output).toMatch(/^warning \S*views\/View\.tsx:1 spacing: /m);
+    expect(output).toMatch(/^warning \S*views\/View\.tsx:1 heading: /m);
+    expect(output).toMatch(/^warning \S*views\/View\.tsx:3 button: /m);
+    expect(output).toContain('lint:renderer');
+    expect(status).toBe(0);
+  });
+
+  it('fails on controlStyles in the card slot buttons file, naming file, line and rule', () => {
+    const dir = fixture({
+      'components/repoCard/CardSlotButtons.tsx': "const a = 1;\nimport { controlStyles } from '../controlStyles';\n",
+    });
+    const { status, output } = check(dir);
+    expect(output).toMatch(/^error \S*components\/repoCard\/CardSlotButtons\.tsx:2 card-slot-control-styles: /m);
+    expect(status).not.toBe(0);
+  });
+
   it('runs when started through a symlink to the script', () => {
     const dir = fixture({ 'src/App.tsx': '// nativeTheme\n' });
     const link = path.join(dir, 'link.mts');
