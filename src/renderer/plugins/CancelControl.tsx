@@ -12,7 +12,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CancelRequest, JobCallReply, PluginJobState } from '../../shared/types';
-import { controlStyles } from '../components/controlStyles';
+import { Button } from '../components/patterns/Button';
 import { isFinishedState, jobKey, useJobsStore } from '../store/jobsStore';
 import { answerFailureCard, PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
 
@@ -25,7 +25,7 @@ const styles = stylex.create({
   row: {
     alignItems: 'center',
     display: 'flex',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     height: 'var(--job-cancel-row-height)',
     minWidth: 0,
   },
@@ -164,34 +164,20 @@ export function CancelControl({ control, disabled = false }: CancelControlProps)
     content = (
       <>
         <p {...stylex.props(styles.note)}>Cancel this job?</p>
-        <button
-          type="button"
-          onClick={control.confirm}
-          {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing)}
-        >
+        {/* Secondary: cancelling is never the job page's main action (ADR-0076 clause 13). */}
+        <Button variant="secondary" onClick={control.confirm}>
           Cancel job
-        </button>
-        <button
-          type="button"
-          autoFocus
-          onClick={control.back}
-          {...stylex.props(controlStyles.button, controlStyles.focusRing)}
-        >
+        </Button>
+        <Button variant="secondary" autoFocus onClick={control.back}>
           Keep running
-        </button>
+        </Button>
       </>
     );
   } else if (!stopped) {
     content = (
-      <button
-        type="button"
-        ref={cancelButton}
-        disabled={disabled}
-        onClick={control.ask}
-        {...stylex.props(controlStyles.button, controlStyles.focusRing)}
-      >
+      <Button variant="secondary" ref={cancelButton} disabled={disabled} onClick={control.ask}>
         Cancel
-      </button>
+      </Button>
     );
   }
 

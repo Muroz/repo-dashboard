@@ -1,7 +1,7 @@
 // The decision block's StyleX look, measured in Chromium: the block's border
 // and radius, the hover colours of the notes field and of every button in the
-// options row and the confirm panel, disabled main and secondary buttons that
-// keep their colours under the pointer, the token focus ring on the notes field
+// options row and the confirm panel, disabled primary and secondary buttons that
+// keep their disabled look under the pointer, the token focus ring on the notes field
 // and every enabled button, and a long unbroken title that wraps (ADR-0017
 // clause 7, ADR-0058 clause 1).
 
@@ -135,7 +135,7 @@ interface HoverCase {
   name: string;
   setup: () => void | Promise<void>;
   target: () => HTMLElement;
-  variant?: 'main' | 'secondary';
+  variant?: 'primary' | 'secondary';
   /** Background and border before the pointer arrives; `undefined` skips that check. */
   rest: { background?: string; border: string };
   hover: { background?: string; border: string };
@@ -146,7 +146,7 @@ const HOVER_CASES: HoverCase[] = [
     name: 'the main button',
     setup: () => show(),
     target: () => button('Merge'),
-    variant: 'main',
+    variant: 'primary',
     rest: { background: 'var(--color-accent)', border: 'var(--color-accent)' },
     hover: { background: 'var(--color-accent-hover)', border: 'var(--color-accent-hover)' },
   },
@@ -169,9 +169,10 @@ const HOVER_CASES: HoverCase[] = [
     name: 'the Confirm button',
     setup: showConfirm,
     target: () => button('Confirm'),
-    variant: 'main',
-    rest: { background: 'var(--color-accent)', border: 'var(--color-accent)' },
-    hover: { background: 'var(--color-accent-hover)', border: 'var(--color-accent-hover)' },
+    // Secondary, so the main option stays the block's only primary (ADR-0076 clause 13).
+    variant: 'secondary',
+    rest: { background: 'var(--color-control-bg)', border: 'var(--color-control-border)' },
+    hover: { background: 'var(--color-control-bg-hover)', border: 'var(--color-control-border-hover)' },
   },
   {
     name: 'the confirm panel’s Cancel button',
@@ -183,12 +184,30 @@ const HOVER_CASES: HoverCase[] = [
   },
 ];
 
-function expectColours(element: HTMLElement, colours: { background?: string; border: string }) {
+interface Colours {
+  background?: string;
+  border: string;
+}
+
+/**
+ * Resolves each token to its computed colour. Call it outside `waitFor`:
+ * `computed` adds and removes a probe element, and that change wakes
+ * `waitFor`'s MutationObserver, which reruns the callback as a microtask. The
+ * page then never paints, so a colour transition never ends and the loop
+ * spins forever.
+ */
+function resolveColours(colours: Colours): Colours {
+  return {
+    ...(colours.background === undefined ? {} : { background: computed('background-color', colours.background) }),
+    border: computed('border-top-color', colours.border),
+  };
+}
+
+/** Compares against colours `resolveColours` already resolved, so it never touches the DOM. */
+function expectColours(element: HTMLElement, colours: Colours) {
   const style = getComputedStyle(element);
-  if (colours.background !== undefined) {
-    expect(style.backgroundColor).toBe(computed('background-color', colours.background));
-  }
-  expect(style.borderTopColor).toBe(computed('border-top-color', colours.border));
+  if (colours.background !== undefined) expect(style.backgroundColor).toBe(colours.background);
+  expect(style.borderTopColor).toBe(colours.border);
 }
 
 describe('the decision buttons', () => {
@@ -196,34 +215,44 @@ describe('the decision buttons', () => {
     await c.setup();
     const target = c.target();
     if (c.variant !== undefined) expect(target.dataset.variant).toBe(c.variant);
-    expectColours(target, c.rest);
+    expectColours(target, resolveColours(c.rest));
+    const hover = resolveColours(c.hover);
     await userEvent.hover(target);
-    await waitFor(() => expectColours(target, c.hover));
+    await waitFor(() => expectColours(target, hover));
   });
 
-  // Each disabled button keeps its resting colours under the pointer and dims.
+  // Each disabled button keeps its disabled colours under the pointer. The
+  // secondary dims through opacity; the primary turns grey through its own
+  // disabled tokens instead, as the shared `Button` draws them.
   it.each([
     {
       name: 'a secondary button waiting for notes',
       decision: DECISION,
       label: 'Retry',
       colours: { background: 'var(--color-control-bg)', border: 'var(--color-control-border)' },
+      opacity: '0.6',
+      cursor: 'default',
     },
     {
       name: 'a main button waiting for notes',
       decision: { ...DECISION, requiresNotes: ['merge'] },
       label: 'Merge',
-      colours: { background: 'var(--color-accent)', border: 'var(--color-accent)' },
+      colours: {
+        background: 'var(--color-button-primary-disabled-bg)',
+        border: 'var(--color-button-primary-disabled-bg)',
+      },
+      opacity: '1',
+      cursor: 'not-allowed',
     },
-  ])('keeps $name in its colours under the pointer and dims it', async ({ decision, label, colours }) => {
+  ])('keeps $name in its disabled look under the pointer', async ({ decision, label, colours, opacity, cursor }) => {
     show(decision);
     const target = button(label) as HTMLButtonElement;
     expect(target.disabled).toBe(true);
     await userEvent.hover(target, { force: true });
-    expectColours(target, colours);
+    expectColours(target, resolveColours(colours));
     const style = getComputedStyle(target);
-    expect(style.opacity).toBe('0.6');
-    expect(style.cursor).toBe('default');
+    expect(style.opacity).toBe(opacity);
+    expect(style.cursor).toBe(cursor);
   });
 
   it('rings the notes field and every enabled button with the focus ring tokens on keyboard focus', async () => {
@@ -231,7 +260,9 @@ describe('the decision buttons', () => {
     expect(ring(button('Merge')).outlineStyle).toBe('none');
     expect(ring(button('Drop')).outlineStyle).toBe('none');
     notes().focus();
-    await waitFor(() => expect(ring(notes())).toEqual(TOKEN_RING()));
+    // Resolved outside `waitFor`, for the reason `resolveColours` gives.
+    const tokenRing = TOKEN_RING();
+    await waitFor(() => expect(ring(notes())).toEqual(tokenRing));
     for (const label of ['Merge', 'Drop']) {
       await userEvent.keyboard('{Tab}');
       await waitFor(() => expect(document.activeElement).toBe(button(label)));

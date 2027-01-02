@@ -232,7 +232,7 @@ describe('a list row with a run target', () => {
   it('opens the same dialog as an action button with the same target', async () => {
     const button = runTargets();
     render(
-      <PluginActionButton
+      <PluginActionButton variant="secondary"
         pluginPath={PLUGIN}
         action={SHIP}
         repo={REPO}

@@ -14,6 +14,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ThreadPrimitive } from '../../shared/pluginViews';
 import type { JobCallReply } from '../../shared/types';
 import { controlStyles } from '../components/controlStyles';
+import { Button } from '../components/patterns/Button';
 import { useJobsStore } from '../store/jobsStore';
 import { answerFailureCard } from './DecisionBlock';
 import type { ListTargetHandlers } from './List';
@@ -24,13 +25,13 @@ const styles = stylex.create({
   root: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-5)',
+    gap: 'var(--space-group)',
     minWidth: 0,
   },
   messages: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-5)',
+    gap: 'var(--space-group)',
     listStyle: 'none',
     margin: 0,
     maxHeight: 'var(--thread-messages-max-height)',
@@ -46,9 +47,9 @@ const styles = stylex.create({
     borderLeftWidth: 2,
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-3)',
+    gap: 'var(--space-item)',
     minWidth: 0,
-    paddingLeft: 'var(--space-5)',
+    paddingLeft: 'var(--space-group)',
   },
   userMessage: {
     borderLeftColor: 'var(--color-accent)',
@@ -56,7 +57,7 @@ const styles = stylex.create({
   header: {
     alignItems: 'baseline',
     display: 'flex',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     minWidth: 0,
   },
   sender: {
@@ -77,8 +78,8 @@ const styles = stylex.create({
     bottom: 0,
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-2)',
-    paddingTop: 'var(--space-4)',
+    gap: 'var(--space-item)',
+    paddingTop: 'var(--space-item)',
     position: 'sticky',
   },
   replyLabel: {
@@ -88,7 +89,7 @@ const styles = stylex.create({
   replyRow: {
     alignItems: 'flex-end',
     display: 'flex',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
   },
   replyText: {
     flexGrow: 1,
@@ -258,13 +259,10 @@ export function ThreadBlock({ thread, job, targets }: ThreadBlockProps) {
               onChange={(event) => setText(event.target.value)}
               {...stylex.props(controlStyles.field, controlStyles.focusRing, styles.replyText)}
             />
-            <button
-              type="submit"
-              disabled={trimmedEmpty || sending || stale}
-              {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing)}
-            >
+            {/* Secondary, because a decision in the thread may show the view's one primary (ADR-0076 clause 13). */}
+            <Button variant="secondary" type="submit" disabled={trimmedEmpty || sending || stale}>
               Send
-            </button>
+            </Button>
           </div>
           {failure !== null && <PluginErrorCard result={answerFailureCard(failure)} />}
         </form>

@@ -44,8 +44,8 @@ import * as stylex from '@stylexjs/stylex';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { fitsSettingField } from '../../shared/pluginSettings';
 import type { PluginAction, PluginJobsApi, PluginSettingValue, RunActionResult } from '../../shared/types';
-import { controlStyles } from '../components/controlStyles';
 import { dialogStyles } from '../components/dialogStyles';
+import { Button } from '../components/patterns/Button';
 import { initialJobsState, useJobsStore, type JobsState, type JobsStore } from '../store/jobsStore';
 import { PluginField, type SaveField } from './PluginFields';
 import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
@@ -54,7 +54,7 @@ const styles = stylex.create({
   fields: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     minHeight: 0,
     overflowY: 'auto',
   },
@@ -65,7 +65,7 @@ const styles = stylex.create({
   preset: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
     margin: 0,
   },
   presetLabel: {
@@ -332,30 +332,16 @@ export function useRunTarget({
           <div {...stylex.props(dialogStyles.actions)}>
             {step === 'failed' ? (
               <Dialog.Close asChild>
-                <button type="button" {...stylex.props(controlStyles.button, controlStyles.focusRing, dialogStyles.button)}>
-                  Close
-                </button>
+                <Button variant="secondary">Close</Button>
               </Dialog.Close>
             ) : (
               <>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={reset}
-                  {...stylex.props(controlStyles.button, controlStyles.focusRing, dialogStyles.button)}
-                >
+                <Button variant="secondary" disabled={submitting} onClick={reset}>
                   Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={submitting || !formReady}
-                  onClick={run}
-                  // `primary` sets only colours; `button` gives the border its
-                  // width and style on every side.
-                  {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing, dialogStyles.button)}
-                >
+                </Button>
+                <Button variant="primary" disabled={submitting || !formReady} onClick={run}>
                   Run
-                </button>
+                </Button>
               </>
             )}
           </div>

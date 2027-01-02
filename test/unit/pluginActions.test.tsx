@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 
-import * as stylex from '@stylexjs/stylex';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -12,7 +11,7 @@ import {
   type PluginActionDescriptor,
 } from '../../src/renderer/plugins/PluginActionButton';
 import { PluginCardProvider, PluginCardSlot } from '../../src/renderer/plugins/PluginCardSlot';
-import { controlStyles } from '../../src/renderer/components/controlStyles';
+import { Button, type ButtonProps } from '../../src/renderer/components/patterns/Button';
 import { slotLinkClassName } from '../../src/renderer/components/repoCard/CardSlotButtons';
 import { chooseOption } from '../../src/renderer/components/selectTesting';
 import {
@@ -83,7 +82,7 @@ function renderButton(
   const runAction = vi.fn(async (_request: RunActionRequest) => reply);
   const onOpenJob = vi.fn();
   const button = (
-    <PluginActionButton pluginPath={PLUGIN} action={action} repo={repo} runAction={runAction} onOpenJob={onOpenJob} />
+    <PluginActionButton variant="secondary" pluginPath={PLUGIN} action={action} repo={repo} runAction={runAction} onOpenJob={onOpenJob} />
   );
   render(store === null ? button : <JobsStoreProvider value={store}>{button}</JobsStoreProvider>);
   return { runAction, onOpenJob };
@@ -245,7 +244,7 @@ describe('the one action dialog', () => {
   function renderMixed() {
     const runAction = vi.fn(async (_request: RunActionRequest) => started());
     render(
-      <PluginActionButton
+      <PluginActionButton variant="secondary"
         pluginPath={PLUGIN}
         action={MIXED}
         repo={REPO}
@@ -348,7 +347,7 @@ describe('the one action dialog', () => {
     const onStale = vi.fn();
     const runAction = vi.fn(async (): Promise<RunActionResult> => ({ ok: false, kind: 'STALE', message: 'Gone.' }));
     render(
-      <PluginActionButton pluginPath={PLUGIN} action={FULL} repo={REPO} runAction={runAction} onOpenJob={() => {}} onStale={onStale} />,
+      <PluginActionButton variant="secondary" pluginPath={PLUGIN} action={FULL} repo={REPO} runAction={runAction} onOpenJob={() => {}} onStale={onStale} />,
     );
     await press('Ship it');
     fillForm();
@@ -363,7 +362,7 @@ describe('a run target with preset input', () => {
   const renderPreset = (action: PluginActionDescriptor, presetInput: Record<string, string | number | boolean>) => {
     const runAction = vi.fn(async (_request: RunActionRequest) => started());
     render(
-      <PluginActionButton
+      <PluginActionButton variant="secondary"
         pluginPath={PLUGIN}
         action={action}
         repo={REPO}
@@ -452,7 +451,7 @@ describe('a run target with preset input', () => {
     // Holds a key the action does not declare: the renderer passes it on and main judges it.
     const presetInput = { count: 5, note: 'preset <b>note</b>', extra: 'kept' };
     const { rerender } = render(
-      <PluginActionButton
+      <PluginActionButton variant="secondary"
         pluginPath={PLUGIN}
         action={FULL}
         repo={REPO}
@@ -477,7 +476,7 @@ describe('a run target with preset input', () => {
     ]);
     expect(runAction.mock.calls[0]![0].presetInput).toBe(presetInput);
 
-    rerender(<PluginActionButton pluginPath={PLUGIN} action={{ id: 'ship', label: 'Ship it' }} repo={REPO} runAction={runAction} onOpenJob={() => {}} />);
+    rerender(<PluginActionButton variant="secondary" pluginPath={PLUGIN} action={{ id: 'ship', label: 'Ship it' }} repo={REPO} runAction={runAction} onOpenJob={() => {}} />);
     await press('Ship it');
     expect(runAction.mock.calls[1]).toEqual([{ pluginPath: PLUGIN, actionId: 'ship', repo: REPO, input: {} }]);
     expect(Object.hasOwn(runAction.mock.calls[1]![0], 'presetInput')).toBe(false);
@@ -487,7 +486,7 @@ describe('a run target with preset input', () => {
     const onStale = vi.fn();
     const runAction = vi.fn(async (): Promise<RunActionResult> => ({ ok: false, kind: 'STALE', message: 'Gone.' }));
     render(
-      <PluginActionButton
+      <PluginActionButton variant="secondary"
         pluginPath={PLUGIN}
         action={{ id: 'ship', label: 'Ship it', confirm: 'Sure?' }}
         repo={REPO}
@@ -505,7 +504,7 @@ describe('a run target with preset input', () => {
   it.each(['NEEDS_REVIEW', 'REFUSED'] as const)('still shows %s in the dialog when the caller gives onStale', async (kind) => {
     const onStale = vi.fn();
     render(
-      <PluginActionButton
+      <PluginActionButton variant="secondary"
         pluginPath={PLUGIN}
         action={{ id: 'ship', label: 'Ship it' }}
         repo={REPO}
@@ -535,7 +534,7 @@ describe('a page target', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const openPage = vi.fn(answer);
     const onStale = vi.fn();
-    render(<PluginActionButton buttonLabel="See <b>detail</b>" openPage={openPage} onStale={onStale} />);
+    render(<PluginActionButton variant="secondary" buttonLabel="See <b>detail</b>" openPage={openPage} onStale={onStale} />);
     const button = screen.getByRole('button', { name: 'See <b>detail</b>' });
     await act(async () => {
       fireEvent.click(button);
@@ -640,7 +639,7 @@ describe('form values the user leaves untouched', () => {
   ])('starts $kind at its starting value when the preset input stops filling it', async ({ input, preset, sent }) => {
     const runAction = vi.fn(async (_request: RunActionRequest) => started());
     const button = (presetInput: Record<string, string | boolean>) => (
-      <PluginActionButton
+      <PluginActionButton variant="secondary"
         pluginPath={PLUGIN}
         action={action([input])}
         repo={REPO}
@@ -790,7 +789,7 @@ describe('a reply that arrives after the button unmounted', () => {
     const store = createJobsStore(null);
     const { unmount } = render(
       <JobsStoreProvider value={store}>
-        <PluginActionButton
+        <PluginActionButton variant="secondary"
           pluginPath={PLUGIN}
           action={{ id: 'ship', label: 'Ship it' }}
           repo={REPO}
@@ -843,7 +842,7 @@ describe('a reply that arrives after the button unmounted', () => {
     const onOpenJob = vi.fn();
     render(
       <StrictMode>
-        <PluginActionButton pluginPath={PLUGIN} action={{ id: 'ship', label: 'Ship it' }} repo={REPO} runAction={runAction} onOpenJob={onOpenJob} />
+        <PluginActionButton variant="secondary" pluginPath={PLUGIN} action={{ id: 'ship', label: 'Ship it' }} repo={REPO} runAction={runAction} onOpenJob={onOpenJob} />
       </StrictMode>,
     );
     await press('Ship it');
@@ -901,92 +900,120 @@ describe('an action with no inputs that already has a job', () => {
   });
 });
 
+/** The class names a `Button` in `variant` and `size` renders with, from a container outside the document. */
+function buttonClasses(variant: ButtonProps['variant'], size?: ButtonProps['size']): string[] {
+  const { container, unmount } = render(
+    size === undefined ? <Button variant={variant}>x</Button> : <Button variant={variant} size={size}>x</Button>,
+    { container: document.createElement('div') },
+  );
+  const classes = container.querySelector('button')!.className.split(' ');
+  unmount();
+  return classes;
+}
+
+describe('the action dialog buttons', () => {
+  it('draws Run as the only primary Button, beside a secondary Cancel', async () => {
+    renderButton(FULL);
+    await press('Ship it');
+    const classes = (name: string) => within(dialog()).getByRole('button', { name }).className.split(' ');
+    expect(classes('Run')).toEqual(expect.arrayContaining(buttonClasses('primary')));
+    expect(classes('Cancel')).toEqual(expect.arrayContaining(buttonClasses('secondary')));
+    expect(classes('Cancel')).not.toEqual(expect.arrayContaining(buttonClasses('primary')));
+  });
+});
+
 describe('inCardSlot', () => {
   const NO_INPUT: PluginActionDescriptor = { id: 'ship', label: 'Ship it' };
-  const quietClass = stylex.props(controlStyles.quiet, controlStyles.focusRing, controlStyles.link).className;
   const attributes = (button: HTMLElement) => ({
     type: button.getAttribute('type'),
     title: button.getAttribute('title'),
     ariaLabel: button.getAttribute('aria-label'),
-    variant: button.getAttribute('data-variant'),
     disabled: (button as HTMLButtonElement).disabled,
     text: button.textContent,
   });
 
-  /** Renders `element` once with `inCardSlot` and once without, and returns each button's attributes and class. */
-  function bothWays(element: (inCardSlot: boolean | undefined) => ReactNode, name: string) {
-    return [true, undefined].map((inCardSlot) => {
-      render(element(inCardSlot));
-      const button = screen.getByRole('button', { name });
-      const shown = { ...attributes(button), className: button.className };
-      cleanup();
-      return shown;
-    });
+  /** Renders `element` alone and returns its button's attributes, `data-variant` and classes. */
+  function shown(element: ReactNode, name: string) {
+    render(element);
+    const button = screen.getByRole('button', { name });
+    const result = {
+      attributes: attributes(button),
+      variant: button.getAttribute('data-variant'),
+      className: button.className,
+      classes: button.className.split(' '),
+    };
+    cleanup();
+    return result;
   }
 
-  it('renders a page target in the slot look with the same attributes, and in its buttonStyle look without it', () => {
-    const [slot, plain] = bothWays(
-      (inCardSlot) => (
-        <PluginActionButton
-          buttonLabel="Details"
-          variant="secondary"
-          openPage={async () => null}
-          onStale={() => {}}
-          buttonStyle={controlStyles.link}
-          inCardSlot={inCardSlot}
-        />
-      ),
-      'Details',
-    );
-    expect(slot).toEqual({ ...plain, className: slotLinkClassName() });
-    expect(plain!.className).toBe(quietClass);
-    expect(plain).toMatchObject({ type: 'button', title: 'Details', variant: 'secondary', disabled: false, text: 'Details' });
+  it('renders a page target as SlotActionButton in the slot and as a Button in its variant without it', () => {
+    const page = { buttonLabel: 'Details', openPage: async () => null, onStale: () => {} };
+    const slot = shown(<PluginActionButton {...page} inCardSlot />, 'Details');
+    const plain = shown(<PluginActionButton {...page} variant="secondary" />, 'Details');
+    const small = shown(<PluginActionButton {...page} variant="quiet" size="small" />, 'Details');
+    expect(slot.className).toBe(slotLinkClassName());
+    expect(slot.variant).toBeNull();
+    expect(plain.classes).toEqual(expect.arrayContaining(buttonClasses('secondary')));
+    expect(plain.classes).not.toEqual(expect.arrayContaining(buttonClasses('primary')));
+    expect(small.classes).toEqual(expect.arrayContaining(buttonClasses('quiet', 'small')));
+    expect(plain.variant).toBe('secondary');
+    expect(small.variant).toBe('quiet');
+    expect(slot.attributes).toEqual(plain.attributes);
+    expect(plain.attributes).toEqual({ type: 'button', title: 'Details', ariaLabel: null, disabled: false, text: 'Details' });
   });
 
-  it('renders a run target in the slot look with the same attributes, and in its buttonStyle look without it', () => {
-    const [slot, plain] = bothWays(
-      (inCardSlot) => (
-        <PluginActionButton
-          pluginPath={PLUGIN}
-          action={NO_INPUT}
-          buttonLabel="Ship"
-          repo={REPO}
-          runAction={async () => started()}
-          onOpenJob={() => {}}
-          variant="primary"
-          buttonStyle={controlStyles.link}
-          inCardSlot={inCardSlot}
-        />
-      ),
-      'Ship',
-    );
-    expect(slot).toEqual({ ...plain, className: slotLinkClassName() });
-    expect(plain!.className).toBe(quietClass);
-    expect(plain).toMatchObject({ type: 'button', title: 'Ship', variant: 'primary', disabled: false, text: 'Ship' });
+  it('renders a run target as SlotActionButton in the slot and as a Button in its variant without it', () => {
+    const run = {
+      pluginPath: PLUGIN,
+      action: NO_INPUT,
+      buttonLabel: 'Ship',
+      repo: REPO,
+      runAction: async () => started(),
+      onOpenJob: () => {},
+    };
+    const slot = shown(<PluginActionButton {...run} inCardSlot />, 'Ship');
+    const plain = shown(<PluginActionButton {...run} variant="primary" />, 'Ship');
+    const small = shown(<PluginActionButton {...run} variant="quiet" size="small" />, 'Ship');
+    expect(slot.className).toBe(slotLinkClassName());
+    expect(plain.classes).toEqual(expect.arrayContaining(buttonClasses('primary')));
+    expect(plain.classes).not.toEqual(expect.arrayContaining(buttonClasses('primary', 'small')));
+    expect(small.classes).toEqual(expect.arrayContaining(buttonClasses('quiet', 'small')));
+    expect(plain.variant).toBe('primary');
+    expect(small.variant).toBe('quiet');
+    expect(slot.attributes).toEqual(plain.attributes);
+    expect(plain.attributes).toEqual({ type: 'button', title: 'Ship', ariaLabel: null, disabled: false, text: 'Ship' });
   });
 
-  it('renders Open in the slot look with the same attributes, and in its buttonStyle look without it', async () => {
+  it('renders Open as SlotActionButton in the slot and as a Button in its variant without it', async () => {
     const store = createJobsStore(null, jobsLoaded(initialJobsState, [record()]));
     const onOpenJob = vi.fn();
-    const [slot, plain] = bothWays(
-      (inCardSlot) => (
-        <JobsStoreProvider value={store}>
-          <PluginActionButton
-            pluginPath={PLUGIN}
-            action={NO_INPUT}
-            repo={REPO}
-            runAction={async () => started()}
-            onOpenJob={onOpenJob}
-            buttonStyle={controlStyles.link}
-            inCardSlot={inCardSlot}
-          />
-        </JobsStoreProvider>
-      ),
+    const run = { pluginPath: PLUGIN, action: NO_INPUT, repo: REPO, runAction: async () => started(), onOpenJob };
+    const slot = shown(
+      <JobsStoreProvider value={store}>
+        <PluginActionButton {...run} inCardSlot />
+      </JobsStoreProvider>,
       'Open Ship it',
     );
-    expect(slot).toEqual({ ...plain, className: slotLinkClassName() });
-    expect(plain!.className).toBe(quietClass);
-    expect(plain).toMatchObject({ type: 'button', title: 'Ship it', ariaLabel: 'Open Ship it', variant: null, text: 'Open' });
+    const plain = shown(
+      <JobsStoreProvider value={store}>
+        <PluginActionButton {...run} variant="secondary" />
+      </JobsStoreProvider>,
+      'Open Ship it',
+    );
+    const small = shown(
+      <JobsStoreProvider value={store}>
+        <PluginActionButton {...run} variant="quiet" size="small" />
+      </JobsStoreProvider>,
+      'Open Ship it',
+    );
+    expect(slot.className).toBe(slotLinkClassName());
+    expect(plain.classes).toEqual(expect.arrayContaining(buttonClasses('secondary')));
+    expect(plain.classes).not.toEqual(expect.arrayContaining(buttonClasses('secondary', 'small')));
+    expect(small.classes).toEqual(expect.arrayContaining(buttonClasses('quiet', 'small')));
+    expect(plain.variant).toBe('secondary');
+    expect(small.variant).toBe('quiet');
+    expect(slot.attributes).toEqual(plain.attributes);
+    expect(plain.attributes).toEqual({ type: 'button', title: 'Ship it', ariaLabel: 'Open Ship it', disabled: false, text: 'Open' });
 
     render(
       <JobsStoreProvider value={store}>

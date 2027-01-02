@@ -6,6 +6,11 @@
 // target's button opens no dialog: a press calls `openPage`, one request at a
 // time, and reports a `STALE` reply or a rejection to the caller.
 //
+// Outside the card slot, every control renders through the shared `Button`
+// with the caller's `variant` and `size` (ADR-0076 clause 17). With
+// `inCardSlot`, it renders `SlotActionButton` in the slot's own look, and the
+// caller passes no variant.
+//
 // The button label comes from the plugin and is hostile (ADR-0058 clause 16).
 // It renders as a React text child and also goes in the button's `title`; the
 // declared action label goes in Open's `title` and `aria-label`.
@@ -13,30 +18,33 @@
 import * as stylex from '@stylexjs/stylex';
 import { useRef, useState, type ButtonHTMLAttributes } from 'react';
 import type { PluginRunResult, PluginStatus } from '../../shared/types';
-import { controlStyles } from '../components/controlStyles';
+import { Button, type ButtonProps } from '../components/patterns/Button';
 import { SlotActionButton } from '../components/repoCard/CardSlotButtons';
 import type { FailedPluginRunResult } from './PluginErrorCard';
 import { useRunTarget, type RunTargetOptions } from './runTarget';
 
 export { activeJobFor, type PluginActionDescriptor } from './runTarget';
 
-/** A button for a `{ run }` or `{ run, input }` target, or one for a `{ page }` target. */
-export type PluginActionButtonProps = RunTargetProps | PageTargetProps;
+/** Where the button draws: in the card slot, or as a `Button` with a required variant. */
+export type PluginActionLook =
+  | { inCardSlot: true }
+  | {
+      inCardSlot?: false | undefined;
+      /** The `Button` variant. It also goes in the button's `data-variant`. */
+      variant: ButtonProps['variant'];
+      size?: ButtonProps['size'];
+    };
 
-/** The look a caller picked for the button, written to its `data-variant`. Left out, the button has no `data-variant`. */
-export type PluginActionVariant = 'primary' | 'secondary';
+/** A button for a `{ run }` or `{ run, input }` target, or one for a `{ page }` target. */
+export type PluginActionButtonProps = (RunTargetProps | PageTargetProps) & PluginActionLook;
 
 /** A `{ page }` target's button. Showing the page is the caller's job. */
 export interface PageTargetProps {
   buttonLabel: string;
-  variant?: PluginActionVariant | undefined;
   /** Asks main for the page and resolves to its reply, or to `null` when the page it showed asks main itself. */
   openPage(): Promise<PluginRunResult<PluginStatus> | null>;
   /** Called with the `STALE` reply, or with `PAGE_REQUEST_FAILED` when `openPage` rejects. Other replies and `null` call nothing. */
   onStale(failure: FailedPluginRunResult): void;
-  buttonStyle?: stylex.StyleXStyles;
-  /** Renders the button as a `SlotActionButton`, in the card slot's own look, and ignores `buttonStyle`. */
-  inCardSlot?: boolean | undefined;
 }
 
 /** A `{ run }` or `{ run, input }` target's button, which may open the confirmation and form dialog. */
@@ -53,12 +61,6 @@ export interface RunTargetProps extends RunTargetOptions {
    * Never called with a reply that arrives after the button has unmounted.
    */
   onOpenJob(jobId: string): void;
-  /** Extra styles for the trigger and the Open control, such as the card slot's link look. */
-  buttonStyle?: stylex.StyleXStyles;
-  /** Goes on the trigger and on the Open control. */
-  variant?: PluginActionVariant | undefined;
-  /** Renders the trigger and the Open control as `SlotActionButton`, in the card slot's own look, and ignores `buttonStyle`. */
-  inCardSlot?: boolean | undefined;
 }
 
 // Fixed text, so it never repeats what the rejection held.
@@ -73,18 +75,41 @@ export function PluginActionButton(props: PluginActionButtonProps) {
   return 'openPage' in props ? <PageTargetButton {...props} /> : <RunTargetButton {...props} />;
 }
 
-type ActionControlProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'style' | 'className'> & {
-  inCardSlot: boolean | undefined;
-  buttonStyle: stylex.StyleXStyles | undefined;
-};
+const styles = stylex.create({
+  // A long plugin label wraps inside its row rather than widening it.
+  wrap: {
+    maxWidth: '100%',
+    overflowWrap: 'anywhere',
+  },
+});
 
-/** The one button element each target renders: the card slot's own, or a quiet button with `buttonStyle`. */
-function ActionControl({ inCardSlot, buttonStyle, ...props }: ActionControlProps) {
-  if (inCardSlot === true) return <SlotActionButton {...props} />;
-  return <button {...props} {...stylex.props(controlStyles.quiet, controlStyles.focusRing, buttonStyle)} />;
+/** Only the look props, so a target's own props never reach the button element. */
+function lookOf(props: PluginActionLook): PluginActionLook {
+  if (props.inCardSlot === true) return { inCardSlot: true };
+  return props.size === undefined ? { variant: props.variant } : { variant: props.variant, size: props.size };
 }
 
-function PageTargetButton({ buttonLabel, openPage, onStale, buttonStyle, variant, inCardSlot }: PageTargetProps) {
+type ActionControlProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'style' | 'className'> & {
+  look: PluginActionLook;
+};
+
+/** The one button element each target renders: the card slot's own, or a `Button` in the given variant. */
+function ActionControl({ look, ...props }: ActionControlProps) {
+  if (look.inCardSlot === true) return <SlotActionButton {...props} />;
+  return (
+    <Button
+      {...props}
+      variant={look.variant}
+      {...(look.size === undefined ? {} : { size: look.size })}
+      data-variant={look.variant}
+      {...stylex.props(styles.wrap)}
+    />
+  );
+}
+
+function PageTargetButton(props: PageTargetProps & PluginActionLook) {
+  const { buttonLabel, openPage, onStale } = props;
+  const look = lookOf(props);
   const [opening, setOpening] = useState(false);
   // Set on the press that asks for the page, so a second press can't ask again before the reply.
   const sending = useRef(false);
@@ -104,46 +129,43 @@ function PageTargetButton({ buttonLabel, openPage, onStale, buttonStyle, variant
     }
   };
   return (
-    <ActionControl
-      inCardSlot={inCardSlot}
-      buttonStyle={buttonStyle}
-      type="button"
-      title={buttonLabel}
-      data-variant={variant}
-      disabled={opening}
-      onClick={() => void press()}
-    >
+    <ActionControl look={look} type="button" title={buttonLabel} disabled={opening} onClick={() => void press()}>
       {buttonLabel}
     </ActionControl>
   );
 }
 
-function RunTargetButton({ buttonLabel, buttonStyle, variant, inCardSlot, ...options }: RunTargetProps) {
-  const { action, onOpenJob } = options;
+function RunTargetButton(props: RunTargetProps & PluginActionLook) {
+  const { buttonLabel, pluginPath, action, repo, runAction, onOpenJob, presetInput, onStale } = props;
+  const look = lookOf(props);
   const label = buttonLabel ?? action.label;
-  const { press, submitting, openJobId, dialog } = useRunTarget(options);
+  const { press, submitting, openJobId, dialog } = useRunTarget({
+    pluginPath,
+    action,
+    repo,
+    runAction,
+    onOpenJob,
+    ...(presetInput === undefined ? {} : { presetInput }),
+    ...(onStale === undefined ? {} : { onStale }),
+  });
 
   return (
     <>
       {openJobId !== null ? (
         <ActionControl
-          inCardSlot={inCardSlot}
-          buttonStyle={buttonStyle}
+          look={look}
           type="button"
           aria-label={`Open ${action.label}`}
           title={action.label}
-          data-variant={variant}
           onClick={() => onOpenJob(openJobId)}
         >
           Open
         </ActionControl>
       ) : (
         <ActionControl
-          inCardSlot={inCardSlot}
-          buttonStyle={buttonStyle}
+          look={look}
           type="button"
           title={label}
-          data-variant={variant}
           disabled={submitting}
           onClick={press}
         >

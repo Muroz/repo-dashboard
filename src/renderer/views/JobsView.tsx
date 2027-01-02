@@ -17,7 +17,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import type { PluginJobsApi } from '../../shared/types';
-import { controlStyles } from '../components/controlStyles';
 import { EmptyState } from '../components/patterns/EmptyState';
 import { PageHeader } from '../components/patterns/PageHeader';
 import { SectionHeading } from '../components/patterns/SectionHeading';
@@ -103,7 +102,7 @@ export function JobsView({ plugins, repoName, runAction, onOpenJob }: JobsViewPr
               repo={null}
               runAction={runAction}
               onOpenJob={(jobId) => onOpenJob(pluginPath, jobId)}
-              buttonStyle={controlStyles.button}
+              variant="secondary"
             />
           ))}
         </div>

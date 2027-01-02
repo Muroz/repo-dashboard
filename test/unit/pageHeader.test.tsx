@@ -5,12 +5,11 @@
 // (ADR-0071 clauses 2, 4, 8 and 9).
 
 import '../../src/renderer/notes/testDom';
-import * as stylex from '@stylexjs/stylex';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PluginAction, PluginJobRecord, RepoDetails, RepoEntry } from '../../src/shared/types';
 import { JobThreadPage, NEEDS_REVIEW_LABEL } from '../../src/renderer/plugins/JobThreadPage';
-import { ACTION_BUTTON_STYLES } from '../../src/renderer/plugins/PluginActionRow';
+import { Button, type ButtonProps } from '../../src/renderer/components/patterns/Button';
 import { JOB_EMPTY_MESSAGES, type JobGroupId } from '../../src/renderer/selectors/jobList';
 import { createJobsStore, initialJobsState, jobsLoaded, JobsStoreProvider, type JobsState } from '../../src/renderer/store/jobsStore';
 import { initialPluginState, setContributions, type EnabledPlugin } from '../../src/renderer/store/pluginStore';
@@ -81,16 +80,24 @@ function textNodes(root: Node): string[] {
   return texts;
 }
 
+/** The classes a `Button` in `variant` renders with, from a container outside the document. */
+function buttonClasses(variant: ButtonProps['variant']): string[] {
+  const { container, unmount } = render(<Button variant={variant}>x</Button>, { container: document.createElement('div') });
+  const classes = container.querySelector('button')!.className.split(' ');
+  unmount();
+  return classes;
+}
+
 /**
- * Which `ACTION_BUTTON_STYLES` look a button carries: every class of the
- * primary look makes it primary, and every class of the secondary look
- * without those makes it secondary.
+ * Which `Button` variant a button renders in: every class of the primary
+ * Button makes it primary, and every class of the secondary Button without
+ * those makes it secondary.
  */
 function lookOf(button: HTMLElement): 'primary' | 'secondary' | 'other' {
-  const has = (style: stylex.StyleXStyles) =>
-    (stylex.props(style).className ?? '').split(' ').every((name) => name !== '' && button.classList.contains(name));
-  if (has(ACTION_BUTTON_STYLES.primary)) return 'primary';
-  return has(ACTION_BUTTON_STYLES.secondary) ? 'secondary' : 'other';
+  const has = (variant: ButtonProps['variant']) =>
+    buttonClasses(variant).every((name) => name !== '' && button.classList.contains(name));
+  if (has('primary')) return 'primary';
+  return has('secondary') ? 'secondary' : 'other';
 }
 
 const pageHeaders = () => document.querySelectorAll('[data-testid="page-header"]');

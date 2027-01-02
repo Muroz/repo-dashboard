@@ -21,13 +21,13 @@ const styles = stylex.create({
   root: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-3)',
+    gap: 'var(--space-item)',
     minWidth: 0,
   },
   header: {
     alignItems: 'center',
     display: 'flex',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     minWidth: 0,
   },
   phase: {
@@ -63,7 +63,7 @@ const styles = stylex.create({
     lineHeight: 'var(--line-height-normal)',
     margin: 0,
     overflowY: 'auto',
-    padding: 'var(--space-4)',
+    padding: 'var(--space-item)',
   },
   line: {
     display: 'block',

@@ -8,7 +8,6 @@
 // that order, with no Back button (ADR-0064 clauses 5 and 6).
 
 import '../../src/renderer/notes/testDom';
-import * as stylex from '@stylexjs/stylex';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type {
@@ -27,7 +26,8 @@ import type {
 import type { PageInput } from '../../src/shared/pluginViews';
 import { App } from '../../src/renderer/App';
 import { controlStyles } from '../../src/renderer/components/controlStyles';
-import { PAGE_REQUEST_FAILED } from '../../src/renderer/plugins/PluginActionButton';
+import { Button, type ButtonProps } from '../../src/renderer/components/patterns/Button';
+import { PAGE_REQUEST_FAILED, PluginActionButton } from '../../src/renderer/plugins/PluginActionButton';
 import { ACTION_NOT_DECLARED, type PluginActionHandlers } from '../../src/renderer/plugins/PluginActionRow';
 import { PLUGIN_ERROR_TITLES } from '../../src/renderer/plugins/PluginErrorCard';
 import { leadingHeadingRepeatsTitle, PluginInputPage } from '../../src/renderer/plugins/PluginInputPage';
@@ -147,17 +147,43 @@ const rowLabels = () =>
 const isBefore = (first: Element, second: Element) => (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 const click = (element: Element) => act(async () => void fireEvent.click(element));
 
+/** The classes a `Button` in `variant` renders with, from a container outside the document. */
+function buttonClasses(variant: ButtonProps['variant']): string[] {
+  const { container, unmount } = render(<Button variant={variant}>x</Button>, { container: document.createElement('div') });
+  const classes = container.querySelector('button')!.className.split(' ');
+  unmount();
+  return classes;
+}
+
 /**
- * Which existing button look a button carries: every class of
- * `controlStyles.primary` makes it primary, and every class of
- * `controlStyles.button` without those makes it secondary.
+ * Which `Button` variant a button renders in: every class of the primary
+ * Button makes it primary, and every class of the secondary Button without
+ * those makes it secondary.
  */
 function lookOf(button: HTMLElement): 'primary' | 'secondary' | 'other' {
-  const has = (style: stylex.StyleXStyles) =>
-    (stylex.props(style).className ?? '').split(' ').every((name) => name !== '' && button.classList.contains(name));
-  if (has(controlStyles.primary)) return 'primary';
-  return has(controlStyles.button) ? 'secondary' : 'other';
+  const has = (variant: ButtonProps['variant']) =>
+    buttonClasses(variant).every((name) => name !== '' && button.classList.contains(name));
+  if (has('primary')) return 'primary';
+  return has('secondary') ? 'secondary' : 'other';
 }
+
+describe('PluginActionButton props', () => {
+  const page = { buttonLabel: 'Details', openPage: async () => null, onStale: () => {} };
+
+  it('needs a variant without inCardSlot and takes no card-slot style prop', () => {
+    const elements = [
+      <PluginActionButton key="variant" {...page} variant="secondary" />,
+      <PluginActionButton key="slot" {...page} inCardSlot />,
+      // @ts-expect-error A button outside the card slot needs a variant.
+      <PluginActionButton key="missing" {...page} />,
+      // @ts-expect-error No card-slot style prop exists beside inCardSlot (ADR-0076 clause 17).
+      <PluginActionButton key="slotStyle" {...page} inCardSlot slotStyle={controlStyles.link} />,
+      // @ts-expect-error The variant replaces the old style prop.
+      <PluginActionButton key="buttonStyle" {...page} variant="secondary" buttonStyle={controlStyles.link} />,
+    ];
+    expect(elements).toHaveLength(5);
+  });
+});
 
 describe('a plugin page with no primitives', () => {
   it('the repo page tab shows nothing at all, with no Back button', async () => {

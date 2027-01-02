@@ -6,8 +6,8 @@
 // action label, the state and the start time. A row whose plugin is not
 // enabled shows Needs review and still opens (ADR-0056 clause 6). Above the
 // rows sit the enabled plugins' actions for this scope, as run buttons: the
-// first with the primary look and every later one with the secondary look,
-// as a page's action row draws them (ADR-0071 clause 10).
+// first as a `variant="primary"` Button and every later one as
+// `variant="secondary"`, as a page's action row draws them (ADR-0076 clause 10).
 //
 // It renders no heading and no repo name, because the repo page's
 // `PageHeader` already shows both (ADR-0071 clause 3).
@@ -30,25 +30,25 @@ import { initialJobsState, useJobsStore, type JobsState } from '../store/jobsSto
 import type { PluginState } from '../store/pluginStore';
 import { Badge } from './Badge';
 import { actionLabel, JOB_STATE_LABELS, NEEDS_REVIEW_LABEL, ReportVisibleJob, shownStartTime } from './JobThreadPage';
-import { PluginActionButton, type PluginActionVariant } from './PluginActionButton';
-import { ACTION_BUTTON_STYLES } from './PluginActionRow';
+import type { ButtonProps } from '../components/patterns/Button';
+import { PluginActionButton } from './PluginActionButton';
 
 const styles = stylex.create({
   root: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-6)',
+    gap: 'var(--space-panel)',
     minWidth: 0,
   },
   actions: {
     display: 'flex',
     flexWrap: 'wrap',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
   },
   list: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
     listStyle: 'none',
     margin: 0,
     padding: 0,
@@ -56,14 +56,14 @@ const styles = stylex.create({
   row: {
     alignItems: 'center',
     display: 'flex',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     minWidth: 0,
   },
   open: {
     alignItems: 'baseline',
     display: 'flex',
     flexGrow: 1,
-    gap: 'var(--space-5)',
+    gap: 'var(--space-group)',
     minWidth: 0,
     textAlign: 'start',
   },
@@ -114,7 +114,7 @@ export function JobListPage({ scope, plugins, runAction, onOpenJob, empty }: Job
       {actions.length > 0 && (
         <div role="group" aria-label="Actions" {...stylex.props(styles.actions)}>
           {actions.map(({ pluginPath, action }, index) => {
-            const variant: PluginActionVariant = index === 0 ? 'primary' : 'secondary';
+            const variant: ButtonProps['variant'] = index === 0 ? 'primary' : 'secondary';
             return (
               <PluginActionButton
                 // NUL can't appear in a path or an action id, so keys don't collide.
@@ -124,7 +124,6 @@ export function JobListPage({ scope, plugins, runAction, onOpenJob, empty }: Job
                 repo={scope.repo}
                 runAction={runAction}
                 onOpenJob={(jobId) => onOpenJob(pluginPath, jobId)}
-                buttonStyle={ACTION_BUTTON_STYLES[variant]}
                 variant={variant}
               />
             );

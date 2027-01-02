@@ -12,17 +12,18 @@
 // the plugin and render as React text children; each button's label also goes
 // in its `title`, as `PluginActionButton` says (ADR-0049 clauses 2, 3 and 16).
 //
-// On a page, the first action draws with the primary button look and every
-// later one with the secondary look (ADR-0071 clause 10). Next steps all draw
-// as secondary. Each button's `data-variant` names the look it got. When an
-// error card replaces the first button, the page has no primary button.
+// On a page, the first action renders as a `variant="primary"` Button and
+// every later one as `variant="secondary"` (ADR-0076 clause 10). Next steps
+// all render as secondary. Each button's `data-variant` names its variant.
+// When an error card replaces the first button, the page has no primary
+// button.
 
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import type { PageInput } from '../../shared/pluginViews';
 import type { PluginAction, PluginJobsApi, PluginRunResult, PluginStatus, PluginStatusAction } from '../../shared/types';
-import { controlStyles } from '../components/controlStyles';
-import { PluginActionButton, type PluginActionVariant } from './PluginActionButton';
+import type { ButtonProps } from '../components/patterns/Button';
+import { PluginActionButton } from './PluginActionButton';
 import { PluginErrorCard, type FailedPluginRunResult } from './PluginErrorCard';
 
 /** What the row needs from the page or job that holds it. */
@@ -69,19 +70,10 @@ const styles = stylex.create({
     alignItems: 'flex-start',
     display: 'flex',
     flexWrap: 'wrap',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     minWidth: 0,
   },
-  button: {
-    maxWidth: '100%',
-    overflowWrap: 'anywhere',
-  },
 });
-
-export const ACTION_BUTTON_STYLES: Record<PluginActionVariant, stylex.StyleXStyles> = {
-  primary: [controlStyles.button, controlStyles.primary, styles.button],
-  secondary: [controlStyles.button, styles.button],
-};
 
 export function PluginActionRow({ label, variant: rowVariant, pluginPath, actions, repo, handlers }: PluginActionRowProps) {
   // Errors by action index. The list never reorders while shown, and its
@@ -96,8 +88,7 @@ export function PluginActionRow({ label, variant: rowVariant, pluginPath, action
       {actions.map(({ label: actionLabel, target }, index) => {
         const failure = failures.get(index);
         if (failure !== undefined) return <PluginErrorCard key={index} result={failure} />;
-        const variant: PluginActionVariant = rowVariant === 'page' && index === 0 ? 'primary' : 'secondary';
-        const buttonStyle = ACTION_BUTTON_STYLES[variant];
+        const variant: ButtonProps['variant'] = rowVariant === 'page' && index === 0 ? 'primary' : 'secondary';
         if ('page' in target) {
           return (
             <PluginActionButton
@@ -105,7 +96,6 @@ export function PluginActionRow({ label, variant: rowVariant, pluginPath, action
               buttonLabel={actionLabel}
               openPage={() => (target.input === undefined ? handlers.openPage(target.page) : handlers.openPage(target.page, target.input))}
               onStale={fail(index)}
-              buttonStyle={buttonStyle}
               variant={variant}
             />
           );
@@ -122,7 +112,6 @@ export function PluginActionRow({ label, variant: rowVariant, pluginPath, action
             repo={repo}
             runAction={handlers.runAction}
             onOpenJob={handlers.onOpenJob}
-            buttonStyle={buttonStyle}
             variant={variant}
             presetInput={target.input}
             onStale={fail(index)}

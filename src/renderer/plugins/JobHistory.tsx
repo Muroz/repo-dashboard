@@ -18,7 +18,7 @@ const styles = stylex.create({
   root: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     listStyle: 'none',
     margin: 0,
     minWidth: 0,
@@ -31,10 +31,10 @@ const styles = stylex.create({
     color: 'var(--color-text)',
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
     minWidth: 0,
     overflowWrap: 'anywhere',
-    paddingLeft: 'var(--space-5)',
+    paddingLeft: 'var(--space-group)',
   },
   youRow: {
     borderLeftColor: 'var(--color-accent)',
@@ -42,7 +42,7 @@ const styles = stylex.create({
   header: {
     alignItems: 'baseline',
     display: 'flex',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     minWidth: 0,
   },
   actor: {
@@ -58,11 +58,11 @@ const styles = stylex.create({
     whiteSpace: 'pre-wrap',
   },
   pairs: {
-    columnGap: 'var(--space-4)',
+    columnGap: 'var(--space-item)',
     display: 'grid',
     gridTemplateColumns: 'auto 1fr',
     margin: 0,
-    rowGap: 'var(--space-1)',
+    rowGap: 'var(--space-item)',
   },
   pair: {
     display: 'contents',
@@ -77,7 +77,7 @@ const styles = stylex.create({
   },
   options: {
     margin: 0,
-    paddingInlineStart: 'var(--space-7)',
+    paddingInlineStart: 'var(--space-section)',
   },
   trigger: {
     alignSelf: 'flex-start',
@@ -87,8 +87,8 @@ const styles = stylex.create({
   documents: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-4)',
-    paddingTop: 'var(--space-2)',
+    gap: 'var(--space-item)',
+    paddingTop: 'var(--space-item)',
   },
 });
 

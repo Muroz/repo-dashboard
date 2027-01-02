@@ -36,15 +36,16 @@ import {
   type JobsState,
 } from '../store/jobsStore';
 import { controlStyles } from '../components/controlStyles';
+import { Button } from '../components/patterns/Button';
 import { CancelControl, useJobCancel } from './CancelControl';
 import { DocumentView } from './DocumentView';
 import { answerFailureCard, PluginErrorCard } from './PluginErrorCard';
 
 export { answerFailureCard };
 
-// Every value is a semantic token (ADR-0017 clauses 2 and 3). Each button and
-// the notes field get the shared hover colour and `controlStyles.focusRing`
-// (clause 7).
+// Every value is a semantic token (ADR-0017 clauses 2 and 3). The buttons are
+// the shared `Button`, and the notes field gets the shared hover colour and
+// `controlStyles.focusRing` (clause 7).
 const styles = stylex.create({
   decision: {
     backgroundColor: 'var(--color-surface-raised)',
@@ -56,27 +57,28 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     fontSize: 'var(--font-size-md)',
-    gap: 'var(--space-5)',
+    gap: 'var(--space-group)',
     lineHeight: 'var(--line-height-normal)',
     minWidth: 0,
     overflowWrap: 'anywhere',
-    padding: 'var(--space-6)',
+    padding: 'var(--space-panel)',
   },
   title: {
-    fontSize: 'var(--font-size-lg)',
-    fontWeight: 'var(--font-weight-semibold)',
+    fontSize: 'var(--font-size-group-label)',
+    fontWeight: 'var(--font-weight-group-label)',
     lineHeight: 'var(--line-height-tight)',
     margin: 0,
   },
+  // The ramp's smallest pair, since the heading rule allows no size below it (ADR-0075 clause 5).
   detailTitle: {
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-semibold)',
+    fontSize: 'var(--font-size-group-label)',
+    fontWeight: 'var(--font-weight-group-label)',
     margin: 0,
   },
   notesField: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
   },
   notesLabel: {
     color: 'var(--color-text-muted)',
@@ -96,14 +98,14 @@ const styles = stylex.create({
     fontSize: 'var(--font-size-md)',
     lineHeight: 'var(--line-height-normal)',
     minHeight: 'var(--row-height-lg)',
-    paddingBlock: 'var(--space-3)',
-    paddingInline: 'var(--space-4)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-item)',
     resize: 'vertical',
   },
   row: {
     display: 'flex',
     flexWrap: 'wrap',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
   },
   confirm: {
     backgroundColor: 'var(--color-status-warning-bg)',
@@ -111,58 +113,13 @@ const styles = stylex.create({
     color: 'var(--color-status-warning-fg)',
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-4)',
-    padding: 'var(--space-5)',
+    gap: 'var(--space-item)',
+    padding: 'var(--space-group)',
   },
   confirmText: {
     margin: 0,
   },
-  button: {
-    borderRadius: 'var(--radius-sm)',
-    borderStyle: 'solid',
-    borderWidth: 1,
-    cursor: { default: 'pointer', ':disabled': 'default' },
-    fontFamily: 'var(--font-family-sans)',
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-medium)',
-    minHeight: 'var(--row-height-md)',
-    opacity: { default: null, ':disabled': 0.6 },
-    paddingBlock: 'var(--space-3)',
-    paddingInline: 'var(--space-5)',
-  },
-  main: {
-    backgroundColor: 'var(--color-accent)',
-    borderColor: 'var(--color-accent)',
-    color: 'var(--color-on-accent)',
-  },
-  // Applied only to an enabled button, so a disabled one keeps its colour under the pointer.
-  mainHover: {
-    backgroundColor: { default: 'var(--color-accent)', ':hover': 'var(--color-accent-hover)' },
-    borderColor: { default: 'var(--color-accent)', ':hover': 'var(--color-accent-hover)' },
-  },
-  secondary: {
-    backgroundColor: 'var(--color-control-bg)',
-    borderColor: 'var(--color-control-border)',
-    color: 'var(--color-control-text)',
-  },
-  secondaryHover: {
-    backgroundColor: { default: 'var(--color-control-bg)', ':hover': 'var(--color-control-bg-hover)' },
-    borderColor: { default: 'var(--color-control-border)', ':hover': 'var(--color-control-border-hover)' },
-  },
 });
-
-/** Props for a decision button: the first option's look when `main`, else the secondary look. */
-function buttonProps(main: boolean, disabled: boolean) {
-  return {
-    'data-variant': main ? 'main' : 'secondary',
-    ...stylex.props(
-      controlStyles.focusRing,
-      styles.button,
-      main ? styles.main : styles.secondary,
-      !disabled && (main ? styles.mainHover : styles.secondaryHover),
-    ),
-  };
-}
 
 // Fixed text: it doesn't repeat the rejection, which may hold anything.
 export const ANSWER_UNSENT_MESSAGE = 'The app could not send the answer.';
@@ -287,16 +244,17 @@ export function DecisionBlock({
       <div role="group" aria-label="Options" {...stylex.props(styles.row)}>
         {decision.options.map((option, index) => {
           const disabled = locked || confirming !== null || cancelControl.confirming || blockedByNotes(option.id);
+          const variant = index === 0 ? 'primary' : 'secondary';
           return (
-            <button
+            <Button
               key={option.id}
-              type="button"
+              variant={variant}
+              data-variant={variant}
               disabled={disabled}
               onClick={() => press(option.id)}
-              {...buttonProps(index === 0, disabled)}
             >
               {option.label}
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -308,17 +266,18 @@ export function DecisionBlock({
             {confirmOption.label}
           </p>
           <div {...stylex.props(styles.row)}>
-            <button
-              type="button"
+            {/* Secondary, so the main option stays the block's only primary (ADR-0076 clause 13). */}
+            <Button
+              variant="secondary"
+              data-variant="secondary"
               disabled={blockedByNotes(confirmOption.id)}
               onClick={() => send(confirmOption.id)}
-              {...buttonProps(true, blockedByNotes(confirmOption.id))}
             >
               Confirm
-            </button>
-            <button type="button" onClick={() => setConfirming(null)} {...buttonProps(false, false)}>
+            </Button>
+            <Button variant="secondary" data-variant="secondary" onClick={() => setConfirming(null)}>
               Cancel
-            </button>
+            </Button>
           </div>
         </div>
       )}

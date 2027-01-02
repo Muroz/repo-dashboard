@@ -20,6 +20,7 @@ import type {
   PluginJobsApi,
   PluginsApi,
 } from '../../src/shared/types';
+import { Button, type ButtonProps } from '../../src/renderer/components/patterns/Button';
 import { ANSWER_UNSENT_MESSAGE, DecisionBlock, answerFailureCard } from '../../src/renderer/plugins/DecisionBlock';
 import { JobThreadPage, QUESTION_HEADING } from '../../src/renderer/plugins/JobThreadPage';
 import { parseDocumentBlocks } from '../../src/renderer/plugins/documentBlocks';
@@ -107,15 +108,39 @@ const notes = () => screen.getByRole('textbox', { name: 'Notes' }) as HTMLTextAr
 const typeNotes = (value: string) => fireEvent.change(notes(), { target: { value } });
 const settle = () => act(async () => {});
 
+/** The classes a `Button` in `variant` renders with, from a container outside the document. */
+function buttonClasses(variant: ButtonProps['variant']): string[] {
+  const { container, unmount } = render(<Button variant={variant}>x</Button>, { container: document.createElement('div') });
+  const classes = container.querySelector('button')!.className.split(' ');
+  unmount();
+  return classes;
+}
+
+/** The `Button` variant whose every class `element` carries. */
+function variantOf(element: Element): ButtonProps['variant'] | 'other' {
+  const variants = ['primary', 'secondary', 'quiet'] as const;
+  return variants.find((variant) => buttonClasses(variant).every((name) => element.classList.contains(name))) ?? 'other';
+}
+
 describe('DecisionBlock layout', () => {
   it('draws the first option as the main button, the rest as secondary buttons, and one notes field', () => {
     const { container } = show(waitingStore().store, answering());
-    const main = container.querySelectorAll('[data-variant="main"]');
+    const main = container.querySelectorAll('[data-variant="primary"]');
     expect([...main].map((node) => node.textContent)).toEqual(['Merge']);
     const secondary = container.querySelectorAll('[data-variant="secondary"]');
     expect([...secondary].map((node) => node.textContent)).toEqual(['Drop the branch', 'Retry with notes']);
+    expect(optionButtons().map(variantOf)).toEqual(['primary', 'secondary', 'secondary']);
     expect(container.querySelectorAll('textarea')).toHaveLength(1);
     expect(screen.getAllByRole('textbox')).toHaveLength(1);
+  });
+
+  it('keeps the main option the only primary while the discard confirmation shows', () => {
+    const { container } = show(waitingStore().store, answering());
+    fireEvent.click(button('Drop the branch'));
+    const confirm = screen.getByRole('group', { name: 'Confirm discarding work' });
+    expect(within(confirm).getAllByRole('button').map(variantOf)).toEqual(['secondary', 'secondary']);
+    const primaries = [...container.querySelectorAll('button')].filter((node) => variantOf(node) === 'primary');
+    expect(primaries.map((node) => node.textContent)).toEqual(['Merge']);
   });
 });
 
