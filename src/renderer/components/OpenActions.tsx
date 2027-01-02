@@ -1,9 +1,9 @@
 import * as stylex from '@stylexjs/stylex';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { OpenResult, OpenTarget, OpenersApi } from '../../shared/types';
-import { controlStyles } from './controlStyles';
 import { IconButton } from './IconButton';
 import { FolderOpenIcon, TerminalIcon } from './icons';
+import { Button } from './patterns/Button';
 import { rowStyles } from './rowLayout';
 
 const styles = stylex.create({
@@ -11,7 +11,7 @@ const styles = stylex.create({
     alignItems: 'center',
     display: 'flex',
     flexWrap: 'wrap',
-    gap: 'var(--space-3)',
+    gap: 'var(--space-item)',
   },
   // The card header is one fixed-height row, so a long message cuts there
   // instead of wrapping over the row below (ADR-0019 clause 2).
@@ -87,15 +87,17 @@ export function OpenActions({ target, label, size, disabled, error, onClearError
 
   return (
     <div data-testid="open-actions" {...stylex.props(styles.actions, size === 'md' && styles.oneLine)}>
-      <button
-        type="button"
+      {/* Every card and worktree row repeats Open, so it is never the view's
+          one primary (ADR-0076 clauses 13 and 14). */}
+      <Button
+        variant={size === 'md' ? 'secondary' : 'quiet'}
+        size={size === 'md' ? 'default' : 'small'}
         aria-label={`Open ${label} in VS Code`}
         disabled={disabled}
-        {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing)}
         onClick={() => run((t) => openers.openInVSCode(t))}
       >
         Open
-      </button>
+      </Button>
       <IconButton
         icon={FolderOpenIcon}
         size={size}

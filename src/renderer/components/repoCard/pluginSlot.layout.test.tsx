@@ -12,6 +12,7 @@ import type { PluginStore } from '../../store/pluginStore';
 import { NotesProvider } from '../EntryNote';
 import { FetchHelpProvider } from '../FetchHelpDialog';
 import { OpenersProvider } from '../OpenActions';
+import { Button, type ButtonProps } from '../patterns/Button';
 import * as fx from './fixtures';
 import {
   CACHED_CARD,
@@ -100,13 +101,14 @@ function renderCard(
   entry: RepoEntry,
   wrap: (card: ReactElement) => ReactElement = (card) => card,
   runAction?: PluginJobsApi['runAction'],
+  openJob: (pluginPath: string, jobId: string) => void = () => {},
 ) {
   render(
     <FetchHelpProvider>
       <OpenersProvider value={openers}>
         <NotesProvider value={{ status: 'ready', texts: new Map(), save: vi.fn() }}>
           {wrap(
-            <PluginStoreProvider store={store} openJob={() => {}} runAction={runAction}>
+            <PluginStoreProvider store={store} openJob={openJob} runAction={runAction}>
               <RepoCard entry={entry} now={fx.NOW} />
             </PluginStoreProvider>,
           )}
@@ -149,10 +151,18 @@ const JOB_STATES: [string, () => ReturnType<typeof jobsWith>][] = [
 ];
 
 /** Renders the `data` state with `jobs` in the jobs store, so the job takes the slot. */
-function renderJob(jobs: ReturnType<typeof jobsWith>) {
+function renderJob(jobs: ReturnType<typeof jobsWith>, openJob?: (pluginPath: string, jobId: string) => void) {
   const [, data] = STATES.find(([name]) => name === 'data')!;
   const store = createJobsStore(null, jobs);
-  renderCard(data(), fx.cleanWithUpstream, (card) => <JobsStoreProvider value={store}>{card}</JobsStoreProvider>);
+  renderCard(data(), fx.cleanWithUpstream, (card) => <JobsStoreProvider value={store}>{card}</JobsStoreProvider>, undefined, openJob);
+}
+
+/** The class names `Button` renders with these props and nothing else. */
+function buttonClassName(props: Pick<ButtonProps, 'variant' | 'size'>): string {
+  const { container, unmount } = render(<Button {...props}>Sample</Button>);
+  const name = container.querySelector('button')!.className;
+  unmount();
+  return name;
 }
 
 /**
@@ -251,11 +261,50 @@ describe('the plugin card slot', () => {
     expect(drawn).toBeGreaterThan(name === 'empty' ? 0 : 1);
   });
 
-  it.each(JOB_STATES)('draws everything with a %s job on one row inside the slot box', (kind, jobs) => {
+  it.each(JOB_STATES)('draws everything with a %s job and N more on one row inside the slot box', (kind, jobs) => {
     renderJob(jobs());
     const slot = screen.getByTestId('plugin-card-slot');
     expect(slot.getAttribute('data-slot-kind')).toBe(kind);
+    expect(within(slot).getByRole('button', { name: '3 more' })).toBeTruthy();
     expect(expectOneRow(slot)).toBeGreaterThan(0);
+    // One badge row high: the slot keeps the height of its token.
+    const row = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--plugin-card-slot-height'));
+    expect(slot.offsetHeight).toBe(row);
+  });
+
+  it.each(JOB_STATES)("calls openJob once with the %s job's plugin path and id when its button is clicked", (kind, jobs) => {
+    const openJob = vi.fn();
+    renderJob(jobs(), openJob);
+    const row = within(screen.getByTestId('plugin-card-slot')).getByTestId(`${kind}-job`);
+    fireEvent.click(within(row).getByRole('button'));
+    expect(openJob.mock.calls).toEqual([[PLUGIN_A, 'job-1']]);
+  });
+
+  it('opens one "N more" dialog on one click, and closes it with Close', async () => {
+    const [, data] = STATES.find(([name]) => name === 'data')!;
+    renderCard(data(), fx.cleanWithUpstream);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: '2 more' })));
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    await act(async () => void fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' })));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it("calls openJob once from a job row inside the N more dialog", async () => {
+    const openJob = vi.fn();
+    renderJob(
+      jobsWith([
+        jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' }),
+        jobRecord(PLUGIN_A, 'job-2', repo, { state: 'waiting' }),
+      ], { 'job-1': decision('Review'), 'job-2': decision('Approve') }),
+      openJob,
+    );
+    const slot = screen.getByTestId('plugin-card-slot');
+    const more = within(slot).getAllByRole('button').find((button) => /^\d+ more$/.test(button.textContent ?? ''))!;
+    await act(async () => void fireEvent.click(more));
+    const listed = within(screen.getByRole('dialog')).getByTestId('more-job');
+    fireEvent.click(within(listed).getByRole('button'));
+    expect(openJob.mock.calls).toEqual([[PLUGIN_A, 'job-2']]);
   });
 
   it('leaves no more space below a one-line badge than above it', () => {
@@ -295,6 +344,51 @@ describe('the plugin card slot', () => {
     expect(within(row).getByRole('button', { name: new RegExp(`^${{ waiting: 'Answer', failed: 'Open', running: 'Watch' }[kind]} `) })).toBeTruthy();
     expectButtonsWhole(slot);
   });
+
+  // Wide letters, so 120 of them are wider than the card.
+  const name120 = 'W'.repeat(120);
+  const JOBS_NAMED_120: [string, () => ReturnType<typeof jobsWith>][] = [
+    ['waiting', () => jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], { 'job-1': decision(name120) })],
+    [
+      'failed',
+      () =>
+        jobsWith([
+          jobRecord(PLUGIN_A, 'job-1', repo, {
+            state: 'failed',
+            actionId: name120,
+            history: { entries: [{ actor: 'app', at: 2_000, kind: 'end', data: { outcome: 'failed' } }], dropped: 0 },
+            lastOpenedAt: 1_000,
+          }),
+        ]),
+    ],
+    ['running', () => jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { actionId: name120 })])],
+  ];
+
+  it.each(JOBS_NAMED_120)(
+    'cuts a %s job named with 120 characters on one line, and its button may shrink and cut too, at the slot height',
+    (kind, jobs) => {
+      renderJob(jobs());
+      const slot = screen.getByTestId('plugin-card-slot');
+      const row = within(slot).getByTestId(`${kind}-job`);
+      const text = within(row).getByTestId('plugin-card-text');
+      const shown = (kind === 'running' ? within(text).getByTitle(name120) : text.querySelector('[data-tone]')) as HTMLElement;
+      expect(shown.textContent).toContain(name120);
+      expectCut(shown);
+      const button = within(row).getByRole('button');
+      const style = getComputedStyle(button);
+      expect([style.flexShrink, style.maxWidth, style.minWidth]).toEqual(['1', 'max-content', '0px']);
+      expect([style.overflow, style.textOverflow, style.whiteSpace]).toEqual(['hidden', 'ellipsis', 'nowrap']);
+      expectOneRow(slot);
+      const height = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--plugin-card-slot-height'));
+      expect(slot.offsetHeight).toBe(height);
+
+      // Squeezed until the buttons alone overflow the row, the job button gives way and cuts its label.
+      slot.style.width = '40px';
+      expect(button.clientWidth).toBeLessThan(button.scrollWidth);
+      expectCut(button);
+      expect(slot.offsetHeight).toBe(height);
+    },
+  );
 
   // Every kind, because each has its own fixed title and the longest must still fit whole.
   it.each(Object.entries(PLUGIN_ERROR_TITLES) as [PluginRunErrorKind, string][])(
@@ -403,10 +497,14 @@ describe('the plugin card slot', () => {
     const MAIN = `${QUIET} x1tns9um x1bkax77 x1xis9lm x1mvnd5t xhe58dl x1y0btm7 xmkeg23 x1t7la7t x1ypdohk xtgyt42 xjb2p0i x1e4wzip x1ifaezc xfqoyci x1hpxurx x13g845m xcgntbv xts7igz x1iashqr xeuugli xb3r6kr xlyipyv xuxw1ft xs83m0k x1eqnyfr x1t8xbu`;
     const LINK =
       'xx5vt4d x1rlbo7b x1g9rddv x1y0btm7 xmkeg23 xjb2p0i x1717udv xv35df0 xxw9yt9 x9v5kkp xq6wne6 x1sybd2c x13m15nc xjt42a x1ypdohk xujl8zx xeuugli xb3r6kr xlyipyv xuxw1ft xs83m0k x1eqnyfr x1t8xbu';
-    const MORE =
-      'xx5vt4d x1rlbo7b x1g9rddv x1y0btm7 xmkeg23 xjb2p0i x1717udv x1sybd2c x13m15nc xjt42a x1ypdohk xujl8zx xv35df0 xxw9yt9 x9v5kkp xq6wne6 x2lah0s x1eqnyfr xv2ckdy';
-    const CLOSE =
-      'x1tns9um x1bkax77 x1xis9lm x1mvnd5t xhe58dl x1y0btm7 xmkeg23 x1t7la7t x1ypdohk xtgyt42 xjb2p0i x1e4wzip x1ifaezc xfqoyci xcgntbv xts7igz x1iashqr xv35df0 xxw9yt9 x9v5kkp xq6wne6 x1gujx4r x1dk652i xb3rars';
+    // The job, "N more" and Close buttons are not badge actions, so they take
+    // the shared Button's classes (ADR-0076 clause 6). "N more" adds one layout class.
+    const QUIET_SMALL = () => buttonClassName({ variant: 'quiet', size: 'small' });
+    const expectMore = (className: string | undefined) => {
+      const classes = className!.split(' ');
+      expect(classes).toEqual(expect.arrayContaining(QUIET_SMALL().split(' ')));
+      expect(classes).toHaveLength(QUIET_SMALL().split(' ').length + 1);
+    };
 
     const declared = { id: 'ship', label: 'Ship it', scope: 'repo' as const };
     const v1Store = () =>
@@ -435,12 +533,16 @@ describe('the plugin card slot', () => {
       return type?.displayName ?? type?.render?.name ?? type?.name;
     }
 
-    it('keeps the main, link, N more and Close classes of a version 1 badge row', async () => {
+    it('keeps the main and link classes of a version 1 badge row, with Button classes on N more and Close', async () => {
       renderCard(v1Store(), fx.cleanWithUpstream, undefined, runAction);
       const slot = screen.getByTestId('plugin-card-slot');
-      expect(classesIn(slot)).toEqual({ Ship: MAIN, Details: LINK, '1 more': MORE });
+      const { '1 more': more, ...actions } = classesIn(slot);
+      expect(actions).toEqual({ Ship: MAIN, Details: LINK });
+      expectMore(more);
       await act(async () => void fireEvent.click(within(slot).getByRole('button', { name: '1 more' })));
-      expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }).className).toBe(CLOSE);
+      const close = within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' });
+      expect(close.className).toBe(buttonClassName({ variant: 'secondary' }));
+      expect(ownerName(close)).toBe('Button');
     });
 
     it('keeps the link class on every action of a version 0 badge row', () => {
@@ -454,7 +556,9 @@ describe('the plugin card slot', () => {
       const jobs = createJobsStore(null, jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })]));
       renderCard(v1Store(), fx.cleanWithUpstream, (card) => <JobsStoreProvider value={jobs}>{card}</JobsStoreProvider>, runAction);
       const slot = screen.getByTestId('plugin-card-slot');
-      expect(classesIn(slot)).toEqual({ Open: MAIN, Details: LINK, '1 more': MORE });
+      const { '1 more': more, ...actions } = classesIn(slot);
+      expect(actions).toEqual({ Open: MAIN, Details: LINK });
+      expectMore(more);
       expect(within(slot).getByRole('button', { name: 'Open Ship it' }).title).toBe('Ship it');
     });
 
@@ -480,9 +584,14 @@ describe('the plugin card slot', () => {
       expect(classesIn(slot)).toEqual(expected);
     });
 
-    it('keeps the link class on a job button', () => {
-      renderJob(jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], { 'job-1': decision('Review') }));
-      expect(classesIn(screen.getByTestId('plugin-card-slot'))).toEqual({ Answer: LINK, '3 more': MORE });
+    it.each(JOB_STATES)('gives a %s job button and N more the quiet small Button classes', (kind, jobs) => {
+      renderJob(jobs());
+      const { '3 more': more, ...job } = classesIn(screen.getByTestId('plugin-card-slot'));
+      const label = { waiting: 'Answer', failed: 'Open', running: 'Watch' }[kind]!;
+      expect(Object.keys(job)).toEqual([label]);
+      // The job button adds its shrink and truncate layout classes.
+      expect(job[label]!.split(' ')).toEqual(expect.arrayContaining(QUIET_SMALL().split(' ')));
+      expectMore(more);
     });
 
     it('renders every badge action, page or run, main or Open, through SlotActionButton', () => {
@@ -499,10 +608,11 @@ describe('the plugin card slot', () => {
       expect(ownerName(open)).toBe('SlotActionButton');
     });
 
-    it('keeps a job button a native button of JobRow, off SlotActionButton', () => {
+    it('renders the job button and N more through Button, off SlotActionButton', () => {
       renderJob(jobsWith([jobRecord(PLUGIN_A, 'job-1', repo, { state: 'waiting' })], { 'job-1': decision('Review') }));
       const slot = screen.getByTestId('plugin-card-slot');
-      expect(ownerName(within(slot).getByRole('button', { name: /^Answer / }))).toBe('JobRow');
+      expect(ownerName(within(slot).getByRole('button', { name: /^Answer / }))).toBe('Button');
+      expect(ownerName(within(slot).getByRole('button', { name: '3 more' }))).toBe('Button');
     });
   });
 

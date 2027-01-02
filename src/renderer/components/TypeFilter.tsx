@@ -9,13 +9,13 @@ const styles = stylex.create({
   row: {
     display: 'grid',
     gridTemplateColumns: 'minmax(0, 1fr)',
-    marginBottom: 'var(--space-5)',
+    marginBottom: 'var(--space-group)',
   },
   layer: {
     alignContent: 'flex-start',
     display: 'flex',
     flexWrap: 'wrap',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
     gridColumnStart: '1',
     gridRowStart: '1',
   },
@@ -31,8 +31,8 @@ const styles = stylex.create({
     fontSize: 'var(--font-size-sm)',
     fontWeight: 'var(--font-weight-medium)',
     lineHeight: 'var(--line-height-tight)',
-    paddingBlock: 'var(--space-1)',
-    paddingInline: 'var(--space-3)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-item)',
   },
   toggle: {
     borderColor: {

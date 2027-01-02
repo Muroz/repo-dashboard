@@ -236,6 +236,26 @@ describe('a Refresh of a card that is already shown', () => {
   });
 });
 
+describe('the header Refresh control (ADR-0019 clause 4)', () => {
+  it('keeps its Refresh label and swaps its icon for a spinner while a scan runs', async () => {
+    const { api, emit } = fakeApi();
+    await renderApp(api);
+    const refresh = () => screen.getByTestId('refresh-icon').closest('button')!;
+
+    emit({ type: 'scanStarted', roots: ['/code'], scanId: 1 });
+    expect(refresh().textContent).toBe('Refresh');
+    expect(refresh().getAttribute('aria-busy')).toBe('true');
+    expect(refresh().disabled).toBe(true);
+    expect(screen.getByTestId('refresh-icon').getAttribute('role')).toBe('progressbar');
+
+    emit({ type: 'scanFinished' });
+    expect(refresh().textContent).toBe('Refresh');
+    expect(refresh().getAttribute('aria-busy')).toBe('false');
+    expect(refresh().disabled).toBe(false);
+    expect(screen.getByTestId('refresh-icon').getAttribute('aria-hidden')).toBe('true');
+  });
+});
+
 describe('a Refresh that finds no linked worktrees (ADR-0028)', () => {
   const withTrees = (trees: boolean): RepoDetails => ({
     ...details('main', 'Subject'),

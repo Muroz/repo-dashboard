@@ -19,8 +19,8 @@ const muted = termLookStyle('muted');
 
 const styles = stylex.create({
   heading: {
-    fontSize: 'var(--font-size-md)',
-    fontWeight: 'var(--font-weight-semibold)',
+    fontSize: 'var(--font-size-group-label)',
+    fontWeight: 'var(--font-weight-group-label)',
     margin: 0,
   },
   // The empty alt text after `/` keeps the arrow out of the button's

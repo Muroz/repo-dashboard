@@ -52,8 +52,8 @@ const styles = stylex.create({
     },
   },
   details: {
-    paddingBlock: 'var(--space-2)',
-    paddingInlineStart: 'var(--space-6)',
+    paddingBlock: 'var(--space-item)',
+    paddingInlineStart: 'var(--space-panel)',
   },
   error: {
     color: 'var(--color-status-error-fg)',

@@ -11,7 +11,7 @@ export const badgeStyles = stylex.create({
     fontSize: 'var(--font-size-xs)',
     fontWeight: 'var(--font-weight-medium)',
     lineHeight: 'var(--line-height-tight)',
-    paddingBlock: 'var(--space-1)',
-    paddingInline: 'var(--space-3)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-item)',
   },
 });

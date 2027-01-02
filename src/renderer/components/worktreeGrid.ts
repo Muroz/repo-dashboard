@@ -9,7 +9,7 @@ import * as stylex from '@stylexjs/stylex';
 
 export const worktreeGrid = stylex.create({
   grid: {
-    columnGap: 'var(--space-5)',
+    columnGap: 'var(--space-group)',
     display: 'grid',
     fontSize: 'var(--font-size-md)',
     // Path and branch share the room left after the other three, so a long
@@ -36,7 +36,7 @@ export const worktreeGrid = stylex.create({
   cell: {
     alignItems: 'center',
     display: 'flex',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     gridRowStart: '1',
     minWidth: 0,
   },

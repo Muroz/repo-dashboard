@@ -8,8 +8,8 @@ import * as stylex from '@stylexjs/stylex';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { canFastForward } from '../../shared/canFastForward';
 import type { FastForwardApi, RepoDetails } from '../../shared/types';
-import { controlStyles } from './controlStyles';
 import { dialogStyles } from './dialogStyles';
+import { Button } from './patterns/Button';
 import { rowStyles } from './rowLayout';
 
 const styles = stylex.create({
@@ -19,7 +19,7 @@ const styles = stylex.create({
     display: 'flex',
     flexShrink: 0,
     fontSize: 'var(--font-size-md)',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
   },
   // One line in the upstream row; `title` holds the whole text (ADR-0019 clause 2).
   error: {
@@ -112,14 +112,9 @@ export function UpdateButton({ id, name, details }: UpdateButtonProps) {
       <div {...stylex.props(styles.row)}>
         <AlertDialog.Root open={open} onOpenChange={(next) => !busy && setOpen(next)}>
           <AlertDialog.Trigger asChild>
-            <button
-              type="button"
-              data-testid="update-button"
-              aria-label={`Update ${name}`}
-              {...stylex.props(controlStyles.button, controlStyles.focusRing)}
-            >
+            <Button variant="secondary" data-testid="update-button" aria-label={`Update ${name}`}>
               Update
-            </button>
+            </Button>
           </AlertDialog.Trigger>
           <AlertDialog.Portal>
             <AlertDialog.Overlay {...stylex.props(dialogStyles.overlay)} />
@@ -129,23 +124,15 @@ export function UpdateButton({ id, name, details }: UpdateButtonProps) {
                 Fast-forward {branch} by {commits} to match {upstream}. This changes files in the repo.
               </AlertDialog.Description>
               <div {...stylex.props(dialogStyles.actions)}>
+                {/* Radix focuses Cancel when the dialog opens, so an Enter pressed at once cancels. */}
                 <AlertDialog.Cancel asChild>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    {...stylex.props(controlStyles.button, controlStyles.focusRing, dialogStyles.button)}
-                  >
+                  <Button variant="secondary" disabled={busy}>
                     Cancel
-                  </button>
+                  </Button>
                 </AlertDialog.Cancel>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={confirm}
-                  {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing, dialogStyles.button)}
-                >
+                <Button variant="primary" disabled={busy} onClick={confirm}>
                   Update
-                </button>
+                </Button>
               </div>
             </AlertDialog.Content>
           </AlertDialog.Portal>

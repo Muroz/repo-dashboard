@@ -3,7 +3,7 @@
 // last card, so showing it moves no card.
 
 import * as stylex from '@stylexjs/stylex';
-import { controlStyles } from './controlStyles';
+import { Button } from './patterns/Button';
 
 const styles = stylex.create({
   bar: {
@@ -18,10 +18,10 @@ const styles = stylex.create({
     color: 'var(--color-text)',
     display: 'flex',
     fontSize: 'var(--font-size-md)',
-    gap: 'var(--space-5)',
-    marginTop: 'var(--space-5)',
-    paddingBlock: 'var(--space-3)',
-    paddingInline: 'var(--space-5)',
+    gap: 'var(--space-group)',
+    marginTop: 'var(--space-group)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-group)',
     position: 'sticky',
   },
   count: {
@@ -29,8 +29,6 @@ const styles = stylex.create({
     margin: 0,
   },
 });
-
-const button = [controlStyles.button, controlStyles.focusRing] as const;
 
 export interface SelectionBarProps {
   /** How many repos are checked, including any that the search or a filter hides. */
@@ -43,12 +41,13 @@ export function SelectionBar({ count, onMove, onCancel }: SelectionBarProps) {
   return (
     <div role="region" aria-label="Selection" data-testid="selection-bar" {...stylex.props(styles.bar)}>
       <p aria-live="polite" {...stylex.props(styles.count)}>{`${count} selected`}</p>
-      <button type="button" disabled={count === 0} onClick={onMove} {...stylex.props(...button, controlStyles.primary)}>
+      {/* Moving the checked repos is select mode's one main action (ADR-0076 clause 13). */}
+      <Button variant="primary" disabled={count === 0} onClick={onMove}>
         Move to group
-      </button>
-      <button type="button" onClick={onCancel} {...stylex.props(...button)}>
+      </Button>
+      <Button variant="secondary" onClick={onCancel}>
         Cancel
-      </button>
+      </Button>
     </div>
   );
 }

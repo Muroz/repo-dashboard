@@ -2,9 +2,9 @@
 // its title, text and action row. Give a new dialog's Overlay
 // `dialogStyles.overlay` and its Content `dialogStyles.panel`;
 // `test/unit/dialog.styles.test.ts` checks every dialog in the renderer does.
-// Buttons inside a dialog take `controlStyles.focusRing`, a hover style such as
-// `controlStyles.button`, `controlStyles.primary` or `controlStyles.quiet`, and
-// `dialogStyles.button`.
+// Action buttons inside a dialog render through the shared `Button` (ADR-0076
+// clause 6). `dialogStyles.button` sizes the dialog buttons that still take
+// `controlStyles.button` instead.
 
 import * as stylex from '@stylexjs/stylex';
 
@@ -26,12 +26,12 @@ export const dialogStyles = stylex.create({
     flexDirection: 'column',
     fontFamily: 'var(--font-family-sans)',
     fontSize: 'var(--font-size-md)',
-    gap: 'var(--space-5)',
+    gap: 'var(--space-group)',
     left: '50%',
     lineHeight: 'var(--line-height-normal)',
     maxHeight: '80vh',
     maxWidth: 520,
-    padding: 'var(--space-7)',
+    padding: 'var(--space-section)',
     position: 'fixed',
     top: '50%',
     transform: 'translate(-50%, -50%)',
@@ -62,12 +62,12 @@ export const dialogStyles = stylex.create({
   },
   actions: {
     display: 'flex',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     justifyContent: 'flex-end',
   },
   button: {
     fontSize: 'var(--font-size-md)',
-    paddingBlock: 'var(--space-3)',
-    paddingInline: 'var(--space-5)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-group)',
   },
 });

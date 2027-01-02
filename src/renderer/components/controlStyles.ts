@@ -51,8 +51,9 @@ export const controlStyles = stylex.create({
       default: null,
       ':disabled': 0.6,
     },
-    paddingBlock: 'var(--space-1)',
-    paddingInline: 'var(--space-4)',
+    // The shared Button's default padding token holds exactly this button's
+    // padding, so the controls that still use this style keep their size.
+    padding: 'var(--size-button-padding-default)',
     transitionDuration: 'var(--motion-duration-fast)',
     transitionProperty: 'background-color, border-color',
     transitionTimingFunction: 'var(--motion-easing-standard)',
@@ -120,8 +121,8 @@ export const controlStyles = stylex.create({
     color: 'var(--color-control-text)',
     fontFamily: 'inherit',
     fontSize: 'var(--font-size-md)',
-    paddingBlock: 'var(--space-2)',
-    paddingInline: 'var(--space-4)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-item)',
   },
   checkbox: {
     accentColor: {

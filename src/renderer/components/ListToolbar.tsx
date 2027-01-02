@@ -8,8 +8,8 @@ const styles = stylex.create({
     alignItems: 'center',
     display: 'flex',
     flexWrap: 'wrap',
-    gap: 'var(--space-5)',
-    marginBottom: 'var(--space-5)',
+    gap: 'var(--space-group)',
+    marginBottom: 'var(--space-group)',
   },
   search: {
     flexGrow: 1,
@@ -21,15 +21,14 @@ const styles = stylex.create({
     cursor: 'pointer',
     display: 'inline-flex',
     fontSize: 'var(--font-size-md)',
-    gap: 'var(--space-3)',
+    gap: 'var(--space-item)',
   },
-  // A wider gap than the checkbox label, so "Sort" doesn't crowd its dropdown.
   sort: {
     alignItems: 'center',
     color: 'var(--color-text)',
     display: 'inline-flex',
     fontSize: 'var(--font-size-md)',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
   },
   // Fits the longest label, so choosing an option never resizes the dropdown.
   sortControl: {

@@ -6,13 +6,11 @@
 import * as stylex from '@stylexjs/stylex';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { MIN_TEXT_CONTRAST, findLowContrast } from '../../../../e2e/fixtures/contrast';
 import { emulateColorScheme } from '../../../../test/layout/emulateTheme';
-import type { OpenersApi } from '../../../shared/types';
 import { controlStyles } from '../controlStyles';
-import { OpenActions, OpenersProvider } from '../OpenActions';
 import { Button, type ButtonProps } from './Button';
 
 afterEach(cleanup);
@@ -68,12 +66,6 @@ function Surface({ children }: { children: ReactNode }) {
   );
 }
 
-const openers = {
-  openInVSCode: vi.fn(async () => ({ ok: true }) as const),
-  revealInFinder: vi.fn(async () => ({ ok: true }) as const),
-  openTerminal: vi.fn(async () => ({ ok: true }) as const),
-} satisfies OpenersApi;
-
 describe('the default size', () => {
   it('has the padding, height and font of a toolbar button', () => {
     render(
@@ -91,17 +83,21 @@ describe('the default size', () => {
 });
 
 describe('the small size', () => {
-  it("has the padding, height and font of a worktree row's Open button", () => {
-    // A worktree row renders exactly this `OpenActions`.
+  it("has the padding, height and font of a worktree row's Open button before it moved onto Button", () => {
+    // The worktree row's Open took exactly these styles.
     render(
-      <OpenersProvider value={openers}>
-        <Surface>
-          <OpenActions target={{ repoId: '/repos/app', index: 1 }} label="worktree app" size="sm" />
-          <Button variant="primary" size="small">
-            Open
-          </Button>
-        </Surface>
-      </OpenersProvider>,
+      <Surface>
+        <button
+          type="button"
+          aria-label="Open worktree app in VS Code"
+          {...stylex.props(controlStyles.button, controlStyles.primary, controlStyles.focusRing)}
+        >
+          Open
+        </button>
+        <Button variant="primary" size="small">
+          Open
+        </Button>
+      </Surface>,
     );
     const today = screen.getByRole('button', { name: 'Open worktree app in VS Code' });
     const button = screen.getByRole('button', { name: 'Open' });

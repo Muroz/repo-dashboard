@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastForwardRequest, FastForwardResult, RepoDetails } from '../../shared/types';
+import { Button } from './patterns/Button';
 import { FILTERS_NOTE, FastForwardProvider, UpdateButton, type FastForwardContextValue } from './UpdateButton';
 
 const behind = (patch: Partial<RepoDetails> = {}): RepoDetails => ({
@@ -119,6 +120,47 @@ describe('UpdateButton', () => {
 
     value.rerender(behind(patch));
     expect(screen.queryByTestId('update-error')).toBeNull();
+  });
+
+  it('renders the trigger, Cancel and Update as Button elements, with Radix props merged through asChild', () => {
+    const classes = (variant: 'primary' | 'secondary') => {
+      const { container, unmount } = render(<Button variant={variant}>Sample</Button>);
+      const name = container.querySelector('button')!.className;
+      unmount();
+      return name;
+    };
+    renderButton(behind());
+    const trigger = screen.getByTestId('update-button');
+    // One native button that carries both Button's classes and Radix's state,
+    // so the trigger rendered its Button child rather than a button of its own.
+    expect(trigger.tagName).toBe('BUTTON');
+    expect(trigger.getAttribute('data-state')).toBe('closed');
+    expect(trigger.className).toBe(classes('secondary'));
+    expect(within(trigger).queryAllByRole('button')).toEqual([]);
+
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole('alertdialog');
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    expect(cancel.className).toBe(classes('secondary'));
+    expect(within(cancel).queryAllByRole('button')).toEqual([]);
+    expect(within(dialog).getByRole('button', { name: 'Update' }).className).toBe(classes('primary'));
+    expect(trigger.getAttribute('data-state')).toBe('open');
+  });
+
+  it('puts focus on Cancel when the alert opens', async () => {
+    renderButton(behind());
+    fireEvent.click(screen.getByTestId('update-button'));
+    await settle();
+    expect(document.activeElement).toBe(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+  });
+
+  it('closes without updating when Cancel is clicked', async () => {
+    const value = renderButton(behind());
+    fireEvent.click(screen.getByTestId('update-button'));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    await settle();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(value.api.fastForward).not.toHaveBeenCalled();
   });
 
   it('says the update failed when the bridge rejects', async () => {

@@ -13372,7 +13372,7 @@ tasks:
     risk: medium
     estimate: M
   - id: RD-233
-    status: todo
+    status: done
     title: Move the repo card, card slot controls, worktree rows, list toolbar and
       shared control styles onto layout tokens and Button
     description: Change the spacing and heading values in every file in

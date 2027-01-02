@@ -8,6 +8,7 @@ import type { OpenResult, OpenTarget, OpenersApi, RepoEntry } from '../../shared
 import { NotesProvider } from '../components/EntryNote';
 import { FolderOpenIcon, TerminalIcon } from '../components/icons';
 import { INSTALL_CODE_MESSAGE, OpenActions, OpenersProvider } from '../components/OpenActions';
+import { Button, type ButtonProps } from '../components/patterns/Button';
 import type { NotesState } from '../hooks/useNotes';
 import * as fx from '../components/repoCard/fixtures';
 import { RepoCard } from '../components/repoCard/RepoCard';
@@ -253,6 +254,32 @@ describe('OpenActions results', () => {
     await settle();
 
     expect(screen.queryByRole('alert')?.textContent ?? null).toBe(expected);
+  });
+
+  /** The class names `Button` renders with these props and nothing else. */
+  function buttonClassName(props: Pick<ButtonProps, 'variant' | 'size'>): string {
+    const { container, unmount } = render(<Button {...props}>Sample</Button>);
+    const name = container.querySelector('button')!.className;
+    unmount();
+    return name;
+  }
+
+  // Cards and worktree rows both repeat Open, so it is never primary (ADR-0076
+  // clauses 13 and 14): secondary on a card, quiet and small on a row.
+  it.each<['md' | 'sm', Pick<ButtonProps, 'variant' | 'size'>]>([
+    ['md', { variant: 'secondary', size: 'default' }],
+    ['sm', { variant: 'quiet', size: 'small' }],
+  ])('renders Open at size %s as the Button %o', (size, props) => {
+    const expected = buttonClassName(props);
+    render(
+      <OpenersProvider value={fakeOpeners()}>
+        <OpenActions target="/code/app" label="app" size={size} />
+      </OpenersProvider>,
+    );
+    const open = screen.getByRole('button', { name: 'Open app in VS Code' });
+    expect(open.className).toBe(expected);
+    // The two sizes differ, so each row above checks its own choice.
+    expect(buttonClassName({ variant: 'secondary', size: 'default' })).not.toBe(buttonClassName({ variant: 'quiet', size: 'small' }));
   });
 
   it('fails loudly without a provider rather than rendering dead buttons', () => {

@@ -5,7 +5,9 @@
 // Every ADR-0062 clause 4 badge button renders through `SlotActionButton`,
 // here and in `PluginActionButton` with `inCardSlot`. It keeps the slot's own
 // look rather than the shared `Button` (ADR-0076 clauses 9 and 16), so this
-// file keeps its own copy of every control style it applies.
+// file keeps its own copy of the control styles `SlotActionButton` applies.
+// The job row, "N more" and Close buttons are not badge actions and render
+// through `Button`.
 //
 // This file loads no runtime code from `PluginCardSlot.tsx` or
 // `PluginActionButton.tsx`, because `PluginActionButton.tsx` imports it.
@@ -27,6 +29,7 @@ import { PLUGIN_TONE_COLORS } from '../../plugins/tones';
 import type { CardSlotJob, CardSlotMoreItem } from '../../selectors/jobList';
 import type { IncomingCardResult, PluginState } from '../../store/pluginStore';
 import { dialogStyles } from '../dialogStyles';
+import { Button } from '../patterns/Button';
 import { rowStyles } from '../rowLayout';
 import { formatRelative } from './format';
 
@@ -209,23 +212,23 @@ const styles = stylex.create({
     flexShrink: 0,
     fontSize: 'var(--font-size-sm)',
   },
-  action: {
-    flexShrink: 1,
-    fontSize: 'var(--font-size-sm)',
-    maxWidth: 'max-content',
-  },
   jobLabel: {
     fontSize: 'var(--font-size-sm)',
   },
+  // When the buttons alone are wider than the row, the job button shrinks and
+  // cuts its label, as the buttons' comment above says.
+  jobButton: {
+    flexShrink: 1,
+    maxWidth: 'max-content',
+  },
+  // The slot's main content shrinks first, so "N more" keeps its whole label.
   more: {
     flexShrink: 0,
-    fontSize: 'var(--font-size-sm)',
-    paddingInline: 'var(--space-2)',
   },
   list: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     listStyle: 'none',
     margin: 0,
     minHeight: 0,
@@ -240,86 +243,7 @@ const styles = stylex.create({
   muted: {
     color: 'var(--color-text-muted)',
   },
-  // The job, "N more" and Close buttons' looks, with the same values as the
-  // slot action keys above. They are keys of their own so that only
-  // `SlotActionButton` applies `slotButtonStyles`.
-  quiet: {
-    backgroundColor: {
-      default: 'var(--color-transparent)',
-      ':hover': 'var(--color-surface-hover)',
-    },
-    borderColor: 'var(--color-transparent)',
-    borderRadius: 'var(--radius-sm)',
-    borderStyle: 'solid',
-    borderWidth: 1,
-    color: 'inherit',
-    cursor: 'pointer',
-    fontFamily: 'inherit',
-    fontSize: 'inherit',
-    padding: 0,
-  },
-  focusRing: {
-    outlineColor: {
-      default: null,
-      ':focus-visible': 'var(--focus-ring-color)',
-    },
-    outlineOffset: {
-      default: null,
-      ':focus-visible': 'var(--focus-ring-offset)',
-    },
-    outlineStyle: {
-      default: null,
-      ':focus-visible': 'solid',
-    },
-    outlineWidth: {
-      default: null,
-      ':focus-visible': 'var(--focus-ring-width)',
-    },
-  },
-  button: {
-    backgroundColor: {
-      default: 'var(--color-control-bg)',
-      ':hover': 'var(--color-control-bg-hover)',
-    },
-    borderColor: {
-      default: 'var(--color-control-border)',
-      ':hover': 'var(--color-control-border-hover)',
-    },
-    borderRadius: 'var(--radius-md)',
-    borderStyle: 'solid',
-    borderWidth: 1,
-    color: 'var(--color-control-text)',
-    cursor: {
-      default: 'pointer',
-      ':disabled': 'default',
-    },
-    fontFamily: 'inherit',
-    fontSize: 'var(--font-size-sm)',
-    fontWeight: 'var(--font-weight-medium)',
-    lineHeight: 'var(--line-height-tight)',
-    opacity: {
-      default: null,
-      ':disabled': 0.6,
-    },
-    paddingBlock: 'var(--space-1)',
-    paddingInline: 'var(--space-4)',
-    transitionDuration: 'var(--motion-duration-fast)',
-    transitionProperty: 'background-color, border-color',
-    transitionTimingFunction: 'var(--motion-easing-standard)',
-  },
-  link: {
-    borderRadius: 'var(--radius-sm)',
-    color: {
-      default: 'var(--color-link)',
-      ':hover': 'var(--color-link-hover)',
-    },
-    cursor: 'pointer',
-    textDecorationLine: 'underline',
-  },
 });
-
-/** The link look of every job button. */
-const linkStyle = [styles.link, rowStyles.truncate, styles.action];
 
 export function SlotRow({
   result,
@@ -425,14 +349,15 @@ export function JobRow({
       </span>
       {openJob !== undefined && (
         <span data-testid="plugin-card-buttons" {...stylex.props(styles.buttons)}>
-          <button
-            type="button"
+          <Button
+            variant="quiet"
+            size="small"
             aria-label={`${button} ${text}`}
+            className={stylex.props(rowStyles.truncate, styles.jobButton).className}
             onClick={() => openJob(pluginPath, jobId)}
-            {...stylex.props(styles.quiet, styles.focusRing, linkStyle)}
           >
             {button}
-          </button>
+          </Button>
         </span>
       )}
     </div>
@@ -455,9 +380,9 @@ export function MoreItems({
   return (
     <Dialog.Root>
       <Dialog.Trigger asChild>
-        <button type="button" {...stylex.props(styles.quiet, styles.link, styles.focusRing, styles.more)}>
+        <Button variant="quiet" size="small" className={stylex.props(styles.more).className}>
           {`${items.length} more`}
-        </button>
+        </Button>
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay {...stylex.props(dialogStyles.overlay)} />
@@ -486,9 +411,7 @@ export function MoreItems({
           )}
           <div {...stylex.props(dialogStyles.actions)}>
             <Dialog.Close asChild>
-              <button type="button" {...stylex.props(styles.button, styles.focusRing, dialogStyles.button)}>
-                Close
-              </button>
+              <Button variant="secondary">Close</Button>
             </Dialog.Close>
           </div>
         </Dialog.Content>

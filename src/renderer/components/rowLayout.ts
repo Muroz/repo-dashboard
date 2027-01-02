@@ -34,7 +34,7 @@ export const rowStyles = stylex.create({
     display: 'flex',
     flexShrink: 0,
     flexWrap: 'nowrap',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     height: 'var(--row-height-sm)',
     minWidth: 0,
     whiteSpace: 'nowrap',
@@ -45,7 +45,7 @@ export const rowStyles = stylex.create({
     display: 'flex',
     flexShrink: 0,
     flexWrap: 'nowrap',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     height: 'var(--row-height-md)',
     minWidth: 0,
     whiteSpace: 'nowrap',
@@ -68,7 +68,7 @@ export const rowStyles = stylex.create({
   shrink: {
     display: 'flex',
     alignItems: 'center',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     minWidth: 0,
   },
   fixed: {
@@ -83,7 +83,7 @@ export const rowStyles = stylex.create({
   disclosureRow: {
     alignContent: 'flex-start',
     alignItems: 'center',
-    columnGap: 'var(--space-4)',
+    columnGap: 'var(--space-item)',
     display: 'flex',
     flexShrink: 0,
     flexWrap: 'wrap',

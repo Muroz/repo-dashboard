@@ -20,6 +20,7 @@ import { FolderErrorList } from './FolderErrors';
 import { GroupSectionMenu } from './GroupSectionMenu';
 import { ChevronDownIcon } from './icons';
 import { ListToolbar } from './ListToolbar';
+import { Button } from './patterns/Button';
 import { RepoListEmptyState, type RepoListEmptyStateProps } from './RepoListEmptyState';
 import { RepoCard } from './repoCard/RepoCard';
 import { SelectionBar } from './SelectionBar';
@@ -37,7 +38,7 @@ const styles = stylex.create({
   list: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     listStyle: 'none',
     margin: 0,
     padding: 0,
@@ -49,7 +50,7 @@ const styles = stylex.create({
     borderStyle: 'solid',
     borderWidth: 1,
     boxShadow: 'var(--shadow-sm)',
-    padding: 'var(--space-5)',
+    padding: 'var(--space-group)',
   },
   // A notice above the list: the scan error and each root that cannot be read.
   error: {
@@ -58,22 +59,22 @@ const styles = stylex.create({
     color: 'var(--color-status-error-fg)',
     fontSize: 'var(--font-size-md)',
     margin: 0,
-    paddingBlock: 'var(--space-3)',
-    paddingInline: 'var(--space-5)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-group)',
   },
   scanError: {
-    marginBottom: 'var(--space-5)',
+    marginBottom: 'var(--space-group)',
   },
   rootErrors: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-2)',
-    marginBottom: 'var(--space-5)',
+    gap: 'var(--space-item)',
+    marginBottom: 'var(--space-group)',
   },
   sections: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-6)',
+    gap: 'var(--space-panel)',
     listStyle: 'none',
     margin: 0,
     padding: 0,
@@ -94,12 +95,12 @@ const styles = stylex.create({
     fontSize: 'var(--font-size-lg)',
     fontWeight: 'var(--font-weight-semibold)',
     flexGrow: 1,
-    gap: 'var(--space-3)',
+    gap: 'var(--space-item)',
     lineHeight: 'var(--line-height-tight)',
     minWidth: 0,
     overflow: 'hidden',
-    paddingBlock: 'var(--space-2)',
-    paddingInline: 'var(--space-3)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-item)',
     textAlign: 'start',
   },
   sectionTitle: {
@@ -109,7 +110,7 @@ const styles = stylex.create({
     whiteSpace: 'nowrap',
   },
   sectionHeaderBlock: {
-    marginBottom: 'var(--space-4)',
+    marginBottom: 'var(--space-item)',
   },
   // The header button, or the rename field, then the group menu. The fixed
   // height keeps the row the same whether the section is open or folded, and
@@ -117,7 +118,7 @@ const styles = stylex.create({
   sectionHeaderRow: {
     alignItems: 'center',
     display: 'flex',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
     height: 'var(--row-height-md)',
   },
   renameField: {
@@ -128,12 +129,12 @@ const styles = stylex.create({
     color: 'var(--color-status-error-fg)',
     fontSize: 'var(--font-size-md)',
     margin: 0,
-    paddingInline: 'var(--space-3)',
+    paddingInline: 'var(--space-item)',
   },
   noRepos: {
     color: 'var(--color-text-muted)',
     margin: 0,
-    paddingInline: 'var(--space-3)',
+    paddingInline: 'var(--space-item)',
   },
   // One line whatever the count, so its height never depends on the text (ADR-0019 clause 2).
   waiting: {
@@ -143,11 +144,11 @@ const styles = stylex.create({
     color: 'var(--color-status-warning-fg)',
     display: 'flex',
     fontSize: 'var(--font-size-md)',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-item)',
     lineHeight: 'var(--line-height-tight)',
-    marginBottom: 'var(--space-5)',
-    paddingBlock: 'var(--space-3)',
-    paddingInline: 'var(--space-5)',
+    marginBottom: 'var(--space-group)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-group)',
   },
   waitingText: {
     flexGrow: 1,
@@ -193,13 +194,9 @@ function WaitingLine({ count, onOpenJobs }: { count: number; onOpenJobs(): void 
       <span title={text} {...stylex.props(styles.waitingText)}>
         {text}
       </span>
-      <button
-        type="button"
-        onClick={onOpenJobs}
-        {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.waitingButton)}
-      >
+      <Button variant="secondary" onClick={onOpenJobs} className={stylex.props(styles.waitingButton).className}>
         Open Jobs
-      </button>
+      </Button>
     </div>
   );
 }

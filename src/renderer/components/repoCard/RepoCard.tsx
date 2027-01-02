@@ -19,6 +19,7 @@ import { controlStyles } from '../controlStyles';
 import { EntryNote } from '../EntryNote';
 import { useRepoGroups } from '../GroupsProvider';
 import { OpenActions } from '../OpenActions';
+import { Button } from '../patterns/Button';
 import { RepoDetails } from '../RepoDetails';
 import { GIT_DETAILS_ROWS, rowStyles } from '../rowLayout';
 import { Select } from '../Select';
@@ -40,13 +41,13 @@ const styles = stylex.create({
     color: 'var(--color-text)',
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-3)',
+    gap: 'var(--space-item)',
     minWidth: 0,
   },
   edged: {
     borderInlineStartStyle: 'solid',
     borderInlineStartWidth: 4,
-    paddingInlineStart: 'var(--space-4)',
+    paddingInlineStart: 'var(--space-item)',
   },
   header: {
     justifyContent: 'space-between',
@@ -62,13 +63,20 @@ const styles = stylex.create({
   pathRow: {
     justifyContent: 'space-between',
   },
+  // Jobs (N) and the Group control, kept together at the row's end.
+  pathEnd: {
+    alignItems: 'center',
+    display: 'flex',
+    flexShrink: 0,
+    gap: 'var(--space-item)',
+  },
   groupLabel: {
     alignItems: 'center',
     color: 'var(--color-text-muted)',
     display: 'inline-flex',
     flexShrink: 0,
     fontSize: 'var(--font-size-sm)',
-    gap: 'var(--space-3)',
+    gap: 'var(--space-item)',
   },
   // A fixed box that the trigger fills, so neither the groups loading nor a long name moves the card.
   groupSelect: {
@@ -90,11 +98,6 @@ const styles = stylex.create({
     flexShrink: 0,
     height: 'var(--size-select-checkbox)',
     width: 'var(--size-select-checkbox)',
-  },
-  jobs: {
-    flexShrink: 0,
-    fontSize: 'var(--font-size-sm)',
-    marginInlineStart: 'auto',
   },
 });
 
@@ -218,19 +221,21 @@ export function RepoCard({ entry, now, selectable = false, checked = false, onCh
         <span data-testid="repo-path" title={entry.displayPath} {...stylex.props(mono, rowStyles.truncate)}>
           {entry.displayPath}
         </span>
-        {/* Always shown, whatever plugins are enabled, so it never appears or
-            disappears after the card shows (ADR-0062 clause 5, ADR-0019 clause 5).
-            It reads the jobs store only: no process, timer or file write. */}
-        <button
-          type="button"
-          data-testid="repo-jobs"
-          disabled={openRepoPage === null}
-          onClick={() => openRepoPage?.(entry.id, { kind: 'jobs' })}
-          {...stylex.props(controlStyles.quiet, controlStyles.link, controlStyles.focusRing, styles.jobs)}
-        >
-          {`Jobs (${jobCount})`}
-        </button>
-        <GroupSelect realpath={entry.id} repoName={entry.name} />
+        <span {...stylex.props(styles.pathEnd)}>
+          {/* Always shown, whatever plugins are enabled, so it never appears or
+              disappears after the card shows (ADR-0062 clause 5, ADR-0019 clause 5).
+              It reads the jobs store only: no process, timer or file write. */}
+          <Button
+            variant="quiet"
+            size="small"
+            data-testid="repo-jobs"
+            disabled={openRepoPage === null}
+            onClick={() => openRepoPage?.(entry.id, { kind: 'jobs' })}
+          >
+            {`Jobs (${jobCount})`}
+          </Button>
+          <GroupSelect realpath={entry.id} repoName={entry.name} />
+        </span>
       </div>
       {/* An entry with details keeps showing them while a Refresh reads it
           again, so the skeleton shows only before the first result (ADR-0019 clause 5). */}
@@ -292,14 +297,15 @@ function HostCounts({
   onOpen(kind: HostListKind): void;
 }) {
   const button = (kind: HostListKind, text: string) => (
-    <button
-      type="button"
+    <Button
+      variant="quiet"
+      size="small"
       title={text}
       onClick={() => onOpen(kind)}
-      {...stylex.props(controlStyles.quiet, controlStyles.link, controlStyles.focusRing, rowStyles.truncate)}
+      className={stylex.props(rowStyles.truncate).className}
     >
       {text}
-    </button>
+    </Button>
   );
   return (
     <div data-testid="host-counts" {...stylex.props(rowStyles.row, styles.text, styles.hostCounts)}>
@@ -392,15 +398,16 @@ export function Details({
           )}
           {/* The URL comes from the repo, so it is only ever title text (ADR-0042 clause 7). */}
           {webPageUrl !== null && (
-            <button
-              type="button"
+            <Button
+              variant="quiet"
+              size="small"
               data-testid="web-page-link"
               title={webPageUrl}
               onClick={pages.openWebPage}
-              {...stylex.props(controlStyles.quiet, controlStyles.link, controlStyles.focusRing, rowStyles.fixed)}
+              className={stylex.props(rowStyles.fixed).className}
             >
               Open web page
-            </button>
+            </Button>
           )}
         </div>
       </div>
