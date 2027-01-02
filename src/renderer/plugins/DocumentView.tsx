@@ -34,19 +34,18 @@ const styles = stylex.create({
     minWidth: 0,
   },
   heading: {
-    fontWeight: 'var(--font-weight-semibold)',
     lineHeight: 'var(--line-height-tight)',
     margin: 0,
   },
   // Keyed by Markdown level, not by the element each level renders as. The
-  // ramp has no doc-h5 or doc-h6 token, so H5 and H6 share the H4 size
-  // (ADR-0070 clauses 7 and 9).
-  h1: { fontSize: 'var(--font-size-doc-h1)' },
-  h2: { fontSize: 'var(--font-size-doc-h2)' },
-  h3: { fontSize: 'var(--font-size-doc-h3)' },
-  h4: { fontSize: 'var(--font-size-doc-h4)' },
-  h5: { fontSize: 'var(--font-size-doc-h4)' },
-  h6: { fontSize: 'var(--font-size-doc-h4)' },
+  // ramp has no doc-h5 or doc-h6 token, so H5 and H6 share the H4 size and
+  // weight (ADR-0070 clause 7, ADR-0075 clauses 4 and 7).
+  h1: { fontSize: 'var(--font-size-doc-h1)', fontWeight: 'var(--font-weight-doc-h1)' },
+  h2: { fontSize: 'var(--font-size-doc-h2)', fontWeight: 'var(--font-weight-doc-h2)' },
+  h3: { fontSize: 'var(--font-size-doc-h3)', fontWeight: 'var(--font-weight-doc-h3)' },
+  h4: { fontSize: 'var(--font-size-doc-h4)', fontWeight: 'var(--font-weight-doc-h4)' },
+  h5: { fontSize: 'var(--font-size-doc-h4)', fontWeight: 'var(--font-weight-doc-h4)' },
+  h6: { fontSize: 'var(--font-size-doc-h4)', fontWeight: 'var(--font-weight-doc-h4)' },
   // Running text only. Code blocks, tables and Mermaid diagrams keep the
   // document's full width (ADR-0070 clause 8).
   measure: {

@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import * as stylex from '@stylexjs/stylex';
-import { controlStyles } from '../components/controlStyles';
 import { dialogStyles } from '../components/dialogStyles';
+import { Button } from '../components/patterns/Button';
 import { NoteView } from './NoteView';
 
 export const noteDialogStyles = stylex.create({
@@ -34,20 +34,11 @@ export function NoteDialog({ open, onOpenChange, label, text, onEdit }: NoteDial
             <NoteView text={text} />
           </div>
           <div {...stylex.props(dialogStyles.actions)}>
-            <button
-              type="button"
-              onClick={onEdit}
-              {...stylex.props(controlStyles.button, controlStyles.focusRing, dialogStyles.button)}
-            >
+            <Button variant="primary" onClick={onEdit}>
               Edit
-            </button>
+            </Button>
             <Dialog.Close asChild>
-              <button
-                type="button"
-                {...stylex.props(controlStyles.button, controlStyles.focusRing, dialogStyles.button)}
-              >
-                Close
-              </button>
+              <Button variant="secondary">Close</Button>
             </Dialog.Close>
           </div>
         </Dialog.Content>

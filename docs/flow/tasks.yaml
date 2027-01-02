@@ -13560,7 +13560,7 @@ tasks:
     risk: low
     estimate: M
   - id: RD-235
-    status: todo
+    status: done
     title: Move the notes folder and noteContent.css onto tokens, and give Markdown
       headings the document heading weight tokens
     description: Change spacing and heading values to layout tokens and the ramp in

@@ -1,6 +1,7 @@
-// ADR-0070 clauses 1, 2, 8 and 9: the layout tokens, the heading ramp, the
-// document heading sizes and the document text tokens each name an existing
-// scale step, never a new literal, and keep their order.
+// ADR-0070 clauses 1, 2, 8 and 9 and ADR-0075 clause 4: the layout tokens,
+// the heading ramp, the document heading sizes and weights and the document
+// text tokens each name an existing scale step, never a new literal, and keep
+// their order.
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -17,6 +18,9 @@ const LAYOUT_PX: ReadonlyArray<readonly [string, number]> = [
 ];
 const RAMP = ['page-title', 'section-heading', 'group-label'];
 const DOC_HEADINGS = ['--font-size-doc-h1', '--font-size-doc-h2', '--font-size-doc-h3', '--font-size-doc-h4'];
+const DOC_HEADING_WEIGHTS = ['--font-weight-doc-h1', '--font-weight-doc-h2', '--font-weight-doc-h3', '--font-weight-doc-h4'];
+/** The weights the type scale bundles (ADR-0018 clause 4), which a document heading weight may name. */
+const WEIGHT_STEPS = ['--font-weight-regular', '--font-weight-medium', '--font-weight-semibold'];
 
 /**
  * The steps under `prefix` that hold a literal. A ramp weight such as
@@ -112,6 +116,18 @@ function checkDocHeadings(tokens: TokenMap): string[] {
   });
 }
 
+function checkDocHeadingWeights(tokens: TokenMap): string[] {
+  return collect((errors) => {
+    for (const name of DOC_HEADING_WEIGHTS) {
+      const error = stepError(tokens, name, WEIGHT_STEPS);
+      if (error !== undefined) errors.push(error);
+    }
+    for (const name of ['--font-weight-doc-h5', '--font-weight-doc-h6']) {
+      if (tokens.has(name)) errors.push(`${name} must not be declared; H5 and H6 use --font-weight-doc-h4`);
+    }
+  });
+}
+
 function checkDocText(tokens: TokenMap): string[] {
   return collect((errors) => {
     const measure = tokens.get('--measure-document');
@@ -180,6 +196,29 @@ describe('document headings', () => {
     ['a literal size', '--font-size-doc-h2: var(--font-size-md);', '--font-size-doc-h2: 13px;'],
   ])('fails on %s', (_label, from, to) => {
     expect(checkDocHeadings(edited(from, to)).length).toBeGreaterThan(0);
+  });
+});
+
+describe('document heading weights', () => {
+  it('passes on tokens.css', () => {
+    expect(checkDocHeadingWeights(real)).toEqual([]);
+  });
+
+  it('keeps every level at the semibold weight the headings had before the tokens', () => {
+    expect(DOC_HEADING_WEIGHTS.map((name) => real.get(name))).toEqual(
+      DOC_HEADING_WEIGHTS.map(() => 'var(--font-weight-semibold)'),
+    );
+  });
+
+  it.each([
+    ['a literal weight', '--font-weight-doc-h1: var(--font-weight-semibold);', '--font-weight-doc-h1: 600;'],
+    ['a weight that names a ramp weight', '--font-weight-doc-h2: var(--font-weight-semibold);', '--font-weight-doc-h2: var(--font-weight-group-label);'],
+    ['an undeclared weight', '--font-weight-doc-h3: var(--font-weight-semibold);', '--font-weight-doc-h3: var(--font-weight-bold);'],
+    ['a missing h4', '--font-weight-doc-h4: var(--font-weight-semibold);', ''],
+    ['a declared h5', '--font-weight-doc-h4: var(--font-weight-semibold);', '--font-weight-doc-h4: var(--font-weight-semibold);\n  --font-weight-doc-h5: var(--font-weight-semibold);'],
+    ['a declared h6', '--font-weight-doc-h4: var(--font-weight-semibold);', '--font-weight-doc-h4: var(--font-weight-semibold);\n  --font-weight-doc-h6: var(--font-weight-semibold);'],
+  ])('fails on %s', (_label, from, to) => {
+    expect(checkDocHeadingWeights(edited(from, to)).length).toBeGreaterThan(0);
   });
 });
 

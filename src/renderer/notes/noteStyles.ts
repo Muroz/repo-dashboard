@@ -18,8 +18,10 @@ export const noteStyles = stylex.create({
     borderStyle: 'solid',
     borderWidth: 1,
     minHeight: 80,
-    paddingBlock: 4,
-    paddingInline: 8,
+    // Was 4px, which no layout token equals, so it snaps to `--space-item`
+    // (8px), the nearest (ADR-0075 clause 8).
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-item)',
   },
 });
 

@@ -51,6 +51,25 @@ describe('NoteEditor toolbar', () => {
     renderEditor('word');
     expect(fireEvent.mouseDown(tool('Bold'))).toBe(false);
   });
+
+  // Toolbar toggles stay native buttons with their own style, not the shared
+  // Button pattern the link field's Apply and Cancel use (ADR-0076 clause 8).
+  it('keeps every toggle, Link included, a native button with aria-pressed, its mouse-down guard and its own style', () => {
+    renderEditor('word');
+    const toggles = [...screen.getByRole('toolbar', { name: 'Formatting for app' }).querySelectorAll('button')];
+    expect(toggles.map((button) => button.getAttribute('aria-label'))).toContain('Link');
+    const link = tool('Link');
+    fireEvent.click(link);
+    const applyClass = screen.getByRole('button', { name: 'Apply' }).className;
+    for (const button of toggles) {
+      expect(button.tagName).toBe('BUTTON');
+      expect(button.getAttribute('aria-pressed')).toBe('false');
+      expect(fireEvent.mouseDown(button)).toBe(false);
+      expect(button.className).not.toBe(applyClass);
+    }
+    // Inactive toggles share one class list, so none moved onto a different style.
+    expect(new Set(toggles.map((button) => button.className)).size).toBe(1);
+  });
 });
 
 describe('NoteEditor shortcuts', () => {

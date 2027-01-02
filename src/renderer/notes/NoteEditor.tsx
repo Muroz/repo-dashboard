@@ -4,27 +4,30 @@ import { EditorContent, useEditor } from '@tiptap/react';
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { getMarkdown, noteExtensions } from './extensions';
 import { controlStyles } from '../components/controlStyles';
+import { Button } from '../components/patterns/Button';
 import { isAllowedExternalUrl } from './markdown';
 import { useNoteLinkClick } from './NoteLinks';
 import { noteContentClass } from './noteStyles';
 
+// The gaps and paddings here were 2px to 6px, below the smallest layout token,
+// so each one snaps to `--space-item`, the nearest (ADR-0075 clause 8).
 const styles = stylex.create({
   editor: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
   },
   toolbar: {
     display: 'flex',
     flexWrap: 'wrap',
-    gap: 'var(--space-1)',
+    gap: 'var(--space-item)',
   },
-  // Sizes `controlStyles.button` down to a toolbar button.
+  // Sizes `controlStyles.button` down to a toolbar toggle.
   tool: {
     borderRadius: 'var(--radius-sm)',
     fontWeight: 'var(--font-weight-regular)',
     minWidth: 'var(--row-height-sm)',
-    paddingInline: 'var(--space-3)',
+    paddingInline: 'var(--space-item)',
   },
   // Keeps a hover colour, since it replaces the button's border colours.
   toolActive: {
@@ -38,13 +41,13 @@ const styles = stylex.create({
     alignItems: 'center',
     display: 'flex',
     fontSize: 'var(--font-size-sm)',
-    gap: 'var(--space-2)',
+    gap: 'var(--space-item)',
   },
   linkInput: {
     flexGrow: 1,
     fontSize: 'var(--font-size-sm)',
-    paddingBlock: 'var(--space-1)',
-    paddingInline: 'var(--space-3)',
+    paddingBlock: 'var(--space-item)',
+    paddingInline: 'var(--space-item)',
   },
   linkError: {
     color: 'var(--color-status-error-fg)',
@@ -282,20 +285,12 @@ export function NoteEditor({ initialText, label, onChange, onBlur }: NoteEditorP
             onKeyDown={onLinkKeyDown}
             {...stylex.props(controlStyles.field, controlStyles.focusRing, styles.linkInput)}
           />
-          <button
-            type="button"
-            onClick={applyLink}
-            {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.tool)}
-          >
+          <Button variant="secondary" onClick={applyLink}>
             Apply
-          </button>
-          <button
-            type="button"
-            onClick={closeLinkBar}
-            {...stylex.props(controlStyles.button, controlStyles.focusRing, styles.tool)}
-          >
+          </Button>
+          <Button variant="secondary" onClick={closeLinkBar}>
             Cancel
-          </button>
+          </Button>
         </div>
       )}
       {linkError && (

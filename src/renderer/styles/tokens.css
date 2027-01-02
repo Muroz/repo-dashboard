@@ -267,13 +267,18 @@
 
   /*
    * Plugin document headings sit below the group label, so a Markdown H1 never
-   * outranks the page around it. H5 and H6 use `--font-size-doc-h4`; there is
-   * no doc-h5 or doc-h6 token (ADR-0070 clauses 7 and 9).
+   * outranks the page around it. H5 and H6 use the doc-h4 size and weight;
+   * there is no doc-h5 or doc-h6 token (ADR-0070 clauses 7 and 9, ADR-0075
+   * clause 4). Only `DocumentView.tsx` may use these (ADR-0075 clause 6).
    */
   --font-size-doc-h1: var(--font-size-lg);
   --font-size-doc-h2: var(--font-size-md);
   --font-size-doc-h3: var(--font-size-sm);
   --font-size-doc-h4: var(--font-size-xs);
+  --font-weight-doc-h1: var(--font-weight-semibold);
+  --font-weight-doc-h2: var(--font-weight-semibold);
+  --font-weight-doc-h3: var(--font-weight-semibold);
+  --font-weight-doc-h4: var(--font-weight-semibold);
 
   /* Plugin document body text: a readable line length, looser than body text (ADR-0070 clause 8). */
   --measure-document: 72ch;
